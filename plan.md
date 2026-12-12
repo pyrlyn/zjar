@@ -15,6 +15,11 @@ Zjar is not a Java source compiler, a JAR launcher, or an automatic converter fo
 | Inspector | JAR inventory, entry point, dependencies, bytecode diagnostics | Build as a small tool and use it to explain compiler refusals. |
 | Standalone AOT | JAR → verified subset → LLVM IR → native executable | Primary architecture. Start with a deliberately small executable subset. |
 | JVM-assisted launcher | Native stub plus a JVM for full Java execution | Not part of the AOT milestone. Never fall back to it silently. |
+| JIT variant (separate) | JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) (AsmJit-style machine code generator in Zig) and [ZGC](https://github.com/pyrlyn/zgc) (general-purpose garbage collection and memory management library in Zig and C) — Ivan's own libraries in the pyrlyn org (not upstream LLVM components; ZGC is not the OpenJDK ZGC collector) | Separate variant from standalone AOT. Does not replace it and is never selected silently. |
+
+### JIT variant (separate from standalone AOT)
+
+A second variant is JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc) — Ivan's own libraries in the pyrlyn org (not upstream LLVM components; ZGC here is not the OpenJDK ZGC collector). ZJIT is an AsmJit-style machine code generator in Zig; ZGC is a general-purpose garbage collection and memory management library in Zig and C, with a stable C ABI. This variant is separate from the standalone AOT architecture: it does not replace standalone AOT, standalone AOT remains the primary architecture, and neither variant falls back to the other silently. Its scope, memory-management model, milestones and relationship to the milestone 1 subset are not defined yet; see the open questions.
 
 ### Public CLI, provisional
 
@@ -77,6 +82,10 @@ Complete the verifier and resolution rules for each claimed class-file version. 
 
 Specify object headers/layout, vtables and interface dispatch, type metadata, array covariance and bounds checks, string representation/interning, boxing, identity/hash behavior, class initialization ordering and failure semantics, per-class static storage, and thread-safe initialization. Support exceptions, tables, finally, unwinding, stack traces, suppressed exceptions and cleanup. Start with a simple correctness-first allocator and collector as soon as heap support lands; define LLVM-safe root tracking, safepoints and object lifetime before optimizing. Add weak/soft/phantom references, cleaners, finalization policy and runtime instrumentation only with tests. Never assume deterministic reclamation.
 
+#### Reference counting in the AOT path (required)
+
+Reference counting is a REQUIRED component of the standalone AOT path through LLVM, so that memory management works without a garbage collector. Milestone 1 rejects allocation, so this requirement applies once allocation and objects are supported: from that point on, the AOT runtime manages heap objects with reference counting rather than a tracing garbage collector. Reference cycles are a known risk of reference counting and are tracked as an open question; this plan does not choose a cycle-handling approach.
+
 ### 3.4 Concurrency and OS integration
 
 Implement the Java memory model for monitors, wait/notify, interrupts, volatile fields, atomics, publication and synchronization, then platform threads, thread-local state, executors and requested virtual threads. Verify optimized as well as unoptimized outputs. Add time, signals, paths, file I/O, sockets, subprocesses, encodings, locale, timezone and native TLS/cryptographic providers where supported. Document sandboxing, permission and target differences, and validate cleanup, shutdown hooks and exit semantics.
@@ -119,3 +128,128 @@ Add optimization only after establishing semantics: reachability, devirtualizati
 - [Java Virtual Machine Specification: instruction set](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html)
 - [JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)
 - [LLVM Language Reference Manual](https://llvm.org/docs/LangRef.html)
+## 6. Goals and non-goals
+
+### Goals
+
+- Milestone 1: compile a single JAR whose reachable code stays inside the milestone 1 subset into a standalone arm64 Mach-O executable on macOS that matches the reference JVM's stdout, stderr and exit status on the differential fixtures.
+- Give precise, reproducible refusals: every input outside the supported subset fails with a diagnostic that names the JAR entry, class, method descriptor and bytecode offset, and produces no final artifact.
+- Provide `zjar inspect` as the tool that explains what a JAR contains and why `build` would refuse it, sharing the parser and verifier with `build`.
+- Keep the supported surface explicit and versioned through the opcode table and the support matrix, so every compatibility statement can be traced to tests.
+- Keep the architecture layered (archive and class-file readers, verifier and CFG, internal IR, LLVM lowering, linking) so later milestones in section 3 extend it without rewriting the front end.
+
+### Non-goals
+
+- Compiling Java (or other JVM language) source code; Zjar consumes bytecode.
+- Launching or embedding a JVM, or falling back to one when compilation is not possible.
+- Supporting every library or every JVM language automatically.
+- Heap objects, argument arrays, reflection, JNI, dynamic loading, threads, full exceptions, `invokedynamic` and the general JDK in milestone 1, as listed above.
+- Configuration files, package-manager integration and dependency downloading before they are necessary.
+- Performance targets before correctness is established; profiles for debug, release and size stay measured choices.
+- Targets other than macOS arm64 until each additional target is evaluated separately.
+
+## 7. Success criteria per roadmap stage
+
+Milestone 1 is complete when every item of its acceptance checklist is checked at one commit. For the stages in section 3, a stage is complete only when all of the following hold at the same commit:
+
+| Criterion | Evidence |
+| --- | --- |
+| Compatibility boundary written down | A stage document lists what is accepted, what is refused, and the diagnostics for refusals. |
+| Support matrix updated | Rows for the stage's opcodes, attributes, runtime features, library APIs, packaging modes and targets move to the reached level; known deviations are named. |
+| Positive fixtures | Fixtures built from source exercise the new feature and match the JVM oracle on stdout, stderr and exit status, unoptimized and optimized. |
+| Negative fixtures | Inputs just outside the boundary are refused with distinct diagnostics and leave no final artifact. |
+| No regression | All earlier stages' tests stay green; platform skips are listed by name and not counted as passes. |
+| Release note | States what changed, the new limitations, and that nothing beyond the tested set is claimed. |
+
+## 8. Risks and mitigations
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| Hand-written parsing of ZIP, manifest and class files accepts malformed input or reads out of bounds | Crashes, wrong code, or unsafe handling of untrusted JARs | Checked bounds and references everywhere, explicit resource limits, independent byte-fixture tests, fuzzing of each decoder. |
+| ZIP edge cases (data descriptors, ZIP64, overlapping or duplicate entries, path tricks) | Misread classes or archive confusion | Parse the central directory, reject duplicates and inconsistencies, never extract paths to disk, document accepted ZIP features. |
+| JVM integer semantics differ from native or LLVM semantics (wrapping, masked shifts, division by zero, `MIN_VALUE / -1`) | Silent wrong results | Define integer semantics in the internal IR, test edge cases differentially, never emit undefined LLVM behavior. |
+| Verifier gaps let invalid stack or branch states through | Miscompilation | Validate stack shapes and merge states on the CFG; keep structural validation separate from support checks; negative fixtures. |
+| LLVM or linker toolchain drift (Zig, LLVM/Clang versions, deployment target, SDK) | Non-reproducible builds or broken output | Pin and record toolchains, verify LLVM IR, run processes without a shell in scratch directories, record versions in CI. |
+| Output intrinsics for `println` accidentally become a partial `PrintStream` implementation with divergent behavior | False compatibility claims | Match the whole recognized bytecode pattern, reject other uses, document intrinsics as intrinsics. |
+| Scope growth toward "full Java" before the subset is reliable | Unstable base for later stages | Apply the section 4 stop/go rule; grow the opcode table one tested item at a time. |
+| Closed-world assumptions break on reflection, service loading or dynamic class loading | Later stages need a different execution model | Treat these as explicit architecture decisions; never activate an optional compatibility mode silently. |
+| Licensing of reused OpenJDK library code or conformance suites | Distribution limits | Review licenses before reuse; track library coverage per package and method. |
+| macOS code signing and notarization requirements for produced binaries | Executables refused by Gatekeeper on other machines | Treat signing and notarization as deliberate release work; document the current behavior of produced binaries. |
+| Reference counting in the AOT path cannot reclaim reference cycles on its own | Leaked objects in programs that build cyclic object graphs, once allocation is supported | Treat cycles as an open question; decide and test a cycle policy before claiming object support; measure leaks in differential and runtime tests. |
+
+## 9. Testing details for milestone 1
+
+Section 4 defines the overall strategy. For milestone 1 it maps to these test layers:
+
+- **Unit tests:** ZIP central-directory and entry parsing (stored and deflated), manifest parsing (folded lines, CRLF, `Main-Class`), constant-pool and descriptor decoding, instruction-boundary decoding, CFG construction, stack-shape validation, and IR lowering of integer operations. Each reader is tested on small byte fixtures before it is connected to the compiler.
+- **Oracle fixtures:** Java 17 sources (`javac --release 17`) compiled into JARs at test time, run on the pinned reference JDK and on the Zjar-built executable; compare stdout, stderr and exit status.
+- **Differential tests:** integer wrapping, masked shifts, signed comparisons, the `MIN_VALUE / -1` rule, division by zero if division is implemented, branch joins, loops and recursive static calls, at the supported optimization levels, with time bounds on every process.
+- **Negative tests:** truncated archives, bad CRC, duplicate class entries, limit violations, unsupported class-file versions, preview classes, multi-release JARs, unsupported manifest classpath behavior, missing `Main-Class` or class, invalid `main` signature, invalid branch targets or stack states, unsupported opcodes, unresolved symbols and a wrong target. Each must give its distinct diagnostic, a documented non-zero exit code and no file at the final output path.
+- **Fuzzing:** ZIP, manifest, constant-pool and method decoders with bounded time and memory, deterministic seeds, and minimized crashing or diverging inputs checked in as regressions.
+- **Binary checks:** `file`/`otool` inspection that the output is arm64 Mach-O with no JVM linkage, and a run with no JVM on the runtime path.
+- **Repeatability:** build the same input twice and compare output and metadata, excluding declared linker/signature nondeterminism.
+
+## 10. Continuous integration
+
+- Describe CI workflows in CUE and generate the GitHub Actions YAML from it; check in CI that the committed YAML matches the CUE source.
+- Install Zig, the JDK, LLVM/Clang where needed, and other tools through mise with pinned versions.
+- Run on GitHub-hosted runners. The first target is macOS arm64, so the milestone 1 job needs a macOS arm64 runner; add other hosts only when they are in scope.
+- Trigger CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`.
+- Do not add security-scan workflows.
+- CI builds the compiler and fixture JARs from source, runs unit, differential, negative and a bounded fuzz smoke run, performs the binary checks, and records the commit SHA, target, installed toolchain versions and which coverage ran. Platform skips are reported by name, not counted as passes.
+
+## 11. Rollout, release and versioning
+
+- No release is planned before milestone 1 meets its acceptance checklist. Until then Zjar is a design and development project.
+- Use semantic versioning with `0.x.y` versions before any declared compatibility profile: minor bumps may change CLI behavior or the supported subset, and each release note lists such changes.
+- Tag releases from `main` only after CI is green on the release commit; publish the target, toolchain versions, checksums of artifacts and the support matrix for that tag.
+- Every release note states the current limitations and does not claim compatibility or performance that the matrix and benchmarks do not show.
+- Distribution details such as signing and notarization are deliberate release work, as noted in section 3.7.
+
+## 12. Ownership and decision log
+
+- Owner and decision maker: the repository owner. Changes to scope, the supported subset, CLI behavior or exit codes are recorded here.
+- Decisions already stated in this plan: standalone AOT is the primary architecture; the inspector is built as a small tool; a JVM-assisted launcher is not part of the AOT milestone and is never used as a silent fallback; the first target is macOS arm64; the initial Java baseline is Java 17 class files (major version 61); textual LLVM IR with a pinned external LLVM/Clang invocation comes before the LLVM C API.
+
+| Date | Decision | Status |
+| --- | --- | --- |
+| 2026-12-12 | Standalone AOT via LLVM, first target macOS arm64, Java 17 baseline for milestone 1 | Recorded in sections 1 and 2 |
+| 2026-12-12 | Reference counting is a required component of the AOT path through LLVM, so memory management works without a GC (applies once allocation and objects are supported) | Dictated by the owner |
+| 2026-12-12 | Separate JIT variant: JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc), Ivan's own libraries in the pyrlyn org; does not replace standalone AOT | Dictated by the owner |
+
+## 13. Open questions and known inconsistencies
+
+These points are left as written above; none of the existing text was changed to resolve them.
+
+1. **Division in milestone 1:** the subset lists "32-bit arithmetic/bitwise operations", which would include `idiv`/`irem`, but a later bullet allows making division "an explicitly unimplemented opcode for milestone 1". Decide whether division is in the milestone 1 opcode table.
+2. **`println(String)` for constant literals:** listed as conditional ("if the literal-only path fits"). Decide before the opcode and intrinsic table is frozen.
+3. **Accepted class-file versions:** the baseline is major version 61, but the plan also says to "test and document the exact accepted class-file versions". Decide whether older major versions (for example 52–60) are accepted or only 61.
+4. **Exit codes:** the CLI section requires documented exit codes, but no values are defined yet. A proposal to decide on: `0` success, `1` invalid command line or I/O error, `2` malformed input, `3` valid input outside the supported subset, `4` toolchain or linker failure, `5` unsupported target.
+5. **"Wrong target" failure:** the acceptance checklist requires a distinct failure for a wrong target, but the provisional CLI has no target option. Decide whether the target is fixed to the host in milestone 1 (and the check is about the host) or a target option is added.
+6. **Program arguments:** milestone 1 "accept[s] unused arguments". Clarify whether arguments passed to the produced executable are ignored or cause an error when the program could observe them.
+7. **Stack maps:** milestone 1 accepts only class-file version 61, where `StackMapTable` is mandatory for methods with branches. Clarify whether missing or inconsistent stack maps are rejected or recomputed by the verifier.
+8. **Output path with `--emit-llvm`:** `-o app.ll` writes LLVM IR rather than an executable; state whether the "no final artifact after a failed build" rule applies to it in the same way.
+9. **Order of CI:** section 2 task 8 and section 5 step 7 both add CI near the end, while the repository has no CI yet. Decide whether a minimal CI lands with step 1 so every later step is checked.
+
+10. **Reference cycles under reference counting:** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. How cycles are handled is undecided and must be decided by the owner.
+11. **Reference counting and section 3.3:** section 3.3 says to "start with a simple correctness-first allocator and collector as soon as heap support lands". Clarify how that wording relates to the required reference counting in the AOT path.
+12. **JIT variant scope:** the JIT variant (LLVM together with ZJIT and ZGC) is recorded as a separate variant. Its memory-management model relative to the AOT path's required reference counting, its milestones, and whether it shares the milestone 1 subset are not defined yet.
+
+## 14. Glossary
+
+| Term | Meaning |
+| --- | --- |
+| AOT | Ahead-of-time compilation: JVM bytecode is compiled to native code before the program runs. |
+| JAR | Java archive, a ZIP file holding class files, resources and `META-INF/MANIFEST.MF`. |
+| Class-file major version | Version field of a class file; 61 corresponds to Java 17. |
+| Oracle | The reference JVM run whose stdout, stderr and exit status Zjar's output is compared against. |
+| Differential test | A test that runs the same fixture on the oracle and on the Zjar-built executable and compares results. |
+| Opcode table | The checked-in list of JVM instructions the milestone supports. |
+| Support matrix | The versioned table of feature support levels defined in section 4. |
+| CFG | Control-flow graph of basic blocks built from a method's bytecode. |
+| Intrinsic | A recognized call into the Java library (such as `System.out.println(int)`) that Zjar lowers directly instead of compiling the library. |
+| Closed world | Assumption that all code the program can reach is known at compile time. |
+| Mach-O | The executable file format used on macOS. |
+| Reference counting | Memory management that frees an object when its reference count reaches zero; required for the AOT path once objects are supported. |
+| ZJIT | [ZJIT](https://github.com/pyrlyn/zjit) (pyrlyn/zjit), Ivan's own library in the pyrlyn org, an AsmJit-style machine code generator in Zig, used by the separate JIT variant. |
+| ZGC | [ZGC](https://github.com/pyrlyn/zgc) (pyrlyn/zgc), Ivan's own library in the pyrlyn org, a general-purpose garbage collection and memory management library in Zig and C, used by the separate JIT variant; not the OpenJDK ZGC collector. |
