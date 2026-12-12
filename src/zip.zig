@@ -75,6 +75,13 @@ const local_sig: u32 = 0x04034b50;
 const eocd_len = 22;
 const central_len = 46;
 const local_len = 30;
+/// Largest end-of-central-directory comment, in bytes (u16 length field).
+const max_comment_len = std.math.maxInt(u16);
+
+// General-purpose flag bits (APPNOTE 4.4.4).
+const flag_encrypted: u16 = 1 << 0;
+const flag_strong_encryption: u16 = 1 << 6;
+const flag_masked_values: u16 = 1 << 13;
 
 pub const Archive = struct {
     bytes: []const u8,
@@ -160,13 +167,20 @@ pub fn open(
 
     // Find the end-of-central-directory record: it sits in the last
     // 22 + 65535 bytes, and its comment must end exactly at the end of file.
-    const search_start = bytes.len -| (eocd_len + 0xffff);
+    // The comment may itself contain the record signature, so a candidate
+    // counts only when its comment length matches the bytes after it; the
+    // scan continues backwards past candidates that do not match.
+    const search_start = bytes.len -| (eocd_len + max_comment_len);
     var pos: usize = bytes.len - eocd_len;
+    var saw_signature = false;
     const eocd: usize = while (true) : (pos -= 1) {
-        if (u32At(bytes, pos) == eocd_sig) break pos;
-        if (pos == search_start) return error.NoEndOfCentralDirectory;
+        if (u32At(bytes, pos) == eocd_sig) {
+            saw_signature = true;
+            if (pos + eocd_len + u16At(bytes, pos + 20) == bytes.len) break pos;
+        }
+        if (pos == search_start)
+            return if (saw_signature) error.TrailingData else error.NoEndOfCentralDirectory;
     };
-    if (eocd + eocd_len + u16At(bytes, eocd + 20) != bytes.len) return error.TrailingData;
 
     const disk = u16At(bytes, eocd + 4);
     const cd_disk = u16At(bytes, eocd + 6);
@@ -202,7 +216,7 @@ pub fn open(
 
         if (!validName(name)) return error.InvalidEntryName;
         if (seen.getOrPutAssumeCapacity(name).found_existing) return error.DuplicateEntry;
-        if (flags & 1 != 0) return error.EncryptedEntry;
+        if (flags & (flag_encrypted | flag_strong_encryption | flag_masked_values) != 0) return error.EncryptedEntry;
         const method = std.enums.fromInt(Method, method_raw) orelse return error.UnsupportedCompression;
 
         e.* = .{
@@ -412,7 +426,9 @@ test "path tricks in names are rejected" {
 }
 
 test "encrypted entries and local/central mismatches are rejected" {
-    try expectOpenError(error.EncryptedEntry, &.{.{ .name = "x", .data = "", .flags = 1 }});
+    try expectOpenError(error.EncryptedEntry, &.{.{ .name = "x", .data = "", .flags = flag_encrypted }});
+    try expectOpenError(error.EncryptedEntry, &.{.{ .name = "x", .data = "", .flags = flag_strong_encryption }});
+    try expectOpenError(error.EncryptedEntry, &.{.{ .name = "x", .data = "", .flags = flag_masked_values }});
     try expectOpenError(error.LocalHeaderMismatch, &.{.{ .name = "x", .data = "", .local_name_override = "y" }});
 }
 
@@ -432,6 +448,27 @@ test "truncated archives and trailing data are rejected" {
     defer t.allocator.free(longer);
     try t.expectError(error.TrailingData, open(t.allocator, longer, .{}, null));
     try t.expectError(error.NoEndOfCentralDirectory, open(t.allocator, "PK", .{}, null));
+}
+
+test "a comment containing the end-of-central-directory signature is accepted" {
+    // The signature inside the comment is followed by fewer than 22 bytes, so
+    // it is not a candidate; a longer comment puts a full fake record in range.
+    for ([_][]const u8{ "PK\x05\x06zz", "PK\x05\x06" ++ "abcdefghijklmnopqrstuvwxyz", "tail PK\x05\x06" ++ "0123456789abcdefghijkl" }) |comment| {
+        const bytes = try testing.build(t.allocator, &.{.{ .name = "x", .data = "abc" }}, comment);
+        defer t.allocator.free(bytes);
+        var a = try open(t.allocator, bytes, .{}, null);
+        defer a.deinit(t.allocator);
+        try t.expectEqual(@as(usize, 1), a.entries.len);
+        const got = try a.read(t.allocator, &a.entries[0]);
+        defer t.allocator.free(got);
+        try t.expectEqualStrings("abc", got);
+    }
+    // Trailing bytes after a comment that contains the signature are still refused.
+    const bytes = try testing.build(t.allocator, &.{.{ .name = "x", .data = "abc" }}, "PK\x05\x06" ++ "abcdefghijklmnopqrstuvwxyz");
+    defer t.allocator.free(bytes);
+    const longer = try std.mem.concat(t.allocator, u8, &.{ bytes, "junk" });
+    defer t.allocator.free(longer);
+    try t.expectError(error.TrailingData, open(t.allocator, longer, .{}, null));
 }
 
 test "limits are enforced" {

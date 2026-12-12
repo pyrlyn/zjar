@@ -19,10 +19,11 @@ workflow: {
 		"runs-on":         "macos-15"
 		"timeout-minutes": 30
 		steps: [
-			{uses: "actions/checkout@v7"},
+			// Pinned to full commit SHAs (SonarCloud githubactions:S7637).
+			{uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"},
 			{
 				name: "Install pinned toolchain (mise.toml)"
-				uses: "jdx/mise-action@v5"
+				uses: "jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca"
 			},
 			{
 				name: "Generated workflow matches ci/ci.cue"
