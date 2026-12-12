@@ -1,0 +1,63 @@
+// Source of truth for .github/workflows/ci.yml (plan.md section 10).
+// Regenerate with `mise run ci:gen`; CI fails if the YAML is stale.
+package ci
+
+workflow: {
+	name: "ci"
+	// Pull requests and manual runs only, not pushes to main (section 10).
+	on: {
+		pull_request: {}
+		workflow_dispatch: {}
+	}
+	permissions: contents: "read"
+	concurrency: {
+		group:                "ci-${{ github.ref }}"
+		"cancel-in-progress": true
+	}
+	jobs: "macos-arm64": {
+		name:              "macOS arm64"
+		"runs-on":         "macos-15"
+		"timeout-minutes": 30
+		steps: [
+			{uses: "actions/checkout@v7"},
+			{
+				name: "Install pinned toolchain (mise.toml)"
+				uses: "jdx/mise-action@v5"
+			},
+			{
+				name: "Generated workflow matches ci/ci.cue"
+				run:  "mise run ci:check"
+			},
+			{
+				name: "Unit tests"
+				run:  "mise run test:unit"
+			},
+			{
+				name: "Fixtures, JVM oracle and inspect checks"
+				run:  "mise run test:fixtures"
+			},
+			{
+				name: "Bounded fuzz smoke run"
+				run:  "mise run test:fuzz"
+			},
+			{
+				name: "Record commit, target, toolchain and coverage"
+				if:   "always()"
+				run: """
+					{
+					  echo "### zjar CI record"
+					  echo '```'
+					  echo "commit: $(git rev-parse HEAD)"
+					  echo "host: $(uname -sm)"
+					  echo "zig: $(zig version)"
+					  echo "java: $(java -version 2>&1 | head -n 1)"
+					  echo "cue: $(cue version | head -n 1)"
+					  echo "ran: unit tests, fixture oracle, inspect, negative CLI checks, fuzz smoke (50000 runs)"
+					  echo "skipped: native build and differential comparison (zjar build not implemented)"
+					  echo '```'
+					} >> "$GITHUB_STEP_SUMMARY"
+					"""
+			},
+		]
+	}
+}

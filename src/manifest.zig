@@ -1,0 +1,153 @@
+//! Parser for the main section of `META-INF/MANIFEST.MF` (plan.md section 2).
+//!
+//! Follows the JAR File Specification: lines end in CRLF, LF or CR; a line
+//! that starts with a single space continues the previous header; the main
+//! section ends at the first blank line. Header names are compared
+//! case-insensitively. Duplicate names in the main section are refused rather
+//! than resolved by guessing which one wins.
+
+const std = @import("std");
+
+pub const Error = error{
+    InvalidHeader,
+    InvalidHeaderName,
+    ContinuationWithoutHeader,
+    DuplicateHeader,
+    InvalidUtf8,
+    OutOfMemory,
+};
+
+pub const Attribute = struct {
+    name: []const u8,
+    value: []const u8,
+};
+
+pub const Manifest = struct {
+    arena: std.heap.ArenaAllocator,
+    attributes: []const Attribute,
+
+    pub fn deinit(m: *Manifest) void {
+        m.arena.deinit();
+        m.* = undefined;
+    }
+
+    pub fn get(m: *const Manifest, name: []const u8) ?[]const u8 {
+        for (m.attributes) |a| {
+            if (std.ascii.eqlIgnoreCase(a.name, name)) return a.value;
+        }
+        return null;
+    }
+};
+
+fn validName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 70) return false;
+    for (name) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '-' or c == '_')) return false;
+    }
+    return true;
+}
+
+/// Splits `bytes` into logical lines (any of CRLF, LF, CR).
+const LineIter = struct {
+    bytes: []const u8,
+    pos: usize = 0,
+    line_no: usize = 0,
+
+    fn next(it: *LineIter) ?[]const u8 {
+        if (it.pos >= it.bytes.len) return null;
+        const start = it.pos;
+        while (it.pos < it.bytes.len and it.bytes[it.pos] != '\r' and it.bytes[it.pos] != '\n') it.pos += 1;
+        const line = it.bytes[start..it.pos];
+        if (it.pos < it.bytes.len) {
+            if (it.bytes[it.pos] == '\r' and it.pos + 1 < it.bytes.len and it.bytes[it.pos + 1] == '\n') it.pos += 1;
+            it.pos += 1;
+        }
+        it.line_no += 1;
+        return line;
+    }
+};
+
+/// Parses the main section. On error, `err_line` (if given) receives the
+/// 1-based line number of the problem.
+pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, err_line: ?*usize) Error!Manifest {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+
+    if (!std.unicode.utf8ValidateSlice(bytes)) return error.InvalidUtf8;
+
+    var attrs: std.ArrayList(Attribute) = .empty;
+    var value: std.ArrayList(u8) = .empty;
+    var it: LineIter = .{ .bytes = bytes };
+    errdefer if (err_line) |l| {
+        l.* = it.line_no;
+    };
+
+    while (it.next()) |line| {
+        if (line.len == 0) break; // end of main section
+        if (line[0] == ' ') {
+            if (attrs.items.len == 0) return error.ContinuationWithoutHeader;
+            try value.appendSlice(a, line[1..]);
+            attrs.items[attrs.items.len - 1].value = value.items;
+            continue;
+        }
+        const colon = std.mem.indexOf(u8, line, ": ") orelse return error.InvalidHeader;
+        const name = line[0..colon];
+        if (!validName(name)) return error.InvalidHeaderName;
+        for (attrs.items) |prev| {
+            if (std.ascii.eqlIgnoreCase(prev.name, name)) return error.DuplicateHeader;
+        }
+        value = .empty;
+        try value.appendSlice(a, line[colon + 2 ..]);
+        try attrs.append(a, .{ .name = name, .value = value.items });
+    }
+
+    return .{ .arena = arena, .attributes = try attrs.toOwnedSlice(a) };
+}
+
+const t = std.testing;
+
+test "CRLF manifest with folded Main-Class" {
+    var m = try parse(t.allocator, "Manifest-Version: 1.0\r\nCreated-By: 17 (Eclipse Adoptium)\r\nMain-Class: com.example.very.long.pack\r\n age.Main\r\n\r\nName: x\r\nFoo: bar\r\n", null);
+    defer m.deinit();
+    try t.expectEqualStrings("com.example.very.long.package.Main", m.get("main-class").?);
+    try t.expectEqualStrings("1.0", m.get("Manifest-Version").?);
+    // Per-entry sections after the blank line are not part of the main section.
+    try t.expect(m.get("Foo") == null);
+    try t.expectEqual(@as(usize, 3), m.attributes.len);
+}
+
+test "LF and CR line endings, no trailing newline" {
+    var m1 = try parse(t.allocator, "Main-Class: A\nMulti-Release: true", null);
+    defer m1.deinit();
+    try t.expectEqualStrings("true", m1.get("Multi-Release").?);
+    var m2 = try parse(t.allocator, "Main-Class: A\rClass-Path: lib/x.jar\r", null);
+    defer m2.deinit();
+    try t.expectEqualStrings("lib/x.jar", m2.get("class-path").?);
+    try t.expectEqualStrings("A", m2.get("Main-Class").?);
+}
+
+test "multiple continuation lines are joined" {
+    var m = try parse(t.allocator, "Class-Path: a.jar\n  b.jar\n  c.jar\n", null);
+    defer m.deinit();
+    try t.expectEqualStrings("a.jar b.jar c.jar", m.get("Class-Path").?);
+}
+
+test "malformed manifests are rejected with a line number" {
+    var line: usize = 0;
+    try t.expectError(error.InvalidHeader, parse(t.allocator, "Manifest-Version: 1.0\nno colon here\n", &line));
+    try t.expectEqual(@as(usize, 2), line);
+    try t.expectError(error.InvalidHeader, parse(t.allocator, "Main-Class:A\n", null));
+    try t.expectError(error.InvalidHeaderName, parse(t.allocator, "Bad Name: x\n", null));
+    try t.expectError(error.ContinuationWithoutHeader, parse(t.allocator, " x\n", null));
+    try t.expectError(error.DuplicateHeader, parse(t.allocator, "Main-Class: A\nmain-class: B\n", &line));
+    try t.expectEqual(@as(usize, 2), line);
+    try t.expectError(error.InvalidUtf8, parse(t.allocator, "Main-Class: \xff\n", null));
+}
+
+test "empty manifest has no attributes" {
+    var m = try parse(t.allocator, "", null);
+    defer m.deinit();
+    try t.expectEqual(@as(usize, 0), m.attributes.len);
+    try t.expect(m.get("Main-Class") == null);
+}

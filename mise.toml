@@ -1,0 +1,34 @@
+# Pinned toolchain (plan.md section 2, task 1, and section 10).
+# LLVM/Clang is added here once the lowering stage needs it.
+[tools]
+zig = "0.17.1"
+java = "temurin-17.0.21.1+2"
+cue = "0.18.0"
+
+[tasks.build]
+description = "Build zjar into zig-out/bin"
+run = "zig build"
+
+[tasks."test:unit"]
+description = "Unit tests (readers, manifest, inspect)"
+run = "zig build test --summary all"
+
+[tasks."test:fixtures"]
+description = "Build fixture JARs from source, record the JVM oracle, check zjar inspect"
+run = "scripts/fixtures.sh"
+
+[tasks."test:fuzz"]
+description = "Bounded fuzz smoke run of the inspect path (ZIP, deflate, manifest)"
+run = "zig build test --fuzz=50000"
+
+[tasks.test]
+description = "All tests"
+depends = ["test:unit", "test:fixtures"]
+
+[tasks."ci:gen"]
+description = "Regenerate .github/workflows/ci.yml from ci/ci.cue"
+run = "scripts/ci-gen.sh"
+
+[tasks."ci:check"]
+description = "Fail if .github/workflows/ci.yml is out of date with ci/ci.cue"
+run = "scripts/ci-gen.sh --check"

@@ -121,13 +121,13 @@ Add optimization only after establishing semantics: reachability, devirtualizati
 6. Expand to branches, loops, calls and output; add negative tests and write the versioned support matrix.
 7. Add CI and document the exact successful replay. Do not start claiming full Java support.
 
-## References
+Progress (see README.md for commands):
 
-- [Java Virtual Machine Specification: class file format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html)
-- [Java Virtual Machine Specification: loading, linking and initialization](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html)
-- [Java Virtual Machine Specification: instruction set](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html)
-- [JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)
-- [LLVM Language Reference Manual](https://llvm.org/docs/LangRef.html)
+- Step 1 done: `build.zig`, `mise.toml` (Zig 0.17.1, Temurin 17.0.21.1+2, CUE 0.18.0; LLVM/Clang not pinned yet) and `mise run test`.
+- Step 2 done: `fixtures/m1/loop-branch-call` and `fixtures/m1/int-edges`, built with `javac --release 17` at test time, with the JVM oracle recorded by `scripts/fixtures.sh`.
+- Step 3 partial: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`) and `zjar inspect` for archive, manifest and class-file headers (`src/inspect.zig`). The constant-pool and method reader is next.
+- A minimal CI (section 10) runs from step 1 as a proposed answer to open question 9; exit status is provisional (`0`/`1`) until open question 4 is decided.
+
 ## 6. Goals and non-goals
 
 ### Goals
@@ -220,9 +220,9 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 
 ## 13. Open questions and known inconsistencies
 
-These points are left as written above; none of the existing text was changed to resolve them.
+Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Status: question 10 is resolved; all other questions, including 11 (the section 3.3 "allocator and collector" wording versus the required reference counting), remain open.
+Status: question 10 is resolved; all other questions, including 11 (the section 3.3 "allocator and collector" wording versus the required reference counting), remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
 1. **Division in milestone 1:** the subset lists "32-bit arithmetic/bitwise operations", which would include `idiv`/`irem`, but a later bullet allows making division "an explicitly unimplemented opcode for milestone 1". Decide whether division is in the milestone 1 opcode table.
 2. **`println(String)` for constant literals:** listed as conditional ("if the literal-only path fits"). Decide before the opcode and intrinsic table is frozen.
@@ -233,10 +233,16 @@ Status: question 10 is resolved; all other questions, including 11 (the section 
 7. **Stack maps:** milestone 1 accepts only class-file version 61, where `StackMapTable` is mandatory for methods with branches. Clarify whether missing or inconsistent stack maps are rejected or recomputed by the verifier.
 8. **Output path with `--emit-llvm`:** `-o app.ll` writes LLVM IR rather than an executable; state whether the "no final artifact after a failed build" rule applies to it in the same way.
 9. **Order of CI:** section 2 task 8 and section 5 step 7 both add CI near the end, while the repository has no CI yet. Decide whether a minimal CI lands with step 1 so every later step is checked.
-
 10. **Reference cycles under reference counting — RESOLVED (2026-12-12):** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. Decision: back-pointers are weak references, so strong reference cycles do not form in the first place (recorded in section 12).
 11. **Reference counting and section 3.3:** section 3.3 says to "start with a simple correctness-first allocator and collector as soon as heap support lands". Clarify how that wording relates to the required reference counting in the AOT path.
 12. **JIT variant scope:** the JIT variant (LLVM together with ZJIT and ZGC) is recorded as a separate variant. Its memory-management model relative to the AOT path's required reference counting, its milestones, and whether it shares the milestone 1 subset are not defined yet.
+13. **Which fields are weak back-pointers:** the decision for question 10 makes back-pointers weak, but JVM bytecode does not mark back-pointers, and library classes the user did not write (for example the `prev` link of a doubly linked list node) contain them too. Decide how a field becomes weak (owner-provided declarations, annotations, inference, or a combination), what happens to an undeclared cycle (leak, diagnostic, or refusal), and how a field Java treats as strong but Zjar treats as weak is kept from freeing a still-reachable object and diverging from the JVM oracle.
+14. **Section 3.3 wording versus reference counting:** besides question 11, section 3.3 says "never assume deterministic reclamation" and adds weak/soft/phantom references "only with tests", while reference counting reclaims deterministically and the weak back-pointer decision needs weak references as soon as objects land. Decide whether weak references move into the first object milestone and whether deterministic reclamation is a guarantee or only an implementation detail programs must not observe.
+15. **Reference counting with threads and exceptions:** once section 3.4 threads exist, counts must be atomic or ownership must be thread-confined; decrements must also run on exception-unwinding paths (LLVM cleanup landing pads). Decide the counting model and how finalization/`Cleaner` timing relates to it.
+16. **Pinned LLVM tools:** task 6 verifies LLVM IR and invokes a pinned external LLVM/Clang. `mise.toml` pins only Zig, the JDK and CUE so far. Decide which LLVM distribution and version provide `opt`/`llc`/`clang` on macOS arm64, and whether Zig's bundled Clang (`zig cc`) is acceptable for the link step.
+17. **Verifying `main` after merge:** section 10 runs CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`, so the merged result is only checked if branches must be up to date before merging or a merge queue (`merge_group` trigger) is used. Decide which.
+18. **Intrinsic bytecode pattern:** `System.out.println(int)` compiles to `getstatic java/lang/System.out` plus `invokevirtual`, and `println(String)` also needs `ldc` of a string constant, while section 2 rejects field access. State that `getstatic System.out` and string `ldc` are accepted only inside the recognized intrinsic pattern. If division by zero is implemented as an uncaught `ArithmeticException`, the JVM's stderr contains a stack trace with line numbers; define how stderr is compared for that case.
+19. **License:** the repository has no license yet. The choice affects outside contributions and whether OpenJDK library code (GPLv2 with Classpath Exception) can be reused under section 3.5.
 
 ## 14. Glossary
 
@@ -256,3 +262,12 @@ Status: question 10 is resolved; all other questions, including 11 (the section 
 | Reference counting | Memory management that frees an object when its reference count reaches zero; required for the AOT path once objects are supported. |
 | ZJIT | [ZJIT](https://github.com/pyrlyn/zjit) (pyrlyn/zjit), Ivan's own library in the pyrlyn org, an AsmJit-style machine code generator in Zig, used by the separate JIT variant. |
 | ZGC | [ZGC](https://github.com/pyrlyn/zgc) (pyrlyn/zgc), Ivan's own library in the pyrlyn org, a general-purpose garbage collection and memory management library in Zig and C, used by the separate JIT variant; not the OpenJDK ZGC collector. |
+
+## 15. References
+
+
+- [Java Virtual Machine Specification: class file format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html)
+- [Java Virtual Machine Specification: loading, linking and initialization](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html)
+- [Java Virtual Machine Specification: instruction set](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html)
+- [JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)
+- [LLVM Language Reference Manual](https://llvm.org/docs/LangRef.html)
