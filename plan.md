@@ -84,7 +84,7 @@ Specify object headers/layout, vtables and interface dispatch, type metadata, ar
 
 #### Reference counting in the AOT path (required)
 
-Reference counting is a REQUIRED component of the standalone AOT path through LLVM, so that memory management works without a garbage collector. Milestone 1 rejects allocation, so this requirement applies once allocation and objects are supported: from that point on, the AOT runtime manages heap objects with reference counting rather than a tracing garbage collector. Reference cycles are a known risk of reference counting and are tracked as an open question; this plan does not choose a cycle-handling approach.
+Reference counting is a REQUIRED component of the standalone AOT path through LLVM, so that memory management works without a garbage collector. Milestone 1 rejects allocation, so this requirement applies once allocation and objects are supported: from that point on, the AOT runtime manages heap objects with reference counting rather than a tracing garbage collector. Reference cycles are a known risk of reference counting. Decision (2026-12-12): cycles are prevented by design using weak references on back-pointers, so strong reference cycles do not form in the first place (see section 12 and open question 10).
 
 ### 3.4 Concurrency and OS integration
 
@@ -175,7 +175,7 @@ Milestone 1 is complete when every item of its acceptance checklist is checked a
 | Closed-world assumptions break on reflection, service loading or dynamic class loading | Later stages need a different execution model | Treat these as explicit architecture decisions; never activate an optional compatibility mode silently. |
 | Licensing of reused OpenJDK library code or conformance suites | Distribution limits | Review licenses before reuse; track library coverage per package and method. |
 | macOS code signing and notarization requirements for produced binaries | Executables refused by Gatekeeper on other machines | Treat signing and notarization as deliberate release work; document the current behavior of produced binaries. |
-| Reference counting in the AOT path cannot reclaim reference cycles on its own | Leaked objects in programs that build cyclic object graphs, once allocation is supported | Treat cycles as an open question; decide and test a cycle policy before claiming object support; measure leaks in differential and runtime tests. |
+| Reference counting in the AOT path cannot reclaim reference cycles on its own | Leaked objects in programs that build cyclic object graphs, once allocation is supported | Decided: back-pointers are weak references, so strong cycles do not form; test the weak-reference policy before claiming object support; measure leaks in differential and runtime tests. |
 
 ## 9. Testing details for milestone 1
 
@@ -216,10 +216,13 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 | 2026-12-12 | Standalone AOT via LLVM, first target macOS arm64, Java 17 baseline for milestone 1 | Recorded in sections 1 and 2 |
 | 2026-12-12 | Reference counting is a required component of the AOT path through LLVM, so memory management works without a GC (applies once allocation and objects are supported) | Dictated by the owner |
 | 2026-12-12 | Separate JIT variant: JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc), Ivan's own libraries in the pyrlyn org; does not replace standalone AOT | Dictated by the owner |
+| 2026-12-12 | Reference cycles under reference counting are handled with weak references on back-pointers, so strong cycles do not form in the first place | Dictated by the owner; resolves open question 10 |
 
 ## 13. Open questions and known inconsistencies
 
 These points are left as written above; none of the existing text was changed to resolve them.
+
+Status: question 10 is resolved; all other questions, including 11 (the section 3.3 "allocator and collector" wording versus the required reference counting), remain open.
 
 1. **Division in milestone 1:** the subset lists "32-bit arithmetic/bitwise operations", which would include `idiv`/`irem`, but a later bullet allows making division "an explicitly unimplemented opcode for milestone 1". Decide whether division is in the milestone 1 opcode table.
 2. **`println(String)` for constant literals:** listed as conditional ("if the literal-only path fits"). Decide before the opcode and intrinsic table is frozen.
@@ -231,7 +234,7 @@ These points are left as written above; none of the existing text was changed to
 8. **Output path with `--emit-llvm`:** `-o app.ll` writes LLVM IR rather than an executable; state whether the "no final artifact after a failed build" rule applies to it in the same way.
 9. **Order of CI:** section 2 task 8 and section 5 step 7 both add CI near the end, while the repository has no CI yet. Decide whether a minimal CI lands with step 1 so every later step is checked.
 
-10. **Reference cycles under reference counting:** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. How cycles are handled is undecided and must be decided by the owner.
+10. **Reference cycles under reference counting — RESOLVED (2026-12-12):** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. Decision: back-pointers are weak references, so strong reference cycles do not form in the first place (recorded in section 12).
 11. **Reference counting and section 3.3:** section 3.3 says to "start with a simple correctness-first allocator and collector as soon as heap support lands". Clarify how that wording relates to the required reference counting in the AOT path.
 12. **JIT variant scope:** the JIT variant (LLVM together with ZJIT and ZGC) is recorded as a separate variant. Its memory-management model relative to the AOT path's required reference counting, its milestones, and whether it shares the milestone 1 subset are not defined yet.
 
