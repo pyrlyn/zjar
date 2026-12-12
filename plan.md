@@ -15,6 +15,11 @@ Zjar is not a Java source compiler, a JAR launcher, or an automatic converter fo
 | Inspector | JAR inventory, entry point, dependencies, bytecode diagnostics | Build as a small tool and use it to explain compiler refusals. |
 | Standalone AOT | JAR → verified subset → LLVM IR → native executable | Primary architecture. Start with a deliberately small executable subset. |
 | JVM-assisted launcher | Native stub plus a JVM for full Java execution | Not part of the AOT milestone. Never fall back to it silently. |
+| JIT variant (separate) | JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) (AsmJit-style machine code generator in Zig) and [ZGC](https://github.com/pyrlyn/zgc) (general-purpose garbage collection and memory management library in Zig and C) — Ivan's own libraries in the pyrlyn org (not upstream LLVM components; ZGC is not the OpenJDK ZGC collector) | Separate variant from standalone AOT. Does not replace it and is never selected silently. |
+
+### JIT variant (separate from standalone AOT)
+
+A second variant is JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc) — Ivan's own libraries in the pyrlyn org (not upstream LLVM components; ZGC here is not the OpenJDK ZGC collector). ZJIT is an AsmJit-style machine code generator in Zig; ZGC is a general-purpose garbage collection and memory management library in Zig and C, with a stable C ABI. This variant is separate from the standalone AOT architecture: it does not replace standalone AOT, standalone AOT remains the primary architecture, and neither variant falls back to the other silently. Its scope, memory-management model, milestones and relationship to the milestone 1 subset are not defined yet; see the open questions.
 
 ### Public CLI, provisional
 
@@ -76,6 +81,10 @@ Complete the verifier and resolution rules for each claimed class-file version. 
 ### 3.3 Objects, initialization and runtime
 
 Specify object headers/layout, vtables and interface dispatch, type metadata, array covariance and bounds checks, string representation/interning, boxing, identity/hash behavior, class initialization ordering and failure semantics, per-class static storage, and thread-safe initialization. Support exceptions, tables, finally, unwinding, stack traces, suppressed exceptions and cleanup. Start with a simple correctness-first allocator and collector as soon as heap support lands; define LLVM-safe root tracking, safepoints and object lifetime before optimizing. Add weak/soft/phantom references, cleaners, finalization policy and runtime instrumentation only with tests. Never assume deterministic reclamation.
+
+#### Reference counting in the AOT path (required)
+
+Reference counting is a REQUIRED component of the standalone AOT path through LLVM, so that memory management works without a garbage collector. Milestone 1 rejects allocation, so this requirement applies once allocation and objects are supported: from that point on, the AOT runtime manages heap objects with reference counting rather than a tracing garbage collector. Reference cycles are a known risk of reference counting and are tracked as an open question; this plan does not choose a cycle-handling approach.
 
 ### 3.4 Concurrency and OS integration
 
@@ -166,6 +175,7 @@ Milestone 1 is complete when every item of its acceptance checklist is checked a
 | Closed-world assumptions break on reflection, service loading or dynamic class loading | Later stages need a different execution model | Treat these as explicit architecture decisions; never activate an optional compatibility mode silently. |
 | Licensing of reused OpenJDK library code or conformance suites | Distribution limits | Review licenses before reuse; track library coverage per package and method. |
 | macOS code signing and notarization requirements for produced binaries | Executables refused by Gatekeeper on other machines | Treat signing and notarization as deliberate release work; document the current behavior of produced binaries. |
+| Reference counting in the AOT path cannot reclaim reference cycles on its own | Leaked objects in programs that build cyclic object graphs, once allocation is supported | Treat cycles as an open question; decide and test a cycle policy before claiming object support; measure leaks in differential and runtime tests. |
 
 ## 9. Testing details for milestone 1
 
@@ -204,6 +214,8 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 | Date | Decision | Status |
 | --- | --- | --- |
 | 2026-12-12 | Standalone AOT via LLVM, first target macOS arm64, Java 17 baseline for milestone 1 | Recorded in sections 1 and 2 |
+| 2026-12-12 | Reference counting is a required component of the AOT path through LLVM, so memory management works without a GC (applies once allocation and objects are supported) | Dictated by the owner |
+| 2026-12-12 | Separate JIT variant: JIT compilation using LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc), Ivan's own libraries in the pyrlyn org; does not replace standalone AOT | Dictated by the owner |
 
 ## 13. Open questions and known inconsistencies
 
@@ -218,6 +230,10 @@ These points are left as written above; none of the existing text was changed to
 7. **Stack maps:** milestone 1 accepts only class-file version 61, where `StackMapTable` is mandatory for methods with branches. Clarify whether missing or inconsistent stack maps are rejected or recomputed by the verifier.
 8. **Output path with `--emit-llvm`:** `-o app.ll` writes LLVM IR rather than an executable; state whether the "no final artifact after a failed build" rule applies to it in the same way.
 9. **Order of CI:** section 2 task 8 and section 5 step 7 both add CI near the end, while the repository has no CI yet. Decide whether a minimal CI lands with step 1 so every later step is checked.
+
+10. **Reference cycles under reference counting:** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. How cycles are handled is undecided and must be decided by the owner.
+11. **Reference counting and section 3.3:** section 3.3 says to "start with a simple correctness-first allocator and collector as soon as heap support lands". Clarify how that wording relates to the required reference counting in the AOT path.
+12. **JIT variant scope:** the JIT variant (LLVM together with ZJIT and ZGC) is recorded as a separate variant. Its memory-management model relative to the AOT path's required reference counting, its milestones, and whether it shares the milestone 1 subset are not defined yet.
 
 ## 14. Glossary
 
@@ -234,3 +250,6 @@ These points are left as written above; none of the existing text was changed to
 | Intrinsic | A recognized call into the Java library (such as `System.out.println(int)`) that Zjar lowers directly instead of compiling the library. |
 | Closed world | Assumption that all code the program can reach is known at compile time. |
 | Mach-O | The executable file format used on macOS. |
+| Reference counting | Memory management that frees an object when its reference count reaches zero; required for the AOT path once objects are supported. |
+| ZJIT | [ZJIT](https://github.com/pyrlyn/zjit) (pyrlyn/zjit), Ivan's own library in the pyrlyn org, an AsmJit-style machine code generator in Zig, used by the separate JIT variant. |
+| ZGC | [ZGC](https://github.com/pyrlyn/zgc) (pyrlyn/zgc), Ivan's own library in the pyrlyn org, a general-purpose garbage collection and memory management library in Zig and C, used by the separate JIT variant; not the OpenJDK ZGC collector. |
