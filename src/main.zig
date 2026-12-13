@@ -11,7 +11,7 @@ const inspect = @import("inspect.zig");
 pub const version = "0.0.0-dev";
 
 const usage =
-    \\usage: zjar inspect <app.jar>
+    \\usage: zjar inspect <app.jar> [--main-class <name>]
     \\       zjar --version
     \\       zjar --help
     \\
@@ -50,14 +50,21 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
         try stdout.print("zjar {s}\n", .{version});
         return 0;
     }
-    if (args.len == 3 and std.mem.eql(u8, args[1], "inspect")) {
-        return inspectCmd(gpa, io, args[2], stdout, stderr);
+    if (args.len >= 3 and std.mem.eql(u8, args[1], "inspect")) {
+        var opts: inspect.Options = .{};
+        if (args.len == 5 and std.mem.eql(u8, args[3], "--main-class")) {
+            opts.main_class = args[4];
+        } else if (args.len != 3) {
+            try stderr.writeAll(usage);
+            return 1;
+        }
+        return inspectCmd(gpa, io, args[2], opts, stdout, stderr);
     }
     try stderr.writeAll(usage);
     return 1;
 }
 
-fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
         try stderr.print("zjar: error: {s}: cannot read archive: {t}\n", .{ path, err });
@@ -69,10 +76,12 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, stdout: *Io.Writ
     var report: Io.Writer.Allocating = .init(gpa);
     defer report.deinit();
     var diag: inspect.Diagnostic = .{};
-    inspect.run(gpa, path, bytes, &report.writer, &diag) catch |err| {
+    inspect.run(gpa, path, bytes, opts, &report.writer, &diag) catch |err| {
         try stderr.print("zjar: error: {s}", .{path});
         if (diag.entry) |e| try stderr.print("!/{s}", .{e});
         if (diag.line) |l| try stderr.print(":{d}", .{l});
+        if (diag.class.member_name) |n| try stderr.print(": {s}{s}", .{ n, diag.class.member_descriptor orelse "" });
+        if (diag.class.offset) |o| try stderr.print(": class-file offset {d}", .{o});
         try stderr.print(": {t}\n", .{err});
         return 1;
     };
@@ -84,4 +93,5 @@ test {
     _ = @import("zip.zig");
     _ = @import("manifest.zig");
     _ = @import("inspect.zig");
+    _ = @import("classfile.zig");
 }

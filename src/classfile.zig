@@ -1,0 +1,1491 @@
+//! Bounded class-file reader (JVMS 17, chapter 4), shared by `inspect` and
+//! the future `build` (plan.md section 2, tasks 2 and 7).
+//!
+//! `parse` checks the format: every read is bounded, every constant-pool
+//! reference is checked for range and kind, names and descriptors are
+//! validated, and attribute lengths must match their contents. It does not
+//! decode instructions or verify bytecode; that is the next stage. Which
+//! class-file versions a build accepts is a policy decided by the caller
+//! (plan.md open question 3); `parse` only rejects versions whose format it
+//! cannot read and constants the declared version does not allow.
+//!
+//! Slices in the result point into the input bytes; arrays are allocated
+//! from the arena passed to `parse`.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+pub const acc = struct {
+    pub const public: u16 = 0x0001;
+    pub const private: u16 = 0x0002;
+    pub const protected: u16 = 0x0004;
+    pub const static: u16 = 0x0008;
+    pub const final: u16 = 0x0010;
+    pub const super: u16 = 0x0020;
+    pub const synchronized: u16 = 0x0020;
+    pub const volatile_: u16 = 0x0040;
+    pub const bridge: u16 = 0x0040;
+    pub const transient: u16 = 0x0080;
+    pub const varargs: u16 = 0x0080;
+    pub const native: u16 = 0x0100;
+    pub const interface: u16 = 0x0200;
+    pub const abstract: u16 = 0x0400;
+    pub const strict: u16 = 0x0800;
+    pub const synthetic: u16 = 0x1000;
+    pub const annotation: u16 = 0x2000;
+    pub const @"enum": u16 = 0x4000;
+    pub const module: u16 = 0x8000;
+};
+
+/// Oldest major version whose format this reader handles (JDK 1.0.2).
+pub const min_major: u16 = 45;
+
+pub const FormatError = error{
+    TruncatedClassFile,
+    BadClassMagic,
+    UnsupportedClassVersion,
+    TrailingClassBytes,
+    UnknownConstantTag,
+    ConstantTagNotAllowed,
+    BadConstantIndex,
+    WrongConstantKind,
+    BadModifiedUtf8,
+    BadClassName,
+    BadMemberName,
+    BadFieldDescriptor,
+    BadMethodDescriptor,
+    BadMethodHandle,
+    BadBootstrapMethod,
+    BadAccessFlags,
+    BadAttributeLength,
+    DuplicateAttribute,
+    MissingCodeAttribute,
+    UnexpectedCodeAttribute,
+    BadCodeAttribute,
+    TooManyArgumentSlots,
+};
+
+pub const Error = FormatError || Allocator.Error;
+
+/// Where a parse error was found. Offsets are byte offsets into the class file.
+pub const Diagnostic = struct {
+    /// Start of the structure (constant, member, attribute) being read.
+    offset: ?usize = null,
+    /// Field or method being read, once its name and descriptor are known.
+    member_name: ?[]const u8 = null,
+    member_descriptor: ?[]const u8 = null,
+};
+
+pub const MemberRef = struct { class: u16, name_and_type: u16 };
+pub const NameAndType = struct { name: u16, descriptor: u16 };
+pub const MethodHandle = struct { kind: u8, reference: u16 };
+pub const DynamicRef = struct { bootstrap: u16, name_and_type: u16 };
+
+pub const Constant = union(enum) {
+    /// Index 0 and the slot after a long or double.
+    unused,
+    utf8: []const u8,
+    integer: i32,
+    float: u32,
+    long: i64,
+    double: u64,
+    class: u16,
+    string: u16,
+    fieldref: MemberRef,
+    methodref: MemberRef,
+    interface_methodref: MemberRef,
+    name_and_type: NameAndType,
+    method_handle: MethodHandle,
+    method_type: u16,
+    dynamic: DynamicRef,
+    invoke_dynamic: DynamicRef,
+    module: u16,
+    package: u16,
+};
+
+pub const Attribute = struct {
+    name: []const u8,
+    data: []const u8,
+    /// Offset of the attribute's name index in the class file.
+    offset: usize,
+};
+
+pub const ExceptionHandler = struct { start_pc: u16, end_pc: u16, handler_pc: u16, catch_type: u16 };
+
+pub const Code = struct {
+    max_stack: u16,
+    max_locals: u16,
+    code: []const u8,
+    /// Offset of the first bytecode byte in the class file.
+    code_offset: usize,
+    exception_table: []const ExceptionHandler,
+    attributes: []const Attribute,
+    /// Raw `StackMapTable` contents, decoded by the verifier.
+    stack_map_table: ?[]const u8,
+};
+
+pub const Field = struct {
+    access_flags: u16,
+    name: []const u8,
+    descriptor: []const u8,
+    attributes: []const Attribute,
+};
+
+pub const Method = struct {
+    access_flags: u16,
+    name: []const u8,
+    descriptor: []const u8,
+    /// Argument slots, including `this` for instance methods.
+    arg_slots: u16,
+    attributes: []const Attribute,
+    code: ?Code,
+};
+
+pub const BootstrapMethod = struct { method_ref: u16, arguments: []const u16 };
+
+pub const ClassFile = struct {
+    minor: u16,
+    major: u16,
+    constants: []const Constant,
+    access_flags: u16,
+    this_class: u16,
+    /// 0 for `java/lang/Object` and `module-info`.
+    super_class: u16,
+    interfaces: []const u16,
+    fields: []const Field,
+    methods: []const Method,
+    attributes: []const Attribute,
+    bootstrap_methods: []const BootstrapMethod,
+
+    /// Internal name of a validated `CONSTANT_Class` entry.
+    pub fn className(cf: *const ClassFile, index: u16) []const u8 {
+        return cf.constants[cf.constants[index].class].utf8;
+    }
+
+    pub fn utf8(cf: *const ClassFile, index: u16) []const u8 {
+        return cf.constants[index].utf8;
+    }
+
+    pub fn thisName(cf: *const ClassFile) []const u8 {
+        return cf.className(cf.this_class);
+    }
+
+    pub fn superName(cf: *const ClassFile) ?[]const u8 {
+        return if (cf.super_class == 0) null else cf.className(cf.super_class);
+    }
+
+    pub fn findMethod(cf: *const ClassFile, name: []const u8, descriptor: []const u8) ?*const Method {
+        for (cf.methods) |*m| {
+            if (std.mem.eql(u8, m.name, name) and std.mem.eql(u8, m.descriptor, descriptor)) return m;
+        }
+        return null;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Entry point selection
+
+pub const main_name = "main";
+pub const main_descriptor = "([Ljava/lang/String;)V";
+
+pub const MainError = error{ MainMethodNotFound, MainMethodNotPublicStatic };
+
+/// Finds `public static void main(String[])` (plan.md section 2).
+pub fn findMain(cf: *const ClassFile) MainError!*const Method {
+    const m = cf.findMethod(main_name, main_descriptor) orelse return error.MainMethodNotFound;
+    const need = acc.public | acc.static;
+    if (m.access_flags & need != need) return error.MainMethodNotPublicStatic;
+    return m;
+}
+
+/// Maps a binary class name as written in `Main-Class` or `--main-class`
+/// (`com.example.Main`) to its JAR entry (`com/example/Main.class`).
+pub fn entryForBinaryName(gpa: Allocator, binary_name: []const u8) error{ BadMainClassName, OutOfMemory }![]u8 {
+    if (binary_name.len == 0) return error.BadMainClassName;
+    var it = std.mem.splitScalar(u8, binary_name, '.');
+    while (it.next()) |seg| {
+        if (!isUnqualifiedName(seg)) return error.BadMainClassName;
+    }
+    const path = try std.mem.concat(gpa, u8, &.{ binary_name, ".class" });
+    std.mem.replaceScalar(u8, path[0..binary_name.len], '.', '/');
+    return path;
+}
+
+// ---------------------------------------------------------------------------
+// Names and descriptors (JVMS 4.2, 4.3)
+
+/// Unqualified name: non-empty, none of `. ; [ /`.
+pub fn isUnqualifiedName(s: []const u8) bool {
+    if (s.len == 0) return false;
+    for (s) |c| switch (c) {
+        '.', ';', '[', '/' => return false,
+        else => {},
+    };
+    return true;
+}
+
+/// Method name: an unqualified name without `<` or `>`, or `<init>`/`<clinit>`.
+pub fn isMethodName(s: []const u8) bool {
+    if (std.mem.eql(u8, s, "<init>") or std.mem.eql(u8, s, "<clinit>")) return true;
+    if (!isUnqualifiedName(s)) return false;
+    return std.mem.indexOfAny(u8, s, "<>") == null;
+}
+
+/// Binary name in internal form: `/`-separated unqualified names.
+pub fn isInternalName(s: []const u8) bool {
+    if (s.len == 0) return false;
+    var it = std.mem.splitScalar(u8, s, '/');
+    while (it.next()) |seg| if (!isUnqualifiedName(seg)) return false;
+    return true;
+}
+
+/// Name in a `CONSTANT_Class`: an internal name or an array descriptor.
+pub fn isClassRefName(s: []const u8) bool {
+    if (s.len > 0 and s[0] == '[') return isFieldDescriptor(s);
+    return isInternalName(s);
+}
+
+/// Index just past one field type starting at `start`, or null.
+fn fieldTypeEnd(s: []const u8, start: usize) ?usize {
+    var i = start;
+    while (i < s.len and s[i] == '[') i += 1;
+    if (i - start > 255) return null;
+    if (i >= s.len) return null;
+    switch (s[i]) {
+        'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z' => return i + 1,
+        'L' => {
+            const semi = std.mem.indexOfScalarPos(u8, s, i + 1, ';') orelse return null;
+            if (!isInternalName(s[i + 1 .. semi])) return null;
+            return semi + 1;
+        },
+        else => return null,
+    }
+}
+
+pub fn isFieldDescriptor(s: []const u8) bool {
+    return (fieldTypeEnd(s, 0) orelse return false) == s.len;
+}
+
+/// Argument slots of a method descriptor (`long` and `double` take two), or
+/// null if `s` is not a valid method descriptor. Does not count `this`.
+pub fn methodDescriptorSlots(s: []const u8) ?usize {
+    if (s.len == 0 or s[0] != '(') return null;
+    var i: usize = 1;
+    var slots: usize = 0;
+    while (true) {
+        if (i >= s.len) return null;
+        if (s[i] == ')') break;
+        const end = fieldTypeEnd(s, i) orelse return null;
+        slots += if (end == i + 1 and (s[i] == 'J' or s[i] == 'D')) 2 else 1;
+        i = end;
+    }
+    i += 1;
+    if (i + 1 == s.len and s[i] == 'V') return slots;
+    if ((fieldTypeEnd(s, i) orelse return null) != s.len) return null;
+    return slots;
+}
+
+fn returnsVoid(descriptor: []const u8) bool {
+    return std.mem.endsWith(u8, descriptor, ")V");
+}
+
+/// Modified UTF-8 (JVMS 4.4.7): no zero bytes, no bytes 0xF0..0xFF, and
+/// well-formed one-, two- and three-byte sequences.
+pub fn isModifiedUtf8(s: []const u8) bool {
+    var i: usize = 0;
+    while (i < s.len) {
+        const b = s[i];
+        if (b == 0 or b >= 0xf0) return false;
+        if (b < 0x80) {
+            i += 1;
+        } else if (b & 0xe0 == 0xc0) {
+            if (i + 1 >= s.len or s[i + 1] & 0xc0 != 0x80) return false;
+            i += 2;
+        } else if (b & 0xf0 == 0xe0) {
+            if (i + 2 >= s.len or s[i + 1] & 0xc0 != 0x80 or s[i + 2] & 0xc0 != 0x80) return false;
+            i += 3;
+        } else return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Parser
+
+const Reader = struct {
+    bytes: []const u8,
+    pos: usize,
+    end: usize,
+
+    fn need(r: *const Reader, n: usize) FormatError!void {
+        if (r.end - r.pos < n) return error.TruncatedClassFile;
+    }
+
+    fn int(r: *Reader, comptime Int: type) FormatError!Int {
+        const n = @sizeOf(Int);
+        try r.need(n);
+        const v = std.mem.readInt(Int, r.bytes[r.pos..][0..n], .big);
+        r.pos += n;
+        return v;
+    }
+
+    fn take(r: *Reader, n: usize) FormatError![]const u8 {
+        try r.need(n);
+        const s = r.bytes[r.pos .. r.pos + n];
+        r.pos += n;
+        return s;
+    }
+
+    /// Fails early when `count` items of at least `min_size` bytes cannot
+    /// fit, so a forged count cannot force a large allocation.
+    fn needItems(r: *const Reader, count: usize, min_size: usize) FormatError!void {
+        try r.need(count * min_size);
+    }
+
+    fn sub(r: *const Reader, start: usize, len: usize) Reader {
+        return .{ .bytes = r.bytes, .pos = start, .end = start + len };
+    }
+};
+
+const Parser = struct {
+    arena: Allocator,
+    diag: *Diagnostic,
+    major: u16 = 0,
+    access_flags: u16 = 0,
+    constants: []Constant = undefined,
+    constant_offsets: []usize = undefined,
+
+    fn mark(p: *Parser, offset: usize) void {
+        p.diag.offset = offset;
+    }
+
+    fn entry(p: *Parser, index: u16) FormatError!Constant {
+        if (index == 0 or index >= p.constants.len) return error.BadConstantIndex;
+        const c = p.constants[index];
+        if (c == .unused) return error.BadConstantIndex;
+        return c;
+    }
+
+    fn utf8At(p: *Parser, index: u16) FormatError![]const u8 {
+        return switch (try p.entry(index)) {
+            .utf8 => |s| s,
+            else => error.WrongConstantKind,
+        };
+    }
+
+    fn classAt(p: *Parser, index: u16) FormatError![]const u8 {
+        return switch (try p.entry(index)) {
+            .class => |name| try p.utf8At(name),
+            else => error.WrongConstantKind,
+        };
+    }
+
+    fn nameAndTypeAt(p: *Parser, index: u16) FormatError!struct { name: []const u8, descriptor: []const u8 } {
+        return switch (try p.entry(index)) {
+            .name_and_type => |nt| .{ .name = try p.utf8At(nt.name), .descriptor = try p.utf8At(nt.descriptor) },
+            else => error.WrongConstantKind,
+        };
+    }
+
+    fn constantPool(p: *Parser, r: *Reader) Error!void {
+        p.mark(r.pos);
+        const count = try r.int(u16);
+        if (count == 0) return error.BadConstantIndex;
+        // Every entry takes at least three bytes (a tag and a u16).
+        try r.needItems(count - 1, 3);
+        p.constants = try p.arena.alloc(Constant, count);
+        p.constant_offsets = try p.arena.alloc(usize, count);
+        p.constants[0] = .unused;
+        p.constant_offsets[0] = r.pos;
+
+        var i: usize = 1;
+        while (i < count) : (i += 1) {
+            p.mark(r.pos);
+            p.constant_offsets[i] = r.pos;
+            const tag = try r.int(u8);
+            const tag_min: u16 = switch (tag) {
+                15, 16, 18 => 51,
+                19, 20 => 53,
+                17 => 55,
+                else => 0,
+            };
+            if (p.major < tag_min) return error.ConstantTagNotAllowed;
+            p.constants[i] = switch (tag) {
+                1 => blk: {
+                    const s = try r.take(try r.int(u16));
+                    if (!isModifiedUtf8(s)) return error.BadModifiedUtf8;
+                    break :blk .{ .utf8 = s };
+                },
+                3 => .{ .integer = @bitCast(try r.int(u32)) },
+                4 => .{ .float = try r.int(u32) },
+                5, 6 => {
+                    const v = try r.int(u64);
+                    // A long or double takes two slots; both must exist.
+                    if (i + 1 >= count) return error.BadConstantIndex;
+                    p.constants[i] = if (tag == 5) .{ .long = @bitCast(v) } else .{ .double = v };
+                    i += 1;
+                    p.constants[i] = .unused;
+                    p.constant_offsets[i] = p.constant_offsets[i - 1];
+                    continue;
+                },
+                7 => .{ .class = try r.int(u16) },
+                8 => .{ .string = try r.int(u16) },
+                9 => .{ .fieldref = .{ .class = try r.int(u16), .name_and_type = try r.int(u16) } },
+                10 => .{ .methodref = .{ .class = try r.int(u16), .name_and_type = try r.int(u16) } },
+                11 => .{ .interface_methodref = .{ .class = try r.int(u16), .name_and_type = try r.int(u16) } },
+                12 => .{ .name_and_type = .{ .name = try r.int(u16), .descriptor = try r.int(u16) } },
+                15 => .{ .method_handle = .{ .kind = try r.int(u8), .reference = try r.int(u16) } },
+                16 => .{ .method_type = try r.int(u16) },
+                17 => .{ .dynamic = .{ .bootstrap = try r.int(u16), .name_and_type = try r.int(u16) } },
+                18 => .{ .invoke_dynamic = .{ .bootstrap = try r.int(u16), .name_and_type = try r.int(u16) } },
+                19 => .{ .module = try r.int(u16) },
+                20 => .{ .package = try r.int(u16) },
+                else => return error.UnknownConstantTag,
+            };
+        }
+    }
+
+    /// Checks every cross-reference once the whole pool is read.
+    fn checkConstants(p: *Parser, bootstrap_count: usize) FormatError!void {
+        for (p.constants, 0..) |c, i| {
+            if (c != .unused) p.mark(p.constant_offsets[i]);
+            switch (c) {
+                .unused, .utf8, .integer, .float, .long, .double => {},
+                .class => |name| if (!isClassRefName(try p.utf8At(name))) return error.BadClassName,
+                .string, .method_type => |s| {
+                    const v = try p.utf8At(s);
+                    if (c == .method_type and methodDescriptorSlots(v) == null) return error.BadMethodDescriptor;
+                },
+                .fieldref => |ref| {
+                    _ = try p.classAt(ref.class);
+                    const nt = try p.nameAndTypeAt(ref.name_and_type);
+                    if (!isUnqualifiedName(nt.name)) return error.BadMemberName;
+                    if (!isFieldDescriptor(nt.descriptor)) return error.BadFieldDescriptor;
+                },
+                .methodref, .interface_methodref => |ref| {
+                    _ = try p.classAt(ref.class);
+                    const nt = try p.nameAndTypeAt(ref.name_and_type);
+                    if (!isMethodName(nt.name) or std.mem.eql(u8, nt.name, "<clinit>")) return error.BadMemberName;
+                    if (methodDescriptorSlots(nt.descriptor) == null) return error.BadMethodDescriptor;
+                    if (std.mem.eql(u8, nt.name, "<init>") and (c == .interface_methodref or !returnsVoid(nt.descriptor)))
+                        return error.BadMemberName;
+                },
+                .name_and_type => |nt| {
+                    _ = try p.utf8At(nt.name);
+                    _ = try p.utf8At(nt.descriptor);
+                },
+                .method_handle => |mh| try p.checkMethodHandle(mh),
+                .dynamic, .invoke_dynamic => |d| {
+                    if (d.bootstrap >= bootstrap_count) return error.BadBootstrapMethod;
+                    const nt = try p.nameAndTypeAt(d.name_and_type);
+                    if (!isUnqualifiedName(nt.name)) return error.BadMemberName;
+                    if (c == .dynamic and !isFieldDescriptor(nt.descriptor)) return error.BadFieldDescriptor;
+                    if (c == .invoke_dynamic and methodDescriptorSlots(nt.descriptor) == null) return error.BadMethodDescriptor;
+                },
+                .module, .package => |name| {
+                    if (p.access_flags & acc.module == 0) return error.ConstantTagNotAllowed;
+                    _ = try p.utf8At(name);
+                },
+            }
+        }
+    }
+
+    fn checkMethodHandle(p: *Parser, mh: MethodHandle) FormatError!void {
+        const target = try p.entry(mh.reference);
+        const ref: MemberRef = switch (mh.kind) {
+            1...4 => switch (target) {
+                .fieldref => |f| f,
+                else => return error.BadMethodHandle,
+            },
+            5, 8 => switch (target) {
+                .methodref => |m| m,
+                else => return error.BadMethodHandle,
+            },
+            6, 7 => switch (target) {
+                .methodref => |m| m,
+                .interface_methodref => |m| if (p.major >= 52) m else return error.BadMethodHandle,
+                else => return error.BadMethodHandle,
+            },
+            9 => switch (target) {
+                .interface_methodref => |m| m,
+                else => return error.BadMethodHandle,
+            },
+            else => return error.BadMethodHandle,
+        };
+        const nt = try p.nameAndTypeAt(ref.name_and_type);
+        const is_init = std.mem.eql(u8, nt.name, "<init>");
+        const is_clinit = std.mem.eql(u8, nt.name, "<clinit>");
+        if (mh.kind == 8 and !is_init) return error.BadMethodHandle;
+        if (mh.kind >= 5 and mh.kind != 8 and (is_init or is_clinit)) return error.BadMethodHandle;
+    }
+
+    fn attributes(p: *Parser, r: *Reader) Error![]Attribute {
+        p.mark(r.pos);
+        const count = try r.int(u16);
+        try r.needItems(count, 6);
+        const out = try p.arena.alloc(Attribute, count);
+        for (out) |*a| {
+            p.mark(r.pos);
+            const offset = r.pos;
+            const name = try p.utf8At(try r.int(u16));
+            const data = try r.take(try r.int(u32));
+            a.* = .{ .name = name, .data = data, .offset = offset };
+        }
+        return out;
+    }
+
+    /// The single attribute called `name`, or null; a second one is an error.
+    fn single(p: *Parser, attrs: []const Attribute, name: []const u8) FormatError!?*const Attribute {
+        var found: ?*const Attribute = null;
+        for (attrs) |*a| {
+            if (!std.mem.eql(u8, a.name, name)) continue;
+            if (found != null) {
+                p.mark(a.offset);
+                return error.DuplicateAttribute;
+            }
+            found = a;
+        }
+        return found;
+    }
+
+    fn subReader(r: *const Reader, a: *const Attribute) Reader {
+        return r.sub(a.offset + 6, a.data.len);
+    }
+
+    fn code(p: *Parser, outer: *const Reader, a: *const Attribute, arg_slots: u16) Error!Code {
+        var r = subReader(outer, a);
+        p.mark(a.offset);
+        const max_stack = try r.int(u16);
+        const max_locals = try r.int(u16);
+        const len = try r.int(u32);
+        if (len == 0 or len > 65535) return error.BadCodeAttribute;
+        const code_offset = r.pos;
+        const bytecode = try r.take(len);
+        if (max_locals < arg_slots) return error.BadCodeAttribute;
+
+        const n_handlers = try r.int(u16);
+        try r.needItems(n_handlers, 8);
+        const handlers = try p.arena.alloc(ExceptionHandler, n_handlers);
+        for (handlers) |*h| {
+            p.mark(r.pos);
+            h.* = .{
+                .start_pc = try r.int(u16),
+                .end_pc = try r.int(u16),
+                .handler_pc = try r.int(u16),
+                .catch_type = try r.int(u16),
+            };
+            if (h.start_pc >= h.end_pc or h.end_pc > len or h.handler_pc >= len) return error.BadCodeAttribute;
+            if (h.catch_type != 0) _ = try p.classAt(h.catch_type);
+        }
+
+        const attrs = try p.attributes(&r);
+        if (r.pos != r.end) {
+            p.mark(a.offset);
+            return error.BadAttributeLength;
+        }
+        const smt = try p.single(attrs, "StackMapTable");
+        return .{
+            .max_stack = max_stack,
+            .max_locals = max_locals,
+            .code = bytecode,
+            .code_offset = code_offset,
+            .exception_table = handlers,
+            .attributes = attrs,
+            .stack_map_table = if (smt) |s| s.data else null,
+        };
+    }
+
+    fn bootstrapMethods(p: *Parser, outer: *const Reader, a: *const Attribute) Error![]BootstrapMethod {
+        var r = subReader(outer, a);
+        p.mark(a.offset);
+        const count = try r.int(u16);
+        try r.needItems(count, 4);
+        const out = try p.arena.alloc(BootstrapMethod, count);
+        for (out) |*bm| {
+            bm.method_ref = try r.int(u16);
+            switch (try p.entry(bm.method_ref)) {
+                .method_handle => {},
+                else => return error.BadBootstrapMethod,
+            }
+            const n_args = try r.int(u16);
+            try r.needItems(n_args, 2);
+            const args = try p.arena.alloc(u16, n_args);
+            for (args) |*arg| {
+                arg.* = try r.int(u16);
+                switch (try p.entry(arg.*)) {
+                    .integer, .float, .long, .double, .class, .string, .method_handle, .method_type, .dynamic => {},
+                    else => return error.BadBootstrapMethod,
+                }
+            }
+            bm.arguments = args;
+        }
+        if (r.pos != r.end) return error.BadAttributeLength;
+        return out;
+    }
+
+    fn checkClassFlags(p: *Parser) FormatError!void {
+        const f = p.access_flags;
+        if (f & acc.module != 0) {
+            if (f != acc.module) return error.BadAccessFlags;
+        } else if (f & acc.interface != 0) {
+            if (f & acc.abstract == 0) return error.BadAccessFlags;
+            if (f & (acc.final | acc.super | acc.@"enum") != 0) return error.BadAccessFlags;
+        } else {
+            if (f & acc.annotation != 0) return error.BadAccessFlags;
+            if (f & acc.final != 0 and f & acc.abstract != 0) return error.BadAccessFlags;
+        }
+    }
+
+    fn atMostOneVisibility(f: u16) bool {
+        return @popCount(f & (acc.public | acc.private | acc.protected)) <= 1;
+    }
+
+    fn checkFieldFlags(p: *Parser, f: u16) FormatError!void {
+        if (!atMostOneVisibility(f)) return error.BadAccessFlags;
+        if (f & acc.final != 0 and f & acc.volatile_ != 0) return error.BadAccessFlags;
+        if (p.access_flags & acc.interface != 0) {
+            const need = acc.public | acc.static | acc.final;
+            if (f & need != need) return error.BadAccessFlags;
+            if (f & ~(need | acc.synthetic) != 0) return error.BadAccessFlags;
+        }
+    }
+
+    fn checkMethodFlags(p: *Parser, f: u16, name: []const u8) FormatError!void {
+        if (!atMostOneVisibility(f)) return error.BadAccessFlags;
+        const in_interface = p.access_flags & acc.interface != 0;
+        // ACC_STRICT is meaningless from version 61 on (JVMS 4.6).
+        const strict: u16 = if (p.major >= 46 and p.major < 61) acc.strict else 0;
+        if (std.mem.eql(u8, name, "<clinit>")) return; // flags other than ACC_STATIC are ignored
+        if (std.mem.eql(u8, name, "<init>")) {
+            if (in_interface) return error.BadMemberName;
+            const allowed = acc.public | acc.private | acc.protected | acc.varargs | acc.strict | acc.synthetic;
+            if (f & ~allowed != 0) return error.BadAccessFlags;
+            return;
+        }
+        if (in_interface) {
+            if (p.major < 52) {
+                const need = acc.public | acc.abstract;
+                if (f & need != need) return error.BadAccessFlags;
+            } else {
+                if (f & (acc.protected | acc.final | acc.synchronized | acc.native) != 0) return error.BadAccessFlags;
+                if (@popCount(f & (acc.public | acc.private)) != 1) return error.BadAccessFlags;
+            }
+        }
+        if (f & acc.abstract != 0) {
+            if (f & (acc.private | acc.static | acc.final | acc.synchronized | acc.native | strict) != 0)
+                return error.BadAccessFlags;
+        }
+    }
+
+    fn field(p: *Parser, r: *Reader) Error!Field {
+        p.mark(r.pos);
+        p.diag.member_name = null;
+        p.diag.member_descriptor = null;
+        const flags = try r.int(u16);
+        const name = try p.utf8At(try r.int(u16));
+        const descriptor = try p.utf8At(try r.int(u16));
+        p.diag.member_name = name;
+        p.diag.member_descriptor = descriptor;
+        if (!isUnqualifiedName(name)) return error.BadMemberName;
+        if (!isFieldDescriptor(descriptor)) return error.BadFieldDescriptor;
+        try p.checkFieldFlags(flags);
+        return .{ .access_flags = flags, .name = name, .descriptor = descriptor, .attributes = try p.attributes(r) };
+    }
+
+    fn method(p: *Parser, r: *Reader) Error!Method {
+        const start = r.pos;
+        p.mark(start);
+        p.diag.member_name = null;
+        p.diag.member_descriptor = null;
+        const flags = try r.int(u16);
+        const name = try p.utf8At(try r.int(u16));
+        const descriptor = try p.utf8At(try r.int(u16));
+        p.diag.member_name = name;
+        p.diag.member_descriptor = descriptor;
+        if (!isMethodName(name)) return error.BadMemberName;
+        const slots = methodDescriptorSlots(descriptor) orelse return error.BadMethodDescriptor;
+        if (std.mem.eql(u8, name, "<init>") and !returnsVoid(descriptor)) return error.BadMethodDescriptor;
+        if (std.mem.eql(u8, name, "<clinit>") and p.major >= 51 and flags & acc.static != 0 and !std.mem.eql(u8, descriptor, "()V"))
+            return error.BadMethodDescriptor;
+        try p.checkMethodFlags(flags, name);
+        const arg_slots = slots + @intFromBool(flags & acc.static == 0);
+        if (arg_slots > 255) return error.TooManyArgumentSlots;
+
+        const attrs = try p.attributes(r);
+        const code_attr = try p.single(attrs, "Code");
+        const has_body = flags & (acc.abstract | acc.native) == 0;
+        if (has_body and code_attr == null) {
+            p.mark(start);
+            return error.MissingCodeAttribute;
+        }
+        if (!has_body and code_attr != null) {
+            p.mark(code_attr.?.offset);
+            return error.UnexpectedCodeAttribute;
+        }
+        return .{
+            .access_flags = flags,
+            .name = name,
+            .descriptor = descriptor,
+            .arg_slots = @intCast(arg_slots),
+            .attributes = attrs,
+            .code = if (code_attr) |a| try p.code(r, a, @intCast(arg_slots)) else null,
+        };
+    }
+
+    fn classFile(p: *Parser, bytes: []const u8) Error!ClassFile {
+        var r: Reader = .{ .bytes = bytes, .pos = 0, .end = bytes.len };
+        p.mark(0);
+        if (try r.int(u32) != 0xCAFEBABE) return error.BadClassMagic;
+        const minor = try r.int(u16);
+        p.major = try r.int(u16);
+        if (p.major < min_major) return error.UnsupportedClassVersion;
+
+        try p.constantPool(&r);
+
+        p.mark(r.pos);
+        p.access_flags = try r.int(u16);
+        const this_class = try r.int(u16);
+        const super_class = try r.int(u16);
+        try p.checkClassFlags();
+        const this_name = try p.classAt(this_class);
+        if (this_name.len > 0 and this_name[0] == '[') return error.BadClassName;
+        if (super_class == 0) {
+            const root = std.mem.eql(u8, this_name, "java/lang/Object") or p.access_flags & acc.module != 0;
+            if (!root) return error.BadConstantIndex;
+        } else {
+            if (p.access_flags & acc.module != 0) return error.BadConstantIndex;
+            const super_name = try p.classAt(super_class);
+            if (super_name.len > 0 and super_name[0] == '[') return error.BadClassName;
+        }
+
+        p.mark(r.pos);
+        const n_interfaces = try r.int(u16);
+        try r.needItems(n_interfaces, 2);
+        const interfaces = try p.arena.alloc(u16, n_interfaces);
+        for (interfaces) |*iface| {
+            p.mark(r.pos);
+            iface.* = try r.int(u16);
+            _ = try p.classAt(iface.*);
+        }
+
+        p.mark(r.pos);
+        const n_fields = try r.int(u16);
+        try r.needItems(n_fields, 8);
+        const fields = try p.arena.alloc(Field, n_fields);
+        for (fields) |*f| f.* = try p.field(&r);
+
+        p.mark(r.pos);
+        const n_methods = try r.int(u16);
+        try r.needItems(n_methods, 8);
+        const methods = try p.arena.alloc(Method, n_methods);
+        for (methods) |*m| m.* = try p.method(&r);
+        p.diag.member_name = null;
+        p.diag.member_descriptor = null;
+
+        const attrs = try p.attributes(&r);
+        if (r.pos != r.end) {
+            p.mark(r.pos);
+            return error.TrailingClassBytes;
+        }
+        const bootstrap: []const BootstrapMethod = if (try p.single(attrs, "BootstrapMethods")) |a|
+            try p.bootstrapMethods(&r, a)
+        else
+            &.{};
+        try p.checkConstants(bootstrap.len);
+        p.diag.offset = null;
+
+        return .{
+            .minor = minor,
+            .major = p.major,
+            .constants = p.constants,
+            .access_flags = p.access_flags,
+            .this_class = this_class,
+            .super_class = super_class,
+            .interfaces = interfaces,
+            .fields = fields,
+            .methods = methods,
+            .attributes = attrs,
+            .bootstrap_methods = bootstrap,
+        };
+    }
+};
+
+/// Parses and format-checks one class file. On error, `diag` says where.
+/// Allocations come from `arena`; free them by resetting the arena.
+pub fn parse(arena: Allocator, bytes: []const u8, diag: *Diagnostic) Error!ClassFile {
+    diag.* = .{};
+    var p: Parser = .{ .arena = arena, .diag = diag };
+    return p.classFile(bytes);
+}
+
+// ---------------------------------------------------------------------------
+// Test support: assembles class files from parts, for this file's tests and
+// for later stages that need small hand-made classes.
+
+pub const testing = struct {
+    pub const AttrSpec = struct { name: u16, data: []const u8 };
+    pub const MemberSpec = struct {
+        access: u16,
+        name: u16,
+        descriptor: u16,
+        attributes: []const AttrSpec = &.{},
+    };
+    pub const Spec = struct {
+        minor: u16 = 0,
+        major: u16 = 61,
+        /// Encoded constants (tag and payload), in pool order. A long or
+        /// double occupies the following slot too; `build` accounts for it.
+        constants: []const []const u8,
+        /// Overrides the computed `constant_pool_count`.
+        constant_pool_count: ?u16 = null,
+        access: u16 = acc.public | acc.super,
+        this_class: u16,
+        super_class: u16,
+        interfaces: []const u16 = &.{},
+        fields: []const MemberSpec = &.{},
+        methods: []const MemberSpec = &.{},
+        attributes: []const AttrSpec = &.{},
+        trailing: []const u8 = "",
+    };
+
+    pub fn be16(comptime v: u16) [2]u8 {
+        return .{ @intCast(v >> 8), @truncate(v) };
+    }
+    pub fn utf8(comptime s: []const u8) []const u8 {
+        const r = comptime "\x01".* ++ be16(s.len) ++ s[0..s.len].*;
+        return &r;
+    }
+    pub fn integer(comptime v: i32) []const u8 {
+        const u: u32 = @bitCast(v);
+        const r = comptime [_]u8{3} ++ be16(@intCast(u >> 16)) ++ be16(@truncate(u));
+        return &r;
+    }
+    pub fn long(comptime v: i64) []const u8 {
+        const u: u64 = @bitCast(v);
+        const r = comptime [_]u8{5} ++ be16(@intCast(u >> 48)) ++ be16(@truncate(u >> 32)) ++ be16(@truncate(u >> 16)) ++ be16(@truncate(u));
+        return &r;
+    }
+    pub fn ref1(comptime tag: u8, comptime a: u16) []const u8 {
+        const r = comptime [_]u8{tag} ++ be16(a);
+        return &r;
+    }
+    pub fn ref2(comptime tag: u8, comptime a: u16, comptime b: u16) []const u8 {
+        const r = comptime [_]u8{tag} ++ be16(a) ++ be16(b);
+        return &r;
+    }
+    pub fn methodHandle(comptime kind: u8, comptime reference: u16) []const u8 {
+        const r = comptime [_]u8{ 15, kind } ++ be16(reference);
+        return &r;
+    }
+    pub fn class(comptime name: u16) []const u8 {
+        return ref1(7, name);
+    }
+    pub fn nameAndType(comptime name: u16, comptime descriptor: u16) []const u8 {
+        return ref2(12, name, descriptor);
+    }
+    pub fn methodref(comptime class_index: u16, comptime nt: u16) []const u8 {
+        return ref2(10, class_index, nt);
+    }
+
+    const Out = struct {
+        list: std.ArrayList(u8) = .empty,
+        gpa: Allocator,
+        fn half(o: *Out, v: usize) !void {
+            try o.list.appendSlice(o.gpa, &.{ @intCast(v >> 8 & 0xff), @intCast(v & 0xff) });
+        }
+        fn word(o: *Out, v: usize) !void {
+            try o.half(v >> 16);
+            try o.half(v & 0xffff);
+        }
+        fn bytes(o: *Out, s: []const u8) !void {
+            try o.list.appendSlice(o.gpa, s);
+        }
+        fn attrs(o: *Out, list: []const AttrSpec) !void {
+            try o.half(list.len);
+            for (list) |a| {
+                try o.half(a.name);
+                try o.word(a.data.len);
+                try o.bytes(a.data);
+            }
+        }
+        fn members(o: *Out, list: []const MemberSpec) !void {
+            try o.half(list.len);
+            for (list) |m| {
+                try o.half(m.access);
+                try o.half(m.name);
+                try o.half(m.descriptor);
+                try o.attrs(m.attributes);
+            }
+        }
+    };
+
+    pub fn build(gpa: Allocator, spec: Spec) ![]u8 {
+        var o: Out = .{ .gpa = gpa };
+        errdefer o.list.deinit(gpa);
+        try o.bytes("\xca\xfe\xba\xbe");
+        try o.half(spec.minor);
+        try o.half(spec.major);
+        var slots: usize = 1;
+        for (spec.constants) |c| slots += if (c.len > 0 and (c[0] == 5 or c[0] == 6)) 2 else 1;
+        try o.half(spec.constant_pool_count orelse slots);
+        for (spec.constants) |c| try o.bytes(c);
+        try o.half(spec.access);
+        try o.half(spec.this_class);
+        try o.half(spec.super_class);
+        try o.half(spec.interfaces.len);
+        for (spec.interfaces) |i| try o.half(i);
+        try o.members(spec.fields);
+        try o.members(spec.methods);
+        try o.attrs(spec.attributes);
+        try o.bytes(spec.trailing);
+        return o.list.toOwnedSlice(gpa);
+    }
+
+    pub const Handler = struct { start: u16, end: u16, handler: u16, catch_type: u16 };
+
+    /// Encodes a `Code` attribute body.
+    pub fn code(gpa: Allocator, max_stack: u16, max_locals: u16, bytecode: []const u8, handlers: []const Handler, attrs: []const AttrSpec) ![]u8 {
+        var o: Out = .{ .gpa = gpa };
+        errdefer o.list.deinit(gpa);
+        try o.half(max_stack);
+        try o.half(max_locals);
+        try o.word(bytecode.len);
+        try o.bytes(bytecode);
+        try o.half(handlers.len);
+        for (handlers) |h| {
+            try o.half(h.start);
+            try o.half(h.end);
+            try o.half(h.handler);
+            try o.half(h.catch_type);
+        }
+        try o.attrs(attrs);
+        return o.list.toOwnedSlice(gpa);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Tests
+
+const t = std.testing;
+const T = testing;
+
+// Constant pool of the baseline class used by the tests.
+const cp_this_name = 1;
+const cp_this = 2;
+const cp_object = 4;
+const cp_main = 5;
+const cp_main_desc = 6;
+const cp_code = 7;
+const cp_init = 8;
+const cp_void_desc = 9;
+const cp_helper = 12;
+const cp_helper_desc = 13;
+const cp_helper_ref = 15;
+const cp_long = 17; // takes slots 17 and 18
+const cp_smt = 19;
+const cp_int_desc = 20;
+const cp_field = 21;
+
+const base_cp = [_][]const u8{
+    T.utf8("com/example/Main"), // 1
+    T.class(1), // 2
+    T.utf8("java/lang/Object"), // 3
+    T.class(3), // 4
+    T.utf8("main"), // 5
+    T.utf8(main_descriptor), // 6
+    T.utf8("Code"), // 7
+    T.utf8("<init>"), // 8
+    T.utf8("()V"), // 9
+    T.nameAndType(8, 9), // 10
+    T.methodref(4, 10), // 11
+    T.utf8("helper"), // 12
+    T.utf8("(IJ)I"), // 13
+    T.nameAndType(12, 13), // 14
+    T.methodref(2, 14), // 15
+    T.integer(42), // 16
+    T.long(-1), // 17, 18
+    T.utf8("StackMapTable"), // 19
+    T.utf8("I"), // 20
+    T.utf8("count"), // 21
+};
+
+/// Owns the encoded Code attributes of a test class.
+const Fixture = struct {
+    init_code: []u8,
+    main_code: []u8,
+    helper_code: []u8,
+    init_attrs: [1]T.AttrSpec,
+    main_attrs: [1]T.AttrSpec,
+    helper_attrs: [1]T.AttrSpec,
+    methods: [3]T.MemberSpec,
+
+    fn create() !*Fixture {
+        const f = try t.allocator.create(Fixture);
+        errdefer t.allocator.destroy(f);
+        // aload_0; invokespecial Object.<init>; return
+        f.init_code = try T.code(t.allocator, 1, 1, "\x2a\xb7\x00\x0b\xb1", &.{}, &.{});
+        // bipush 7; lconst_0; invokestatic helper; pop; return
+        f.main_code = try T.code(t.allocator, 3, 2, "\x10\x07\x09\xb8\x00\x0f\x57\xb1", &.{}, &.{});
+        // iload_0; iconst_1; iadd; ireturn
+        f.helper_code = try T.code(t.allocator, 2, 3, "\x1a\x04\x60\xac", &.{}, &.{});
+        f.init_attrs = .{.{ .name = cp_code, .data = f.init_code }};
+        f.main_attrs = .{.{ .name = cp_code, .data = f.main_code }};
+        f.helper_attrs = .{.{ .name = cp_code, .data = f.helper_code }};
+        f.methods = .{
+            .{ .access = acc.public, .name = cp_init, .descriptor = cp_void_desc, .attributes = &f.init_attrs },
+            .{ .access = acc.public | acc.static, .name = cp_main, .descriptor = cp_main_desc, .attributes = &f.main_attrs },
+            .{ .access = acc.static, .name = cp_helper, .descriptor = cp_helper_desc, .attributes = &f.helper_attrs },
+        };
+        return f;
+    }
+
+    fn destroy(f: *Fixture) void {
+        t.allocator.free(f.init_code);
+        t.allocator.free(f.main_code);
+        t.allocator.free(f.helper_code);
+        t.allocator.destroy(f);
+    }
+
+    fn spec(f: *const Fixture) T.Spec {
+        return .{
+            .constants = &base_cp,
+            .this_class = cp_this,
+            .super_class = cp_object,
+            .fields = &.{.{ .access = acc.private, .name = cp_field, .descriptor = cp_int_desc }},
+            .methods = &f.methods,
+        };
+    }
+};
+
+fn parseSpec(arena: *std.heap.ArenaAllocator, spec: T.Spec, diag: *Diagnostic) Error!ClassFile {
+    const bytes = try T.build(arena.allocator(), spec);
+    return parse(arena.allocator(), bytes, diag);
+}
+
+fn expectSpecError(expected: anyerror, spec: T.Spec) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    try t.expectError(expected, parseSpec(&arena, spec, &diag));
+    try t.expect(diag.offset != null);
+}
+
+test "baseline class parses" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    const cf = try parseSpec(&arena, f.spec(), &diag);
+
+    try t.expectEqual(@as(u16, 61), cf.major);
+    try t.expectEqualStrings("com/example/Main", cf.thisName());
+    try t.expectEqualStrings("java/lang/Object", cf.superName().?);
+    try t.expectEqual(@as(i64, -1), cf.constants[cp_long].long);
+    try t.expect(cf.constants[cp_long + 1] == .unused);
+    try t.expectEqual(@as(usize, 1), cf.fields.len);
+    try t.expectEqualStrings("count", cf.fields[0].name);
+    try t.expectEqual(@as(usize, 3), cf.methods.len);
+
+    const main = try findMain(&cf);
+    try t.expectEqualStrings("main", main.name);
+    try t.expectEqual(@as(u16, 1), main.arg_slots);
+    try t.expectEqualStrings("\x10\x07\x09\xb8\x00\x0f\x57\xb1", main.code.?.code);
+    try t.expectEqual(@as(u16, 3), main.code.?.max_stack);
+
+    const helper = cf.findMethod("helper", "(IJ)I").?;
+    try t.expectEqual(@as(u16, 3), helper.arg_slots);
+    try t.expectEqual(@as(u16, 1), cf.methods[0].arg_slots); // <init>: this
+    try t.expect(diag.offset == null);
+}
+
+test "every truncation is rejected" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const bytes = try T.build(arena.allocator(), f.spec());
+    for (0..bytes.len) |n| {
+        var diag: Diagnostic = .{};
+        try t.expectError(error.TruncatedClassFile, parse(arena.allocator(), bytes[0..n], &diag));
+        try t.expect(diag.offset.? <= n);
+    }
+}
+
+test "header: magic, versions and trailing bytes" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const bytes = try T.build(arena.allocator(), f.spec());
+    bytes[0] = 0xcb;
+    var diag: Diagnostic = .{};
+    try t.expectError(error.BadClassMagic, parse(arena.allocator(), bytes, &diag));
+    try t.expectEqual(@as(?usize, 0), diag.offset);
+
+    var s = f.spec();
+    s.major = 44;
+    try expectSpecError(error.UnsupportedClassVersion, s);
+
+    s = f.spec();
+    s.trailing = "\x00";
+    try expectSpecError(error.TrailingClassBytes, s);
+
+    // Older and newer versions are read; accepting them is the caller's policy.
+    for ([_]u16{ 52, 65 }) |major| {
+        s = f.spec();
+        s.major = major;
+        _ = try parseSpec(&arena, s, &diag);
+    }
+}
+
+test "constants not allowed in the declared version" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var cp = base_cp ++ [_][]const u8{
+        T.ref2(17, 0, 10), // CONSTANT_Dynamic, needs version 55
+    };
+    var s = f.spec();
+    s.constants = &cp;
+    s.major = 54;
+    try expectSpecError(error.ConstantTagNotAllowed, s);
+
+    cp[cp.len - 1] = T.methodHandle(6, 11); // CONSTANT_MethodHandle, needs version 51
+    s.major = 50;
+    try expectSpecError(error.ConstantTagNotAllowed, s);
+
+    cp[cp.len - 1] = T.ref1(19, 1); // CONSTANT_Module outside module-info
+    s.major = 61;
+    try expectSpecError(error.ConstantTagNotAllowed, s);
+
+    cp[cp.len - 1] = "\x02\x00\x00"; // tag 2 is not defined
+    try expectSpecError(error.UnknownConstantTag, s);
+}
+
+test "constant pool indices and kinds" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+
+    var cp = base_cp;
+    cp[1] = T.class(0);
+    s.constants = &cp;
+    try expectSpecError(error.BadConstantIndex, s);
+
+    cp[1] = T.class(200);
+    try expectSpecError(error.BadConstantIndex, s);
+
+    cp[1] = T.class(cp_long + 1); // second slot of a long
+    try expectSpecError(error.BadConstantIndex, s);
+
+    cp[1] = T.class(16); // an Integer, not Utf8
+    try expectSpecError(error.WrongConstantKind, s);
+
+    cp = base_cp;
+    cp[10] = T.methodref(1, 10); // class index points at Utf8
+    try expectSpecError(error.WrongConstantKind, s);
+
+    cp = base_cp;
+    cp[10] = T.methodref(4, 9); // NameAndType index points at Utf8
+    try expectSpecError(error.WrongConstantKind, s);
+
+    // this_class must be a Class constant; super_class 0 only for Object.
+    s = f.spec();
+    s.this_class = cp_this_name;
+    try expectSpecError(error.WrongConstantKind, s);
+    s = f.spec();
+    s.super_class = 0;
+    try expectSpecError(error.BadConstantIndex, s);
+    s = f.spec();
+    s.interfaces = &.{cp_main};
+    try expectSpecError(error.WrongConstantKind, s);
+
+    // A long in the last slot has no room for its second slot.
+    s = f.spec();
+    const cp_tail = base_cp[0 .. cp_long - 1] ++ [_][]const u8{T.long(5)};
+    s.constants = cp_tail;
+    s.fields = &.{};
+    s.methods = &.{};
+    s.constant_pool_count = cp_long + 1;
+    try expectSpecError(error.BadConstantIndex, s);
+
+    s = f.spec();
+    s.constant_pool_count = 0;
+    try expectSpecError(error.BadConstantIndex, s);
+}
+
+test "modified UTF-8" {
+    try t.expect(isModifiedUtf8("plain"));
+    try t.expect(isModifiedUtf8("\xc0\x80")); // encoded NUL
+    try t.expect(isModifiedUtf8("\xd0\xb6")); // two-byte
+    try t.expect(isModifiedUtf8("\xed\xa0\x80\xed\xb0\x80")); // surrogate pair
+    try t.expect(!isModifiedUtf8("a\x00b"));
+    try t.expect(!isModifiedUtf8("\xf0\x9f\x98\x80")); // four-byte form
+    try t.expect(!isModifiedUtf8("\x80"));
+    try t.expect(!isModifiedUtf8("\xc3"));
+    try t.expect(!isModifiedUtf8("\xe2\x82"));
+    try t.expect(!isModifiedUtf8("\xe2\x28\xa1"));
+
+    const f = try Fixture.create();
+    defer f.destroy();
+    var cp = base_cp;
+    cp[19] = "\x01\x00\x02a\x00";
+    var s = f.spec();
+    s.constants = &cp;
+    try expectSpecError(error.BadModifiedUtf8, s);
+}
+
+test "field descriptors" {
+    const good = [_][]const u8{ "I", "J", "Z", "Ljava/lang/String;", "[I", "[[Ljava/lang/Object;", "La;" };
+    for (good) |d| try t.expect(isFieldDescriptor(d));
+    const bad = [_][]const u8{ "", "V", "Q", "L;", "Ljava/lang/String", "La//b;", "La.b;", "L/a;", "La/;", "[", "II", "I;" };
+    for (bad) |d| try t.expect(!isFieldDescriptor(d));
+    const dims: [256]u8 = @splat('[');
+    try t.expect(isFieldDescriptor(dims[0..255] ++ "I"));
+    try t.expect(!isFieldDescriptor(dims ++ "I"));
+}
+
+test "method descriptors" {
+    try t.expectEqual(@as(?usize, 0), methodDescriptorSlots("()V"));
+    try t.expectEqual(@as(?usize, 1), methodDescriptorSlots(main_descriptor));
+    try t.expectEqual(@as(?usize, 6), methodDescriptorSlots("(IJD[J)Ljava/lang/Object;"));
+    const bad = [_][]const u8{ "", "V", "()", "(V)V", "(I", "()II", "I()V", "(I)V ", "(La.b;)V", "()[V", "(L;)V" };
+    for (bad) |d| try t.expectEqual(@as(?usize, null), methodDescriptorSlots(d));
+}
+
+test "names" {
+    try t.expect(isInternalName("com/example/Main"));
+    try t.expect(isInternalName("Main$1"));
+    try t.expect(!isInternalName(""));
+    try t.expect(!isInternalName("com.example.Main"));
+    try t.expect(!isInternalName("a//b"));
+    try t.expect(isClassRefName("[Ljava/lang/String;"));
+    try t.expect(!isClassRefName("[V"));
+    try t.expect(isMethodName("<init>"));
+    try t.expect(!isMethodName("<init"));
+    try t.expect(!isMethodName("a<b"));
+    try t.expect(!isUnqualifiedName("a;b"));
+}
+
+test "bad names and descriptors in the class" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+
+    var cp = base_cp;
+    cp[0] = T.utf8("com.example.Main"); // dotted this_class name
+    s.constants = &cp;
+    try expectSpecError(error.BadClassName, s);
+
+    cp = base_cp;
+    cp[12] = T.utf8("(I"); // helper descriptor
+    try expectSpecError(error.BadMethodDescriptor, s);
+
+    cp = base_cp;
+    cp[18] = T.utf8("V"); // field descriptor of `count`
+    try expectSpecError(error.BadFieldDescriptor, s);
+
+    cp = base_cp;
+    cp[19] = T.utf8("a.b"); // field name
+    try expectSpecError(error.BadMemberName, s);
+
+    cp = base_cp;
+    cp[11] = T.utf8("<helper>"); // method name
+    try expectSpecError(error.BadMemberName, s);
+
+    // <init> must return void, also when referenced.
+    cp = base_cp;
+    cp[8] = T.utf8("()I");
+    try expectSpecError(error.BadMethodDescriptor, s);
+}
+
+test "errors in a method name the method" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var cp = base_cp;
+    cp[12] = T.utf8("(Lx;"); // helper descriptor
+    var s = f.spec();
+    s.constants = &cp;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    try t.expectError(error.BadMethodDescriptor, parseSpec(&arena, s, &diag));
+    try t.expectEqualStrings("helper", diag.member_name.?);
+    try t.expectEqualStrings("(Lx;", diag.member_descriptor.?);
+}
+
+test "Code attribute presence" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+
+    methods[2].attributes = &.{};
+    try expectSpecError(error.MissingCodeAttribute, s);
+
+    methods = f.methods;
+    methods[2].access = acc.public | acc.abstract;
+    s.access = acc.public | acc.super | acc.abstract;
+    try expectSpecError(error.UnexpectedCodeAttribute, s);
+
+    methods = f.methods;
+    s.access = acc.public | acc.super;
+    const two = [_]T.AttrSpec{ f.helper_attrs[0], f.helper_attrs[0] };
+    methods[2].attributes = &two;
+    try expectSpecError(error.DuplicateAttribute, s);
+}
+
+test "Code attribute contents" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+
+    const Case = struct { err: anyerror, body: []const u8 };
+    const cases = [_]Case{
+        // empty bytecode
+        .{ .err = error.BadCodeAttribute, .body = try T.code(a, 1, 3, "", &.{}, &.{}) },
+        // max_locals below the argument slots of (IJ)I
+        .{ .err = error.BadCodeAttribute, .body = try T.code(a, 2, 2, "\x1a\x04\x60\xac", &.{}, &.{}) },
+        // handler range reversed
+        .{ .err = error.BadCodeAttribute, .body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{.{ .start = 2, .end = 1, .handler = 0, .catch_type = 0 }}, &.{}) },
+        // handler range past the code
+        .{ .err = error.BadCodeAttribute, .body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{.{ .start = 0, .end = 5, .handler = 0, .catch_type = 0 }}, &.{}) },
+        // catch type is not a Class
+        .{ .err = error.WrongConstantKind, .body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{.{ .start = 0, .end = 4, .handler = 3, .catch_type = cp_main }}, &.{}) },
+        // two StackMapTable attributes
+        .{ .err = error.DuplicateAttribute, .body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{}, &.{ .{ .name = cp_smt, .data = "\x00\x00" }, .{ .name = cp_smt, .data = "\x00\x00" } }) },
+        // attribute length longer than its contents
+        .{ .err = error.BadAttributeLength, .body = try std.mem.concat(a, u8, &.{ try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{}, &.{}), "\x00" }) },
+    };
+    for (cases) |c| {
+        const attrs = [_]T.AttrSpec{.{ .name = cp_code, .data = c.body }};
+        methods[2].attributes = &attrs;
+        try expectSpecError(c.err, s);
+    }
+
+    // A StackMapTable is kept raw for the verifier.
+    const smt_body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{}, &.{.{ .name = cp_smt, .data = "\x00\x00" }});
+    const attrs = [_]T.AttrSpec{.{ .name = cp_code, .data = smt_body }};
+    methods[2].attributes = &attrs;
+    var diag: Diagnostic = .{};
+    const cf = try parseSpec(&arena, s, &diag);
+    try t.expectEqualStrings("\x00\x00", cf.methods[2].code.?.stack_map_table.?);
+}
+
+test "access flags" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    s.access = acc.public | acc.final | acc.abstract;
+    try expectSpecError(error.BadAccessFlags, s);
+
+    s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+    methods[2].access = acc.public | acc.private | acc.static;
+    try expectSpecError(error.BadAccessFlags, s);
+
+    s = f.spec();
+    s.fields = &.{.{ .access = acc.final | acc.volatile_, .name = cp_field, .descriptor = cp_int_desc }};
+    try expectSpecError(error.BadAccessFlags, s);
+}
+
+test "too many argument slots" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var cp = base_cp;
+    const longs: [128]u8 = comptime @splat('J');
+    cp[12] = comptime T.utf8("(" ++ longs ++ ")I"); // 256 slots
+    var s = f.spec();
+    s.constants = &cp;
+    try expectSpecError(error.TooManyArgumentSlots, s);
+}
+
+test "bootstrap methods and invokedynamic" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const cp = base_cp ++ [_][]const u8{
+        T.methodHandle(6, 15), // 22: MethodHandle REF_invokeStatic helper
+        T.utf8("BootstrapMethods"), // 23
+        T.ref2(18, 0, 14), // 24: InvokeDynamic #0 helper:(IJ)I
+    };
+    var s = f.spec();
+    s.constants = &cp;
+    // One bootstrap method: handle 22 with one argument (Integer 16).
+    s.attributes = &.{.{ .name = 23, .data = "\x00\x01\x00\x16\x00\x01\x00\x10" }};
+    var diag: Diagnostic = .{};
+    const cf = try parseSpec(&arena, s, &diag);
+    try t.expectEqual(@as(usize, 1), cf.bootstrap_methods.len);
+
+    s.attributes = &.{};
+    try expectSpecError(error.BadBootstrapMethod, s); // no BootstrapMethods
+
+    s.attributes = &.{.{ .name = 23, .data = "\x00\x01\x00\x10\x00\x00" }}; // not a handle
+    try expectSpecError(error.BadBootstrapMethod, s);
+
+    s.attributes = &.{.{ .name = 23, .data = "\x00\x01\x00\x16\x00\x01\x00\x05" }}; // Utf8 argument
+    try expectSpecError(error.BadBootstrapMethod, s);
+
+    var cp2 = cp;
+    cp2[20] = T.methodHandle(9, 15); // REF_invokeInterface on a Methodref
+    s.constants = &cp2;
+    s.attributes = &.{.{ .name = 23, .data = "\x00\x01\x00\x16\x00\x00" }};
+    try expectSpecError(error.BadMethodHandle, s);
+}
+
+test "main method selection" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+    var diag: Diagnostic = .{};
+
+    methods[1].access = acc.public; // not static
+    try t.expectError(error.MainMethodNotPublicStatic, findMain(&try parseSpec(&arena, s, &diag)));
+
+    methods[1].access = acc.static; // not public
+    try t.expectError(error.MainMethodNotPublicStatic, findMain(&try parseSpec(&arena, s, &diag)));
+
+    s.methods = methods[0..1];
+    try t.expectError(error.MainMethodNotFound, findMain(&try parseSpec(&arena, s, &diag)));
+
+    // Same name, other descriptor.
+    methods = f.methods;
+    methods[1].descriptor = cp_void_desc;
+    s.methods = &methods;
+    try t.expectError(error.MainMethodNotFound, findMain(&try parseSpec(&arena, s, &diag)));
+}
+
+test "main class name to entry" {
+    const p = try entryForBinaryName(t.allocator, "com.example.Main");
+    defer t.allocator.free(p);
+    try t.expectEqualStrings("com/example/Main.class", p);
+    for ([_][]const u8{ "", "a..b", ".a", "a.", "a/b", "a;b", "a[" }) |bad|
+        try t.expectError(error.BadMainClassName, entryForBinaryName(t.allocator, bad));
+}
+
+test "fuzz parse" {
+    try std.testing.fuzz({}, fuzzParse, .{});
+}
+
+fn fuzzParse(_: void, smith: *std.testing.Smith) !void {
+    var buf: [2048]u8 = undefined;
+    const n = smith.slice(&buf);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    if (parse(arena.allocator(), buf[0..n], &diag)) |cf| {
+        _ = findMain(&cf) catch {};
+    } else |_| {}
+}
