@@ -59,4 +59,4 @@ CI runs on pull requests and manual dispatch on a GitHub-hosted macOS arm64 runn
 
 ## License
 
-No license has been chosen yet (plan.md open question 19).
+Zjar is licensed under the [Apache License 2.0](LICENSE).
