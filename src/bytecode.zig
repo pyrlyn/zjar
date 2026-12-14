@@ -1,0 +1,1258 @@
+//! Instruction decoder and verifier for the milestone 1 subset.
+//!
+//! Decoding covers every JVM opcode length, including instructions this
+//! stage will not compile, so a truncated instruction is not confused with
+//! an unsupported one. Verification walks only the code reachable from the
+//! method entry. Unreachable instructions must still form a valid instruction
+//! stream, but an unsupported opcode there is not a refusal: dead code is
+//! not compiled.
+//!
+//! Java 17 class files carry a StackMapTable. At each branch target the
+//! recomputed locals and stack must be assignable to that frame (a live int
+//! is assignable to `top`, which is how javac marks a dead local). A target
+//! other than offset 0 without a frame is malformed. A frame that is present
+//! and disagrees is malformed. plan.md open question 7 is unchanged.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const classfile = @import("classfile.zig");
+const opcode = @import("opcode.zig");
+
+pub const Failure = enum { malformed, unsupported };
+
+pub const VerifyError = error{
+    TruncatedInstruction,
+    BadOpcode,
+    BadBranchTarget,
+    BadSwitch,
+    BadWide,
+    FallOffCode,
+    BadLocalIndex,
+    BadStack,
+    StackOverflow,
+    IncompatibleMerge,
+    MissingStackMap,
+    InconsistentStackMap,
+    BadStackMap,
+    BadReturn,
+    BadConstant,
+    UnsupportedOpcode,
+    UnsupportedConstant,
+    UnsupportedField,
+    UnsupportedInvoke,
+    UnsupportedSignature,
+    UnsupportedReference,
+    UnsupportedExceptionHandler,
+    UnsupportedType,
+    OutOfMemory,
+};
+
+pub fn failureKind(err: anyerror) ?Failure {
+    return switch (err) {
+        error.TruncatedInstruction,
+        error.BadOpcode,
+        error.BadBranchTarget,
+        error.BadSwitch,
+        error.BadWide,
+        error.FallOffCode,
+        error.BadLocalIndex,
+        error.BadStack,
+        error.StackOverflow,
+        error.IncompatibleMerge,
+        error.MissingStackMap,
+        error.InconsistentStackMap,
+        error.BadStackMap,
+        error.BadReturn,
+        error.BadConstant,
+        => .malformed,
+        error.UnsupportedOpcode,
+        error.UnsupportedConstant,
+        error.UnsupportedField,
+        error.UnsupportedInvoke,
+        error.UnsupportedSignature,
+        error.UnsupportedReference,
+        error.UnsupportedExceptionHandler,
+        error.UnsupportedType,
+        => .unsupported,
+        else => null,
+    };
+}
+
+/// Where a decode or verify error was found.
+pub const Spot = struct {
+    bytecode_offset: ?u16 = null,
+    class_file_offset: ?usize = null,
+    opcode_name: ?[]const u8 = null,
+};
+
+pub const Ty = union(enum) {
+    top,
+    int,
+    object: []const u8,
+    /// Float, long, double, null or an uninitialized reference. The frame
+    /// parser records it so later frames stay aligned; reaching one is unsupported.
+    unsupported,
+};
+
+pub const Cond = enum {
+    eq,
+    ne,
+    lt,
+    ge,
+    gt,
+    le,
+    icmpeq,
+    icmpne,
+    icmplt,
+    icmpge,
+    icmpgt,
+    icmple,
+
+    pub fn pops(c: Cond) u8 {
+        return switch (c) {
+            .eq, .ne, .lt, .ge, .gt, .le => 1,
+            else => 2,
+        };
+    }
+};
+
+pub const Bin = enum { add, sub, mul, @"and", @"or", xor, shl, shr, ushr };
+
+pub const Call = struct {
+    class_name: []const u8,
+    method_name: []const u8,
+    descriptor: []const u8,
+    args: u8,
+    returns_int: bool,
+};
+
+pub const InstOp = union(enum) {
+    nop,
+    iconst: i32,
+    iload: u16,
+    istore: u16,
+    iinc: struct { local: u16, by: i16 },
+    bin: Bin,
+    ineg,
+    branch: struct { cond: Cond, target: u16 },
+    goto: u16,
+    ret,
+    iret,
+    push_out,
+    println,
+    call: Call,
+};
+
+pub const Inst = struct {
+    at: u16,
+    op: InstOp,
+    locals: []const Ty,
+    stack: []const Ty,
+    leader: bool,
+};
+
+/// `(I|Z)*` arguments and an `I`, `Z` or `V` result. `main(String[])` is not
+/// in this set; the loader admits it separately.
+pub fn acceptsDescriptor(desc: []const u8) bool {
+    if (desc.len < 3 or desc[0] != '(') return false;
+    var i: usize = 1;
+    while (i < desc.len and desc[i] != ')') : (i += 1) {
+        if (desc[i] != 'I' and desc[i] != 'Z') return false;
+    }
+    if (i >= desc.len or desc[i] != ')') return false;
+    if (i + 2 != desc.len) return false;
+    return switch (desc[i + 1]) {
+        'I', 'Z', 'V' => true,
+        else => false,
+    };
+}
+
+const Raw = struct {
+    at: u16,
+    op: u8,
+    len: u16,
+    target: ?u16 = null,
+    local: ?u16 = null,
+    imm: i32 = 0,
+    cp: ?u16 = null,
+};
+
+const Saved = struct {
+    seen: bool = false,
+    leader: bool = false,
+    locals: []const Ty = &.{},
+    stack: []const Ty = &.{},
+    op: ?InstOp = null,
+};
+
+const MapFrame = struct {
+    at: u16,
+    locals: []const Ty,
+    stack: []const Ty,
+};
+
+const How = enum { next, jump, cond_fall };
+
+pub fn verify(
+    arena: Allocator,
+    cf: *const classfile.ClassFile,
+    method: *const classfile.Method,
+    spot: *Spot,
+) VerifyError![]Inst {
+    const code = method.code orelse {
+        spot.bytecode_offset = 0;
+        return error.FallOffCode;
+    };
+    if (code.exception_table.len != 0) {
+        const pc = code.exception_table[0].start_pc;
+        spot.bytecode_offset = pc;
+        spot.class_file_offset = code.code_offset + pc;
+        return error.UnsupportedExceptionHandler;
+    }
+
+    const raw = try decode(arena, code.code, code.code_offset, spot);
+    const prefix = try argumentPrefix(arena, cf, method, code.code_offset, spot);
+    if (prefix.len > code.max_locals) {
+        spot.bytecode_offset = 0;
+        spot.class_file_offset = code.code_offset;
+        return error.BadLocalIndex;
+    }
+    const frames = try parseStackMap(arena, cf, code, prefix, spot);
+    for (frames) |f| {
+        if (insnIndex(raw, f.at) == null) {
+            spot.bytecode_offset = f.at;
+            spot.class_file_offset = code.code_offset + f.at;
+            spot.opcode_name = "StackMapTable";
+            return error.BadStackMap;
+        }
+    }
+    if (raw.len == 0) return error.FallOffCode;
+
+    const slots = try arena.alloc(Saved, raw.len);
+    for (slots) |*s| s.* = .{};
+
+    const entry_locals = try padLocals(arena, prefix, code.max_locals);
+    var entry_stack: []const Ty = &.{};
+    if (findFrame(frames, 0)) |f| {
+        if (frameUnsupported(f)) return unsupportedType(spot, code, 0);
+        const padded = try padFrame(arena, f, code.max_locals);
+        if (!assignable(entry_locals, entry_stack, padded.locals, padded.stack)) {
+            return inconsistent(spot, code, 0);
+        }
+        entry_stack = padded.stack;
+        slots[0] = .{
+            .seen = true,
+            .leader = true,
+            .locals = padded.locals,
+            .stack = padded.stack,
+        };
+    } else {
+        slots[0] = .{
+            .seen = true,
+            .leader = true,
+            .locals = entry_locals,
+            .stack = &.{},
+        };
+    }
+
+    var queue: std.ArrayList(usize) = .empty;
+    try queue.append(arena, 0);
+    var qh: usize = 0;
+    const work_locals = try arena.alloc(Ty, code.max_locals);
+    const work_stack = try arena.alloc(Ty, code.max_stack);
+
+    while (qh < queue.items.len) : (qh += 1) {
+        const idx = queue.items[qh];
+        const in = raw[idx];
+        @memcpy(work_locals, slots[idx].locals);
+        const entry_depth = slots[idx].stack.len;
+        if (entry_depth > work_stack.len) return mark(spot, code, in, error.StackOverflow);
+        @memcpy(work_stack[0..entry_depth], slots[idx].stack);
+        var depth: usize = entry_depth;
+        const produced = try exec(cf, method, code, in, work_locals, work_stack, &depth, spot);
+        slots[idx].op = produced;
+
+        switch (produced) {
+            .ret, .iret => {},
+            .branch => |b| {
+                try arrive(arena, spot, raw, slots, frames, code, &queue, b.target, work_locals, work_stack[0..depth], .jump);
+                const fall = idx + 1;
+                if (fall >= raw.len or raw[fall].at != in.at + in.len) return mark(spot, code, in, error.FallOffCode);
+                try arrive(arena, spot, raw, slots, frames, code, &queue, raw[fall].at, work_locals, work_stack[0..depth], .cond_fall);
+            },
+            .goto => |target| {
+                try arrive(arena, spot, raw, slots, frames, code, &queue, target, work_locals, work_stack[0..depth], .jump);
+            },
+            else => {
+                const fall = idx + 1;
+                if (fall >= raw.len or raw[fall].at != in.at + in.len) return mark(spot, code, in, error.FallOffCode);
+                try arrive(arena, spot, raw, slots, frames, code, &queue, raw[fall].at, work_locals, work_stack[0..depth], .next);
+            },
+        }
+    }
+
+    var out: std.ArrayList(Inst) = .empty;
+    for (raw, slots) |in, saved| {
+        if (!saved.seen) continue;
+        const op = saved.op orelse return mark(spot, code, in, error.FallOffCode);
+        try out.append(arena, .{
+            .at = in.at,
+            .op = op,
+            .locals = saved.locals,
+            .stack = saved.stack,
+            .leader = saved.leader,
+        });
+    }
+    return out.toOwnedSlice(arena);
+}
+
+fn arrive(
+    arena: Allocator,
+    spot: *Spot,
+    raw: []const Raw,
+    slots: []Saved,
+    frames: []const MapFrame,
+    code: classfile.Code,
+    queue: *std.ArrayList(usize),
+    target: u16,
+    locals: []const Ty,
+    stack: []const Ty,
+    how: How,
+) VerifyError!void {
+    const idx = insnIndex(raw, target) orelse {
+        spot.bytecode_offset = target;
+        spot.class_file_offset = code.code_offset + target;
+        return error.BadBranchTarget;
+    };
+    const at = raw[idx].at;
+    var use_locals = locals;
+    var use_stack = stack;
+    if (findFrame(frames, at)) |f| {
+        if (frameUnsupported(f)) return unsupportedType(spot, code, at);
+        const padded = try padFrame(arena, f, code.max_locals);
+        if (!assignable(locals, stack, padded.locals, padded.stack)) return inconsistent(spot, code, at);
+        use_locals = padded.locals;
+        use_stack = padded.stack;
+    } else if (how == .jump and at != 0) {
+        spot.bytecode_offset = at;
+        spot.class_file_offset = code.code_offset + at;
+        return error.MissingStackMap;
+    }
+
+    if (slots[idx].seen) {
+        const forward = assignable(use_locals, use_stack, slots[idx].locals, slots[idx].stack);
+        const back = assignable(slots[idx].locals, slots[idx].stack, use_locals, use_stack);
+        if (findFrame(frames, at) == null and !(forward and back)) return inconsistentMerge(spot, code, at);
+        if (findFrame(frames, at) != null and !forward) return inconsistent(spot, code, at);
+        if (how != .next) slots[idx].leader = true;
+        return;
+    }
+    slots[idx] = .{
+        .seen = true,
+        .leader = how != .next,
+        .locals = try arena.dupe(Ty, use_locals),
+        .stack = try arena.dupe(Ty, use_stack),
+    };
+    try queue.append(arena, idx);
+}
+
+fn exec(
+    cf: *const classfile.ClassFile,
+    method: *const classfile.Method,
+    code: classfile.Code,
+    in: Raw,
+    locals: []Ty,
+    stack: []Ty,
+    depth: *usize,
+    spot: *Spot,
+) VerifyError!InstOp {
+    const info = opcode.describe(in.op);
+    if (!info.supported) return mark(spot, code, in, error.UnsupportedOpcode);
+    var w = Work{
+        .locals = locals,
+        .stack = stack,
+        .depth = depth,
+        .spot = spot,
+        .code = code,
+        .in = in,
+    };
+    switch (in.op) {
+        0x00 => return .nop,
+        0x02...0x08 => {
+            const v: i32 = @as(i32, in.op) - 3;
+            try w.push(.int);
+            return .{ .iconst = v };
+        },
+        0x10, 0x11 => {
+            try w.push(.int);
+            return .{ .iconst = in.imm };
+        },
+        0x12, 0x13 => {
+            const v = try intConstant(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), spot, code, in);
+            try w.push(.int);
+            return .{ .iconst = v };
+        },
+        0x15, 0x1a, 0x1b, 0x1c, 0x1d => {
+            const slot = localSlot(in);
+            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
+            switch (locals[slot]) {
+                .int => {},
+                .object => return mark(spot, code, in, error.UnsupportedReference),
+                .top, .unsupported => return mark(spot, code, in, error.BadStack),
+            }
+            try w.push(.int);
+            return .{ .iload = slot };
+        },
+        0x36, 0x3b, 0x3c, 0x3d, 0x3e => {
+            const slot = localSlot(in);
+            try w.popInt();
+            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
+            locals[slot] = .int;
+            return .{ .istore = slot };
+        },
+        0x84 => {
+            const slot = localSlot(in);
+            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
+            switch (locals[slot]) {
+                .int => {},
+                else => return mark(spot, code, in, error.BadStack),
+            }
+            return .{ .iinc = .{ .local = slot, .by = @intCast(in.imm) } };
+        },
+        0x60, 0x64, 0x68, 0x78, 0x7a, 0x7c, 0x7e, 0x80, 0x82 => {
+            try w.popInt();
+            try w.popInt();
+            try w.push(.int);
+            return .{ .bin = switch (in.op) {
+                0x60 => .add,
+                0x64 => .sub,
+                0x68 => .mul,
+                0x78 => .shl,
+                0x7a => .shr,
+                0x7c => .ushr,
+                0x7e => .@"and",
+                0x80 => .@"or",
+                0x82 => .xor,
+                else => unreachable,
+            } };
+        },
+        0x74 => {
+            try w.popInt();
+            try w.push(.int);
+            return .ineg;
+        },
+        0x99...0xa4 => {
+            const cond = condOf(in.op);
+            var n: u8 = 0;
+            while (n < cond.pops()) : (n += 1) try w.popInt();
+            return .{ .branch = .{ .cond = cond, .target = in.target orelse return mark(spot, code, in, error.BadBranchTarget) } };
+        },
+        0xa7, 0xc8 => return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) },
+        0xac => {
+            try w.popInt();
+            if (depth.* != 0) return mark(spot, code, in, error.BadStack);
+            if (!returnsInt(method.descriptor)) return mark(spot, code, in, error.BadReturn);
+            return .iret;
+        },
+        0xb1 => {
+            if (depth.* != 0) return mark(spot, code, in, error.BadStack);
+            if (!std.mem.endsWith(u8, method.descriptor, ")V")) return mark(spot, code, in, error.BadReturn);
+            return .ret;
+        },
+        0xb2 => {
+            const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
+            if (!std.mem.eql(u8, field.class_name, "java/lang/System") or
+                !std.mem.eql(u8, field.name, "out") or
+                !std.mem.eql(u8, field.descriptor, "Ljava/io/PrintStream;"))
+                return mark(spot, code, in, error.UnsupportedField);
+            try w.push(.{ .object = "java/io/PrintStream" });
+            return .push_out;
+        },
+        0xb6 => {
+            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
+            if (!std.mem.eql(u8, m.class_name, "java/io/PrintStream") or
+                !std.mem.eql(u8, m.name, "println") or
+                !std.mem.eql(u8, m.descriptor, "(I)V"))
+                return mark(spot, code, in, error.UnsupportedInvoke);
+            try w.popInt();
+            switch (try w.pop()) {
+                .object => |name| if (!std.mem.eql(u8, name, "java/io/PrintStream")) return mark(spot, code, in, error.BadStack),
+                else => return mark(spot, code, in, error.BadStack),
+            }
+            return .println;
+        },
+        0xb8 => {
+            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
+            if (!acceptsDescriptor(m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+            const args = countArgs(m.descriptor);
+            var n: u8 = 0;
+            while (n < args) : (n += 1) try w.popInt();
+            const returns_int = returnsInt(m.descriptor);
+            if (returns_int) try w.push(.int);
+            return .{ .call = .{
+                .class_name = m.class_name,
+                .method_name = m.name,
+                .descriptor = m.descriptor,
+                .args = args,
+                .returns_int = returns_int,
+            } };
+        },
+        else => return mark(spot, code, in, error.UnsupportedOpcode),
+    }
+}
+
+const Work = struct {
+    locals: []Ty,
+    stack: []Ty,
+    depth: *usize,
+    spot: *Spot,
+    code: classfile.Code,
+    in: Raw,
+
+    fn push(w: Work, ty: Ty) VerifyError!void {
+        if (w.depth.* == w.stack.len) return mark(w.spot, w.code, w.in, error.StackOverflow);
+        w.stack[w.depth.*] = ty;
+        w.depth.* += 1;
+    }
+
+    fn pop(w: Work) VerifyError!Ty {
+        if (w.depth.* == 0) return mark(w.spot, w.code, w.in, error.BadStack);
+        w.depth.* -= 1;
+        return w.stack[w.depth.*];
+    }
+
+    fn popInt(w: Work) VerifyError!void {
+        switch (try w.pop()) {
+            .int => {},
+            else => return mark(w.spot, w.code, w.in, error.BadStack),
+        }
+    }
+};
+
+const Resolved = struct {
+    class_name: []const u8,
+    name: []const u8,
+    descriptor: []const u8,
+};
+
+fn member(
+    cf: *const classfile.ClassFile,
+    index: u16,
+    want: enum { field, method },
+    spot: *Spot,
+    code: classfile.Code,
+    in: Raw,
+) VerifyError!Resolved {
+    if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
+    const ref = switch (want) {
+        .field => switch (cf.constants[index]) {
+            .fieldref => |r| r,
+            else => return mark(spot, code, in, error.BadConstant),
+        },
+        .method => switch (cf.constants[index]) {
+            .methodref => |r| r,
+            else => return mark(spot, code, in, error.BadConstant),
+        },
+    };
+    const class_name = classNameAt(cf, ref.class) orelse return mark(spot, code, in, error.BadConstant);
+    if (ref.name_and_type == 0 or ref.name_and_type >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
+    const nt = switch (cf.constants[ref.name_and_type]) {
+        .name_and_type => |n| n,
+        else => return mark(spot, code, in, error.BadConstant),
+    };
+    const name = resolvedName(cf, nt.name) orelse return mark(spot, code, in, error.BadConstant);
+    const descriptor = resolvedName(cf, nt.descriptor) orelse return mark(spot, code, in, error.BadConstant);
+    return .{ .class_name = class_name, .name = name, .descriptor = descriptor };
+}
+
+fn intConstant(
+    cf: *const classfile.ClassFile,
+    index: u16,
+    spot: *Spot,
+    code: classfile.Code,
+    in: Raw,
+) VerifyError!i32 {
+    if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
+    return switch (cf.constants[index]) {
+        .integer => |v| v,
+        .unused => mark(spot, code, in, error.BadConstant),
+        else => mark(spot, code, in, error.UnsupportedConstant),
+    };
+}
+
+fn classNameAt(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
+    if (index == 0 or index >= cf.constants.len) return null;
+    const utf = switch (cf.constants[index]) {
+        .class => |u| u,
+        else => return null,
+    };
+    if (utf == 0 or utf >= cf.constants.len) return null;
+    return switch (cf.constants[utf]) {
+        .utf8 => |s| s,
+        else => null,
+    };
+}
+
+fn resolvedName(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
+    if (index == 0 or index >= cf.constants.len) return null;
+    return switch (cf.constants[index]) {
+        .utf8 => |s| s,
+        else => null,
+    };
+}
+
+fn localSlot(in: Raw) u16 {
+    return switch (in.op) {
+        0x1a, 0x3b => 0,
+        0x1b, 0x3c => 1,
+        0x1c, 0x3d => 2,
+        0x1d, 0x3e => 3,
+        else => in.local orelse 0,
+    };
+}
+
+fn condOf(op: u8) Cond {
+    return switch (op) {
+        0x99 => .eq,
+        0x9a => .ne,
+        0x9b => .lt,
+        0x9c => .ge,
+        0x9d => .gt,
+        0x9e => .le,
+        0x9f => .icmpeq,
+        0xa0 => .icmpne,
+        0xa1 => .icmplt,
+        0xa2 => .icmpge,
+        0xa3 => .icmpgt,
+        0xa4 => .icmple,
+        else => .eq,
+    };
+}
+
+fn returnsInt(desc: []const u8) bool {
+    return desc.len > 0 and (desc[desc.len - 1] == 'I' or desc[desc.len - 1] == 'Z');
+}
+
+fn countArgs(desc: []const u8) u8 {
+    var n: u8 = 0;
+    var i: usize = 1;
+    while (i < desc.len and desc[i] != ')') : (i += 1) n += 1;
+    return n;
+}
+
+fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyError {
+    spot.bytecode_offset = in.at;
+    spot.class_file_offset = code.code_offset + in.at;
+    spot.opcode_name = opcode.describe(in.op).name;
+    return err;
+}
+
+fn inconsistent(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
+    spot.bytecode_offset = at;
+    spot.class_file_offset = code.code_offset + at;
+    spot.opcode_name = "StackMapTable";
+    return error.InconsistentStackMap;
+}
+
+fn inconsistentMerge(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
+    spot.bytecode_offset = at;
+    spot.class_file_offset = code.code_offset + at;
+    return error.IncompatibleMerge;
+}
+
+fn unsupportedType(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
+    spot.bytecode_offset = at;
+    spot.class_file_offset = code.code_offset + at;
+    spot.opcode_name = "StackMapTable";
+    return error.UnsupportedType;
+}
+
+fn oneAssignable(have: Ty, want: Ty) bool {
+    return switch (want) {
+        .top => true,
+        .unsupported => false,
+        .int => switch (have) {
+            .int => true,
+            else => false,
+        },
+        .object => |want_name| switch (have) {
+            .object => |have_name| std.mem.eql(u8, have_name, want_name),
+            else => false,
+        },
+    };
+}
+
+fn assignable(have_l: []const Ty, have_s: []const Ty, want_l: []const Ty, want_s: []const Ty) bool {
+    if (have_l.len != want_l.len or have_s.len != want_s.len) return false;
+    for (have_l, want_l) |h, w| if (!oneAssignable(h, w)) return false;
+    for (have_s, want_s) |h, w| if (!oneAssignable(h, w)) return false;
+    return true;
+}
+
+fn padLocals(arena: Allocator, prefix: []const Ty, max_locals: u16) VerifyError![]Ty {
+    const out = try arena.alloc(Ty, max_locals);
+    for (out, 0..) |*dst, i| dst.* = if (i < prefix.len) prefix[i] else .top;
+    return out;
+}
+
+fn padFrame(arena: Allocator, f: MapFrame, max_locals: u16) VerifyError!struct { locals: []const Ty, stack: []const Ty } {
+    if (f.locals.len > max_locals) return error.BadStackMap;
+    return .{
+        .locals = try padLocals(arena, f.locals, max_locals),
+        .stack = f.stack,
+    };
+}
+
+fn frameUnsupported(f: MapFrame) bool {
+    for (f.locals) |ty| if (ty == .unsupported) return true;
+    for (f.stack) |ty| if (ty == .unsupported) return true;
+    return false;
+}
+
+fn findFrame(frames: []const MapFrame, at: u16) ?MapFrame {
+    for (frames) |f| if (f.at == at) return f;
+    return null;
+}
+
+fn insnIndex(raw: []const Raw, at: u16) ?usize {
+    for (raw, 0..) |in, i| if (in.at == at) return i;
+    return null;
+}
+
+fn argumentPrefix(
+    arena: Allocator,
+    cf: *const classfile.ClassFile,
+    method: *const classfile.Method,
+    code_offset: usize,
+    spot: *Spot,
+) VerifyError![]Ty {
+    var list: std.ArrayList(Ty) = .empty;
+    if (method.access_flags & classfile.acc.static == 0) {
+        try list.append(arena, .{ .object = cf.thisName() });
+    }
+    const desc = method.descriptor;
+    if (desc.len < 3 or desc[0] != '(') {
+        spot.bytecode_offset = 0;
+        spot.class_file_offset = code_offset;
+        return error.BadStack;
+    }
+    var i: usize = 1;
+    while (i < desc.len and desc[i] != ')') {
+        const end = fieldEnd(desc, i) orelse {
+            spot.bytecode_offset = 0;
+            spot.class_file_offset = code_offset;
+            return error.BadStack;
+        };
+        const ty = desc[i..end];
+        if (ty.len == 1 and (ty[0] == 'J' or ty[0] == 'D' or ty[0] == 'F')) {
+            spot.bytecode_offset = 0;
+            spot.class_file_offset = code_offset;
+            return error.UnsupportedType;
+        }
+        try list.append(arena, tyOf(ty));
+        i = end;
+    }
+    return list.toOwnedSlice(arena);
+}
+
+fn tyOf(ty: []const u8) Ty {
+    if (ty.len == 1) return switch (ty[0]) {
+        'B', 'C', 'I', 'S', 'Z' => .int,
+        else => .unsupported,
+    };
+    if (ty[0] == 'L' and ty[ty.len - 1] == ';') return .{ .object = ty[1 .. ty.len - 1] };
+    return .{ .object = ty };
+}
+
+fn fieldEnd(s: []const u8, start: usize) ?usize {
+    var i = start;
+    while (i < s.len and s[i] == '[') i += 1;
+    if (i >= s.len) return null;
+    switch (s[i]) {
+        'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z' => return i + 1,
+        'L' => {
+            const semi = std.mem.indexOfScalarPos(u8, s, i + 1, ';') orelse return null;
+            return semi + 1;
+        },
+        else => return null,
+    }
+}
+
+fn parseStackMap(
+    arena: Allocator,
+    cf: *const classfile.ClassFile,
+    code: classfile.Code,
+    prefix: []const Ty,
+    spot: *Spot,
+) VerifyError![]MapFrame {
+    const data = code.stack_map_table orelse return &.{};
+    var cur = Cur{ .data = data };
+    const n = try cur.half(spot, code);
+    var frames: std.ArrayList(MapFrame) = .empty;
+    var locals: []const Ty = prefix;
+    var prev: i32 = -1;
+    var nseen: u16 = 0;
+    while (nseen < n) : (nseen += 1) {
+        const kind = try cur.byte(spot, code);
+        var delta: u16 = undefined;
+        var next_locals: []const Ty = locals;
+        var stack: []Ty = &.{};
+        if (kind <= 63) {
+            delta = kind;
+        } else if (kind <= 127) {
+            delta = kind - 64;
+            stack = try one(arena, try cur.vtype(cf, spot, code));
+        } else if (kind == 247) {
+            delta = try cur.half(spot, code);
+            stack = try one(arena, try cur.vtype(cf, spot, code));
+        } else if (kind >= 248 and kind <= 250) {
+            delta = try cur.half(spot, code);
+            const k = @as(usize, 251) - @as(usize, kind);
+            if (k > locals.len) return badMap(spot, code, prev);
+            next_locals = locals[0 .. locals.len - k];
+        } else if (kind == 251) {
+            delta = try cur.half(spot, code);
+        } else if (kind >= 252 and kind <= 254) {
+            delta = try cur.half(spot, code);
+            const k = @as(usize, kind) - 251;
+            const added = try arena.alloc(Ty, k);
+            for (added) |*item| item.* = try cur.vtype(cf, spot, code);
+            const merged = try arena.alloc(Ty, locals.len + k);
+            @memcpy(merged[0..locals.len], locals);
+            @memcpy(merged[locals.len..], added);
+            next_locals = merged;
+        } else if (kind == 255) {
+            delta = try cur.half(spot, code);
+            const nloc: usize = try cur.half(spot, code);
+            const locs = try arena.alloc(Ty, nloc);
+            for (locs) |*item| item.* = try cur.vtype(cf, spot, code);
+            const nstk: usize = try cur.half(spot, code);
+            stack = try arena.alloc(Ty, nstk);
+            for (stack) |*item| item.* = try cur.vtype(cf, spot, code);
+            next_locals = locs;
+        } else return badMap(spot, code, prev);
+
+        const at_i: i32 = if (prev < 0) delta else prev + @as(i32, delta) + 1;
+        if (at_i < 0 or at_i >= code.code.len) return badMap(spot, code, prev);
+        const at: u16 = @intCast(at_i);
+        if (stack.len > code.max_stack or next_locals.len > code.max_locals) return badMap(spot, code, at_i);
+        try frames.append(arena, .{ .at = at, .locals = next_locals, .stack = stack });
+        locals = next_locals;
+        prev = at_i;
+    }
+    if (cur.i != data.len) return badMap(spot, code, prev);
+    return frames.toOwnedSlice(arena);
+}
+
+fn one(arena: Allocator, ty: Ty) VerifyError![]Ty {
+    const s = try arena.alloc(Ty, 1);
+    s[0] = ty;
+    return s;
+}
+
+fn badMap(spot: *Spot, code: classfile.Code, prev: i32) VerifyError {
+    if (prev >= 0) {
+        spot.bytecode_offset = @intCast(prev);
+        spot.class_file_offset = code.code_offset + @as(usize, @intCast(prev));
+    } else {
+        spot.bytecode_offset = 0;
+        spot.class_file_offset = code.code_offset;
+    }
+    spot.opcode_name = "StackMapTable";
+    return error.BadStackMap;
+}
+
+const Cur = struct {
+    data: []const u8,
+    i: usize = 0,
+
+    fn need(c: Cur, n: usize, spot: *Spot, code: classfile.Code) VerifyError!void {
+        if (c.data.len - c.i < n) return badMap(spot, code, -1);
+    }
+
+    fn byte(c: *Cur, spot: *Spot, code: classfile.Code) VerifyError!u8 {
+        try c.need(1, spot, code);
+        const v = c.data[c.i];
+        c.i += 1;
+        return v;
+    }
+
+    fn half(c: *Cur, spot: *Spot, code: classfile.Code) VerifyError!u16 {
+        try c.need(2, spot, code);
+        const v = std.mem.readInt(u16, c.data[c.i..][0..2], .big);
+        c.i += 2;
+        return v;
+    }
+
+    fn vtype(c: *Cur, cf: *const classfile.ClassFile, spot: *Spot, code: classfile.Code) VerifyError!Ty {
+        const tag = try c.byte(spot, code);
+        switch (tag) {
+            0 => return .top,
+            1 => return .int,
+            2, 3, 4, 5, 6 => return .unsupported,
+            7 => {
+                const idx = try c.half(spot, code);
+                const name = classNameAt(cf, idx) orelse return badMap(spot, code, -1);
+                return .{ .object = name };
+            },
+            8 => {
+                _ = try c.half(spot, code);
+                return .unsupported;
+            },
+            else => return badMap(spot, code, -1),
+        }
+    }
+};
+
+const ExtraTarget = struct { at: u16, abs: u16 };
+
+fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) VerifyError![]Raw {
+    var raw: std.ArrayList(Raw) = .empty;
+    var extra: std.ArrayList(ExtraTarget) = .empty;
+    var at: usize = 0;
+    while (at < code.len) {
+        const start = at;
+        const op = code[at];
+        const info = opcode.describe(op);
+        var item = Raw{ .at = @intCast(start), .op = op, .len = 0 };
+        switch (info.form) {
+            .invalid => {
+                spot.bytecode_offset = @intCast(start);
+                spot.class_file_offset = code_offset + start;
+                spot.opcode_name = "unknown";
+                return error.BadOpcode;
+            },
+            .fixed => {
+                if (start + info.len > code.len) return truncated(spot, code_offset, start, op);
+                try fillFixed(code, code_offset, spot, &item, &extra);
+                at = start + info.len;
+                item.len = info.len;
+            },
+            .wide => {
+                const len = try wideLen(code, code_offset, spot, start);
+                item.len = @intCast(len);
+                at = start + len;
+            },
+            .tableswitch => {
+                at = try parseTable(arena, code, code_offset, spot, start, &extra);
+                item.len = @intCast(at - start);
+            },
+            .lookupswitch => {
+                at = try parseLookup(arena, code, code_offset, spot, start, &extra);
+                item.len = @intCast(at - start);
+            },
+        }
+        try raw.append(arena, item);
+    }
+
+    const starts = try arena.alloc(bool, code.len);
+    @memset(starts, false);
+    for (raw.items) |in| starts[in.at] = true;
+    for (raw.items) |in| if (in.target) |tg| {
+        if (tg >= code.len or !starts[tg]) return branchErr(spot, code_offset, in.at, in.op);
+    };
+    for (extra.items) |tg| {
+        if (tg.abs >= code.len or !starts[tg.abs]) return branchErr(spot, code_offset, tg.at, code[tg.at]);
+    }
+    return raw.toOwnedSlice(arena);
+}
+
+fn fillFixed(
+    code: []const u8,
+    code_offset: usize,
+    spot: *Spot,
+    item: *Raw,
+    extra: *std.ArrayList(ExtraTarget),
+) VerifyError!void {
+    const op = item.op;
+    const at = item.at;
+    switch (op) {
+        0x10 => item.imm = @as(i8, @bitCast(code[at + 1])),
+        0x11 => item.imm = std.mem.readInt(i16, code[at + 1 ..][0..2], .big),
+        0x12 => item.cp = code[at + 1],
+        0x15, 0x16, 0x17, 0x18, 0x19, 0x36, 0x37, 0x38, 0x39, 0x3a, 0xa9, 0xbc => item.local = code[at + 1],
+        0x84 => {
+            item.local = code[at + 1];
+            item.imm = @as(i8, @bitCast(code[at + 2]));
+        },
+        0x13, 0x14, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xbb, 0xbd, 0xc0, 0xc1 => {
+            item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big);
+        },
+        0x99...0xa8, 0xc6, 0xc7 => {
+            item.target = try relTarget(code, code_offset, spot, at, 2);
+        },
+        0xb9, 0xba => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
+        0xc5 => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
+        0xc8, 0xc9 => item.target = try relTarget(code, code_offset, spot, at, 4),
+        else => {},
+    }
+    _ = extra;
+}
+
+fn relTarget(code: []const u8, code_offset: usize, spot: *Spot, at: u16, width: usize) VerifyError!u16 {
+    const rel: i64 = switch (width) {
+        2 => std.mem.readInt(i16, code[at + 1 ..][0..2], .big),
+        4 => std.mem.readInt(i32, code[at + 1 ..][0..4], .big),
+        else => unreachable,
+    };
+    const abs = @as(i64, at) + rel;
+    if (abs < 0 or abs >= code.len) return branchErr(spot, code_offset, at, code[at]);
+    return @intCast(abs);
+}
+
+fn wideLen(code: []const u8, code_offset: usize, spot: *Spot, at: usize) VerifyError!usize {
+    if (at + 1 >= code.len) return truncated(spot, code_offset, at, 0xc4);
+    const w = code[at + 1];
+    const len: usize = switch (w) {
+        0x15, 0x16, 0x17, 0x18, 0x19, 0x36, 0x37, 0x38, 0x39, 0x3a, 0xa9 => 4,
+        0x84 => 6,
+        else => {
+            spot.bytecode_offset = @intCast(at);
+            spot.class_file_offset = code_offset + at;
+            spot.opcode_name = "wide";
+            return error.BadWide;
+        },
+    };
+    if (at + len > code.len) return truncated(spot, code_offset, at, 0xc4);
+    return len;
+}
+
+fn parseTable(
+    arena: Allocator,
+    code: []const u8,
+    code_offset: usize,
+    spot: *Spot,
+    at: usize,
+    extra: *std.ArrayList(ExtraTarget),
+) VerifyError!usize {
+    var pos = (at + 4) & ~@as(usize, 3);
+    if (pos + 12 > code.len) return truncated(spot, code_offset, at, 0xaa);
+    try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
+    pos += 4;
+    const low = readI32(code, pos);
+    pos += 4;
+    const high = readI32(code, pos);
+    pos += 4;
+    const span = @as(i64, high) - low + 1;
+    if (span <= 0) return switchErr(spot, code_offset, at);
+    if (span > 65536) return switchErr(spot, code_offset, at);
+    const nbytes = @as(usize, @intCast(span)) * 4;
+    if (pos + nbytes > code.len) return truncated(spot, code_offset, at, 0xaa);
+    var n: usize = 0;
+    while (n < span) : (n += 1) {
+        try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
+        pos += 4;
+    }
+    return pos;
+}
+
+fn parseLookup(
+    arena: Allocator,
+    code: []const u8,
+    code_offset: usize,
+    spot: *Spot,
+    at: usize,
+    extra: *std.ArrayList(ExtraTarget),
+) VerifyError!usize {
+    var pos = (at + 4) & ~@as(usize, 3);
+    if (pos + 8 > code.len) return truncated(spot, code_offset, at, 0xab);
+    try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
+    pos += 4;
+    const npairs = readI32(code, pos);
+    pos += 4;
+    if (npairs < 0) return switchErr(spot, code_offset, at);
+    const bytes = @as(usize, @intCast(npairs)) * 8;
+    if (pos + bytes > code.len) return truncated(spot, code_offset, at, 0xab);
+    var prev_match: i32 = 0;
+    var n: i32 = 0;
+    while (n < npairs) : (n += 1) {
+        const match = readI32(code, pos);
+        pos += 4;
+        if (n > 0 and match <= prev_match) return switchErr(spot, code_offset, at);
+        prev_match = match;
+        try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
+        pos += 4;
+    }
+    return pos;
+}
+
+fn addRel(
+    arena: Allocator,
+    code: []const u8,
+    code_offset: usize,
+    spot: *Spot,
+    extra: *std.ArrayList(ExtraTarget),
+    at: usize,
+    rel: i32,
+) VerifyError!void {
+    const abs = @as(i64, @intCast(at)) + rel;
+    if (abs < 0 or abs >= code.len) return branchErr(spot, code_offset, @intCast(at), code[at]);
+    try extra.append(arena, .{ .at = @intCast(at), .abs = @intCast(abs) });
+}
+
+fn readI32(code: []const u8, at: usize) i32 {
+    return std.mem.readInt(i32, code[at..][0..4], .big);
+}
+
+fn truncated(spot: *Spot, code_offset: usize, at: usize, op: u8) VerifyError {
+    spot.bytecode_offset = @intCast(at);
+    spot.class_file_offset = code_offset + at;
+    spot.opcode_name = opcode.describe(op).name;
+    return error.TruncatedInstruction;
+}
+
+fn branchErr(spot: *Spot, code_offset: usize, at: u16, op: u8) VerifyError {
+    spot.bytecode_offset = at;
+    spot.class_file_offset = code_offset + at;
+    spot.opcode_name = opcode.describe(op).name;
+    return error.BadBranchTarget;
+}
+
+fn switchErr(spot: *Spot, code_offset: usize, at: usize) VerifyError {
+    spot.bytecode_offset = @intCast(at);
+    spot.class_file_offset = code_offset + at;
+    spot.opcode_name = opcode.describe(if (at < 0) 0xaa else 0xaa).name;
+    return error.BadSwitch;
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+
+const t = std.testing;
+const CT = classfile.testing;
+
+fn run(
+    comptime desc: []const u8,
+    bytecode: []const u8,
+    max_stack: u16,
+    max_locals: u16,
+    smt: ?[]const u8,
+) !struct { insts: []Inst, spot: Spot, arena: std.heap.ArenaAllocator } {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    errdefer arena.deinit();
+    const cf = try buildClass(&arena, desc, bytecode, max_stack, max_locals, smt);
+    var spot: Spot = .{};
+    const insts = try verify(arena.allocator(), &cf, &cf.methods[0], &spot);
+    return .{ .insts = insts, .spot = spot, .arena = arena };
+}
+
+fn buildClass(
+    arena: *std.heap.ArenaAllocator,
+    comptime desc: []const u8,
+    bytecode: []const u8,
+    max_stack: u16,
+    max_locals: u16,
+    smt: ?[]const u8,
+) !classfile.ClassFile {
+    const a = arena.allocator();
+    const cp = [_][]const u8{
+        CT.utf8("com/example/T"),
+        CT.class(1),
+        CT.utf8("java/lang/Object"),
+        CT.class(3),
+        CT.utf8("m"),
+        CT.utf8(desc),
+        CT.utf8("Code"),
+        CT.utf8("StackMapTable"),
+    };
+    // StackMapTable is nested inside Code, not a method attribute.
+    var code_attrs: [1]CT.AttrSpec = undefined;
+    var code_attr_n: usize = 0;
+    if (smt) |s| {
+        code_attrs[0] = .{ .name = 8, .data = s };
+        code_attr_n = 1;
+    }
+    const body = try CT.code(a, max_stack, max_locals, bytecode, &.{}, code_attrs[0..code_attr_n]);
+    const method_attrs = [_]CT.AttrSpec{.{ .name = 7, .data = body }};
+    const methods = [_]CT.MemberSpec{.{
+        .access = classfile.acc.static,
+        .name = 5,
+        .descriptor = 6,
+        .attributes = &method_attrs,
+    }};
+    const bytes = try CT.build(a, .{
+        .constants = &cp,
+        .this_class = 2,
+        .super_class = 4,
+        .methods = &methods,
+    });
+    var diag: classfile.Diagnostic = .{};
+    return classfile.parse(a, bytes, &diag);
+}
+
+test "even method verifies, including both branch targets" {
+    // iload_0; iconst_1; iand; ifne +7; iconst_1; goto +4; iconst_0; ireturn
+    const got = try run("(I)Z", "\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, "\x00\x02\x0a\x40\x01");
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 8), got.insts.len);
+    try t.expect(got.insts[got.insts.len - 1].op == .iret);
+}
+
+test "stack map that drops a value is malformed" {
+    try expectFail(error.InconsistentStackMap, "(I)Z", "\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, "\x00\x02\x0a\x00", 11);
+}
+
+test "branch target without a stack map is malformed" {
+    try expectFail(error.MissingStackMap, "(I)Z", "\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, null, 10);
+}
+
+test "truncated instruction names its offset and is malformed" {
+    try expectFail(error.TruncatedInstruction, "()V", "\x10", 1, 0, null, 0);
+    try t.expectEqual(.malformed, failureKind(error.TruncatedInstruction).?);
+}
+
+test "branch into the middle of an instruction is malformed" {
+    try expectFail(error.BadBranchTarget, "()V", "\x04\x99\x00\x01\xb1", 1, 0, null, 1);
+    try t.expectEqual(.malformed, failureKind(error.BadBranchTarget).?);
+}
+
+test "local index past max_locals is malformed" {
+    try expectFail(error.BadLocalIndex, "()V", "\x1a\xb1", 1, 0, null, 0);
+}
+
+test "idiv is a real instruction this stage refuses" {
+    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6c\xac", 2, 0, null, 2);
+    try t.expectEqual(.unsupported, failureKind(error.UnsupportedOpcode).?);
+    try t.expectEqualStrings("idiv", opcode.describe(0x6c).name);
+}
+
+test "unreachable idiv is not compiled and is not a refusal" {
+    const got = try run("()V", "\xb1\x6c", 1, 0, null);
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 1), got.insts.len);
+    try t.expect(got.insts[0].op == .ret);
+}
+
+test "empty stack on ireturn is malformed" {
+    try expectFail(error.BadStack, "()I", "\xac", 1, 0, null, 0);
+}
+
+fn expectFail(
+    expected: VerifyError,
+    comptime desc: []const u8,
+    bytecode: []const u8,
+    max_stack: u16,
+    max_locals: u16,
+    smt: ?[]const u8,
+    offset: u16,
+) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const cf = try buildClass(&arena, desc, bytecode, max_stack, max_locals, smt);
+    var spot: Spot = .{};
+    try t.expectError(expected, verify(arena.allocator(), &cf, &cf.methods[0], &spot));
+    try t.expectEqual(offset, spot.bytecode_offset.?);
+}
+
+test "fuzz decode" {
+    try std.testing.fuzz({}, fuzzDecode, .{});
+}
+
+fn fuzzDecode(_: void, smith: *std.testing.Smith) !void {
+    var buf: [128]u8 = undefined;
+    const n = smith.slice(&buf);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var spot: Spot = .{};
+    _ = decode(arena.allocator(), buf[0..n], 0, &spot) catch {};
+}

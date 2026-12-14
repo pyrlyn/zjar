@@ -1,0 +1,151 @@
+//! Textual LLVM IR for the milestone 1 subset.
+//!
+//! The triple and data layout are those of the Zig 0.17.1 clang on
+//! `arm64-apple-macosx15.0.0` (plan.md open question 16 is not closed; this
+//! stage uses the compiler already pinned in mise.toml). Arithmetic is
+//! wrapping: no `nsw` or `nuw`. Shifts are already masked in the IR.
+
+const std = @import("std");
+const lower = @import("lower.zig");
+const bytecode = @import("bytecode.zig");
+
+pub const datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
+pub const triple = "arm64-apple-macosx15.0.0";
+
+pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.print("target datalayout = \"{s}\"\n", .{datalayout});
+    try w.print("target triple = \"{s}\"\n", .{triple});
+    try w.writeAll("declare void @zjar_println_int(i32)\n\n");
+    for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
+    const main_f = ir.funcs[ir.main_func];
+    try w.writeAll("define void @zjar_entry() {\nentry:\n  ");
+    if (main_f.returns_int) {
+        try w.writeAll("call i32 ");
+    } else {
+        try w.writeAll("call void ");
+    }
+    try w.print("@zjar_f{d}(", .{ir.main_func});
+    for (0..main_f.params) |p| {
+        if (p != 0) try w.writeAll(", ");
+        try w.writeAll("i32 0");
+    }
+    try w.writeAll(")\n  ret void\n}\n");
+}
+
+fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func) std.Io.Writer.Error!void {
+    try w.print("; {s}.{s}{s}\n", .{ f.class_name, f.method_name, f.descriptor });
+    if (f.returns_int) {
+        try w.print("define i32 @zjar_f{d}(", .{index});
+    } else {
+        try w.print("define void @zjar_f{d}(", .{index});
+    }
+    for (0..f.params) |p| {
+        if (p != 0) try w.writeAll(", ");
+        try w.print("i32 %a{d}", .{p});
+    }
+    try w.writeAll(") {\n");
+    for (f.blocks, 0..) |b, bi| {
+        try w.print("b{d}:\n", .{b.at});
+        for (b.phis) |phi| {
+            try w.print("  %v{d} = phi i32", .{phi.dst});
+            for (phi.incoming, b.preds, 0..) |inc, pred, i| {
+                if (i != 0) try w.writeAll(",");
+                try w.writeAll(" [ ");
+                try writeVal(w, f, inc orelse 0);
+                try w.print(", %b{d} ]", .{f.blocks[pred].at});
+            }
+            try w.writeAll("\n");
+        }
+        for (b.effects) |e| switch (e) {
+            .bin => |bin| {
+                try w.print("  %v{d} = {s} i32 ", .{ bin.dst, binName(bin.op) });
+                try writeVal(w, f, bin.lhs);
+                try w.writeAll(", ");
+                try writeVal(w, f, bin.rhs);
+                try w.writeAll("\n");
+            },
+            .ineg => |n| {
+                try w.print("  %v{d} = sub i32 0, ", .{n.dst});
+                try writeVal(w, f, n.arg);
+                try w.writeAll("\n");
+            },
+            .call => |c| {
+                try w.writeAll("  ");
+                if (c.dst) |dst| try w.print("%v{d} = ", .{dst});
+                if (ir.funcs[c.func].returns_int) {
+                    try w.writeAll("call i32 ");
+                } else {
+                    try w.writeAll("call void ");
+                }
+                try w.print("@zjar_f{d}(", .{c.func});
+                for (c.args, 0..) |arg, ai| {
+                    if (ai != 0) try w.writeAll(", ");
+                    try w.writeAll("i32 ");
+                    try writeVal(w, f, arg);
+                }
+                try w.writeAll(")\n");
+            },
+            .println => |v| {
+                try w.writeAll("  call void @zjar_println_int(i32 ");
+                try writeVal(w, f, v);
+                try w.writeAll(")\n");
+            },
+        };
+        switch (b.term) {
+            .ret => try w.writeAll("  ret void\n"),
+            .iret => |v| {
+                try w.writeAll("  ret i32 ");
+                try writeVal(w, f, v);
+                try w.writeAll("\n");
+            },
+            .jump => |t| try w.print("  br label %b{d}\n", .{f.blocks[t].at}),
+            .branch => |br| {
+                try w.print("  %c{d} = icmp {s} i32 ", .{ bi, icmp(br.cond) });
+                try writeVal(w, f, br.lhs);
+                try w.writeAll(", ");
+                if (br.rhs) |rhs| {
+                    try writeVal(w, f, rhs);
+                } else {
+                    try w.writeAll("0");
+                }
+                try w.print("\n  br i1 %c{d}, label %b{d}, label %b{d}\n", .{
+                    bi, f.blocks[br.then_block].at, f.blocks[br.else_block].at,
+                });
+            },
+        }
+    }
+    try w.writeAll("}\n\n");
+}
+
+fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Error!void {
+    switch (f.vals[id]) {
+        .param => |p| try w.print("%a{d}", .{p}),
+        .iconst => |n| try w.print("{d}", .{n}),
+        .inst => try w.print("%v{d}", .{id}),
+    }
+}
+
+fn binName(op: bytecode.Bin) []const u8 {
+    return switch (op) {
+        .add => "add",
+        .sub => "sub",
+        .mul => "mul",
+        .@"and" => "and",
+        .@"or" => "or",
+        .xor => "xor",
+        .shl => "shl",
+        .shr => "ashr",
+        .ushr => "lshr",
+    };
+}
+
+fn icmp(cond: bytecode.Cond) []const u8 {
+    return switch (cond) {
+        .eq, .icmpeq => "eq",
+        .ne, .icmpne => "ne",
+        .lt, .icmplt => "slt",
+        .ge, .icmpge => "sge",
+        .gt, .icmpgt => "sgt",
+        .le, .icmple => "sle",
+    };
+}

@@ -7,15 +7,21 @@ const std = @import("std");
 const Io = std.Io;
 const zip = @import("zip.zig");
 const inspect = @import("inspect.zig");
+const compile = @import("compile.zig");
+const link = @import("link.zig");
+const program = @import("program.zig");
+const build_options = @import("build_options");
 
 pub const version = "0.0.0-dev";
 
 const usage =
     \\usage: zjar inspect <app.jar> [--main-class <name>]
+    \\       zjar build <app.jar> -o <output> [--main-class <name>] [--opt none|speed]
     \\       zjar --version
     \\       zjar --help
     \\
-    \\`zjar build` is not implemented yet; see plan.md section 5.
+    \\`build` writes an arm64 Mach-O for the milestone 1 subset. It does not
+    \\fall back to a JVM. `--opt` defaults to none; speed is -O2.
     \\
 ;
 
@@ -50,6 +56,9 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
         try stdout.print("zjar {s}\n", .{version});
         return 0;
     }
+    if (args.len >= 3 and std.mem.eql(u8, args[1], "build")) {
+        return buildCmd(gpa, io, args, stderr);
+    }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "inspect")) {
         var opts: inspect.Options = .{};
         if (args.len == 5 and std.mem.eql(u8, args[3], "--main-class")) {
@@ -62,6 +71,74 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
     }
     try stderr.writeAll(usage);
     return 1;
+}
+
+fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: *Io.Writer) !u8 {
+    var jar: ?[]const u8 = null;
+    var output: ?[]const u8 = null;
+    var main_class: ?[]const u8 = null;
+    var level: link.Level = .none;
+    var i: usize = 2;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
+            i += 1;
+            output = args[i];
+        } else if (std.mem.eql(u8, args[i], "--main-class") and i + 1 < args.len) {
+            i += 1;
+            main_class = args[i];
+        } else if (std.mem.eql(u8, args[i], "--opt") and i + 1 < args.len) {
+            i += 1;
+            if (std.mem.eql(u8, args[i], "none")) {
+                level = .none;
+            } else if (std.mem.eql(u8, args[i], "speed")) {
+                level = .speed;
+            } else {
+                try stderr.writeAll(usage);
+                return 1;
+            }
+        } else if (jar == null and !std.mem.startsWith(u8, args[i], "-")) {
+            jar = args[i];
+        } else {
+            try stderr.writeAll(usage);
+            return 1;
+        }
+    }
+    const jar_path = jar orelse {
+        try stderr.writeAll(usage);
+        return 1;
+    };
+    const out_path = output orelse {
+        try stderr.writeAll(usage);
+        return 1;
+    };
+
+    const limits: zip.Limits = .{};
+    const bytes = Io.Dir.cwd().readFileAlloc(io, jar_path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
+        try stderr.print("zjar: error: {s}: cannot read archive: {t}\n", .{ jar_path, err });
+        return 1;
+    };
+    defer gpa.free(bytes);
+
+    var diag: compile.Diag = .{};
+    defer diag.deinit(gpa);
+    compile.compile(gpa, io, bytes, main_class, out_path, level, build_options.zig_exe, &diag) catch |err| {
+        try stderr.print("zjar: error: {s}", .{jar_path});
+        if (diag.program.entry != null or diag.program.class_name != null or diag.program.bytecode_offset != null) {
+            try stderr.writeAll(": ");
+            try program.writeError(&diag.program, err, stderr);
+        } else {
+            try stderr.print(": {t}", .{err});
+        }
+        if (diag.detail.items.len != 0) {
+            try stderr.writeAll("\n");
+            try stderr.writeAll(diag.detail.items);
+            if (diag.detail.items[diag.detail.items.len - 1] != '\n') try stderr.writeAll("\n");
+        } else {
+            try stderr.writeAll("\n");
+        }
+        return 1;
+    };
+    return 0;
 }
 
 fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
@@ -94,4 +171,8 @@ test {
     _ = @import("manifest.zig");
     _ = @import("inspect.zig");
     _ = @import("classfile.zig");
+    _ = @import("opcode.zig");
+    _ = @import("bytecode.zig");
+    _ = @import("program.zig");
+    _ = @import("lower.zig");
 }

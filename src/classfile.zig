@@ -4,7 +4,7 @@
 //! `parse` checks the format: every read is bounded, every constant-pool
 //! reference is checked for range and kind, names and descriptors are
 //! validated, and attribute lengths must match their contents. It does not
-//! decode instructions or verify bytecode; that is the next stage. Which
+//! decode instructions; the verifier does that from `Code.code`. Which
 //! class-file versions a build accepts is a policy decided by the caller
 //! (plan.md open question 3); `parse` only rejects versions whose format it
 //! cannot read and constants the declared version does not allow.
