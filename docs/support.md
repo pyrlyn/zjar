@@ -158,7 +158,15 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x48` | `dstore_1` | |
 | `0x49` | `dstore_2` | |
 | `0x4a` | `dstore_3` | |
+| `0x63` | `dadd` | IEEE 754, see [Floating point](#floating-point) |
+| `0x67` | `dsub` | IEEE 754, see [Floating point](#floating-point) |
+| `0x6b` | `dmul` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6f` | `ddiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x77` | `dneg` | flips the sign, also of a zero |
+| `0x87` | `i2d` | exact |
+| `0x8a` | `l2d` | rounds to nearest, ties to even |
+| `0x8e` | `d2i` | NaN gives 0, out of range gives the nearest limit |
+| `0x8f` | `d2l` | NaN gives 0, out of range gives the nearest limit |
 | `0x97` | `dcmpl` | -1 if an operand is NaN |
 | `0x98` | `dcmpg` | 1 if an operand is NaN |
 | `0xaf` | `dreturn` | |
@@ -167,13 +175,15 @@ The stack instructions work on `int`, `long` and `double` in every form of JVMS 
 
 ### Floating point
 
-`double` works in locals, arguments, results and constants, with division and all six comparisons. Every other `double` instruction is refused: `dadd`, `dsub`, `dmul`, `drem`, `dneg` and the conversions to and from `double`. So are `println(double)` and everything about `float`.
+`double` works in locals, arguments, results and constants, with addition, subtraction, multiplication, division, negation, all six comparisons and the conversions from and to `int` and `long`. `drem`, arrays and fields of `double`, `println(double)` and everything about `float` are refused.
 
-`ddiv` never throws in Java. Dividing by zero gives an infinity or NaN, so it does not depend on the exception support that [integer division](#division) waits for. It becomes LLVM `fdiv` without fast-math flags. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes.
+`ddiv` never throws in Java. Dividing by zero gives an infinity or NaN, so it does not depend on the exception support that [integer division](#division) waits for. The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes.
 
 A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
 
-Which NaN a division produces is not specified here. No supported instruction can tell one from another.
+`d2i` and `d2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range.
+
+Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
 
 ### Division
 

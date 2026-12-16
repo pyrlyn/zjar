@@ -1,0 +1,16 @@
+Main.show:(D)V * ddiv dsub dmul d2l l2d
+Main.add:(DD)D * dload_0 dload_2 dadd dreturn
+Main.subtract:(DD)D * dload_0 dload_2 dsub dreturn
+Main.multiply:(DD)D * dload_0 dload_2 dmul dreturn
+Main.negate:(D)D * dload_0 dneg dreturn
+Main.ofInt:(I)D arg=0 arg=-1 arg=-2147483648 arg=2147483647 i2d
+Main.ofLong:(J)D * l2d
+Main.toInt:(D)I * d2i
+Main.toLong:(D)J * d2l
+Main.convert:(D)V * i2b i2c
+Main.multiplyAdd:(DDD)D * dmul dadd
+Main.multiplySubtract:(DDD)D * dmul dsub
+Main.residue:(I)D arg=1000 *
+Main.there:(DD)D * dadd dsub
+Main.squareRoot:(D)D *
+Main.grow:(I)I arg=20 *

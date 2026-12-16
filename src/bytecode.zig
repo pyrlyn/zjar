@@ -162,6 +162,33 @@ pub const Bin = enum {
     }
 };
 
+/// Conversions between types that are values here. `Narrow` has the others.
+pub const Conv = enum {
+    i2l,
+    i2d,
+    l2i,
+    l2d,
+    /// NaN gives 0 and a value out of range the nearest limit (JVMS 6.5 d2i).
+    d2i,
+    d2l,
+
+    pub fn from(c: Conv) Prim {
+        return switch (c) {
+            .i2l, .i2d => .int,
+            .l2i, .l2d => .long,
+            .d2i, .d2l => .double,
+        };
+    }
+
+    pub fn to(c: Conv) Prim {
+        return switch (c) {
+            .l2i, .d2i => .int,
+            .i2l, .d2l => .long,
+            .i2d, .l2d => .double,
+        };
+    }
+};
+
 pub const Cmp = enum {
     lcmp,
     /// -1 if an operand is NaN.
@@ -262,8 +289,7 @@ pub const InstOp = union(enum) {
     /// The count of a shift is an int for both types.
     bin: struct { op: Bin, ty: Prim },
     neg: Prim,
-    i2l,
-    l2i,
+    conv: Conv,
     cmp: Cmp,
     shuffle: Shuffle,
     narrow: Narrow,
@@ -629,27 +655,39 @@ fn exec(
             try w.pushPrim(ty);
             return .{ .bin = .{ .op = op, .ty = ty } };
         },
-        0x6f => {
+        0x63, 0x67, 0x6b, 0x6f => {
             try w.popPrim(.double);
             try w.popPrim(.double);
             try w.pushPrim(.double);
-            return .{ .bin = .{ .op = .div, .ty = .double } };
+            return .{ .bin = .{ .op = switch (in.op) {
+                0x63 => .add,
+                0x67 => .sub,
+                0x6b => .mul,
+                else => .div,
+            }, .ty = .double } };
         },
-        0x74, 0x75 => {
-            const ty: Prim = if (in.op == 0x74) .int else .long;
+        0x74, 0x75, 0x77 => {
+            const ty: Prim = switch (in.op) {
+                0x74 => .int,
+                0x75 => .long,
+                else => .double,
+            };
             try w.popPrim(ty);
             try w.pushPrim(ty);
             return .{ .neg = ty };
         },
-        0x85 => {
-            try w.popInt();
-            try w.pushPrim(.long);
-            return .i2l;
-        },
-        0x88 => {
-            try w.popPrim(.long);
-            try w.push(.int);
-            return .l2i;
+        0x85, 0x87, 0x88, 0x8a, 0x8e, 0x8f => {
+            const conv: Conv = switch (in.op) {
+                0x85 => .i2l,
+                0x87 => .i2d,
+                0x88 => .l2i,
+                0x8a => .l2d,
+                0x8e => .d2i,
+                else => .d2l,
+            };
+            try w.popPrim(conv.from());
+            try w.pushPrim(conv.to());
+            return .{ .conv = conv };
         },
         0x94, 0x97, 0x98 => {
             const cmp: Cmp = switch (in.op) {

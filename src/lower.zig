@@ -44,8 +44,10 @@ pub const Effect = union(enum) {
     /// Both operands have the type `ty`, also in a shift.
     bin: struct { dst: Value, op: bytecode.Bin, ty: Prim, lhs: Value, rhs: Value },
     neg: struct { dst: Value, ty: Prim, arg: Value },
-    /// Int to long with or without the sign, or the low half of a long.
-    conv: struct { dst: Value, op: enum { sext, zext, trunc }, arg: Value },
+    /// A JVM conversion.
+    conv: struct { dst: Value, op: bytecode.Conv, arg: Value },
+    /// A masked shift count, an int, as a long.
+    zext: struct { dst: Value, arg: Value },
     /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
     cmp: struct { dst: Value, op: bytecode.Cmp, lhs: Value, rhs: Value },
     call: struct { dst: ?Value, func: usize, args: []Value },
@@ -228,7 +230,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                         rhs = masked;
                         if (bin.ty == .long) {
                             rhs = try addVal(&vals, arena, .inst);
-                            try effects[bi].append(arena, .{ .conv = .{ .dst = rhs, .op = .zext, .arg = masked } });
+                            try effects[bi].append(arena, .{ .zext = .{ .dst = rhs, .arg = masked } });
                         }
                     }
                     const dst = try addVal(&vals, arena, .inst);
@@ -241,17 +243,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .neg = .{ .dst = dst, .ty = ty, .arg = arg } });
                     try pushPrim(&stack, arena, ty, dst);
                 },
-                .i2l => {
-                    const arg = try pop(&stack);
+                .conv => |op| {
+                    const arg = try popPrim(&stack, op.from());
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = .sext, .arg = arg } });
-                    try pushPrim(&stack, arena, .long, dst);
-                },
-                .l2i => {
-                    const arg = try popPrim(&stack, .long);
-                    const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = .trunc, .arg = arg } });
-                    try push(&stack, arena, dst);
+                    try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = op, .arg = arg } });
+                    try pushPrim(&stack, arena, op.to(), dst);
                 },
                 .cmp => |op| {
                     const rhs = try popPrim(&stack, op.operand());
@@ -502,6 +498,42 @@ test "java shift is masked before it reaches LLVM" {
     try t.expect(std.mem.indexOf(u8, text, "shl i32") != null);
     try t.expect(std.mem.indexOf(u8, text, "nsw") == null);
     try t.expect(std.mem.indexOf(u8, text, "nuw") == null);
+}
+
+test "double arithmetic and conversions use the LLVM operations with Java results" {
+    const double1 = [_]bytecode.Ty{ .double, .double2 };
+    const load: bytecode.InstOp = .{ .load = .{ .slot = 0, .ty = .double } };
+    for ([_]struct { []const bytecode.InstOp, []const u8 }{
+        // Not `0 - x`, which gives 0.0 for 0.0.
+        .{ &.{ load, .{ .neg = .double } }, "= fneg double %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .add, .ty = .double } } }, "= fadd double %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .sub, .ty = .double } } }, "= fsub double %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .mul, .ty = .double } } }, "= fmul double %v" },
+        // Plain `fptosi` has no defined result for NaN or out of range.
+        .{ &.{ load, .{ .conv = .d2i }, .{ .conv = .i2d } }, "= call i32 @llvm.fptosi.sat.i32.f64(double %v" },
+        .{ &.{ load, .{ .conv = .d2l }, .{ .conv = .l2d } }, "= call i64 @llvm.fptosi.sat.i64.f64(double %v" },
+        .{ &.{ load, .{ .conv = .d2l }, .{ .conv = .l2d } }, "= sitofp i64 %v" },
+    }) |case| {
+        var insts: std.ArrayList(bytecode.Inst) = .empty;
+        defer insts.deinit(t.allocator);
+        for (case[0], 0..) |op, i| try insts.append(t.allocator, .{ .at = @intCast(i), .op = op, .leader = i == 0, .locals = if (i == 0) &double1 else &.{} });
+        try insts.append(t.allocator, .{ .at = @intCast(case[0].len), .op = .{ .ret_value = .double }, .leader = false });
+        const methods = [_]program.VerifiedMethod{.{
+            .entry_name = "T.class",
+            .class_name = "T",
+            .method_name = "m",
+            .descriptor = "(D)D",
+            .insts = insts.items,
+        }};
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
+        var w: std.Io.Writer.Allocating = .init(t.allocator);
+        defer w.deinit();
+        try @import("llvm_emit.zig").emit(&ir, &w.writer);
+        try t.expect(std.mem.indexOf(u8, w.written(), case[1]) != null);
+    }
 }
 
 test "double division and comparisons keep the Java results" {

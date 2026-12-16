@@ -19,7 +19,8 @@ pub const zig_target = "aarch64-macos.15.0";
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n\n");
+    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n");
+    try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n\n");
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
     // `main` has no parameters here and returns void.
     try w.print("define void @zjar_entry() {{\nentry:\n  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
@@ -60,22 +61,44 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
         }
         for (b.effects) |e| switch (e) {
             .bin => |bin| {
-                try w.print("  %v{d} = {s} {s} ", .{ bin.dst, binName(bin.op), tyName(bin.ty) });
+                try w.print("  %v{d} = {s} {s} ", .{ bin.dst, binName(bin.op, bin.ty), tyName(bin.ty) });
                 try writeVal(w, f, bin.lhs);
                 try w.writeAll(", ");
                 try writeVal(w, f, bin.rhs);
                 try w.writeAll("\n");
             },
             .neg => |n| {
-                try w.print("  %v{d} = sub {s} 0, ", .{ n.dst, tyName(n.ty) });
+                // `0 - x` would give 0.0 for 0.0, where Java gives -0.0.
+                const inst: []const u8 = if (n.ty == .double) "fneg double " else "sub ";
+                try w.print("  %v{d} = {s}", .{ n.dst, inst });
+                if (n.ty != .double) try w.print("{s} 0, ", .{tyName(n.ty)});
                 try writeVal(w, f, n.arg);
                 try w.writeAll("\n");
             },
             .conv => |c| {
-                const from: bytecode.Prim, const to: bytecode.Prim = if (c.op == .trunc) .{ .long, .int } else .{ .int, .long };
-                try w.print("  %v{d} = {s} {s} ", .{ c.dst, @tagName(c.op), tyName(from) });
+                const from = tyName(c.op.from());
+                const to = tyName(c.op.to());
+                const inst: []const u8 = switch (c.op) {
+                    .i2l => "sext",
+                    .l2i => "trunc",
+                    .i2d, .l2d => "sitofp",
+                    // `fptosi` is undefined for NaN and out of range; the
+                    // saturating intrinsic gives what JVMS 6.5 asks for.
+                    .d2i, .d2l => {
+                        try w.print("  %v{d} = call {s} @llvm.fptosi.sat.{s}.f64(double ", .{ c.dst, to, to });
+                        try writeVal(w, f, c.arg);
+                        try w.writeAll(")\n");
+                        continue;
+                    },
+                };
+                try w.print("  %v{d} = {s} {s} ", .{ c.dst, inst, from });
                 try writeVal(w, f, c.arg);
-                try w.print(" to {s}\n", .{tyName(to)});
+                try w.print(" to {s}\n", .{to});
+            },
+            .zext => |z| {
+                try w.print("  %v{d} = zext i32 ", .{z.dst});
+                try writeVal(w, f, z.arg);
+                try w.writeAll(" to i64\n");
             },
             .cmp => |c| {
                 // greater - less. Of the two conditions on doubles, the
@@ -157,11 +180,12 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
     }
 }
 
-fn binName(op: bytecode.Bin) []const u8 {
+fn binName(op: bytecode.Bin, ty: bytecode.Prim) []const u8 {
+    const double = ty == .double;
     return switch (op) {
-        .add => "add",
-        .sub => "sub",
-        .mul => "mul",
+        .add => if (double) "fadd" else "add",
+        .sub => if (double) "fsub" else "sub",
+        .mul => if (double) "fmul" else "mul",
         .div => "fdiv",
         .@"and" => "and",
         .@"or" => "or",
