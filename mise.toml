@@ -18,6 +18,10 @@ run = "zig build test --summary all"
 description = "Build fixture JARs from source, record the JVM oracle, compare zjar build"
 run = "scripts/fixtures.sh"
 
+[tasks."test:integers"]
+description = "Extended int/long differential fixtures with an optional seed"
+run = "scripts/fixtures.sh --integers"
+
 [tasks."test:fuzz"]
 description = "Bounded fuzz smoke run of the inspect path and the class-file parser"
 run = "zig build test --fuzz=15000"

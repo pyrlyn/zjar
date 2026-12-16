@@ -50,7 +50,17 @@ mise run build
 mise run test
 ```
 
-`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles every fixture under `fixtures/m1/` and `fixtures/ints/` with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed`, runs it with an empty environment in a sandbox that hides the JDK, and compares those three results with the JVM. It checks that each binary is an arm64 Mach-O that links only `libSystem`, and that a second build gives the same bytes. The fixtures under `fixtures/negative/`, and JARs the script damages on purpose, must be refused with the expected text (`expected.stderr` of the fixture); a refused build must not create an output file or change an existing one. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
+`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles the fixtures under `fixtures/m1/` and `fixtures/ints/` and the generated programs with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed`, runs it with an empty environment in a sandbox that hides the JDK, and compares those three results with the JVM. It checks that each binary is an arm64 Mach-O that links only `libSystem`, and that a second build gives the same bytes. The fixtures under `fixtures/negative/`, and JARs the script damages on purpose, must be refused with the expected text (`expected.stderr` of the fixture); a refused build must not create an output file or change an existing one. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
+
+[Generate.java](fixtures/Generate.java) builds four programs covering `int` and `long` with dense and sparse switches. Each uses 22 inputs including edge cases and values from seed `0x5eed17`. The Java 17 oracle runs with `-Xint`. For an extended run with 256 additional inputs per program, pass a seed in decimal or hex.
+
+```bash
+mise run test:integers -- 0x5eed17
+```
+
+[The coverage check](scripts/coverage.awk) reads the arithmetic, conversion and comparison rows of [the support table](docs/support.md) and checks `javap -p -s -c` on each JAR. It follows straight-line calls from `main` through `run` to each printed helper result. Each helper must execute the expected instruction immediately after loading its parameters. A control recompiles one program without the addition in `op_iadd` and requires rejection even though `mix` still adds.
+
+Look in `build/fixtures/seeded/<case>/` or `build/integers/seeded/<case>/` for the source, JAR, disassembly, and separate stdout, stderr and status files for Java and both binaries. Each line of `results` identifies the method, instruction and input behind the corresponding output line.
 
 ```bash
 zjar build app.jar -o app

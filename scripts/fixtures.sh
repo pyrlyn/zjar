@@ -8,8 +8,17 @@
 # fail without leaving an output file.
 set -eu
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 out="$root/build/fixtures"
+seed=0x5eed17
+extra=0
+repeat="mise run test:fixtures"
+if [ "${1-}" = --integers ]; then
+    out="$root/build/integers"
+    seed=${2:-$seed}
+    extra=256
+    repeat="mise run test:integers -- $seed"
+fi
 zjar="$root/zig-out/bin/zjar"
 timeout_s=30
 # Fixed timestamp so repeated JAR builds are byte-identical.
@@ -22,16 +31,29 @@ bounded() {
 
 fail() {
     echo "fixtures: FAIL: $*" >&2
+    if [ "${suite-}" = seeded ]; then
+        echo "seed=$seed fixture=$name ${context-}" >&2
+        echo "repeat: $repeat" >&2
+    fi
     exit 1
 }
 
-# Native programs run where the JDK of this script cannot be read or started.
-java_home=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')
+# Hide the oracle JDK and block launchers and JVM libraries from other JDKs.
+# Only the binary under test may be executed.
+properties=$(java -XshowSettings:properties -version 2>&1)
+echo "$properties" | grep -q ' java.specification.version = 17$' || fail "Java 17 required for the oracle"
+java_home=$(echo "$properties" | sed -n 's/^ *java.home = //p')
 [ -x "$java_home/bin/java" ] || fail "cannot find the JDK of 'java'"
 java_home=$(cd "$java_home" && pwd -P)
-no_java="(version 1)(allow default)(deny file-read* process-exec* (subpath \"$java_home\"))"
-/usr/bin/sandbox-exec -p "$no_java" /usr/bin/true || fail "sandbox-exec does not work on this host"
-if /usr/bin/sandbox-exec -p "$no_java" "$java_home/bin/java" -version >/dev/null 2>&1; then
+no_java='(version 1)(allow default)
+    (deny file-read* (subpath (param "JDK")) (regex #"/(bin/java|lib/modules|libjvm[.]dylib)$"))
+    (deny process-exec*)
+    (allow process-exec* (literal (param "BIN")))'
+sandboxed() {
+    bounded env -i /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "$no_java" "$@"
+}
+sandboxed /usr/bin/true || fail "sandbox-exec does not work on this host"
+if sandboxed "$java_home/bin/java" -version >/dev/null 2>&1; then
     fail "the sandbox does not hide the JDK"
 fi
 
@@ -66,18 +88,57 @@ javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 
 (cd "$root" && zig build)
 
+coverage() {
+    bounded javap -p -s -c -classpath "$1" com.example.Main >"$2/javap.txt" || return 1
+    awk -v name="$name" -f "$root/scripts/coverage.awk" "$root/docs/support.md" "$2/javap.txt"
+}
+
+# Recompile the real source with iadd removed only from its probe. mix
+# still contains iadd, so a class-wide search would accept this mutant.
+control() {
+    mutant="$out/control"
+    mkdir -p "$mutant"
+    sed '/static int op_iadd(/s/return x + y;/return x;/' "$work/src/com/example/Main.java" >"$mutant/Main.java"
+    bounded javac --release 17 -d "$mutant" "$mutant/Main.java"
+    if coverage "$mutant" "$mutant" >"$mutant/results" 2>"$mutant/error"; then
+        fail "coverage accepted a missing iadd"
+    fi
+    grep -qF 'method=op_iadd:(III)I instruction=iadd first operation was ireturn' "$mutant/error" \
+        || fail "unexpected control failure: $(cat "$mutant/error")"
+    echo "fixtures: ok: coverage rejected the missing iadd in op_iadd"
+}
+
 rm -rf "$out"
+bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
+    || fail "generation failed (seed=$seed, repeat: $repeat)"
+set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
+if [ "$extra" = 0 ]; then
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/
+fi
 count=0
-for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
+for dir do
     dir=${dir%/}
     name=$(basename "$dir")
     suite=$(basename "$(dirname "$dir")")
     work="$out/$suite/$name"
+    context="method=main instruction=invokestatic"
     fixture_jar "$dir" "$work" "$name"
+    if [ "$suite" = seeded ]; then
+        if ! coverage "$work/$name.jar" "$work" >"$work/results" 2>"$work/coverage.stderr"; then
+            context=$(cat "$work/coverage.stderr")
+            fail "bytecode coverage failed"
+        fi
+        if [ "$name" = int-dense ]; then control; fi
+    fi
 
     status=0
-    bounded java -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
+    bounded java -Xint -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
+    if [ "$suite" = seeded ]; then
+        [ "$status" = 0 ] || fail "Java exited $status: $(cat "$work/oracle.stderr")"
+        [ "$(wc -l <"$work/oracle.stdout")" -eq "$(wc -l <"$work/results")" ] \
+            || fail "incomplete Java output"
+    fi
 
     bounded "$zjar" inspect "$work/$name.jar" >"$work/inspect.stdout" 2>"$work/inspect.stderr" \
         || fail "$suite/$name: zjar inspect failed: $(cat "$work/inspect.stderr")"
@@ -116,14 +177,20 @@ for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
             >"$work/build.stdout" 2>"$work/build.stderr" \
             || fail "$suite/$name: zjar build --opt $opt failed: $(cat "$work/build.stderr")"
         [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
-        # No variable of this shell reaches the program: no PATH, no JAVA_HOME.
         nstatus=0
-        # The sandbox hides the JDK from it.
-        bounded env -i /usr/bin/sandbox-exec -p "$no_java" "$native" \
-            >"$work/native.stdout" 2>"$work/native.stderr" || nstatus=$?
-        cmp -s "$work/oracle.stdout" "$work/native.stdout" \
-            || fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
-        cmp -s "$work/oracle.stderr" "$work/native.stderr" \
+        sandboxed "$native" >"$native.stdout" 2>"$native.stderr" || nstatus=$?
+        echo "$nstatus" >"$native.status"
+        if ! cmp -s "$work/oracle.stdout" "$native.stdout"; then
+            if [ "$suite" = seeded ]; then
+                context=$(awk -v oracle="$work/oracle.stdout" -v actual="$native.stdout" '
+                    { if ((getline a < oracle) != 1 || (getline b < actual) != 1 ||
+                          ("x" a) != ("x" b)) { print; exit } }
+                ' "$work/results")
+                context=${context:-method=run instruction=invokevirtual}
+            fi
+            fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
+        fi
+        cmp -s "$work/oracle.stderr" "$native.stderr" \
             || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
         [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
 
@@ -138,6 +205,10 @@ for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
 done
 
 [ "$count" -gt 0 ] || fail "no fixtures found"
+if [ "$extra" != 0 ]; then
+    echo "fixtures: $count passed (seed=$seed)"
+    exit 0
+fi
 
 # CLI negative checks: a damaged archive fails with a non-zero status, names
 # the input on stderr and writes nothing to stdout.
