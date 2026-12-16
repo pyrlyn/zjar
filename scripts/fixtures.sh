@@ -336,6 +336,10 @@ refuse_build no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
 damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
 refuse_build preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
 damaged_jar java-16 'substr($_, 7, 1) = "\x3c"'
+bounded "$zjar" inspect "$neg/java-16.jar" >"$neg/stdout" 2>"$neg/stderr" \
+    || fail "inspect failed on Java 16: $(cat "$neg/stderr")"
+grep -qxF '  - class-file version 60.0 (build accepts only 61.0)' "$neg/stdout" \
+    || fail "inspect did not explain the Java 16 version mismatch: $(cat "$neg/stdout")"
 refuse_build java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
 
 # A manifest without Main-Class.

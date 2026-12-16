@@ -16,7 +16,7 @@ const safe = @import("text.zig").safe;
 
 /// M1 builds require version 61.0 (Java 17) for every class in the JAR.
 /// Inspection also reports other versions the parser can read.
-pub const baseline_major: u16 = 61;
+pub const baseline_major: u16 = program.java_17_major;
 
 pub const Diagnostic = struct {
     /// JAR entry the error concerns, if any.
@@ -196,7 +196,7 @@ pub fn run(
             // JVMS 4.1: from major 56 on, only 0 and 65535 are defined.
             try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} is not valid (minor must be 0 or 65535)", .{ major, minor }))
         else if (major != baseline_major)
-            try notes.append(gpa, try std.fmt.allocPrint(gpa, "major version {d} differs from the milestone 1 baseline {d} (accepted set: plan.md open question 3)", .{ major, baseline_major }));
+            try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} (build accepts only {d}.0)", .{ major, minor, baseline_major }));
     }
 
     try out.writeAll("notes:\n");
@@ -395,7 +395,7 @@ test "milestone 1 refusals are reported as notes" {
     try t.expect(std.mem.indexOf(u8, report, "Main-Class a.Missing has no entry a/Missing.class") != null);
     try t.expect(std.mem.indexOf(u8, report, "Multi-Release: true") != null);
     try t.expect(std.mem.indexOf(u8, report, "Class-Path: lib.jar") != null);
-    try t.expect(std.mem.indexOf(u8, report, "major version 52 differs") != null);
+    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 52.0 (build accepts only 61.0)\n") != null);
     try t.expect(std.mem.indexOf(u8, report, "preview class files") != null);
     try t.expect(std.mem.indexOf(u8, report, "a/Misnamed.class declares class a/Other") != null);
 }
