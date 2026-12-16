@@ -4,20 +4,66 @@ import java.util.Random;
 
 /** Generates standalone Java 17 sources. Only the generator uses Random. */
 public final class Generate {
-    private static final long SEED = 0x5eed17L;
-
     public static void main(String[] args) throws Exception {
-        Random random = new Random(SEED);
+        Random random = new Random(Long.decode(args[1]));
+        int extra = Integer.parseInt(args[2]);
         for (String type : new String[]{"int", "long"}) {
             for (String shape : new String[]{"dense", "sparse"}) {
                 Path dir = Path.of(args[0], type + "-" + shape, "src/com/example");
                 Files.createDirectories(dir);
-                Files.writeString(dir.resolve("Main.java"), program(random, type, shape));
+                Files.writeString(dir.resolve("Main.java"), program(random, type, shape, extra));
             }
         }
     }
 
-    private static String program(Random random, String type, String shape) {
+    // One printed result per helper. Keep the operation before any control flow
+    // so checking the bytecode up to its first branch proves it is executed.
+    private static class Probes {
+        final String type;
+        final StringBuilder methods = new StringBuilder();
+        final StringBuilder prints = new StringBuilder();
+
+        void add(String opcode, String result, String expression) {
+            methods.append("    static " + result + " op_" + opcode + "(" + type + " x, "
+                    + type + " y, int n) { return " + expression + "; }\n");
+            prints.append("        System.out.println(op_" + opcode + "(x, y, n));\n");
+        }
+
+        Probes(String type) {
+            this.type = type;
+            String prefix = type.substring(0, 1);
+            add(prefix + "add", type, "x + y");
+            add(prefix + "sub", type, "x - y");
+            add(prefix + "mul", type, "x * y");
+            add(prefix + "neg", type, "-x");
+            add(prefix + "and", type, "x & y");
+            add(prefix + "or", type, "x | y");
+            add(prefix + "xor", type, "x ^ y");
+            add(prefix + "shl", type, "x << n");
+            add(prefix + "shr", type, "x >> n");
+            add(prefix + "ushr", type, "x >>> n");
+            if (type.equals("long")) {
+                add("l2i", "int", "(int) x");
+                add("lcmp", "int", "x < y ? -1 : x == y ? 0 : 1");
+            } else {
+                add("iinc", "int", "++x");
+                add("iinc_w", "int", "x += 300");
+                add("i2l", "long", "(long) x");
+                add("i2b", "int", "(byte) x");
+                add("i2s", "int", "(short) x");
+                add("i2c", "int", "(char) x");
+                // javac branches to the false arm of a conditional expression.
+                String[] conditions = {"eq", "ne", "lt", "ge", "gt", "le"};
+                String[] inverse = {"!=", "==", ">=", "<", "<=", ">"};
+                for (int i = 0; i < conditions.length; i++) {
+                    add("if" + conditions[i], "int", "x " + inverse[i] + " 0 ? 1 : 0");
+                    add("if_icmp" + conditions[i], "int", "x " + inverse[i] + " y ? 1 : 0");
+                }
+            }
+        }
+    }
+
+    private static String program(Random random, String type, String shape, int extra) {
         boolean wide = type.equals("long");
         String limits = wide ? "Long" : "Integer";
         String[] ops = {"+", "-", "*", "^", "&", "|"};
@@ -33,53 +79,46 @@ public final class Generate {
         String low = shape.equals("dense") ? "-1" : "Integer.MIN_VALUE";
         String high = shape.equals("dense") ? "1" : "Integer.MAX_VALUE";
         StringBuilder calls = new StringBuilder();
-        for (int n : new int[]{Integer.MIN_VALUE, -65, -64, -33, -32, -1, 0, 1,
-                               31, 32, 33, 63, 64, 65, Integer.MAX_VALUE}) {
+        int[] counts = {Integer.MIN_VALUE, -65, -64, -33, -32, -1, 0, 1,
+                        31, 32, 33, 63, 64, 65, Integer.MAX_VALUE};
+        for (int i = 0; i < counts.length + extra; i++) {
+            int n = i < counts.length ? counts[i] : random.nextInt();
             String x = wide ? random.nextLong() + "L" : Integer.toString(random.nextInt());
             String y = wide ? random.nextLong() + "L" : Integer.toString(random.nextInt());
             calls.append("        run(" + x + ", " + y + ", " + n + ");\n");
         }
 
-        // Parameters keep javac from folding the operations on edge values.
+        Probes probes = new Probes(type);
         return """
                 package com.example;
 
                 public final class Main {
-                    static %1$s mix(%1$s x, %1$s y, int n) {
-                        %1$s v = x < y ? x + y : x - y;
-                %2$s
-                        return v ^ switch (n) {
+                %1$s
+                    static %2$s mix(%2$s x, %2$s y, int n) {
+                        %2$s selected = switch (n) {
                             case %3$s -> x << n;
                             case 0 -> -y;
                             case %4$s -> x >>> n;
                             default -> x >> n;
                         };
+                        %2$s v = x < y ? x + y : x - y;
+                %5$s        return v ^ selected;
                     }
 
-                    static void run(%1$s x, %1$s y, int n) {
-                        System.out.println(x + y);
-                        System.out.println(x - y);
-                        System.out.println(x * y);
-                        System.out.println(-x);
-                        System.out.println(x << n);
-                        System.out.println(x >> n);
-                        System.out.println(x >>> n);
-                        System.out.println((long) (int) x);
-                        System.out.println((byte) x);
-                        System.out.println((short) x);
-                        System.out.println((int) (char) x);
-                        System.out.println(mix(x, y, n));
+                    static void run(%2$s x, %2$s y, int n) {
+                %6$s        System.out.println(mix(x, y, n));
                     }
 
                     public static void main(String[] args) {
-                        run(%5$s.MAX_VALUE, 1, -1);
-                        run(%5$s.MIN_VALUE, 1, 0);
-                        run(%5$s.MIN_VALUE, -1, 1);
+                        run(%7$s.MAX_VALUE, 1, -1);
+                        run(%7$s.MIN_VALUE, 1, 0);
+                        run(%7$s.MIN_VALUE, -1, 1);
                         run(-1, -1, 31);
                         run(-1, -1, 63);
-                %6$s
-                    }
+                        run(0, 0, 32);
+                        run(0x80ff, 0x7fff, 64);
+                %8$s    }
                 }
-                """.formatted(type, steps.toString().stripTrailing(), low, high, limits, calls.toString().stripTrailing());
+                """.formatted(probes.methods, type, low, high, steps, probes.prints, limits, calls);
     }
 }
