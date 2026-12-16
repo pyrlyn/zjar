@@ -1,2 +1,4 @@
-Main.down:(I)I * iinc arg=5 arg=6
+Main.down:(I)I *
+Main.down:(I)I arg=5 if_icmple ireturn
+Main.down:(I)I arg=6 iinc:0,-3 ireturn
 Main.pick:(III)I * isub imul

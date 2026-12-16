@@ -19,16 +19,14 @@ Ops.rawLcmp:(JJ)I * lcmp ireturn
 Ops.jumps:(I)I goto_w:far-forward goto_w:far-backward goto imul isub
 Ops.longSlots:(J)J lstore:255 lload:255 lstore_w:256 lload_w:256
 Ops.longSlots:(J)J lstore_w:32767 lload_w:32767 lstore_w:32768 lload_w:32768 lstore_w:65533 lload_w:65533
-Ops.increments:(I)V arg=-2147483648 arg=2147483647
-Ops.increments:(I)V iinc_w:255,-32768 iinc_w:255,-129 iinc:255,-128
-Ops.increments:(I)V iinc:255,-1 iinc:255,0 iinc:255,1
-Ops.increments:(I)V iinc:255,127 iinc_w:255,128 iinc_w:255,32767
-Ops.increments:(I)V iinc_w:256,-32768 iinc_w:256,-129 iinc_w:256,-128
-Ops.increments:(I)V iinc_w:256,-1 iinc_w:256,0 iinc_w:256,1
-Ops.increments:(I)V iinc_w:256,127 iinc_w:256,128 iinc_w:256,32767
-Ops.highIncrements:(I)V arg=-2147483648 arg=2147483647
-Ops.highIncrements:(I)V istore_w:32767 iload_w:32767 iinc_w:32767,-32768 iinc_w:32767,32767
-Ops.highIncrements:(I)V istore_w:32768 iload_w:32768 iinc_w:32768,-32768 iinc_w:32768,32767
-Ops.highIncrements:(I)V istore_w:65534 iload_w:65534 iinc_w:65534,-32768 iinc_w:65534,32767
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc_w:255,-32768 iinc_w:255,-129 iinc:255,-128
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc:255,-1 iinc:255,0 iinc:255,1
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc:255,127 iinc_w:255,128 iinc_w:255,32767
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc_w:256,-32768 iinc_w:256,-129 iinc_w:256,-128
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc_w:256,-1 iinc_w:256,0 iinc_w:256,1
+Ops.increments:(I)V arg=-2147483648 arg=2147483647 iinc_w:256,127 iinc_w:256,128 iinc_w:256,32767
+Ops.highIncrements:(I)V arg=-2147483648 arg=2147483647 istore_w:32767 iload_w:32767 iinc_w:32767,-32768 iinc_w:32767,32767
+Ops.highIncrements:(I)V arg=-2147483648 arg=2147483647 istore_w:32768 iload_w:32768 iinc_w:32768,-32768 iinc_w:32768,32767
+Ops.highIncrements:(I)V arg=-2147483648 arg=2147483647 istore_w:65534 iload_w:65534 iinc_w:65534,-32768 iinc_w:65534,32767
 Ops.constants:(I)I iconst_m1 iconst_0 iconst_1 iconst_2 iconst_3 iconst_4 iconst_5 bipush sipush ldc ldc_w
 Main.main:([Ljava/lang/String;)V invokestatic return

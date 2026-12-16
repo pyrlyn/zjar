@@ -1,3 +1,8 @@
-Main.loop:(I)J * lcmp arg=0 arg=1
-Main.slots:(I)J * iinc arg=0 arg=1
-Main.select:(IJ)J * ifle i2l arg=0 arg=-2147483648
+Main.loop:(I)J *
+Main.loop:(I)J arg=0 lcmp lreturn
+Main.loop:(I)J arg=1 lmul lreturn
+Main.slots:(I)J *
+Main.slots:(I)J arg=0 if_icmpge lreturn
+Main.slots:(I)J arg=1 imul iinc lreturn
+Main.select:(IJ)J *
+Main.select:(IJ)J arg=0 arg=-2147483648 ifle i2l

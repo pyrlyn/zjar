@@ -190,6 +190,36 @@ trace_control() {
     echo "fixtures: ok: coverage rejected the skipped call to Ops.jumps"
 }
 
+# Guard against accidentally dropping a selector or an argument from the plan.
+increment_count() {
+    awk '
+        $1 ~ /^method=Ops[.](increments|highIncrements):/ && $2 ~ /^instruction=iinc(_w)?$/ &&
+        $5 ~ /^arg=(-2147483648|2147483647)$/ && !seen[$4,$5]++ { count++ }
+        END { print count + 0 }
+    ' "$1/hits"
+}
+
+# Both calls and all 24 instruction offsets survive. Only the pairing of
+# MAX with iinc_w 256,0 disappears, leaving the printed values unchanged.
+increment_control() {
+    count_hits=$(increment_count "$work")
+    [ "$count_hits" = 48 ] || fail "expected 48 distinct iinc operand/argument combinations, got $count_hits"
+    mutant="$out/skipped-increment"
+    mkdir -p "$mutant/classes"
+    cp -R "$work/classes/com" "$mutant/classes/"
+    cp "$work/oracle.stdout" "$work/oracle.stderr" "$mutant/"
+    bounded java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED \
+        "$dir/Gen.java" "$mutant/classes" --skip-zero
+    jar --create --file "$mutant/test.jar" --main-class com.example.Main -C "$mutant/classes" .
+    if trace_fixture "$mutant/test.jar" "$mutant" com.example.Ops 2>"$mutant/error"; then
+        fail "coverage accepted a skipped increment for Integer.MAX_VALUE"
+    fi
+    grep -Eq '^never executed: method=Ops.increments:\(I\)V instruction=iinc_w offset=[0-9]+ operand=256,0 arg=2147483647$' \
+        "$mutant/error" || fail "unexpected increment control failure: $(cat "$mutant/error")"
+    [ "$(increment_count "$mutant")" = 47 ] || fail "increment control must miss exactly one combination"
+    echo "fixtures: ok: 48 iinc combinations, rejected missing iinc_w 256,0 for Integer.MAX_VALUE"
+}
+
 rm -rf "$out"
 bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
     || fail "generation failed (seed=$seed, repeat: $repeat)"
@@ -230,6 +260,7 @@ for dir do
             trace_fixture "$work/$name.jar" "$work" com.example.Ops || fail "$name: execution coverage failed"
             lcmp_control
             trace_control
+            increment_control
         else
             trace_fixture "$work/$name.jar" "$work" || fail "$name: execution coverage failed"
         fi
