@@ -19,7 +19,7 @@ pub const LinkError = error{
     OutputDirMissing,
     BadMachO,
     OutOfMemory,
-} || std.process.RunError || Io.Dir.WriteFileError || Io.Dir.ReadFileAllocError ||
+} || Io.Dir.WriteFileError || Io.Dir.ReadFileAllocError ||
     Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.RenameError ||
     Io.Cancelable || Io.UnexpectedError;
 
@@ -85,7 +85,11 @@ pub fn link(
         zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "shim.c", "program.o", "-o", "linked",
     });
 
-    const bytes = try cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024));
+    const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+        // A successful linker must have produced an executable.
+        error.FileNotFound, error.StreamTooLong => return error.BadMachO,
+        else => return err,
+    };
     defer gpa.free(bytes);
     if (!isArm64Executable(bytes)) return error.BadMachO;
     try cwd.rename(bin, cwd, output_path, io);
@@ -110,7 +114,11 @@ fn runTool(
             try detail.print(gpa, "cannot run {s}", .{argv[0]});
             return error.ToolchainMissing;
         },
-        else => return err,
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            try detail.print(gpa, "cannot run {s} {s}: {t}", .{ argv[0], argv[1], err });
+            return error.ToolchainFailed;
+        },
     };
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);
@@ -147,9 +155,10 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     const Case = struct { tool: []const u8, err: anyerror };
     for ([_]Case{
         .{ .tool = "/nonexistent/zig", .err = error.ToolchainMissing },
+        .{ .tool = "/", .err = error.ToolchainFailed },
         .{ .tool = "/usr/bin/false", .err = error.ToolchainFailed },
         // Claims success without producing anything.
-        .{ .tool = "/usr/bin/true", .err = error.FileNotFound },
+        .{ .tool = "/usr/bin/true", .err = error.BadMachO },
     }) |c| {
         var detail: std.ArrayList(u8) = .empty;
         defer detail.deinit(t.allocator);

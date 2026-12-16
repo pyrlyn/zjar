@@ -2,12 +2,22 @@
 //!
 //! Every error of the compiler belongs to one `Kind`, so a damaged file, a
 //! wrong entry point, another Java version, valid code outside the subset
-//! and a toolchain failure can be told apart. The kinds are text only; exit
-//! codes stay provisional (plan.md open question 4).
+//! and a toolchain failure can be told apart. The CLI groups these kinds
+//! into the exit codes documented in docs/support.md.
 
 const std = @import("std");
 const Io = std.Io;
 const safe = @import("text.zig").safe;
+
+pub const ExitCode = enum(u8) {
+    success = 0,
+    usage_or_io = 1,
+    invalid_input = 2,
+    unsupported = 3,
+    toolchain = 4,
+    host = 5,
+    internal = 6,
+};
 
 pub const Kind = enum {
     /// The archive, the manifest, a class file or its bytecode is damaged or
@@ -25,8 +35,19 @@ pub const Kind = enum {
     toolchain,
     /// Reading the input or writing the output failed.
     io,
-    /// A defect in zjar: verified bytecode could not be lowered.
+    /// An internal compiler failure, including failure to lower verified code.
     internal,
+
+    pub fn exitCode(k: Kind) ExitCode {
+        return switch (k) {
+            .io => .usage_or_io,
+            .malformed, .entry_point => .invalid_input,
+            .version, .unsupported => .unsupported,
+            .toolchain => .toolchain,
+            .host => .host,
+            .internal => .internal,
+        };
+    }
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
@@ -147,7 +168,7 @@ pub fn kindOf(err: anyerror) Kind {
 
         error.WrongHost => .host,
         error.ToolchainMissing, error.ToolchainFailed, error.BadMachO => .toolchain,
-        error.BadIr => .internal,
+        error.BadIr, error.OutOfMemory => .internal,
         else => .io,
     };
 }
@@ -191,6 +212,27 @@ pub fn write(w: *Io.Writer, at: Location, err: anyerror) Io.Writer.Error!void {
 }
 
 const t = std.testing;
+
+test "compiler errors have stable CLI exit codes" {
+    try t.expectEqual(0, @backingInt(ExitCode.success));
+    const Case = struct { anyerror, u8 };
+    for ([_]Case{
+        .{ error.FileNotFound, 1 },
+        .{ error.OutputDirMissing, 1 },
+        .{ error.TruncatedClassFile, 2 },
+        .{ error.MainMethodNotFound, 2 },
+        .{ error.UnsupportedOpcode, 3 },
+        .{ error.ClassVersionNotBaseline, 3 },
+        .{ error.ToolchainMissing, 4 },
+        .{ error.ToolchainFailed, 4 },
+        .{ error.BadMachO, 4 },
+        .{ error.WrongHost, 5 },
+        .{ error.BadIr, 6 },
+        .{ error.OutOfMemory, 6 },
+    }) |case| {
+        try t.expectEqual(case[1], @backingInt(kindOf(case[0]).exitCode()));
+    }
+}
 
 fn expectText(expected: []const u8, at: Location, err: anyerror) !void {
     var w: Io.Writer.Allocating = .init(t.allocator);

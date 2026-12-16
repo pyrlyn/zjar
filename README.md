@@ -32,7 +32,20 @@ notes:
   none
 ```
 
-Exit status is provisional: `0` on success, `1` on any failure, until the exit codes in plan.md open question 4 are decided.
+### CLI exit codes
+
+`zjar` returns `0` on success, including `inspect` reports with notes. A successful inspection does not guarantee a successful build.
+
+| Code | Failure |
+| --- | --- |
+| `1` | Invalid command line or I/O error |
+| `2` | Malformed input or invalid entry point |
+| `3` | Unsupported input or incompatible class-file version |
+| `4` | Compiler toolchain or linker failure |
+| `5` | Unsupported target or host |
+| `6` | Internal error |
+
+See [CLI exit codes](docs/support.md#cli-exit-codes) for examples. These codes apply to `zjar` itself. Generated executables keep their own exit status.
 
 ## Build and test
 
@@ -97,7 +110,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 - The executable ignores command-line arguments. `main(String[])` must leave its argument array unused.
 - `println(String)` is unsupported even for string literals.
 
-[Integer division and remainder](docs/support.md#division) (`idiv`, `irem`, `ldiv` and `lrem`) remain unsupported until zjar supports Java exception handling. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions, no JNI, no reflection, no threads, and no general JDK. Exit codes are still only `0` and `1`. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
+[Integer division and remainder](docs/support.md#division) (`idiv`, `irem`, `ldiv` and `lrem`) remain unsupported until zjar supports Java exception handling. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions, no JNI, no reflection, no threads, and no general JDK. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
 
 ## Layout
 
