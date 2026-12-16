@@ -1,0 +1,44 @@
+package com.example;
+
+/** Calls the methods that Gen.java writes. */
+public final class Main {
+    private Main() {
+    }
+
+    static void all(int a, int b, int c, int d) {
+        System.out.println(Ops.pop(a, b, c, d));
+        System.out.println(Ops.pop2(a, b, c, d));
+        System.out.println(Ops.dup(a, b, c, d));
+        System.out.println(Ops.dupX1(a, b, c, d));
+        System.out.println(Ops.dupX2(a, b, c, d));
+        System.out.println(Ops.dup2(a, b, c, d));
+        System.out.println(Ops.dup2X1(a, b, c, d));
+        System.out.println(Ops.dup2X2(a, b, c, d));
+        System.out.println(Ops.swap(a, b, c, d));
+    }
+
+    static void raw(int v) {
+        System.out.println(Ops.rawByte(v));
+        System.out.println((int) Ops.rawChar(v));
+        System.out.println(Ops.rawShort(v));
+        if (Ops.rawBoolean(v)) {
+            System.out.println(1);
+        } else {
+            System.out.println(0);
+        }
+    }
+
+    public static void main(String[] args) {
+        all(1, 2, 3, 4);
+        all(-7, 1000003, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        raw(0x12348180);
+        raw(0x7fff7f7f);
+        raw(2);
+        raw(-1);
+        Ops.printTwice(41);
+        Ops.printTwice(Integer.MIN_VALUE);
+        for (int i = 1; i <= 50; i++) {
+            System.out.println(Ops.stackLoop(i));
+        }
+    }
+}

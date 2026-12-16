@@ -215,6 +215,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .ineg = .{ .dst = dst, .arg = arg } });
                     try push(&stack, arena, dst);
                 },
+                .shuffle => |op| {
+                    const shape = op.shape();
+                    if (stack.items.len < shape.take) return error.BadIr;
+                    var taken: [bytecode.Shuffle.max_take]?Value = undefined;
+                    const rest = stack.items.len - shape.take;
+                    @memcpy(taken[0..shape.take], stack.items[rest..]);
+                    stack.shrinkRetainingCapacity(rest);
+                    for (shape.put) |i| try push(&stack, arena, taken[i]);
+                },
+                .narrow => |to| try push(&stack, arena, try narrow(&vals, &effects[bi], arena, try pop(&stack), to)),
                 .push_out => try push(&stack, arena, null),
                 .println => {
                     const v = try pop(&stack);
@@ -261,12 +271,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 },
                 .iret => {
                     var result = try pop(&stack);
-                    if (method.descriptor[method.descriptor.len - 1] == 'Z') {
-                        // A boolean result is narrowed to its low bit (JVMS 6.5 ireturn).
-                        const one = try addVal(&vals, arena, .{ .iconst = 1 });
-                        const narrowed = try addVal(&vals, arena, .inst);
-                        try effects[bi].append(arena, .{ .bin = .{ .dst = narrowed, .op = .@"and", .lhs = result, .rhs = one } });
-                        result = narrowed;
+                    if (bytecode.Narrow.ofResult(method.descriptor)) |to| {
+                        result = try narrow(&vals, &effects[bi], arena, result, to);
                     }
                     terms[bi] = .{ .iret = result };
                     stopped = true;
@@ -281,7 +287,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
 
     // Parameters are ints in consecutive locals. `main` has none: its array
     // is not a value here, and no supported instruction can read it.
-    const params: u16 = if (isMain(method)) 0 else countParams(method.descriptor);
+    const params: u16 = if (isMain(method)) 0 else bytecode.countArgs(method.descriptor);
     const entry_locals = try arena.alloc(?Value, nlocals);
     @memset(entry_locals, null);
     for (0..params) |i| entry_locals[i] = try addVal(&vals, arena, .{ .param = @intCast(i) });
@@ -319,7 +325,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
             .term = terms[bi],
         };
     }
-    const returns_int = !isMain(method) and returnsInt(method.descriptor);
+    const returns_int = !isMain(method) and bytecode.returnsInt(method.descriptor);
     return .{
         .class_name = method.class_name,
         .method_name = method.method_name,
@@ -365,15 +371,23 @@ fn funcIndex(methods: []const program.VerifiedMethod, call: bytecode.Call) Lower
     return error.BadIr;
 }
 
-fn returnsInt(desc: []const u8) bool {
-    return desc.len > 0 and (desc[desc.len - 1] == 'I' or desc[desc.len - 1] == 'Z');
-}
-
-fn countParams(desc: []const u8) u16 {
-    var n: u16 = 0;
-    var i: usize = 1;
-    while (i < desc.len and desc[i] != ')') : (i += 1) n += 1;
-    return n;
+/// `byte` and `short` keep the sign of their top bit; `char` and `boolean`
+/// are zero-extended.
+fn narrow(vals: *std.ArrayList(Val), effects: *std.ArrayList(Effect), arena: Allocator, arg: Value, to: bytecode.Narrow) LowerError!Value {
+    const steps: []const struct { bytecode.Bin, i32 } = switch (to) {
+        .byte => &.{ .{ .shl, 24 }, .{ .shr, 24 } },
+        .short => &.{ .{ .shl, 16 }, .{ .shr, 16 } },
+        .char => &.{.{ .@"and", 0xffff }},
+        .boolean => &.{.{ .@"and", 1 }},
+    };
+    var v = arg;
+    for (steps) |step| {
+        const k = try addVal(vals, arena, .{ .iconst = step[1] });
+        const dst = try addVal(vals, arena, .inst);
+        try effects.append(arena, .{ .bin = .{ .dst = dst, .op = step[0], .lhs = v, .rhs = k } });
+        v = dst;
+    }
+    return v;
 }
 
 const t = std.testing;

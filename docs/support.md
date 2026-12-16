@@ -1,6 +1,6 @@
-# Milestone 1: what zjar compiles and what it refuses
+# What zjar compiles and what it refuses
 
-This is the support table for the first milestone of [plan.md](../plan.md). "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
+This is the support table for milestone 1 of [plan.md](../plan.md) and for the parts of its section 3 that are done. "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
 
 ## From a JAR to a running program
 
@@ -32,8 +32,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])` that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
-| Static calls | Methods in the JAR with `int`/`boolean` parameters and an `int`, `boolean` or `void` result: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println(int)` | Every other use of `System.out`, and `println(String)` |
+| Static calls | Methods in the JAR whose parameters are `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Output | `System.out.println(int)` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
@@ -41,7 +41,9 @@ Differences from the JVM: program arguments are ignored, and recursion that over
 
 ## Instructions
 
-A unit test compares this list with the table in `src/opcode.zig`.
+A unit test compares these lists with the table in `src/opcode.zig`.
+
+### Milestone 1
 
 | Opcode | Instruction | Note |
 | --- | --- | --- |
@@ -77,7 +79,7 @@ A unit test compares this list with the table in `src/opcode.zig`.
 | `0x7e` | `iand` | |
 | `0x80` | `ior` | |
 | `0x82` | `ixor` | |
-| `0x84` | `iinc` | wraps; not with `wide` |
+| `0x84` | `iinc` | wraps |
 | `0x99` | `ifeq` | |
 | `0x9a` | `ifne` | |
 | `0x9b` | `iflt` | |
@@ -97,6 +99,28 @@ A unit test compares this list with the table in `src/opcode.zig`.
 | `0xb6` | `invokevirtual` | only `java/io/PrintStream.println(I)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
+
+### Added after milestone 1 (plan.md section 3.2)
+
+| Opcode | Instruction | Note |
+| --- | --- | --- |
+| `0x57` | `pop` | |
+| `0x58` | `pop2` | two one-slot values |
+| `0x59` | `dup` | |
+| `0x5a` | `dup_x1` | |
+| `0x5b` | `dup_x2` | one-slot values |
+| `0x5c` | `dup2` | two one-slot values |
+| `0x5d` | `dup2_x1` | one-slot values |
+| `0x5e` | `dup2_x2` | one-slot values |
+| `0x5f` | `swap` | |
+| `0x91` | `i2b` | keeps the low 8 bits, sign-extended |
+| `0x92` | `i2c` | keeps the low 16 bits, zero-extended |
+| `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
+| `0xc4` | `wide` | with `iload`, `istore` and `iinc` |
+
+There are no `long` or `double` values yet, so every stack entry is one slot. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+
+### Division
 
 `idiv` and `irem` are refused: division by zero and `MIN_VALUE / -1` are undefined in LLVM, and how an uncaught `ArithmeticException` should look is not decided (plan.md open questions 1 and 18).
 

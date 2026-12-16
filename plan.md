@@ -1,6 +1,6 @@
 # Zjar — JAR-to-native compiler roadmap
 
-Status: milestone 1 (section 2) is implemented for the subset in [docs/milestone-1.md](docs/milestone-1.md). Everything after it is a plan. No general compatibility, performance or release claim has been verified.
+Status: milestone 1 (section 2) is implemented for the subset in [docs/support.md](docs/support.md). Everything after it is a plan. No general compatibility, performance or release claim has been verified.
 
 ## 1. Product and scope
 
@@ -80,6 +80,10 @@ Support JARs plus directories of class files, explicit classpaths, deterministic
 
 Complete the verifier and resolution rules for each claimed class-file version. Cover category-2 values, numeric conversions, Java floating-point and NaNs, arrays, wide instructions, switches, object creation, field access, references, casts, monitors, exceptions, virtual/interface/special dispatch, `invokedynamic`, method handles, dynamic constants, and their bootstrap semantics. Preserve Java integer wraparound and traps, IEEE behavior where required, evaluation order, null checks, class/member accessibility and the distinction between verification, linkage and execution errors. Maintain an opcode and attribute matrix with tests rather than a blanket claim.
 
+Progress (the boundary is in [docs/support.md](docs/support.md)):
+
+- Stack instructions, `i2b`/`i2c`/`i2s`, `wide` forms of the integer instructions, and `byte`/`char`/`short` in static method signatures are done (`fixtures/ints`). No category-2 values, no allocation.
+
 ### 3.3 Objects, initialization and runtime
 
 Specify object headers/layout, vtables and interface dispatch, type metadata, array covariance and bounds checks, string representation/interning, boxing, identity/hash behavior, class initialization ordering and failure semantics, per-class static storage, and thread-safe initialization. Support exceptions, tables, finally, unwinding, stack traces, suppressed exceptions and cleanup. Start with a simple correctness-first allocator as soon as heap support lands; in the AOT path objects are managed by reference counting (ARC) with weak references, and no garbage collector is added; in the JIT path a garbage collector is added instead (see the subsection below and section 12). Define LLVM-safe root tracking, safepoints and object lifetime before optimizing. Weak references come with ARC compilation and are tested from the start; add soft/phantom references, cleaners, finalization policy and runtime instrumentation only with tests. Never assume deterministic reclamation.
@@ -130,8 +134,8 @@ Progress (see README.md for commands):
 - Step 3 done: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`), class-file parser (`src/classfile.zig`) and `zjar inspect` (`src/inspect.zig`).
 - Step 4 done: instruction decoder and verifier (`src/bytecode.zig`), reachable methods (`src/program.zig`) and SSA lowering (`src/lower.zig`).
 - Step 5 done: textual LLVM IR (`src/llvm_emit.zig`) and the arm64 link with Zig's bundled Clang (`src/link.zig`). Whether that is the pinned toolchain for good is open question 16.
-- Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/milestone-1.md](docs/milestone-1.md)), which a unit test compares with `src/opcode.zig`. `idiv` and `irem` are refused; open question 1 is not decided.
-- Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/milestone-1.md.
+- Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`. `idiv` and `irem` are refused; open question 1 is not decided.
+- Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/support.md.
 - A minimal CI (section 10) runs from step 1 as a proposed answer to open question 9; exit status is provisional (`0`/`1`) until open question 4 is decided.
 
 ## 6. Goals and non-goals
