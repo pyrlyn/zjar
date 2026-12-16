@@ -32,8 +32,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])` that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
-| Static calls | Methods in the JAR whose parameters are `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println(int)` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
+| Static calls | Methods in the JAR whose parameters are `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Output | `System.out.println(int)` and `println(long)` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
@@ -95,8 +95,8 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println(int)` |
-| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println(I)V` |
+| `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println` |
+| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V` or `(J)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -105,26 +105,53 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | Opcode | Instruction | Note |
 | --- | --- | --- |
 | `0x57` | `pop` | |
-| `0x58` | `pop2` | two one-slot values |
+| `0x58` | `pop2` | |
 | `0x59` | `dup` | |
 | `0x5a` | `dup_x1` | |
-| `0x5b` | `dup_x2` | one-slot values |
-| `0x5c` | `dup2` | two one-slot values |
-| `0x5d` | `dup2_x1` | one-slot values |
-| `0x5e` | `dup2_x2` | one-slot values |
+| `0x5b` | `dup_x2` | |
+| `0x5c` | `dup2` | |
+| `0x5d` | `dup2_x1` | |
+| `0x5e` | `dup2_x2` | |
 | `0x5f` | `swap` | |
 | `0x91` | `i2b` | keeps the low 8 bits, sign-extended |
 | `0x92` | `i2c` | keeps the low 16 bits, zero-extended |
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
-| `0xc4` | `wide` | with `iload`, `istore` and `iinc` |
+| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore` and `iinc` |
+| `0x09` | `lconst_0` | |
+| `0x0a` | `lconst_1` | |
+| `0x14` | `ldc2_w` | `long` constants only |
+| `0x16` | `lload` | |
+| `0x1e` | `lload_0` | |
+| `0x1f` | `lload_1` | |
+| `0x20` | `lload_2` | |
+| `0x21` | `lload_3` | |
+| `0x37` | `lstore` | |
+| `0x3f` | `lstore_0` | |
+| `0x40` | `lstore_1` | |
+| `0x41` | `lstore_2` | |
+| `0x42` | `lstore_3` | |
+| `0x61` | `ladd` | wraps |
+| `0x65` | `lsub` | wraps |
+| `0x69` | `lmul` | wraps |
+| `0x75` | `lneg` | wraps |
+| `0x79` | `lshl` | shift count masked with 63 |
+| `0x7b` | `lshr` | shift count masked with 63 |
+| `0x7d` | `lushr` | shift count masked with 63 |
+| `0x7f` | `land` | |
+| `0x81` | `lor` | |
+| `0x83` | `lxor` | |
+| `0x85` | `i2l` | |
+| `0x88` | `l2i` | keeps the low 32 bits |
+| `0x94` | `lcmp` | |
+| `0xad` | `lreturn` | |
 
-There are no `long` or `double` values yet, so every stack entry is one slot. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+The stack instructions work on `int` and `long` in every form of JVMS 6.5; separating the two slots of a `long` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
 
 ### Division
 
-`idiv` and `irem` are refused: division by zero and `MIN_VALUE / -1` are undefined in LLVM, and how an uncaught `ArithmeticException` should look is not decided (plan.md open questions 1 and 18).
+`idiv`, `irem`, `ldiv` and `lrem` are refused: division by zero and `MIN_VALUE / -1` are undefined in LLVM, and how an uncaught `ArithmeticException` should look is not decided (plan.md open questions 1 and 18).
 
 ## Errors
 

@@ -13,6 +13,9 @@
 //! target without a frame is malformed, and so is a frame that disagrees.
 //! plan.md open question 7 is unchanged.
 //!
+//! Locals and the stack are kept slot by slot, as the JVM numbers them: a
+//! long is `long` followed by `long2`, and no instruction may separate them.
+//!
 //! Type states are kept only where a block starts, and their total size per
 //! method is limited, so a forged `max_locals` or frame list cannot exhaust
 //! memory.
@@ -58,10 +61,36 @@ pub const Spot = struct {
 pub const Ty = union(enum) {
     top,
     int,
+    /// The first slot of a long.
+    long,
+    /// The second one. It always follows `long`.
+    long2,
     object: []const u8,
-    /// Float, long, double, null or an uninitialized reference. The frame
+    /// Float, double, null or an uninitialized reference. The frame
     /// parser records it so later frames stay aligned; reaching one is unsupported.
     unsupported,
+};
+
+/// The types a value can have outside the verifier. Types narrower than int
+/// are ints here.
+pub const Prim = enum {
+    int,
+    long,
+
+    pub fn slots(p: Prim) u2 {
+        return switch (p) {
+            .int => 1,
+            .long => 2,
+        };
+    }
+
+    fn of(descriptor_char: u8) ?Prim {
+        return switch (descriptor_char) {
+            'B', 'C', 'I', 'S', 'Z' => .int,
+            'J' => .long,
+            else => null,
+        };
+    }
 };
 
 pub const Cond = enum {
@@ -86,10 +115,25 @@ pub const Cond = enum {
     }
 };
 
-pub const Bin = enum { add, sub, mul, @"and", @"or", xor, shl, shr, ushr };
+pub const Bin = enum {
+    add,
+    sub,
+    mul,
+    @"and",
+    @"or",
+    xor,
+    shl,
+    shr,
+    ushr,
 
-/// Instructions that only move stack entries. The subset has no long or
-/// double, so every entry is one slot (a category 1 value).
+    pub fn isShift(op: Bin) bool {
+        return op == .shl or op == .shr or op == .ushr;
+    }
+};
+
+/// Instructions that only move stack slots. The forms of JVMS 6.5 for
+/// category 2 values move the same slots as the forms for two category 1
+/// values; the verifier refuses to separate the slots of a long.
 pub const Shuffle = enum {
     pop,
     pop2,
@@ -104,9 +148,9 @@ pub const Shuffle = enum {
     pub const max_take = 4;
 
     pub const Shape = struct {
-        /// How many entries are taken off the stack.
+        /// How many slots are taken off the stack.
         take: u8,
-        /// What is put back, bottom first, as indices into the taken entries
+        /// What is put back, bottom first, as indices into the taken slots
         /// (0 is the deepest).
         put: []const u8,
     };
@@ -157,27 +201,33 @@ pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
     descriptor: []const u8,
-    args: u8,
-    returns_int: bool,
 };
+
+/// `slot` is the first one for a long.
+pub const Var = struct { slot: u16, ty: Prim };
 
 pub const InstOp = union(enum) {
     nop,
     iconst: i32,
-    iload: u16,
-    istore: u16,
+    lconst: i64,
+    load: Var,
+    store: Var,
     iinc: struct { local: u16, by: i16 },
-    bin: Bin,
-    ineg,
+    /// The count of a shift is an int for both types.
+    bin: struct { op: Bin, ty: Prim },
+    neg: Prim,
+    i2l,
+    l2i,
+    lcmp,
     shuffle: Shuffle,
     narrow: Narrow,
     branch: struct { cond: Cond, target: u16 },
     goto: u16,
     @"switch": *const Switch,
     ret,
-    iret,
+    ret_value: Prim,
     push_out,
-    println,
+    println: Prim,
     call: Call,
 };
 
@@ -191,24 +241,36 @@ pub const Inst = struct {
     stack: []const Ty = &.{},
 };
 
-/// Arguments of type int or narrower, and such a result or void.
+/// Arguments of type long, int or narrower, and such a result or void.
 /// `main(String[])` is not in this set; the loader admits it separately.
 pub fn acceptsDescriptor(desc: []const u8) bool {
     if (desc.len < 3 or desc[0] != '(') return false;
     var i: usize = 1;
     while (i < desc.len and desc[i] != ')') : (i += 1) {
-        if (!isIntLike(desc[i])) return false;
+        if (Prim.of(desc[i]) == null) return false;
     }
     if (i >= desc.len or desc[i] != ')') return false;
     if (i + 2 != desc.len) return false;
-    return desc[i + 1] == 'V' or isIntLike(desc[i + 1]);
+    return desc[i + 1] == 'V' or Prim.of(desc[i + 1]) != null;
 }
 
-fn isIntLike(ty: u8) bool {
-    return switch (ty) {
-        'B', 'C', 'I', 'S', 'Z' => true,
-        else => false,
-    };
+/// The parameter types, first to last. Only for a descriptor that
+/// `acceptsDescriptor` admits.
+pub fn params(arena: Allocator, desc: []const u8) error{OutOfMemory}![]const Prim {
+    const list = paramChars(desc);
+    const out = try arena.alloc(Prim, list.len);
+    for (out, list) |*ty, char| ty.* = Prim.of(char).?;
+    return out;
+}
+
+fn paramChars(desc: []const u8) []const u8 {
+    return desc[1..std.mem.indexOfScalar(u8, desc, ')').?];
+}
+
+/// The type of the result, or null for void and for a reference.
+pub fn resultOf(desc: []const u8) ?Prim {
+    if (std.mem.indexOfScalar(u8, desc, ')').? + 2 != desc.len) return null;
+    return Prim.of(desc[desc.len - 1]);
 }
 
 const Raw = struct {
@@ -262,7 +324,8 @@ pub fn verify(
 
     const raw = try decode(arena, code.code, code.code_offset, spot);
     const prefix = try argumentPrefix(arena, cf, method, code.code_offset, spot);
-    if (prefix.len > code.max_locals) {
+    const prefix_slots = try slotsOf(arena, prefix);
+    if (prefix_slots.len > code.max_locals) {
         spot.bytecode_offset = 0;
         spot.class_file_offset = code.code_offset;
         return error.BadLocalIndex;
@@ -303,7 +366,7 @@ pub fn verify(
         .budget = &budget,
         .entry = entry,
     };
-    try flow.enter(0, .{ .locals = try padLocals(arena, prefix, code.max_locals), .stack = &.{} }, .fall);
+    try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{} }, .fall);
 
     const work_locals = try arena.alloc(Ty, code.max_locals);
     const work_stack = try arena.alloc(Ty, code.max_stack);
@@ -321,7 +384,7 @@ pub fn verify(
             ops[idx] = op;
             const now: State = .{ .locals = work_locals, .stack = work_stack[0..depth] };
             switch (op) {
-                .ret, .iret => break,
+                .ret, .ret_value => break,
                 .goto => |target| {
                     try flow.enter(target, now, .jump);
                     break;
@@ -443,37 +506,54 @@ fn exec(
             try w.push(.int);
             return .{ .iconst = v };
         },
-        0x15, 0x1a, 0x1b, 0x1c, 0x1d => {
-            const slot = localSlot(in);
-            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
-            switch (locals[slot]) {
-                .int => {},
-                .object, .top, .unsupported => return mark(spot, code, in, error.BadStack),
-            }
-            try w.push(.int);
-            return .{ .iload = slot };
+        0x09, 0x0a => {
+            try w.pushPrim(.long);
+            return .{ .lconst = in.op - 0x09 };
         },
-        0x36, 0x3b, 0x3c, 0x3d, 0x3e => {
-            const slot = localSlot(in);
-            try w.popInt();
-            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
-            locals[slot] = .int;
-            return .{ .istore = slot };
+        0x14 => {
+            const index = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
+            const v = switch (cf.constants[index]) {
+                .long => |v| v,
+                .double, .dynamic => return mark(spot, code, in, error.UnsupportedConstant),
+                else => return mark(spot, code, in, error.BadConstant),
+            };
+            try w.pushPrim(.long);
+            return .{ .lconst = v };
+        },
+        0x15, 0x1a, 0x1b, 0x1c, 0x1d, 0x16, 0x1e, 0x1f, 0x20, 0x21 => {
+            const ty: Prim = if (in.op == 0x15 or (in.op >= 0x1a and in.op <= 0x1d)) .int else .long;
+            const slot = try w.localSlot(ty);
+            const have = locals[slot];
+            // The slot after `long` is `long2`, so one look is enough.
+            if (if (ty == .int) have != .int else have != .long) return mark(spot, code, in, error.BadStack);
+            try w.pushPrim(ty);
+            return .{ .load = .{ .slot = slot, .ty = ty } };
+        },
+        0x36, 0x3b, 0x3c, 0x3d, 0x3e, 0x37, 0x3f, 0x40, 0x41, 0x42 => {
+            const ty: Prim = if (in.op == 0x36 or (in.op >= 0x3b and in.op <= 0x3e)) .int else .long;
+            try w.popPrim(ty);
+            const slot = try w.localSlot(ty);
+            w.overwrite(slot);
+            switch (ty) {
+                .int => locals[slot] = .int,
+                .long => {
+                    w.overwrite(slot + 1);
+                    locals[slot] = .long;
+                    locals[slot + 1] = .long2;
+                },
+            }
+            return .{ .store = .{ .slot = slot, .ty = ty } };
         },
         0x84 => {
-            const slot = localSlot(in);
-            if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
-            switch (locals[slot]) {
-                .int => {},
-                else => return mark(spot, code, in, error.BadStack),
-            }
+            const slot = try w.localSlot(.int);
+            if (locals[slot] != .int) return mark(spot, code, in, error.BadStack);
             return .{ .iinc = .{ .local = slot, .by = @intCast(in.imm) } };
         },
-        0x60, 0x64, 0x68, 0x78, 0x7a, 0x7c, 0x7e, 0x80, 0x82 => {
-            try w.popInt();
-            try w.popInt();
-            try w.push(.int);
-            return .{ .bin = switch (in.op) {
+        0x60, 0x61, 0x64, 0x65, 0x68, 0x69, 0x78...0x83 => {
+            // Each pair is the int form and then the long form.
+            const ty: Prim = if (in.op & 1 == 0) .int else .long;
+            const op: Bin = switch (in.op & ~@as(u8, 1)) {
                 0x60 => .add,
                 0x64 => .sub,
                 0x68 => .mul,
@@ -484,12 +564,33 @@ fn exec(
                 0x80 => .@"or",
                 0x82 => .xor,
                 else => unreachable,
-            } };
+            };
+            try w.popPrim(if (op.isShift()) .int else ty);
+            try w.popPrim(ty);
+            try w.pushPrim(ty);
+            return .{ .bin = .{ .op = op, .ty = ty } };
         },
-        0x74 => {
+        0x74, 0x75 => {
+            const ty: Prim = if (in.op == 0x74) .int else .long;
+            try w.popPrim(ty);
+            try w.pushPrim(ty);
+            return .{ .neg = ty };
+        },
+        0x85 => {
             try w.popInt();
+            try w.pushPrim(.long);
+            return .i2l;
+        },
+        0x88 => {
+            try w.popPrim(.long);
             try w.push(.int);
-            return .ineg;
+            return .l2i;
+        },
+        0x94 => {
+            try w.popPrim(.long);
+            try w.popPrim(.long);
+            try w.push(.int);
+            return .lcmp;
         },
         0x57...0x5f => {
             const op: Shuffle = @fromBackingInt(@intCast(in.op - 0x57));
@@ -500,7 +601,9 @@ fn exec(
                 n -= 1;
                 taken[n] = try w.pop();
             }
+            const rest = depth.*;
             for (shape.put) |i| try w.push(taken[i]);
+            if (!wholeLongs(stack[0..depth.*], rest)) return mark(spot, code, in, error.BadStack);
             return .{ .shuffle = op };
         },
         0x91, 0x92, 0x93 => {
@@ -523,11 +626,12 @@ fn exec(
             try w.popInt();
             return .{ .@"switch" = in.@"switch" orelse return mark(spot, code, in, error.BadSwitch) };
         },
-        0xac => {
+        0xac, 0xad => {
+            const ty: Prim = if (in.op == 0xac) .int else .long;
             // Anything left below the result is discarded (JVMS 6.5 ireturn).
-            try w.popInt();
-            if (!returnsInt(method.descriptor)) return mark(spot, code, in, error.BadReturn);
-            return .iret;
+            try w.popPrim(ty);
+            if (resultOf(method.descriptor) != ty) return mark(spot, code, in, error.BadReturn);
+            return .{ .ret_value = ty };
         },
         0xb1 => {
             if (!std.mem.endsWith(u8, method.descriptor, ")V")) return mark(spot, code, in, error.BadReturn);
@@ -545,15 +649,20 @@ fn exec(
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (!std.mem.eql(u8, m.class_name, "java/io/PrintStream") or
-                !std.mem.eql(u8, m.name, "println") or
-                !std.mem.eql(u8, m.descriptor, "(I)V"))
+                !std.mem.eql(u8, m.name, "println"))
                 return mark(spot, code, in, error.UnsupportedInvoke);
-            try w.popInt();
+            const ty: Prim = if (std.mem.eql(u8, m.descriptor, "(I)V"))
+                .int
+            else if (std.mem.eql(u8, m.descriptor, "(J)V"))
+                .long
+            else
+                return mark(spot, code, in, error.UnsupportedInvoke);
+            try w.popPrim(ty);
             switch (try w.pop()) {
                 .object => |name| if (!std.mem.eql(u8, name, "java/io/PrintStream")) return mark(spot, code, in, error.BadStack),
                 else => return mark(spot, code, in, error.BadStack),
             }
-            return .println;
+            return .{ .println = ty };
         },
         0xb8 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
@@ -562,17 +671,13 @@ fn exec(
                 return mark(spot, code, in, error.UnsupportedInvoke);
             const m = try member(cf, cp, .method, spot, code, in);
             if (!acceptsDescriptor(m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
-            const args = countArgs(m.descriptor);
-            var n: u8 = 0;
-            while (n < args) : (n += 1) try w.popInt();
-            const returns_int = returnsInt(m.descriptor);
-            if (returns_int) try w.push(.int);
+            var args = std.mem.reverseIterator(paramChars(m.descriptor));
+            while (args.next()) |char| try w.popPrim(Prim.of(char).?);
+            if (resultOf(m.descriptor)) |ty| try w.pushPrim(ty);
             return .{ .call = .{
                 .class_name = m.class_name,
                 .method_name = m.name,
                 .descriptor = m.descriptor,
-                .args = args,
-                .returns_int = returns_int,
             } };
         },
         else => return mark(spot, code, in, error.UnsupportedOpcode),
@@ -605,7 +710,53 @@ const Work = struct {
             else => return mark(w.spot, w.code, w.in, error.BadStack),
         }
     }
+
+    fn pushPrim(w: Work, ty: Prim) VerifyError!void {
+        switch (ty) {
+            .int => try w.push(.int),
+            .long => {
+                try w.push(.long);
+                try w.push(.long2);
+            },
+        }
+    }
+
+    fn popPrim(w: Work, ty: Prim) VerifyError!void {
+        if (ty == .int) return w.popInt();
+        if (try w.pop() != .long2) return mark(w.spot, w.code, w.in, error.BadStack);
+        _ = try w.pop(); // `long`, as the stack is kept
+    }
+
+    /// The local this instruction names, when the whole value fits.
+    fn localSlot(w: Work, ty: Prim) VerifyError!u16 {
+        const slot: u16 = switch (w.in.op) {
+            0x1a...0x2d => (w.in.op - 0x1a) % 4,
+            0x3b...0x4e => (w.in.op - 0x3b) % 4,
+            else => w.in.local.?,
+        };
+        if (@as(usize, slot) + ty.slots() > w.locals.len) return mark(w.spot, w.code, w.in, error.BadLocalIndex);
+        return slot;
+    }
+
+    /// `slot` is about to change. The other half of a long in it is no
+    /// longer a value.
+    fn overwrite(w: Work, slot: usize) void {
+        if (w.locals[slot] == .long) w.locals[slot + 1] = .top;
+        if (w.locals[slot] == .long2) w.locals[slot - 1] = .top;
+        w.locals[slot] = .top;
+    }
 };
+
+/// No long is cut in two at or above slot `from`, or at the border below it.
+/// Everything lower was checked before.
+fn wholeLongs(stack: []const Ty, from: usize) bool {
+    for (from -| 1..stack.len) |i| switch (stack[i]) {
+        .long => if (i + 1 == stack.len or stack[i + 1] != .long2) return false,
+        .long2 => if (i == 0 or stack[i - 1] != .long) return false,
+        else => {},
+    };
+    return true;
+}
 
 const Resolved = struct {
     class_name: []const u8,
@@ -679,16 +830,6 @@ fn resolvedName(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
     };
 }
 
-fn localSlot(in: Raw) u16 {
-    return switch (in.op) {
-        0x1a, 0x3b => 0,
-        0x1b, 0x3c => 1,
-        0x1c, 0x3d => 2,
-        0x1d, 0x3e => 3,
-        else => in.local orelse 0,
-    };
-}
-
 fn condOf(op: u8) Cond {
     return switch (op) {
         0x99 => .eq,
@@ -707,20 +848,6 @@ fn condOf(op: u8) Cond {
     };
 }
 
-/// The result is an int on the stack. Only for a descriptor that
-/// `acceptsDescriptor` admits, or `main`.
-pub fn returnsInt(desc: []const u8) bool {
-    return std.mem.indexOfScalar(u8, desc, ')').? + 2 == desc.len and isIntLike(desc[desc.len - 1]);
-}
-
-/// Only for a descriptor that `acceptsDescriptor` admits.
-pub fn countArgs(desc: []const u8) u8 {
-    var n: u8 = 0;
-    var i: usize = 1;
-    while (i < desc.len and desc[i] != ')') : (i += 1) n += 1;
-    return n;
-}
-
 fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyError {
     spot.bytecode_offset = in.at;
     spot.class_file_offset = code.code_offset + in.at;
@@ -732,10 +859,9 @@ fn oneAssignable(have: Ty, want: Ty) bool {
     return switch (want) {
         .top => true,
         .unsupported => false,
-        .int => switch (have) {
-            .int => true,
-            else => false,
-        },
+        .int => have == .int,
+        .long => have == .long,
+        .long2 => have == .long2,
         .object => |want_name| switch (have) {
             .object => |have_name| std.mem.eql(u8, have_name, want_name) or std.mem.eql(u8, want_name, "java/lang/Object"),
             else => false,
@@ -748,6 +874,23 @@ fn assignable(have_l: []const Ty, have_s: []const Ty, want_l: []const Ty, want_s
     for (have_l, want_l) |h, w| if (!oneAssignable(h, w)) return false;
     for (have_s, want_s) |h, w| if (!oneAssignable(h, w)) return false;
     return true;
+}
+
+/// Types as a frame or a descriptor lists them, one for each value, to slots.
+fn slotsOf(arena: Allocator, values: []const Ty) VerifyError![]const Ty {
+    var longs: usize = 0;
+    for (values) |ty| longs += @intFromBool(ty == .long);
+    if (longs == 0) return values;
+    const out = try arena.alloc(Ty, values.len + longs);
+    var i: usize = 0;
+    for (values) |ty| {
+        out[i] = ty;
+        i += 1;
+        if (ty != .long) continue;
+        out[i] = .long2;
+        i += 1;
+    }
+    return out;
 }
 
 fn padLocals(arena: Allocator, prefix: []const Ty, max_locals: u16) VerifyError![]Ty {
@@ -787,7 +930,7 @@ fn argumentPrefix(
             return error.BadStack;
         };
         const ty = desc[i..end];
-        if (ty.len == 1 and (ty[0] == 'J' or ty[0] == 'D' or ty[0] == 'F')) {
+        if (ty.len == 1 and (ty[0] == 'D' or ty[0] == 'F')) {
             spot.bytecode_offset = 0;
             spot.class_file_offset = code_offset;
             return error.UnsupportedType;
@@ -801,6 +944,7 @@ fn argumentPrefix(
 fn tyOf(ty: []const u8) Ty {
     if (ty.len == 1) return switch (ty[0]) {
         'B', 'C', 'I', 'S', 'Z' => .int,
+        'J' => .long,
         else => .unsupported,
     };
     if (ty[0] == 'L' and ty[ty.len - 1] == ';') return .{ .object = ty[1 .. ty.len - 1] };
@@ -833,7 +977,9 @@ fn parseStackMap(
     var cur = Cur{ .data = data };
     const n = try cur.half(spot, code);
     var frames: std.ArrayList(MapFrame) = .empty;
+    // One type for each value, and the same in slots.
     var locals: []const Ty = prefix;
+    var local_slots = try slotsOf(arena, prefix);
     var prev: i32 = -1;
     var nseen: u16 = 0;
     while (nseen < n) : (nseen += 1) {
@@ -883,9 +1029,14 @@ fn parseStackMap(
         const at_i: i32 = if (prev < 0) delta else prev + @as(i32, delta) + 1;
         if (at_i < 0 or at_i >= code.code.len) return badMap(spot, code, prev);
         const at: u16 = @intCast(at_i);
-        if (stack.len > code.max_stack or next_locals.len > code.max_locals) return badMap(spot, code, at_i);
-        try frames.append(arena, .{ .at = at, .locals = next_locals, .stack = stack });
-        locals = next_locals;
+        if (next_locals.ptr != locals.ptr or next_locals.len != locals.len) {
+            try budget.charge(2 * next_locals.len);
+            local_slots = try slotsOf(arena, next_locals);
+            locals = next_locals;
+        }
+        const stack_slots = try slotsOf(arena, stack);
+        if (stack_slots.len > code.max_stack or local_slots.len > code.max_locals) return badMap(spot, code, at_i);
+        try frames.append(arena, .{ .at = at, .locals = local_slots, .stack = stack_slots });
         prev = at_i;
     }
     if (cur.i != data.len) return badMap(spot, code, prev);
@@ -937,7 +1088,8 @@ const Cur = struct {
         switch (tag) {
             0 => return .top,
             1 => return .int,
-            2, 3, 4, 5, 6 => return .unsupported,
+            4 => return .long,
+            2, 3, 5, 6 => return .unsupported,
             7 => {
                 const idx = try c.half(spot, code);
                 const name = classNameAt(cf, idx) orelse return badMap(spot, code, -1);
@@ -1216,7 +1368,7 @@ test "even method verifies, including both branch targets" {
     const got = try run("(I)Z", "\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, "\x00\x02\x0a\x40\x01");
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 8), got.insts.len);
-    try t.expect(got.insts[got.insts.len - 1].op == .iret);
+    try t.expect(got.insts[got.insts.len - 1].op == .ret_value);
 }
 
 test "stack map that drops a value is malformed" {
@@ -1258,6 +1410,68 @@ test "stack instructions move entries as JVMS 6.5 says" {
     }
 }
 
+test "stack instructions do not cut a long in two" {
+    // All stacks of up to four slots of ints and longs under every
+    // instruction, against the forms of JVMS 6.5: i is a category 1 value, L
+    // a category 2 value, and the last letter is the top.
+    const forms = [_]struct { Shuffle, []const []const u8 }{
+        .{ .pop, &.{"i"} },
+        .{ .pop2, &.{ "ii", "L" } },
+        .{ .dup, &.{"i"} },
+        .{ .dup_x1, &.{"ii"} },
+        .{ .dup_x2, &.{ "iii", "Li" } },
+        .{ .dup2, &.{ "ii", "L" } },
+        .{ .dup2_x1, &.{ "iii", "iL" } },
+        .{ .dup2_x2, &.{ "iiii", "iiL", "Lii", "LL" } },
+        .{ .swap, &.{"ii"} },
+    };
+    const stacks = [_][]const u8{ "", "i", "L", "ii", "iL", "Li", "LL", "iii", "Lii", "iLi", "iiL", "iiii", "iiiL", "iiLi", "iLii", "Liii", "LLi", "LiL", "iLL", "LLL" };
+    for (forms) |form| for (stacks) |values| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var code: std.ArrayList(u8) = .empty;
+        for (values) |v| try code.append(arena.allocator(), if (v == 'i') 0x03 else 0x09);
+        try code.appendSlice(arena.allocator(), &.{ @as(u8, 0x57) + @backingInt(form[0]), 0xb1 });
+        const cf = try buildClass(&arena, "()V", code.items, 16, 0, null);
+        var spot: Spot = .{};
+        const valid = for (form[1]) |top| {
+            if (std.mem.endsWith(u8, values, top)) break true;
+        } else false;
+        if (valid) {
+            _ = try verify(arena.allocator(), &cf, &cf.methods[0], &spot);
+        } else {
+            try t.expectError(error.BadStack, verify(arena.allocator(), &cf, &cf.methods[0], &spot));
+        }
+    };
+}
+
+test "a store into half of a long ends it" {
+    // lconst_0; lstore_0; iconst_0; istore_1; lload_0; ...
+    try expectFail(error.BadStack, "()V", "\x09\x3f\x03\x3c\x1e\xb1", 2, 2, null, 4);
+    try expectFail(error.BadStack, "()V", "\x09\x3f\x03\x3b\x1e\xb1", 2, 2, null, 4);
+    // lstore_1 over the second half of the long in 0, then lload_0.
+    try expectFail(error.BadStack, "()V", "\x09\x3f\x09\x40\x1e\xb1", 2, 3, null, 4);
+    // iload of the second half, and a long that does not fit into the locals.
+    try expectFail(error.BadStack, "()V", "\x09\x3f\x1b\xb1", 2, 2, null, 2);
+    try expectFail(error.BadLocalIndex, "()V", "\x09\x40\xb1", 2, 2, null, 1);
+}
+
+test "a frame counts a long as one entry and two slots" {
+    // static long m(long a, int b): L0: iinc 2 -1; iload_2; ifgt L0; lload_0; lreturn
+    const code = "\x84\x02\xff\x1c\x9d\xff\xfc\x1e\xad";
+    const same = try run("(JI)J", code, 2, 3, "\x00\x01\x00");
+    defer same.arena.deinit();
+    const full = try run("(JI)J", code, 2, 3, "\x00\x01\xff\x00\x00\x00\x02\x04\x01\x00\x00");
+    defer full.arena.deinit();
+    for ([_][]const Ty{ same.insts[0].locals, full.insts[0].locals }) |locals| {
+        try t.expectEqual(@as(usize, 3), locals.len);
+        try t.expect(locals[0] == .long and locals[1] == .long2 and locals[2] == .int);
+    }
+    // Two longs do not fit into three locals.
+    try expectFail(error.BadStackMap, "(JI)J", code, 2, 3, "\x00\x01\xff\x00\x00\x00\x02\x04\x04\x00\x00", 0);
+    try expectFail(error.BadReturn, "(JI)I", code, 2, 3, "\x00\x01\x00", 8);
+}
+
 test "stack instructions check the depth" {
     try expectFail(error.BadStack, "()V", "\x04\x5f\xb1", 2, 0, null, 1); // iconst_1; swap
     try expectFail(error.StackOverflow, "()V", "\x04\x59\xb1", 1, 0, null, 1); // iconst_1; dup
@@ -1267,13 +1481,13 @@ test "wide instructions use a two-byte index and increment" {
     // wide iinc 256 -300; wide iload 256; ireturn, after wide istore 256
     const got = try run("()I", "\x04\xc4\x36\x01\x00\xc4\x84\x01\x00\xfe\xd4\xc4\x15\x01\x00\xac", 1, 257, null);
     defer got.arena.deinit();
-    try t.expectEqual(@as(u16, 256), got.insts[1].op.istore);
+    try t.expectEqual(@as(u16, 256), got.insts[1].op.store.slot);
     try t.expectEqual(@as(u16, 256), got.insts[2].op.iinc.local);
     try t.expectEqual(@as(i16, -300), got.insts[2].op.iinc.by);
-    try t.expectEqual(@as(u16, 256), got.insts[3].op.iload);
+    try t.expectEqual(@as(u16, 256), got.insts[3].op.load.slot);
     try expectFail(error.BadLocalIndex, "()V", "\xc4\x15\x01\x00\xb1", 1, 256, null, 0);
-    // wide lload is a real instruction; wide iadd is not.
-    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x16\x00\x00\xb1", 2, 2, null, 0);
+    // wide fload is a real instruction; wide iadd is not.
+    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x17\x00\x00\xb1", 2, 2, null, 0);
     try expectFail(error.BadWide, "()V", "\xc4\x60\x00\x00\xb1", 2, 2, null, 0);
 }
 
@@ -1284,6 +1498,9 @@ const lookup_code = "\x1a\xab\x00\x00" ++ "\x00\x00\x00\x1d" ++ "\x00\x00\x00\x0
     "\xff\xff\xff\xff\x00\x00\x00\x1b" ++ "\x00\x00\x00\x07\x00\x00\x00\x1d" ++ "\x04\xac\x05\xac";
 const table_map = "\x00\x02\x18\x01";
 const lookup_map = "\x00\x02\x1c\x01";
+// iload_0; i2l; lstore_1; L: lload_1; lconst_1; ladd; dup2; lstore_1; iload_0; i2l; lcmp; iflt L; lload_1; l2i; ireturn
+const long_code = "\x1a\x85\x40\x1f\x0a\x61\x5c\x40\x1a\x85\x94\x9b\xff\xf8\x1f\x88\xac";
+const long_map = "\x00\x01\xfc\x00\x03\x04";
 
 test "switches keep their keys and targets" {
     const table = try run("(I)I", table_code, 1, 1, table_map);
@@ -1419,7 +1636,7 @@ fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
     const loop_code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac";
     const loop_map = "\x00\x03\x00\x10\x40\x01";
     // Or a switch.
-    const seeds = [_][2][]const u8{ .{ loop_code, loop_map }, .{ table_code, table_map }, .{ lookup_code, lookup_map } };
+    const seeds = [_][2][]const u8{ .{ loop_code, loop_map }, .{ table_code, table_map }, .{ lookup_code, lookup_map }, .{ long_code, long_map } };
     const seed = seeds[smith.valueRangeAtMost(u8, 0, seeds.len - 1)];
     var code_buf: [64]u8 = undefined;
     var smt_buf: [8]u8 = undefined;
@@ -1447,4 +1664,7 @@ test "the fuzz seed itself verifies" {
     const got = try run("(I)I", "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, "\x00\x03\x00\x10\x40\x01");
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 11), got.insts.len);
+    const long = try run("(I)I", long_code, 4, 3, long_map);
+    defer long.arena.deinit();
+    try t.expectEqual(@as(usize, 15), long.insts.len);
 }

@@ -30,6 +30,10 @@ const shim =
     \\    printf("%d\n", (int)v);
     \\    fflush(stdout);
     \\}
+    \\void zjar_println_long(int64_t v) {
+    \\    printf("%lld\n", (long long)v);
+    \\    fflush(stdout);
+    \\}
     \\extern void zjar_entry(void);
     \\int main(void) {
     \\    zjar_entry();

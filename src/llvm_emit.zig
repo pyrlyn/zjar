@@ -18,40 +18,32 @@ pub const zig_target = "aarch64-macos.15.0";
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\n\n");
+    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n\n");
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
-    const main_f = ir.funcs[ir.main_func];
-    try w.writeAll("define void @zjar_entry() {\nentry:\n  ");
-    if (main_f.returns_int) {
-        try w.writeAll("call i32 ");
-    } else {
-        try w.writeAll("call void ");
-    }
-    try w.print("@zjar_f{d}(", .{ir.main_func});
-    for (0..main_f.params) |p| {
-        if (p != 0) try w.writeAll(", ");
-        try w.writeAll("i32 0");
-    }
-    try w.writeAll(")\n  ret void\n}\n");
+    // `main` has no parameters here and returns void.
+    try w.print("define void @zjar_entry() {{\nentry:\n  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
+}
+
+fn tyName(ty: ?bytecode.Prim) []const u8 {
+    return switch (ty orelse return "void") {
+        .int => "i32",
+        .long => "i64",
+    };
 }
 
 fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func) std.Io.Writer.Error!void {
     // Escaped: a line break in a name would end the comment.
     try w.print("; {f}.{f}{f}\n", .{ safe(f.class_name), safe(f.method_name), safe(f.descriptor) });
-    if (f.returns_int) {
-        try w.print("define i32 @zjar_f{d}(", .{index});
-    } else {
-        try w.print("define void @zjar_f{d}(", .{index});
-    }
-    for (0..f.params) |p| {
+    try w.print("define {s} @zjar_f{d}(", .{ tyName(f.result), index });
+    for (f.params, 0..) |ty, p| {
         if (p != 0) try w.writeAll(", ");
-        try w.print("i32 %a{d}", .{p});
+        try w.print("{s} %a{d}", .{ tyName(ty), p });
     }
     try w.print(") {{\nentry:\n  br label %b{d}\n", .{f.blocks[0].at});
     for (f.blocks, 0..) |b, bi| {
         try w.print("b{d}:\n", .{b.at});
         for (b.phis) |phi| {
-            try w.print("  %v{d} = phi i32", .{phi.dst});
+            try w.print("  %v{d} = phi {s}", .{ phi.dst, tyName(phi.ty) });
             for (phi.incoming, b.preds, 0..) |inc, pred, i| {
                 if (i != 0) try w.writeAll(",");
                 try w.writeAll(" [ ");
@@ -66,43 +58,55 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
         }
         for (b.effects) |e| switch (e) {
             .bin => |bin| {
-                try w.print("  %v{d} = {s} i32 ", .{ bin.dst, binName(bin.op) });
+                try w.print("  %v{d} = {s} {s} ", .{ bin.dst, binName(bin.op), tyName(bin.ty) });
                 try writeVal(w, f, bin.lhs);
                 try w.writeAll(", ");
                 try writeVal(w, f, bin.rhs);
                 try w.writeAll("\n");
             },
-            .ineg => |n| {
-                try w.print("  %v{d} = sub i32 0, ", .{n.dst});
+            .neg => |n| {
+                try w.print("  %v{d} = sub {s} 0, ", .{ n.dst, tyName(n.ty) });
                 try writeVal(w, f, n.arg);
                 try w.writeAll("\n");
+            },
+            .conv => |c| {
+                const from: bytecode.Prim, const to: bytecode.Prim = if (c.op == .trunc) .{ .long, .int } else .{ .int, .long };
+                try w.print("  %v{d} = {s} {s} ", .{ c.dst, @tagName(c.op), tyName(from) });
+                try writeVal(w, f, c.arg);
+                try w.print(" to {s}\n", .{tyName(to)});
+            },
+            .lcmp => |c| {
+                for ([_][]const u8{ "sgt", "slt" }) |cond| {
+                    try w.print("  %v{d}.{s} = icmp {s} i64 ", .{ c.dst, cond, cond });
+                    try writeVal(w, f, c.lhs);
+                    try w.writeAll(", ");
+                    try writeVal(w, f, c.rhs);
+                    try w.print("\n  %v{d}.{s}.i32 = zext i1 %v{d}.{s} to i32\n", .{ c.dst, cond, c.dst, cond });
+                }
+                try w.print("  %v{d} = sub i32 %v{d}.sgt.i32, %v{d}.slt.i32\n", .{ c.dst, c.dst, c.dst });
             },
             .call => |c| {
                 try w.writeAll("  ");
                 if (c.dst) |dst| try w.print("%v{d} = ", .{dst});
-                if (ir.funcs[c.func].returns_int) {
-                    try w.writeAll("call i32 ");
-                } else {
-                    try w.writeAll("call void ");
-                }
-                try w.print("@zjar_f{d}(", .{c.func});
-                for (c.args, 0..) |arg, ai| {
+                const callee = ir.funcs[c.func];
+                try w.print("call {s} @zjar_f{d}(", .{ tyName(callee.result), c.func });
+                for (c.args, callee.params, 0..) |arg, ty, ai| {
                     if (ai != 0) try w.writeAll(", ");
-                    try w.writeAll("i32 ");
+                    try w.print("{s} ", .{tyName(ty)});
                     try writeVal(w, f, arg);
                 }
                 try w.writeAll(")\n");
             },
-            .println => |v| {
-                try w.writeAll("  call void @zjar_println_int(i32 ");
-                try writeVal(w, f, v);
+            .println => |p| {
+                try w.print("  call void @zjar_println_{s}({s} ", .{ @tagName(p.ty), tyName(p.ty) });
+                try writeVal(w, f, p.arg);
                 try w.writeAll(")\n");
             },
         };
         switch (b.term) {
             .ret => try w.writeAll("  ret void\n"),
-            .iret => |v| {
-                try w.writeAll("  ret i32 ");
+            .ret_value => |v| {
+                try w.print("  ret {s} ", .{tyName(f.result)});
                 try writeVal(w, f, v);
                 try w.writeAll("\n");
             },
@@ -136,6 +140,7 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
     switch (f.vals[id]) {
         .param => |p| try w.print("%a{d}", .{p}),
         .iconst => |n| try w.print("{d}", .{n}),
+        .lconst => |n| try w.print("{d}", .{n}),
         .inst => try w.print("%v{d}", .{id}),
     }
 }

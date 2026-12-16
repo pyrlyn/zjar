@@ -17,6 +17,16 @@ public final class Main {
         System.out.println(Ops.swap(a, b, c, d));
     }
 
+    static void longs(long a, long b, int c, int d) {
+        System.out.println(Ops.pop2Long(a, b));
+        System.out.println(Ops.dup2Long(a));
+        System.out.println(Ops.dupX2Long(a, c));
+        System.out.println(Ops.dup2X1Long(c, a));
+        System.out.println(Ops.dup2X2IntInt(a, c, d));
+        System.out.println(Ops.dup2X2IntLong(c, d, a));
+        System.out.println(Ops.dup2X2Long(a, b));
+    }
+
     static void raw(int v) {
         System.out.println(Ops.rawByte(v));
         System.out.println((int) Ops.rawChar(v));
@@ -31,6 +41,8 @@ public final class Main {
     public static void main(String[] args) {
         all(1, 2, 3, 4);
         all(-7, 1000003, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        longs(1, 2, 3, 4);
+        longs(Long.MIN_VALUE, 1L << 40, -7, Integer.MAX_VALUE);
         raw(0x12348180);
         raw(0x7fff7f7f);
         raw(2);
