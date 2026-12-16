@@ -1,6 +1,6 @@
 # Zjar — JAR-to-native compiler roadmap
 
-Status: design plan. No compatibility, performance, or release claims have been verified yet.
+Status: milestone 1 (section 2) is implemented for the subset in [docs/milestone-1.md](docs/milestone-1.md). Everything after it is a plan. No general compatibility, performance or release claim has been verified.
 
 ## 1. Product and scope
 
@@ -58,13 +58,15 @@ Keep stdout and stderr separable, return documented exit codes, and include the 
 
 ### Milestone 1 acceptance checklist
 
-- [ ] A clean Apple Silicon checkout builds the compiler and the fixture JARs using documented tools.
-- [ ] At least one fixture uses a loop, both sides of a branch, locals, and a static call in another class. Its native stdout, stderr and exit status match the reference JVM run.
-- [ ] Integer edge cases, branch joins and recursive static calls pass differential tests at the supported optimization levels. Process tests are time-bounded.
-- [ ] The produced binary is arm64 Mach-O, runs on a machine or isolated environment with no JVM on the runtime path, and has no JVM linkage in the binary inspection.
-- [ ] Bad archive/class bytes, invalid branch/stack state, missing entry point or class, unsupported bytecode, and wrong target each produce a distinct diagnosable failure with no final artifact.
-- [ ] The same input produces equivalent output/metadata across repeat builds, excluding declared linker/signature nondeterminism. A small documented sample demonstrates the full JAR → executable path.
-- [ ] Tests and scope table are green at the exact commit; commands and current limitations appear in the documentation.
+`mise run test` checks every item below except the clean checkout; CI runs it on a fresh macOS arm64 runner for each pull request.
+
+- [x] A clean Apple Silicon checkout builds the compiler and the fixture JARs using documented tools.
+- [x] At least one fixture uses a loop, both sides of a branch, locals, and a static call in another class. Its native stdout, stderr and exit status match the reference JVM run. (`fixtures/m1/loop-branch-call`)
+- [x] Integer edge cases, branch joins and recursive static calls pass differential tests at the supported optimization levels. Process tests are time-bounded. (all of `fixtures/m1`, at `--opt none` and `--opt speed`)
+- [x] The produced binary is arm64 Mach-O, runs on a machine or isolated environment with no JVM on the runtime path, and has no JVM linkage in the binary inspection. (empty environment, and a sandbox in which the JDK cannot be read or started)
+- [x] Bad archive/class bytes, invalid branch/stack state, missing entry point or class, unsupported bytecode, and wrong target each produce a distinct diagnosable failure with no final artifact. ("Wrong target" is a check of the host, tested only as a unit; a target option is open question 5.)
+- [x] The same input produces equivalent output/metadata across repeat builds, excluding declared linker/signature nondeterminism. A small documented sample demonstrates the full JAR → executable path.
+- [x] Tests and scope table are green at the exact commit; commands and current limitations appear in the documentation.
 
 ## 3. Additional roadmap toward full support
 
@@ -123,9 +125,13 @@ Add optimization only after establishing semantics: reachability, devirtualizati
 
 Progress (see README.md for commands):
 
-- Step 1 done: `build.zig`, `mise.toml` (Zig 0.17.1, Temurin 17.0.21.1+2, CUE 0.18.0; LLVM/Clang not pinned yet) and `mise run test`.
-- Step 2 done: `fixtures/m1/loop-branch-call` and `fixtures/m1/int-edges`, built with `javac --release 17` at test time, with the JVM oracle recorded by `scripts/fixtures.sh`.
-- Step 3 partial: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`) and `zjar inspect` for archive, manifest and class-file headers (`src/inspect.zig`). The constant-pool and method reader is next.
+- Step 1 done: `build.zig`, `mise.toml` (Zig 0.17.1 with its bundled Clang, Temurin 17.0.21.1+2, CUE 0.18.0) and `mise run test`.
+- Step 2 done: the fixtures in `fixtures/m1`, built with `javac --release 17` at test time, with the JVM oracle recorded by `scripts/fixtures.sh`.
+- Step 3 done: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`), class-file parser (`src/classfile.zig`) and `zjar inspect` (`src/inspect.zig`).
+- Step 4 done: instruction decoder and verifier (`src/bytecode.zig`), reachable methods (`src/program.zig`) and SSA lowering (`src/lower.zig`).
+- Step 5 done: textual LLVM IR (`src/llvm_emit.zig`) and the arm64 link with Zig's bundled Clang (`src/link.zig`). Whether that is the pinned toolchain for good is open question 16.
+- Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/milestone-1.md](docs/milestone-1.md)), which a unit test compares with `src/opcode.zig`. `idiv` and `irem` are refused; open question 1 is not decided.
+- Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/milestone-1.md.
 - A minimal CI (section 10) runs from step 1 as a proposed answer to open question 9; exit status is provisional (`0`/`1`) until open question 4 is decided.
 
 ## 6. Goals and non-goals

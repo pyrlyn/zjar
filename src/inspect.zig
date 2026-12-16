@@ -11,6 +11,7 @@ const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
 const classfile = @import("classfile.zig");
 const program = @import("program.zig");
+const diagnostic = @import("diagnostic.zig");
 const safe = @import("text.zig").safe;
 
 /// Milestone 1 baseline: Java 17 class files (plan.md section 2). Whether
@@ -24,6 +25,16 @@ pub const Diagnostic = struct {
     line: ?usize = null,
     /// Where in the class file, if the error concerns a class file.
     class: classfile.Diagnostic = .{},
+
+    pub fn location(d: *const Diagnostic) diagnostic.Location {
+        return .{
+            .entry = d.entry,
+            .line = d.line,
+            .member_name = d.class.member_name,
+            .member_descriptor = d.class.member_descriptor,
+            .class_file_offset = d.class.offset,
+        };
+    }
 };
 
 pub const Options = struct {
@@ -157,12 +168,11 @@ pub fn run(
                 try reachable.append(gpa, try gpa.dupe(u8, "none"));
             },
             else => {
-                if (program.failureKind(err) != null) {
-                    var msg: std.Io.Writer.Allocating = .init(gpa);
-                    defer msg.deinit();
-                    try program.writeError(&vdiag, err, &msg.writer);
-                    try notes.append(gpa, try gpa.dupe(u8, msg.written()));
-                }
+                // The line `build` would fail with.
+                var msg: std.Io.Writer.Allocating = .init(gpa);
+                defer msg.deinit();
+                try diagnostic.write(&msg.writer, vdiag.location(), err);
+                try notes.append(gpa, try gpa.dupe(u8, msg.written()));
                 try reachable.append(gpa, try gpa.dupe(u8, "none"));
             },
         }

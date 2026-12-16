@@ -22,8 +22,6 @@ const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
 const opcode = @import("opcode.zig");
 
-pub const Failure = enum { malformed, unsupported };
-
 pub const VerifyError = error{
     TruncatedInstruction,
     BadOpcode,
@@ -44,43 +42,11 @@ pub const VerifyError = error{
     UnsupportedField,
     UnsupportedInvoke,
     UnsupportedSignature,
-    UnsupportedReference,
     UnsupportedExceptionHandler,
     UnsupportedType,
     MethodTooLarge,
     OutOfMemory,
 };
-
-pub fn failureKind(err: anyerror) ?Failure {
-    return switch (err) {
-        error.TruncatedInstruction,
-        error.BadOpcode,
-        error.BadBranchTarget,
-        error.BadSwitch,
-        error.BadWide,
-        error.FallOffCode,
-        error.BadLocalIndex,
-        error.BadStack,
-        error.StackOverflow,
-        error.MissingStackMap,
-        error.InconsistentStackMap,
-        error.BadStackMap,
-        error.BadReturn,
-        error.BadConstant,
-        => .malformed,
-        error.UnsupportedOpcode,
-        error.UnsupportedConstant,
-        error.UnsupportedField,
-        error.UnsupportedInvoke,
-        error.UnsupportedSignature,
-        error.UnsupportedReference,
-        error.UnsupportedExceptionHandler,
-        error.UnsupportedType,
-        error.MethodTooLarge,
-        => .unsupported,
-        else => null,
-    };
-}
 
 /// Where a decode or verify error was found.
 pub const Spot = struct {
@@ -1174,12 +1140,10 @@ test "branch target without a stack map is malformed" {
 
 test "truncated instruction names its offset and is malformed" {
     try expectFail(error.TruncatedInstruction, "()V", "\x10", 1, 0, null, 0);
-    try t.expectEqual(.malformed, failureKind(error.TruncatedInstruction).?);
 }
 
 test "branch into the middle of an instruction is malformed" {
     try expectFail(error.BadBranchTarget, "()V", "\x04\x99\x00\x01\xb1", 1, 0, null, 1);
-    try t.expectEqual(.malformed, failureKind(error.BadBranchTarget).?);
 }
 
 test "local index past max_locals is malformed" {
@@ -1188,7 +1152,6 @@ test "local index past max_locals is malformed" {
 
 test "idiv is a real instruction this stage refuses" {
     try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6c\xac", 2, 0, null, 2);
-    try t.expectEqual(.unsupported, failureKind(error.UnsupportedOpcode).?);
     try t.expectEqualStrings("idiv", opcode.describe(0x6c).name);
 }
 
@@ -1290,7 +1253,6 @@ fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
         try t.expect(insts.len != 0 and insts[0].leader);
     } else |err| {
         if (err == error.OutOfMemory) return err;
-        try t.expect(failureKind(err) != null);
         try t.expect(spot.bytecode_offset.? <= damaged_code.len);
     }
 }

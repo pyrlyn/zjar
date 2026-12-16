@@ -26,6 +26,16 @@ fail() {
 }
 
 # $1 is an arm64 Mach-O that needs only the system library; $2 is its label.
+# Native programs run where the JDK of this script cannot be read or started.
+java_home=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')
+[ -x "$java_home/bin/java" ] || fail "cannot find the JDK of 'java'"
+java_home=$(cd "$java_home" && pwd -P)
+no_java="(version 1)(allow default)(deny file-read* process-exec* (subpath \"$java_home\"))"
+/usr/bin/sandbox-exec -p "$no_java" /usr/bin/true || fail "sandbox-exec does not work on this host"
+if /usr/bin/sandbox-exec -p "$no_java" "$java_home/bin/java" -version >/dev/null 2>&1; then
+    fail "the sandbox does not hide the JDK"
+fi
+
 check_binary() {
     file "$1" | grep -q 'Mach-O 64-bit executable arm64' || fail "$2: not an arm64 Mach-O: $(file "$1")"
     [ "$(lipo -archs "$1")" = arm64 ] || fail "$2: lipo reports $(lipo -archs "$1")"
@@ -103,7 +113,9 @@ for dir in "$root"/fixtures/m1/*/; do
         [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
         # No variable of this shell reaches the program: no PATH, no JAVA_HOME.
         nstatus=0
-        bounded env -i "$native" >"$work/native.stdout" 2>"$work/native.stderr" || nstatus=$?
+        # The sandbox hides the JDK from it.
+        bounded env -i /usr/bin/sandbox-exec -p "$no_java" "$native" \
+            >"$work/native.stdout" 2>"$work/native.stderr" || nstatus=$?
         cmp -s "$work/oracle.stdout" "$work/native.stdout" \
             || fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         cmp -s "$work/oracle.stderr" "$work/native.stderr" \
@@ -180,9 +192,36 @@ refuse_build() {
     [ "$(cat "$dest/existing")" = previous ] || fail "$label: the refused build changed an existing file"
 }
 
-refuse_build truncated-class "$neg/bad-class.jar" 'com/example/Main.class'
-refuse_build truncated-archive "$neg/truncated.jar" 'NoEndOfCentralDirectory'
-refuse_build missing-class "$first_jar" 'com/example/Gone.class' --main-class com.example.Gone
+refuse_build truncated-class "$neg/bad-class.jar" 'malformed input: TruncatedClassFile'
+refuse_build truncated-archive "$neg/truncated.jar" 'malformed input: NoEndOfCentralDirectory'
+refuse_build missing-class "$first_jar" 'com/example/Gone.class: com.example.Gone: invalid entry point: EntryNotFound' \
+    --main-class com.example.Gone
+refuse_build missing-archive "$neg/missing.jar" 'I/O error: cannot read archive: FileNotFound'
+
+# Packs $1.jar from the classes of the first fixture with Main.class passed
+# through the perl program $2.
+damaged_jar() {
+    rm -rf "$neg/classes"
+    cp -R "$first_dir/classes" "$neg/classes"
+    perl -0777 -pe "$2" "$first_dir/classes/com/example/Main.class" >"$neg/classes/com/example/Main.class"
+    cmp -s "$first_dir/classes/com/example/Main.class" "$neg/classes/com/example/Main.class" \
+        && fail "$1: the class was not changed"
+    jar --create --file "$neg/$1.jar" --date "$jar_date" --main-class com.example.Main -C "$neg/classes" .
+}
+
+# Same structure, but the verifier no longer finds the frames it needs.
+damaged_jar no-frames 's/StackMapTable/StackMapTablf/'
+refuse_build no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
+# Minor version 65535 marks preview features; major 60 is Java 16.
+damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
+refuse_build preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
+damaged_jar java-16 'substr($_, 7, 1) = "\x3c"'
+refuse_build java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+
+# A manifest without Main-Class.
+printf 'Created-By: test\n' >"$neg/manifest.txt"
+jar --create --file "$neg/no-main-class.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
+refuse_build no-main-class "$neg/no-main-class.jar" 'invalid entry point: MainClassMissing'
 
 for dir in "$root"/fixtures/negative/*/; do
     dir=${dir%/}
@@ -190,6 +229,13 @@ for dir in "$root"/fixtures/negative/*/; do
     fixture_jar "$dir" "$neg/$name" "$name"
     while IFS= read -r needle; do
         refuse_build "$name" "$neg/$name/$name.jar" "$needle"
+        # `inspect` explains the refusal with the same words, as a note.
+        bounded "$zjar" inspect "$neg/$name/$name.jar" >"$neg/stdout" 2>"$neg/stderr" \
+            || fail "$name: inspect failed: $(cat "$neg/stderr")"
+        case $needle in
+        *'invalid entry point'*) grep -q '^  - Main-Class ' "$neg/stdout" ;;
+        *) grep -F -- "$needle" "$neg/stdout" | grep -q '^  - ' ;;
+        esac || fail "$name: inspect does not note '$needle': $(cat "$neg/stdout")"
     done <"$dir/expected.stderr"
 done
 
@@ -197,7 +243,7 @@ done
 for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
     printf '%s\n' "$header" >"$neg/manifest.txt"
     jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
-    refuse_build "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF' --main-class com.example.Main
+    refuse_build "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF: unsupported input: ' --main-class com.example.Main
 done
 
 # The linker step fails: the output path is a directory that is not empty.

@@ -10,7 +10,7 @@ const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
 const zip = @import("zip.zig");
 const bytecode = @import("bytecode.zig");
-const safe = @import("text.zig").safe;
+const diagnostic = @import("diagnostic.zig");
 
 pub const java_17_major: u16 = 61;
 
@@ -37,6 +37,18 @@ pub const Diag = struct {
         if (d.method_descriptor) |s| gpa.free(s);
         d.* = .{};
     }
+
+    pub fn location(d: *const Diag) diagnostic.Location {
+        return .{
+            .entry = d.entry,
+            .class_name = d.class_name,
+            .member_name = d.method_name,
+            .member_descriptor = d.method_descriptor,
+            .bytecode_offset = d.bytecode_offset,
+            .class_file_offset = d.class_file_offset,
+            .detail = d.opcode_name,
+        };
+    }
 };
 
 pub const VerifiedMethod = struct {
@@ -57,40 +69,6 @@ pub const Program = struct {
         p.arena.deinit();
     }
 };
-
-pub fn failureKind(err: anyerror) ?bytecode.Failure {
-    if (bytecode.failureKind(err)) |k| return k;
-    return switch (err) {
-        error.UnresolvedMethod,
-        error.MissingCode,
-        error.UnsupportedClassInitializer,
-        error.UnsupportedSuperclass,
-        error.ClassVersionNotBaseline,
-        => .unsupported,
-        error.IllegalAccess,
-        error.BadMethodRef,
-        error.WrongClassName,
-        error.BadSuperclass,
-        => .malformed,
-        else => null,
-    };
-}
-
-pub fn writeError(diag: *const Diag, err: anyerror, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    if (diag.entry) |e| try w.print("{f}", .{safe(e)});
-    if (diag.class_name) |c| {
-        if (diag.entry != null) try w.writeAll(": ");
-        try w.print("{f}", .{safe(c)});
-        if (diag.method_name) |m| try w.print(".{f}{f}", .{ safe(m), safe(diag.method_descriptor orelse "") });
-    }
-    if (diag.bytecode_offset) |o| {
-        try w.print(": bytecode offset {d}", .{o});
-    } else if (diag.class_file_offset) |o| {
-        try w.print(": class-file offset {d}", .{o});
-    }
-    try w.print(": {t}", .{err});
-    if (diag.opcode_name) |n| if (n.len != 0 and !std.mem.eql(u8, n, "unknown")) try w.print(" {s}", .{n});
-}
 
 const Loaded = struct {
     entry_name: []const u8,
@@ -484,7 +462,6 @@ test "idiv in main names the method and the bytecode offset" {
     try t.expectError(error.UnsupportedOpcode, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
     try t.expectEqual(@as(?u16, 2), diag.bytecode_offset);
     try t.expectEqualStrings("idiv", diag.opcode_name.?);
-    try t.expectEqual(.unsupported, failureKind(error.UnsupportedOpcode).?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
 }
@@ -509,9 +486,10 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
         _ = try @import("lower.zig").lower(arena.allocator(), p.methods);
     } else |err| switch (err) {
         error.OutOfMemory => return err,
-        // An empty body is refused by the class-file parser.
-        error.BadCodeAttribute => {},
-        else => try t.expect(failureKind(err) != null),
+        else => switch (diagnostic.kindOf(err)) {
+            .malformed, .unsupported => {},
+            else => return err,
+        },
     }
 }
 

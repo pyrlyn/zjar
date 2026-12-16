@@ -343,6 +343,22 @@ test "opcode table classifies every byte" {
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }
 
+test "docs/milestone-1.md lists exactly the supported instructions" {
+    const std = @import("std");
+    var listed: [256]bool = @splat(false);
+    var lines = std.mem.splitScalar(u8, @embedFile("milestone-1.md"), '\n');
+    while (lines.next()) |line| {
+        // | `0x60` | `iadd` | ... |
+        if (!std.mem.startsWith(u8, line, "| `0x")) continue;
+        const op = try std.fmt.parseInt(u8, line[5..7], 16);
+        const name = line["| `0x60` | `".len..];
+        try t.expectEqualStrings(describe(op).name, name[0..std.mem.indexOfScalar(u8, name, '`').?]);
+        try t.expect(!listed[op]);
+        listed[op] = true;
+    }
+    for (0..256) |op| try t.expectEqual(supported[op], listed[op]);
+}
+
 fn stdEqlEmpty(s: []const u8) bool {
     return s.len == 0 or stdMemEql(s, "unknown");
 }
