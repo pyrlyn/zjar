@@ -1,2 +1,4 @@
-Main.isOdd:(I)Z * invokestatic arg=0 arg=8
+Main.isOdd:(I)Z *
+Main.isOdd:(I)Z arg=0 iconst_0 ireturn
+Main.isOdd:(I)Z arg=8 invokestatic ireturn
 Main.isEven:(I)Z * invokestatic
