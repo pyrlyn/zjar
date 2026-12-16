@@ -51,6 +51,14 @@ pub const Term = union(enum) {
         then_block: usize,
         else_block: usize,
     },
+    @"switch": struct {
+        value: Value,
+        default: usize,
+        /// Cases that lead to `default` are left out.
+        keys: []const i32,
+        /// Parallel to `keys`.
+        blocks: []const usize,
+    },
 };
 
 pub const Block = struct {
@@ -106,26 +114,34 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
     for (preds) |*p| p.* = .empty;
     try preds[0].append(arena, entry_pred);
 
-    const succ_of = try arena.alloc([2]?usize, blocks_n);
+    // Successors by edge: a block is listed, here and in `preds`, once for
+    // every edge that leads to it, which is what an LLVM phi needs.
+    const succ_of = try arena.alloc([]const usize, blocks_n);
     for (starts.items, 0..) |_, bi| {
         const end = if (bi + 1 < starts.items.len) starts.items[bi + 1] else insts.len;
         const last = insts[end - 1];
-        var edges: [2]?usize = .{ null, null };
+        var edges: std.ArrayList(usize) = .empty;
         switch (last.op) {
             .ret, .iret => {},
-            .goto => |target| edges[0] = try blockStarting(insts, starts.items, target),
+            .goto => |target| try edges.append(arena, try blockStarting(insts, starts.items, target)),
             .branch => |b| {
-                edges[0] = try blockStarting(insts, starts.items, b.target);
                 if (bi + 1 >= blocks_n) return error.BadIr;
-                edges[1] = bi + 1;
+                try edges.append(arena, try blockStarting(insts, starts.items, b.target));
+                try edges.append(arena, bi + 1);
+            },
+            .@"switch" => |s| {
+                try edges.append(arena, try blockStarting(insts, starts.items, s.default));
+                for (s.targets) |target| {
+                    if (target != s.default) try edges.append(arena, try blockStarting(insts, starts.items, target));
+                }
             },
             else => {
                 if (bi + 1 >= blocks_n) return error.BadIr;
-                edges[0] = bi + 1;
+                try edges.append(arena, bi + 1);
             },
         }
-        succ_of[bi] = edges;
-        for (edges) |e| if (e) |s| try preds[s].append(arena, bi);
+        succ_of[bi] = edges.items;
+        for (edges.items) |s| try preds[s].append(arena, bi);
     }
 
     var vals: std.ArrayList(Val) = .empty;
@@ -250,19 +266,28 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 .branch => |b| {
                     const rhs: ?Value = if (b.cond.pops() == 2) try pop(&stack) else null;
                     const lhs = try pop(&stack);
-                    const then_block = try blockStarting(insts, starts.items, b.target);
-                    const else_block = succ_of[bi][1] orelse return error.BadIr;
                     terms[bi] = .{ .branch = .{
                         .cond = b.cond,
                         .lhs = lhs,
                         .rhs = rhs,
-                        .then_block = then_block,
-                        .else_block = else_block,
+                        .then_block = succ_of[bi][0],
+                        .else_block = succ_of[bi][1],
                     } };
                     stopped = true;
                 },
-                .goto => |target| {
-                    terms[bi] = .{ .jump = try blockStarting(insts, starts.items, target) };
+                .goto => {
+                    terms[bi] = .{ .jump = succ_of[bi][0] };
+                    stopped = true;
+                },
+                .@"switch" => |s| {
+                    var keys: std.ArrayList(i32) = .empty;
+                    for (s.keys, s.targets) |key, target| if (target != s.default) try keys.append(arena, key);
+                    terms[bi] = .{ .@"switch" = .{
+                        .value = try pop(&stack),
+                        .default = succ_of[bi][0],
+                        .keys = keys.items,
+                        .blocks = succ_of[bi][1..],
+                    } };
                     stopped = true;
                 },
                 .ret => {
@@ -358,8 +383,14 @@ fn popMarker(stack: *std.ArrayList(?Value)) LowerError!void {
 }
 
 fn blockStarting(insts: []const bytecode.Inst, starts: []const usize, at: u16) LowerError!usize {
-    for (starts, 0..) |s, i| if (insts[s].at == at) return i;
-    return error.BadIr;
+    // Both lists are in bytecode order.
+    var low: usize = 0;
+    var high: usize = starts.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
+        if (insts[starts[mid]].at < at) low = mid + 1 else high = mid;
+    }
+    return if (low < starts.len and insts[starts[low]].at == at) low else error.BadIr;
 }
 
 fn funcIndex(methods: []const program.VerifiedMethod, call: bytecode.Call) LowerError!usize {
