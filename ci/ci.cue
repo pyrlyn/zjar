@@ -53,7 +53,7 @@ workflow: {
 					  echo "zig: $(zig version)"
 					  echo "java: $(java -version 2>&1 | head -n 1)"
 					  echo "cue: $(cue version | head -n 1)"
-					  echo "ran: unit tests, fixture oracle, inspect, native build at --opt none and speed, negative CLI and build checks, fuzz smoke (50000 runs)"
+					  echo "ran: unit tests, fixture oracle, inspect, native build at --opt none and speed, negative CLI and build checks, fuzz smoke (15000 runs)"
 					  echo "skipped: none in this job"
 					  echo '```'
 					} >> "$GITHUB_STEP_SUMMARY"

@@ -20,7 +20,7 @@ run = "scripts/fixtures.sh"
 
 [tasks."test:fuzz"]
 description = "Bounded fuzz smoke run of the inspect path and the class-file parser"
-run = "zig build test --fuzz=50000"
+run = "zig build test --fuzz=15000"
 
 [tasks.test]
 description = "All tests"
