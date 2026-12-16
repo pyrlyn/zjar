@@ -90,7 +90,10 @@ javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 
 coverage() {
     bounded javap -p -s -c -classpath "$1" com.example.Main >"$2/javap.txt" || return 1
-    awk -v name="$name" -f "$root/scripts/coverage.awk" "$root/docs/support.md" "$2/javap.txt"
+    awk -v name="$name" -v inputs="$2/inputs" -f "$root/scripts/coverage.awk" \
+        "$root/docs/support.md" "$2/javap.txt" || return 1
+    awk -v name="$name" -v extended="$extra" -f "$root/scripts/check-inputs.awk" \
+        "$root/fixtures/boundaries.txt" "$2/inputs"
 }
 
 # Recompile the real source with iadd removed only from its probe. mix
@@ -106,6 +109,55 @@ control() {
     grep -qF 'method=op_iadd:(III)I instruction=iadd first operation was ireturn' "$mutant/error" \
         || fail "unexpected control failure: $(cat "$mutant/error")"
     echo "fixtures: ok: coverage rejected the missing iadd in op_iadd"
+}
+
+# Replace one argument in a real call without changing the number of rows.
+# In extended mode the missing combinations exist only in the cross products.
+input_control() {
+    mutant="$out/control-$1"
+    mkdir -p "$mutant"
+    sed "s/$2/$3/" "$work/src/com/example/Main.java" >"$mutant/Main.java"
+    bounded javac --release 17 -d "$mutant" "$mutant/Main.java"
+    if coverage "$mutant" "$mutant" >"$mutant/results" 2>"$mutant/error"; then
+        fail "coverage accepted a missing $1"
+    fi
+    grep -qF "missing long $1 x=9223372036854775807 $4" "$mutant/error" \
+        || fail "unexpected $1 control failure: $(cat "$mutant/error")"
+    echo "fixtures: ok: rejected missing long $1"
+}
+
+input_controls() {
+    max=9223372036854775807
+    if [ "$extra" = 0 ]; then
+        input_control pair "run(${max}L, -1L, 0)" "run(${max}L, 1L, 0)" "y=-1"
+        input_control shift "run(${max}L, -1L, 0)" "run(${max}L, -1L, -1)" "n=0"
+    else
+        input_control pair "run(${max}L, 9223372036854775806L, 0)" "run(${max}L, ${max}L, 0)" "y=9223372036854775806"
+        input_control shift "run(${max}L, 0L, 17)" "run(${max}L, 0L, 18)" "n=17"
+    fi
+}
+
+# The first five lines of stack-ops must expose the exact lcmp results.
+# Recompile a caller that preserves the sign but doubles the magnitude.
+check_lcmp() {
+    head -n 5 "$1" | cmp -s "$work/lcmp.expected" -
+}
+
+lcmp_control() {
+    sequence=$(awk '$1 == "method=Ops.rawLcmp:(JJ)I" {sub(/^instruction=/, "", $2); print $2}' "$work/hits" | paste -sd ' ' -)
+    [ "$sequence" = "lload_0 lload_2 lcmp ireturn" ] \
+        || fail "method=Ops.rawLcmp:(JJ)I instruction=lcmp unexpected sequence $sequence"
+    printf '%s\n' -1 0 1 -1 1 >"$work/lcmp.expected"
+    check_lcmp "$work/oracle.stdout" || fail "method=Ops.rawLcmp:(JJ)I instruction=lcmp wrong Java result"
+    mutant="$out/control-lcmp"
+    mkdir -p "$mutant"
+    sed 's/println(Ops.rawLcmp(/println(2 * Ops.rawLcmp(/' "$dir/src/com/example/Main.java" >"$mutant/Main.java"
+    bounded javac --release 17 -cp "$work/classes" -d "$mutant" "$mutant/Main.java"
+    bounded java -Xint -cp "$mutant:$work/classes" com.example.Main >"$mutant/stdout"
+    head -n 5 "$mutant/stdout" >"$mutant/prefix"
+    printf '%s\n' -2 0 2 -2 2 | cmp -s - "$mutant/prefix" || fail "unexpected lcmp control result"
+    if check_lcmp "$mutant/stdout"; then fail "accepted a doubled lcmp result"; fi
+    echo "fixtures: ok: rejected doubled lcmp results"
 }
 
 # Bind offsets from the exact JAR to interpreter breakpoints, including
@@ -160,6 +212,7 @@ for dir do
             fail "bytecode coverage failed"
         fi
         if [ "$name" = int-dense ]; then control; fi
+        if [ "$name" = long-dense ]; then input_controls; fi
     fi
 
     status=0
@@ -175,6 +228,7 @@ for dir do
         [ "$status" = 0 ] || fail "$name: Java exited $status"
         if [ "$name" = stack-ops ]; then
             trace_fixture "$work/$name.jar" "$work" com.example.Ops || fail "$name: execution coverage failed"
+            lcmp_control
             trace_control
         else
             trace_fixture "$work/$name.jar" "$work" || fail "$name: execution coverage failed"
@@ -221,6 +275,9 @@ for dir do
         nstatus=0
         sandboxed "$native" >"$native.stdout" 2>"$native.stderr" || nstatus=$?
         echo "$nstatus" >"$native.status"
+        if [ "$name" = stack-ops ]; then
+            check_lcmp "$native.stdout" || fail "method=Ops.rawLcmp:(JJ)I instruction=lcmp wrong result (--opt $opt)"
+        fi
         if ! cmp -s "$work/oracle.stdout" "$native.stdout"; then
             if [ "$suite" = seeded ]; then
                 context=$(awk -v oracle="$work/oracle.stdout" -v actual="$native.stdout" '

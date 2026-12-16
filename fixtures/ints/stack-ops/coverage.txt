@@ -15,6 +15,7 @@ Ops.dup2X2IntInt:(JII)J dup2_x2
 Ops.dup2X2IntLong:(IIJ)J dup2_x2
 Ops.dup2X2Long:(JJ)J dup2_x2
 Ops.printTwice:(I)V getstatic invokevirtual return
+Ops.rawLcmp:(JJ)I * lcmp ireturn
 Ops.jumps:(I)I goto_w:far-forward goto_w:far-backward goto imul isub
 Ops.longSlots:(J)J lstore:255 lload:255 lstore_w:256 lload_w:256
 Ops.longSlots:(J)J lstore_w:32767 lload_w:32767 lstore_w:32768 lload_w:32768 lstore_w:65533 lload_w:65533
