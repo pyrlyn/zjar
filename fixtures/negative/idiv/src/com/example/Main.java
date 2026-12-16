@@ -1,6 +1,6 @@
 package com.example;
 
-// idiv is refused in this stage (plan.md open question 1 is not decided).
+// zjar refuses idiv even when the divisor is nonzero (plan.md section 12).
 public class Main {
     public static void main(String[] args) {
         System.out.println(div(8, 3));

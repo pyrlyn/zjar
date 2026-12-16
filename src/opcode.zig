@@ -5,9 +5,9 @@
 //! correct class file this stage refuses. A byte that is not an opcode is
 //! malformed input, not an unsupported feature.
 //!
-//! Division (`idiv`, `irem`, and the long/float forms) is refused. plan.md
-//! open question 1 is still open; this stage does not choose it for the
-//! project, it only refuses to emit those instructions.
+//! `idiv`, `irem`, `ldiv` and `lrem` require support for both caught and
+//! uncaught `ArithmeticException`. They remain unsupported for now
+//! (plan.md section 12).
 //!
 //! `getstatic` and `invokevirtual` are marked supported only so the
 //! `System.out.println` patterns can be recognized. Any other use is

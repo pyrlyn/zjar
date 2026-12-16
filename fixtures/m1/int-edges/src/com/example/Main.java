@@ -1,7 +1,7 @@
 package com.example;
 
 // Integer edge cases from plan.md section 2: wrapping, masked shifts, signed
-// comparisons. Division (open question 1) is deliberately not used.
+// comparisons. Division and remainder require Java exception handling.
 public class Main {
     public static void main(String[] args) {
         int max = Integer.MAX_VALUE;
