@@ -95,6 +95,10 @@ public final class Main {
         return total;
     }
 
+    static long select(int i, long d) {
+        return i > 0 ? d : i;
+    }
+
     static void stack() {
         long a;
         long b;
@@ -111,7 +115,9 @@ public final class Main {
         int i = 7;
         i += 1L << 32 | 5;
         System.out.println(i);
-        System.out.println(i > 0 ? d : i);
+        System.out.println(select(i, d));
+        System.out.println(select(0, d));
+        System.out.println(select(Integer.MIN_VALUE, d));
     }
 
     public static void main(String[] args) {
@@ -143,7 +149,11 @@ public final class Main {
         for (int n = 0; n <= 22; n++) {
             System.out.println(factorial(n));
         }
+        System.out.println(loop(0));
+        System.out.println(loop(1));
         System.out.println(loop(1000));
+        System.out.println(slots(0));
+        System.out.println(slots(1));
         System.out.println(slots(9));
         stack();
     }

@@ -4,8 +4,13 @@ package com.example;
 // value on the stack.
 public class Main {
     public static void main(String[] args) {
+        System.out.println(down(5));
+        System.out.println(down(6));
         System.out.println(down(20));
         System.out.println(twice(3));
+        // The nested loops below always pass the smaller argument first.
+        System.out.println(pick(5, 3, 1));
+        System.out.println(pick(5, 3, 6));
         for (int i = -2; i < 3; i++) {
             for (int j = 2; j > -3; j--) {
                 if (i == j) continue;

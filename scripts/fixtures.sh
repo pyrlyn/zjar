@@ -171,7 +171,7 @@ for dir do
             || fail "incomplete Java output"
     fi
 
-    if [ "$name" = stack-ops ] || [ "$name" = wide-locals ]; then
+    if [ -f "$dir/coverage.txt" ]; then
         [ "$status" = 0 ] || fail "$name: Java exited $status"
         if [ "$name" = stack-ops ]; then
             trace_fixture "$work/$name.jar" "$work" com.example.Ops || fail "$name: execution coverage failed"
