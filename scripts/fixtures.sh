@@ -52,6 +52,8 @@ for dir in "$root"/fixtures/*/*/; do
         || fail "$suite/$name: zjar inspect failed: $(cat "$work/inspect.stderr")"
     grep -qx 'main-class: com.example.Main' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report the main class"
+    grep -qxF 'entry-point: com/example/Main.main([Ljava/lang/String;)V' "$work/inspect.stdout" \
+        || fail "$suite/$name: inspect did not report the entry point"
     grep -Eqx '  61\.0: [0-9]+ class\(es\)' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report class-file version 61.0"
     if grep -q '^  - ' "$work/inspect.stdout"; then
@@ -88,5 +90,25 @@ for bad in "$neg/truncated.jar" "$neg/garbage.jar" "$neg/missing.jar"; do
     [ ! -s "$neg/stdout" ] || fail "inspect wrote to stdout for $bad"
     grep -q "$bad" "$neg/stderr" || fail "inspect error does not name $bad"
 done
+# A damaged class inside a valid JAR: stderr names the entry and the
+# class-file offset, stdout stays empty.
+first_dir=$(dirname "$first_jar")
+rm -rf "$neg/classes"
+cp -R "$first_dir/classes" "$neg/classes"
+head -c 40 "$first_dir/classes/com/example/Main.class" >"$neg/classes/com/example/Main.class"
+jar --create --file "$neg/bad-class.jar" --date "$jar_date" \
+    --main-class com.example.Main -C "$neg/classes" .
+if bounded "$zjar" inspect "$neg/bad-class.jar" >"$neg/stdout" 2>"$neg/stderr"; then
+    fail "inspect accepted a truncated class"
+fi
+[ ! -s "$neg/stdout" ] || fail "inspect wrote to stdout for a truncated class"
+grep -qF 'bad-class.jar!/com/example/Main.class: class-file offset ' "$neg/stderr" \
+    || fail "truncated class error does not name the entry and offset: $(cat "$neg/stderr")"
+
+# An invalid --main-class value is a command-line error.
+if bounded "$zjar" inspect "$first_jar" --main-class com/example/Main >"$neg/stdout" 2>"$neg/stderr"; then
+    fail "inspect accepted --main-class com/example/Main"
+fi
+grep -q BadMainClassName "$neg/stderr" || fail "bad --main-class not reported: $(cat "$neg/stderr")"
 echo "fixtures: ok: negative CLI checks"
 echo "fixtures: $count passed; native comparison skipped: zjar build not implemented"

@@ -10,7 +10,7 @@ description = "Build zjar into zig-out/bin"
 run = "zig build"
 
 [tasks."test:unit"]
-description = "Unit tests (readers, manifest, inspect)"
+description = "Unit tests (ZIP, manifest, class-file readers, inspect)"
 run = "zig build test --summary all"
 
 [tasks."test:fixtures"]
@@ -18,7 +18,7 @@ description = "Build fixture JARs from source, record the JVM oracle, check zjar
 run = "scripts/fixtures.sh"
 
 [tasks."test:fuzz"]
-description = "Bounded fuzz smoke run of the inspect path (ZIP, deflate, manifest)"
+description = "Bounded fuzz smoke run of the inspect path and the class-file parser"
 run = "zig build test --fuzz=50000"
 
 [tasks.test]
