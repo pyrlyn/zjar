@@ -148,14 +148,19 @@ pub const Bin = enum {
     add,
     sub,
     mul,
-    /// Only of doubles. It cannot throw, unlike the integer divisions.
-    div,
     @"and",
     @"or",
     xor,
     shl,
     shr,
     ushr,
+    /// Of integers: signed, rounding toward zero. A zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE / -1` is `MIN_VALUE`. Of doubles it
+    /// cannot throw.
+    div,
+    /// Only of integers. Has the sign of the dividend. A zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE % -1` is 0.
+    rem,
 
     pub fn isShift(op: Bin) bool {
         return op == .shl or op == .shr or op == .ushr;
@@ -635,13 +640,15 @@ fn exec(
             if (locals[slot] != .int) return mark(spot, code, in, error.BadStack);
             return .{ .iinc = .{ .local = slot, .by = @intCast(in.imm) } };
         },
-        0x60, 0x61, 0x64, 0x65, 0x68, 0x69, 0x78...0x83 => {
+        0x60, 0x61, 0x64, 0x65, 0x68, 0x69, 0x6c, 0x6d, 0x70, 0x71, 0x78...0x83 => {
             // Each pair is the int form and then the long form.
             const ty: Prim = if (in.op & 1 == 0) .int else .long;
             const op: Bin = switch (in.op & ~@as(u8, 1)) {
                 0x60 => .add,
                 0x64 => .sub,
                 0x68 => .mul,
+                0x6c => .div,
+                0x70 => .rem,
                 0x78 => .shl,
                 0x7a => .shr,
                 0x7c => .ushr,

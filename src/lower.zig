@@ -2,7 +2,9 @@
 //!
 //! Integer wraparound is the wrapping operator. A Java shift becomes an `and`
 //! with 31 (63 for a long) and then the shift, so the IR does not hand LLVM
-//! an unbounded shift count. `System.out.println` is one effect; the
+//! an unbounded shift count. Division and remainder stay one `bin` effect;
+//! llvm_emit adds the zero-divisor and `MIN_VALUE / -1` checks around
+//! them. `System.out.println` is one effect; the
 //! `PrintStream` reference is not a value. Locals and the stack are tracked
 //! by JVM slot; the second slot of a long or a double holds no value. A method's
 //! parameters enter through a block of their own, because bytecode may branch
@@ -573,4 +575,74 @@ test "double division and comparisons keep the Java results" {
             try t.expect(std.mem.indexOf(u8, text, part) != null);
         }
     }
+}
+fn emitOne(arena: Allocator, m: program.VerifiedMethod, out: *std.Io.Writer.Allocating) ![]const u8 {
+    const methods = [_]program.VerifiedMethod{m};
+    const f = try lowerFunc(arena, m, &methods);
+    const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
+    try @import("llvm_emit.zig").emit(&ir, &out.writer);
+    return out.written();
+}
+
+test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
+    const long4 = [_]bytecode.Ty{ .long, .long2, .long, .long2 };
+    const w = bytecode.Ty.long2;
+    for ([_]bytecode.Bin{ .div, .rem }) |op| {
+        const insts = [_]bytecode.Inst{
+            .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .long } }, .locals = &long4, .stack = &.{}, .leader = true },
+            .{ .at = 1, .op = .{ .load = .{ .slot = 2, .ty = .long } }, .locals = &long4, .stack = &.{ .long, w }, .leader = false },
+            .{ .at = 2, .op = .{ .bin = .{ .op = op, .ty = .long } }, .locals = &long4, .stack = &.{ .long, w, .long, w }, .leader = false },
+            .{ .at = 3, .op = .{ .ret_value = .long }, .locals = &long4, .stack = &.{ .long, w }, .leader = false },
+        };
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var out: std.Io.Writer.Allocating = .init(t.allocator);
+        defer out.deinit();
+        const text = try emitOne(arena.allocator(), .{
+            .entry_name = "T.class",
+            .class_name = "T",
+            .method_name = "d",
+            .descriptor = "(JJ)J",
+            .insts = &insts,
+        }, &out);
+        const name = if (op == .div) "sdiv" else "srem";
+        const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v1, 0").?;
+        const branch = std.mem.indexOf(u8, text, "label %div0").?;
+        const divisor = std.mem.indexOf(u8, text, "select i1 %v2.m1, i64 1, i64 %v1").?;
+        const instr = std.mem.indexOf(u8, text, name).?;
+        try t.expect(zero < branch and branch < divisor and divisor < instr);
+        try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v0, %v2.d", .{name})) != null);
+        try t.expect(std.mem.indexOf(u8, text, "div0:\n  call void @zjar_uncaught_div_by_zero()\n  unreachable") != null);
+        try t.expect(std.mem.indexOf(u8, text, "noreturn") != null);
+    }
+}
+
+test "a phi after a division names the block part that branches" {
+    // iload_0 iload_1 idiv istore_0 goto 7; 7: iload_0 ireturn. The block
+    // that jumps to the join also holds the division.
+    const int2 = [_]bytecode.Ty{ .int, .int };
+    const insts = [_]bytecode.Inst{
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .int } }, .locals = &int2, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .load = .{ .slot = 1, .ty = .int } }, .locals = &int2, .stack = &.{.int}, .leader = false },
+        .{ .at = 2, .op = .{ .bin = .{ .op = .div, .ty = .int } }, .locals = &int2, .stack = &.{ .int, .int }, .leader = false },
+        .{ .at = 3, .op = .{ .store = .{ .slot = 0, .ty = .int } }, .locals = &int2, .stack = &.{.int}, .leader = false },
+        .{ .at = 4, .op = .{ .goto = 7 }, .locals = &int2, .stack = &.{}, .leader = false },
+        .{ .at = 7, .op = .{ .load = .{ .slot = 0, .ty = .int } }, .locals = &int2, .stack = &.{}, .leader = true },
+        .{ .at = 8, .op = .{ .ret_value = .int }, .locals = &int2, .stack = &.{.int}, .leader = false },
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    const text = try emitOne(arena.allocator(), .{
+        .entry_name = "T.class",
+        .class_name = "T",
+        .method_name = "d",
+        .descriptor = "(II)I",
+        .insts = &insts,
+    }, &out);
+    const join = std.mem.indexOf(u8, text, "b7:\n").?;
+    const phi_line = text[join..][0 .. std.mem.indexOfScalar(u8, text[join + 4 ..], '\n').? + 4];
+    try t.expect(std.mem.indexOf(u8, phi_line, ".ok ]") != null);
+    try t.expect(std.mem.indexOf(u8, phi_line, "%b0 ]") == null);
 }

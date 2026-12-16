@@ -37,7 +37,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop.
+Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught `ArithmeticException` prints only the first line of the JVM's report, without the stack trace ([Division](#division)).
 
 ## Instructions
 
@@ -119,6 +119,8 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
 | `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `dload`, `dstore` and `iinc` |
+| `0x6c` | `idiv` | rounds toward zero; see [Division](#division) |
+| `0x70` | `irem` | sign of the dividend; see [Division](#division) |
 | `0x09` | `lconst_0` | |
 | `0x0a` | `lconst_1` | |
 | `0x14` | `ldc2_w` | `long` and `double` constants only |
@@ -135,6 +137,8 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x61` | `ladd` | wraps |
 | `0x65` | `lsub` | wraps |
 | `0x69` | `lmul` | wraps |
+| `0x6d` | `ldiv` | rounds toward zero; see [Division](#division) |
+| `0x71` | `lrem` | sign of the dividend; see [Division](#division) |
 | `0x75` | `lneg` | wraps |
 | `0x79` | `lshl` | shift count masked with 63 |
 | `0x7b` | `lshr` | shift count masked with 63 |
@@ -187,18 +191,30 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Division
 
-`idiv`, `irem`, `ldiv` and `lrem` remain unsupported until zjar supports Java exception handling ([owner decision, 2026-12-16](../plan.md#12-ownership-and-decision-log)). For a reachable instruction, `inspect` reports a note and `build` fails with `UnsupportedOpcode` in both optimization modes, even for a known nonzero divisor.
+`idiv`, `irem`, `ldiv` and `lrem` follow JVMS 6.5 for `int` and `long` ([decision, 2026-12-16](../plan.md#12-ownership-and-decision-log)):
 
-In Java, a zero divisor throws `ArithmeticException` for both division and remainder. A handler in the current method or a caller can catch it. A native crash or unconditional exit would bypass that handler.
+- The quotient rounds toward zero. A nonzero remainder has the sign of the dividend.
+- `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns 0, without an exception.
+- A zero divisor throws `ArithmeticException`, for division and for remainder.
 
-For both `int` and `long`, Java rounds the quotient toward zero and gives a nonzero remainder the sign of the dividend. `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns zero without throwing. Any future implementation must handle a zero divisor and the pair `(MIN_VALUE, -1)` before executing LLVM `sdiv` or `srem`, since both cases have undefined behavior in LLVM.
+zjar refuses every method with an exception handler (`UnsupportedExceptionHandler`), so no compiled code can catch that exception: it is always uncaught. The native program then does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
+
+```text
+Exception in thread "main" java.lang.ArithmeticException: / by zero
+```
+
+`java -jar` prints the stack trace after that line; zjar does not. The tests compare the first stderr line and the exit status with the JVM, and require the native program to print only that line. Nothing after the failing instruction runs, in any frame.
+
+The LLVM instructions `sdiv` and `srem` have undefined behavior for a zero divisor and for `MIN_VALUE / -1`, so zjar never gives them either case. It checks for zero first, then divides by 1 when the divisor is -1 and takes the wrapping negation of the dividend (for division) or 0 (for remainder). Both optimization modes run the same checks.
+
+The tests are [the division fixture](../fixtures/ints/division/src/com/example/Main.java) (`MIN_VALUE` with -1, 1, `MIN_VALUE` and `MAX_VALUE`, all sign combinations), [the zero-divisor fixtures](../fixtures/throws/), the `div` and `rem` probes of the generated programs, and [a refused `try`/`catch` around a division](../fixtures/negative/catch-arithmetic/src/com/example/Main.java).
 
 ## Errors
 
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.div(II)I: bytecode offset 2: unsupported input: UnsupportedOpcode idiv
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 0: unsupported input: UnsupportedOpcode fconst_1
 ```
 
 | Text | Meaning |

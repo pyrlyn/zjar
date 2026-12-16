@@ -5,6 +5,10 @@ BEGIN {
     xy = wide ? " lload_0 lload_2" : " iload_0 iload_1"
     shift = wide ? " iload_4" : " iload_2"
     xshift = (wide ? " lload_0" : " iload_0") shift
+    # Division probes get y, or 1 where y is 0: y + (((y | -y) >>> 31) ^ 1),
+    # with 63 for long (Generate.java). fixtures/throws covers zero divisors.
+    nonzero = xy (wide ? " lload_2 lload_2 lneg lor bipush_63 lushr lconst_1 lxor ladd" \
+        : " iload_1 iload_1 ineg ior bipush_31 iushr iconst_1 ixor iadd")
     params = wide ? "(JJI)" : "(III)"
     main = "main:([Ljava/lang/String;)V"
     run = "run:" params "V"
@@ -43,7 +47,7 @@ function reject(target, opcode, reason) {
 $1 ~ /^[0-9]+:$/ {
     op = $2
     # Normalize the explicit slot in iload 4 to the same form as iload_2.
-    load = (op == "iload" ? op "_" $3 : op)
+    load = (op == "iload" || op == "bipush" ? op "_" $3 : op)
     if ((method in required) && !(method in first)) {
         if (op ~ /^[il]load(_[0-3])?$/) loads[method] = loads[method] " " load
         else first[method] = op
@@ -80,7 +84,8 @@ $1 ~ /^[0-9]+:$/ {
             calls++
         } else {
             if (!($NF in required)) reject(run, "invokestatic", "unexpected call " $NF)
-            if (forwarded != (" getstatic" xy shift)) reject(run, op, "wrong arguments to " $NF)
+            y = (required[$NF] ~ /^[il](div|rem)$/ ? nonzero : xy)
+            if (forwarded != (" getstatic" y shift)) reject(run, op, "wrong arguments to " $NF)
             forwarded = ""
             pending = $NF
         }
@@ -101,7 +106,7 @@ END {
         if (printed[m] != 1) reject(m, required[m], "expected one call from " run)
         op = required[m]
         if (first[m] != op) reject(m, op, "first operation was " first[m])
-        if (op ~ /^([il](add|sub|mul|and|or|xor)|lcmp|if_icmp)/ && loads[m] != xy)
+        if (op ~ /^([il](add|sub|mul|div|rem|and|or|xor)|lcmp|if_icmp)/ && loads[m] != xy)
             reject(m, op, "expected x,y operands")
         if (op ~ /^[il](shl|shr|ushr)$/ && loads[m] != xshift)
             reject(m, op, "expected x,shift operands")
