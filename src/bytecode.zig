@@ -7,11 +7,11 @@
 //! stream, but an unsupported opcode there is not a refusal: dead code is
 //! not compiled.
 //!
-//! Java 17 class files carry a StackMapTable. At each branch target the
-//! recomputed locals and stack must be assignable to that frame (a live int
-//! is assignable to `top`, which is how javac marks a dead local). A branch
-//! target without a frame is malformed, and so is a frame that disagrees.
-//! plan.md open question 7 is unchanged.
+//! At each reachable branch target the inferred locals and operand stack
+//! must be assignable to the corresponding StackMapTable frame. A live
+//! int is assignable to `top`, which is how javac marks a dead local.
+//! The verifier rejects missing or inconsistent required frames without
+//! synthesizing replacements.
 //!
 //! Locals and the stack are kept slot by slot, as the JVM numbers them: a
 //! long is `long` followed by `long2`, and no instruction may separate them.
