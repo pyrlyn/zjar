@@ -27,6 +27,13 @@ public final class Gen implements Opcodes {
         rawResult("rawBoolean", "(I)Z");
         receiver();
         loop();
+        longOp("pop2Long", POP2, "JJ", "J");
+        longOp("dup2Long", DUP2, "J", "JJ");
+        longOp("dupX2Long", DUP_X2, "JI", "IJI");
+        longOp("dup2X1Long", DUP2_X1, "IJ", "JIJ");
+        longOp("dup2X2IntInt", DUP2_X2, "JII", "IIJII");
+        longOp("dup2X2IntLong", DUP2_X2, "IIJ", "JIIJ");
+        longOp("dup2X2Long", DUP2_X2, "JJ", "JJJ");
         cw.visitEnd();
         Path out = Path.of(args[0], "com", "example", "Ops.class");
         Files.createDirectories(out.getParent());
@@ -57,6 +64,31 @@ public final class Gen implements Opcodes {
             m.visitInsn(IADD);
         }
         m.visitInsn(IRETURN);
+        end(m);
+    }
+
+    /** The same for the forms with long values; `before` and `after` are the types on the stack. */
+    private static void longOp(String name, int opcode, String before, String after) {
+        MethodVisitor m = begin(name, "(" + before + ")J");
+        int slot = 0;
+        for (char type : before.toCharArray()) {
+            m.visitVarInsn(type == 'J' ? LLOAD : ILOAD, slot);
+            slot += type == 'J' ? 2 : 1;
+        }
+        m.visitInsn(opcode);
+        // Takes the values off the stack from the top: r = r * 31 + value.
+        m.visitInsn(after.endsWith("J") ? NOP : I2L);
+        m.visitVarInsn(LSTORE, slot);
+        for (int i = after.length() - 2; i >= 0; i--) {
+            m.visitInsn(after.charAt(i) == 'J' ? NOP : I2L);
+            m.visitVarInsn(LLOAD, slot);
+            m.visitLdcInsn(31L);
+            m.visitInsn(LMUL);
+            m.visitInsn(LADD);
+            m.visitVarInsn(LSTORE, slot);
+        }
+        m.visitVarInsn(LLOAD, slot);
+        m.visitInsn(LRETURN);
         end(m);
     }
 

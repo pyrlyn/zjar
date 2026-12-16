@@ -10,7 +10,7 @@
 //! project, it only refuses to emit those instructions.
 //!
 //! `getstatic` and `invokevirtual` are marked supported only so the
-//! `System.out.println(int)` pattern can be recognized. Any other use is
+//! `System.out.println` patterns can be recognized. Any other use is
 //! refused by the verifier, not by this table.
 
 const Form = enum {
@@ -65,6 +65,13 @@ const supported = blk: {
         0x10, 0x11, // bipush sipush
         0x12, 0x13, // ldc ldc_w (integer constants only; the verifier checks the kind)
         0x15, 0x1a, 0x1b, 0x1c, 0x1d, // iload
+        0x09, 0x0a, 0x14, // lconst ldc2_w (long constants only)
+        0x16, 0x1e, 0x1f, 0x20, 0x21, // lload
+        0x37, 0x3f, 0x40, 0x41, 0x42, // lstore
+        0x61, 0x65, 0x69, 0x75, // ladd lsub lmul lneg
+        0x79, 0x7b, 0x7d, // lshl lshr lushr
+        0x7f, 0x81, 0x83, // land lor lxor
+        0x85, 0x88, 0x94, // i2l l2i lcmp
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
         0xc4, // wide, of the supported instructions it can modify
@@ -77,9 +84,9 @@ const supported = blk: {
         0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, // if_icmp*
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
-        0xac, 0xb1, // ireturn return
+        0xac, 0xad, 0xb1, // ireturn lreturn return
         0xb2, // getstatic, only java/lang/System.out
-        0xb6, // invokevirtual, only PrintStream.println(int)
+        0xb6, // invokevirtual, only PrintStream.println of int or long
         0xb8, // invokestatic of a subset descriptor in this JAR
     };
     for (ops) |op| table[op] = true;

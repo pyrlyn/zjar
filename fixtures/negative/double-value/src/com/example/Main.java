@@ -4,11 +4,11 @@ public final class Main {
     private Main() {
     }
 
-    static long twice(int v) {
-        return 2L * v;
+    static double half(int v) {
+        return v * 0.5;
     }
 
     public static void main(String[] args) {
-        System.out.println((int) twice(21));
+        System.out.println((int) half(42));
     }
 }

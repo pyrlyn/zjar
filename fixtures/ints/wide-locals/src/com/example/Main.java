@@ -32,6 +32,7 @@ public final class Main {
         int v230 = a + 230, v231 = a + 231, v232 = a + 232, v233 = a + 233, v234 = a + 234, v235 = a + 235, v236 = a + 236, v237 = a + 237, v238 = a + 238, v239 = a + 239;
         int v240 = a + 240, v241 = a + 241, v242 = a + 242, v243 = a + 243, v244 = a + 244, v245 = a + 245, v246 = a + 246, v247 = a + 247, v248 = a + 248, v249 = a + 249;
         int v250 = a + 250, v251 = a + 251, v252 = a + 252, v253 = a + 253, v254 = a + 254, v255 = a + 255, v256 = a + 256, v257 = a + 257, v258 = a + 258, v259 = a + 259;
+        long big = (long) v259 << 33;
         int sum = 0;
         for (int i = 0; i < 5; i++) {
             v255 += v0;
@@ -39,8 +40,10 @@ public final class Main {
             v257++;
             v258 -= 300;
             v259 += 32767;
+            big = big * 3 + v258;
             sum += v254 ^ v255 ^ v256 ^ v257 ^ v258 ^ v259;
         }
+        System.out.println(big);
         return sum + v128 * 3 + v259;
     }
 

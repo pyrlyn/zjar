@@ -1,9 +1,10 @@
 //! Stack bytecode to a small SSA IR.
 //!
 //! Integer wraparound is the wrapping operator. A Java shift becomes an `and`
-//! with 31 and then the shift, so the IR does not hand LLVM an unbounded
-//! shift count. `System.out.println(int)` is one effect; the `PrintStream`
-//! reference is not a value. A method's parameters enter through a block of
+//! with 31 (63 for a long) and then the shift, so the IR does not hand LLVM
+//! an unbounded shift count. `System.out.println` is one effect; the
+//! `PrintStream` reference is not a value. Locals and the stack are tracked
+//! by JVM slot; the second slot of a long holds no value. A method's parameters enter through a block of
 //! their own, because bytecode may branch back to offset 0 and an LLVM entry
 //! block must not have predecessors.
 
@@ -12,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const program = @import("program.zig");
+const Prim = bytecode.Prim;
 
 pub const LowerError = error{ BadIr, OutOfMemory };
 
@@ -21,28 +23,37 @@ pub const Value = u32;
 pub const entry_pred = std.math.maxInt(usize);
 
 pub const Val = union(enum) {
+    /// Index into `Func.params`.
     param: u16,
     iconst: i32,
+    lconst: i64,
     /// Defined by a phi or a body instruction. Printed as `%vN`.
     inst,
 };
 
 pub const Phi = struct {
     dst: Value,
+    ty: Prim,
     /// Parallel to `Block.preds`. Filled when that predecessor is lowered.
     incoming: []?Value,
 };
 
 pub const Effect = union(enum) {
-    bin: struct { dst: Value, op: bytecode.Bin, lhs: Value, rhs: Value },
-    ineg: struct { dst: Value, arg: Value },
+    /// Both operands have the type `ty`, also in a shift.
+    bin: struct { dst: Value, op: bytecode.Bin, ty: Prim, lhs: Value, rhs: Value },
+    neg: struct { dst: Value, ty: Prim, arg: Value },
+    /// Int to long with or without the sign, or the low half of a long.
+    conv: struct { dst: Value, op: enum { sext, zext, trunc }, arg: Value },
+    /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
+    lcmp: struct { dst: Value, lhs: Value, rhs: Value },
     call: struct { dst: ?Value, func: usize, args: []Value },
-    println: Value,
+    println: struct { ty: Prim, arg: Value },
 };
 
 pub const Term = union(enum) {
     ret,
-    iret: Value,
+    /// Of the type `Func.result`.
+    ret_value: Value,
     jump: usize,
     branch: struct {
         cond: bytecode.Cond,
@@ -75,8 +86,8 @@ pub const Func = struct {
     class_name: []const u8,
     method_name: []const u8,
     descriptor: []const u8,
-    params: u16,
-    returns_int: bool,
+    params: []const Prim,
+    result: ?Prim,
     vals: []Val,
     blocks: []Block,
 };
@@ -122,7 +133,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         const last = insts[end - 1];
         var edges: std.ArrayList(usize) = .empty;
         switch (last.op) {
-            .ret, .iret => {},
+            .ret, .ret_value => {},
             .goto => |target| try edges.append(arena, try blockStarting(insts, starts.items, target)),
             .branch => |b| {
                 if (bi + 1 >= blocks_n) return error.BadIr;
@@ -163,24 +174,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         local_phi[bi] = try arena.alloc(?Value, nlocals);
         @memset(local_phi[bi], null);
         stack_phi[bi] = try arena.alloc(?Value, entry.stack.len);
-        for (entry.locals, 0..) |ty, slot| {
-            if (ty != .int) continue;
-            const dst = try addVal(&vals, arena, .inst);
-            const incoming = try arena.alloc(?Value, preds[bi].items.len);
-            @memset(incoming, null);
-            try phis[bi].append(arena, .{ .dst = dst, .incoming = incoming });
-            local_phi[bi][slot] = dst;
-        }
-        for (entry.stack, 0..) |ty, slot| {
-            if (ty != .int) {
-                stack_phi[bi][slot] = null;
-                continue;
+        @memset(stack_phi[bi], null);
+        for ([_][]const bytecode.Ty{ entry.locals, entry.stack }, [_][]?Value{ local_phi[bi], stack_phi[bi] }) |types, slots| {
+            for (types, slots) |ty, *slot| {
+                const prim = valueTy(ty) orelse continue;
+                const dst = try addVal(&vals, arena, .inst);
+                const incoming = try arena.alloc(?Value, preds[bi].items.len);
+                @memset(incoming, null);
+                try phis[bi].append(arena, .{ .dst = dst, .ty = prim, .incoming = incoming });
+                slot.* = dst;
             }
-            const dst = try addVal(&vals, arena, .inst);
-            const incoming = try arena.alloc(?Value, preds[bi].items.len);
-            @memset(incoming, null);
-            try phis[bi].append(arena, .{ .dst = dst, .incoming = incoming });
-            stack_phi[bi][slot] = dst;
         }
     }
 
@@ -199,36 +202,59 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
             switch (in.op) {
                 .nop => {},
                 .iconst => |v| try push(&stack, arena, try addVal(&vals, arena, .{ .iconst = v })),
-                .iload => |slot| {
-                    const v = locals[slot] orelse return error.BadIr;
-                    try push(&stack, arena, v);
+                .lconst => |v| try pushPrim(&stack, arena, .long, try addVal(&vals, arena, .{ .lconst = v })),
+                .load => |local| try pushPrim(&stack, arena, local.ty, locals[local.slot] orelse return error.BadIr),
+                .store => |local| {
+                    locals[local.slot] = try popPrim(&stack, local.ty);
+                    if (local.ty == .long) locals[local.slot + 1] = null;
                 },
-                .istore => |slot| locals[slot] = try pop(&stack),
                 .iinc => |inc| {
                     const cur = locals[inc.local] orelse return error.BadIr;
                     const k = try addVal(&vals, arena, .{ .iconst = inc.by });
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = .add, .lhs = cur, .rhs = k } });
+                    try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = .add, .ty = .int, .lhs = cur, .rhs = k } });
                     locals[inc.local] = dst;
                 },
-                .bin => |op| {
-                    const rhs = try pop(&stack);
-                    const lhs = try pop(&stack);
-                    const dst = try addVal(&vals, arena, .inst);
-                    if (op == .shl or op == .shr or op == .ushr) {
-                        const mask_k = try addVal(&vals, arena, .{ .iconst = 31 });
+                .bin => |bin| {
+                    var rhs = if (bin.op.isShift()) try pop(&stack) else try popPrim(&stack, bin.ty);
+                    const lhs = try popPrim(&stack, bin.ty);
+                    if (bin.op.isShift()) {
+                        const mask = try addVal(&vals, arena, .{ .iconst = if (bin.ty == .int) 31 else 63 });
                         const masked = try addVal(&vals, arena, .inst);
-                        try effects[bi].append(arena, .{ .bin = .{ .dst = masked, .op = .@"and", .lhs = rhs, .rhs = mask_k } });
-                        try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = op, .lhs = lhs, .rhs = masked } });
-                    } else {
-                        try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = op, .lhs = lhs, .rhs = rhs } });
+                        try effects[bi].append(arena, .{ .bin = .{ .dst = masked, .op = .@"and", .ty = .int, .lhs = rhs, .rhs = mask } });
+                        rhs = masked;
+                        if (bin.ty == .long) {
+                            rhs = try addVal(&vals, arena, .inst);
+                            try effects[bi].append(arena, .{ .conv = .{ .dst = rhs, .op = .zext, .arg = masked } });
+                        }
                     }
-                    try push(&stack, arena, dst);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = bin.op, .ty = bin.ty, .lhs = lhs, .rhs = rhs } });
+                    try pushPrim(&stack, arena, bin.ty, dst);
                 },
-                .ineg => {
+                .neg => |ty| {
+                    const arg = try popPrim(&stack, ty);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .neg = .{ .dst = dst, .ty = ty, .arg = arg } });
+                    try pushPrim(&stack, arena, ty, dst);
+                },
+                .i2l => {
                     const arg = try pop(&stack);
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .ineg = .{ .dst = dst, .arg = arg } });
+                    try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = .sext, .arg = arg } });
+                    try pushPrim(&stack, arena, .long, dst);
+                },
+                .l2i => {
+                    const arg = try popPrim(&stack, .long);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = .trunc, .arg = arg } });
+                    try push(&stack, arena, dst);
+                },
+                .lcmp => {
+                    const rhs = try popPrim(&stack, .long);
+                    const lhs = try popPrim(&stack, .long);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .lcmp = .{ .dst = dst, .lhs = lhs, .rhs = rhs } });
                     try push(&stack, arena, dst);
                 },
                 .shuffle => |op| {
@@ -242,26 +268,23 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 },
                 .narrow => |to| try push(&stack, arena, try narrow(&vals, &effects[bi], arena, try pop(&stack), to)),
                 .push_out => try push(&stack, arena, null),
-                .println => {
-                    const v = try pop(&stack);
-                    _ = try popMarker(&stack);
-                    try effects[bi].append(arena, .{ .println = v });
+                .println => |ty| {
+                    const v = try popPrim(&stack, ty);
+                    try popMarker(&stack);
+                    try effects[bi].append(arena, .{ .println = .{ .ty = ty, .arg = v } });
                 },
                 .call => |c| {
-                    const args = try arena.alloc(Value, c.args);
-                    var n: usize = c.args;
+                    const types = try bytecode.params(arena, c.descriptor);
+                    const args = try arena.alloc(Value, types.len);
+                    var n = types.len;
                     while (n > 0) {
                         n -= 1;
-                        args[n] = try pop(&stack);
+                        args[n] = try popPrim(&stack, types[n]);
                     }
-                    const func = try funcIndex(methods, c);
-                    if (c.returns_int) {
-                        const dst = try addVal(&vals, arena, .inst);
-                        try effects[bi].append(arena, .{ .call = .{ .dst = dst, .func = func, .args = args } });
-                        try push(&stack, arena, dst);
-                    } else {
-                        try effects[bi].append(arena, .{ .call = .{ .dst = null, .func = func, .args = args } });
-                    }
+                    const result = bytecode.resultOf(c.descriptor);
+                    const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
+                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .func = try funcIndex(methods, c), .args = args } });
+                    if (result) |ty| try pushPrim(&stack, arena, ty, dst.?);
                 },
                 .branch => |b| {
                     const rhs: ?Value = if (b.cond.pops() == 2) try pop(&stack) else null;
@@ -294,12 +317,12 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     terms[bi] = .ret;
                     stopped = true;
                 },
-                .iret => {
-                    var result = try pop(&stack);
+                .ret_value => |ty| {
+                    var result = try popPrim(&stack, ty);
                     if (bytecode.Narrow.ofResult(method.descriptor)) |to| {
                         result = try narrow(&vals, &effects[bi], arena, result, to);
                     }
-                    terms[bi] = .{ .iret = result };
+                    terms[bi] = .{ .ret_value = result };
                     stopped = true;
                 },
             }
@@ -310,12 +333,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         end_stack[bi] = try arena.dupe(?Value, stack.items);
     }
 
-    // Parameters are ints in consecutive locals. `main` has none: its array
+    // Parameters are in consecutive locals. `main` has none: its array
     // is not a value here, and no supported instruction can read it.
-    const params: u16 = if (isMain(method)) 0 else bytecode.countArgs(method.descriptor);
+    const params: []const Prim = if (isMain(method)) &.{} else try bytecode.params(arena, method.descriptor);
     const entry_locals = try arena.alloc(?Value, nlocals);
     @memset(entry_locals, null);
-    for (0..params) |i| entry_locals[i] = try addVal(&vals, arena, .{ .param = @intCast(i) });
+    var param_slot: usize = 0;
+    for (params, 0..) |ty, i| {
+        entry_locals[param_slot] = try addVal(&vals, arena, .{ .param = @intCast(i) });
+        param_slot += ty.slots();
+    }
 
     // Phi operands are the predecessor's values at the matching local or stack slot.
     for (starts.items, 0..) |start, bi| {
@@ -323,14 +350,14 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         for (preds[bi].items, 0..) |pred, pi| {
             var phi_i: usize = 0;
             for (entry.locals, 0..) |ty, slot| {
-                if (ty != .int) continue;
+                if (valueTy(ty) == null) continue;
                 const from = if (pred == entry_pred) entry_locals else end_locals[pred];
                 const v = from[slot] orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
                 phi_i += 1;
             }
             for (entry.stack, 0..) |ty, slot| {
-                if (ty != .int) continue;
+                if (valueTy(ty) == null) continue;
                 if (pred == entry_pred or slot >= end_stack[pred].len) return error.BadIr;
                 const v = end_stack[pred][slot] orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
@@ -350,13 +377,12 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
             .term = terms[bi],
         };
     }
-    const returns_int = !isMain(method) and bytecode.returnsInt(method.descriptor);
     return .{
         .class_name = method.class_name,
         .method_name = method.method_name,
         .descriptor = method.descriptor,
         .params = params,
-        .returns_int = returns_int,
+        .result = bytecode.resultOf(method.descriptor),
         .vals = vals.items,
         .blocks = out_blocks,
     };
@@ -375,6 +401,25 @@ fn push(stack: *std.ArrayList(?Value), arena: Allocator, v: ?Value) LowerError!v
 fn pop(stack: *std.ArrayList(?Value)) LowerError!Value {
     const v = stack.pop() orelse return error.BadIr;
     return v orelse error.BadIr;
+}
+
+/// The type of the value that starts in a slot of this type, if one does.
+fn valueTy(ty: bytecode.Ty) ?Prim {
+    return switch (ty) {
+        .int => .int,
+        .long => .long,
+        .top, .long2, .object, .unsupported => null,
+    };
+}
+
+fn pushPrim(stack: *std.ArrayList(?Value), arena: Allocator, ty: Prim, v: Value) LowerError!void {
+    try push(stack, arena, v);
+    if (ty == .long) try push(stack, arena, null);
+}
+
+fn popPrim(stack: *std.ArrayList(?Value), ty: Prim) LowerError!Value {
+    if (ty == .long) try popMarker(stack);
+    return pop(stack);
 }
 
 fn popMarker(stack: *std.ArrayList(?Value)) LowerError!void {
@@ -415,7 +460,7 @@ fn narrow(vals: *std.ArrayList(Val), effects: *std.ArrayList(Effect), arena: All
     for (steps) |step| {
         const k = try addVal(vals, arena, .{ .iconst = step[1] });
         const dst = try addVal(vals, arena, .inst);
-        try effects.append(arena, .{ .bin = .{ .dst = dst, .op = step[0], .lhs = v, .rhs = k } });
+        try effects.append(arena, .{ .bin = .{ .dst = dst, .op = step[0], .ty = .int, .lhs = v, .rhs = k } });
         v = dst;
     }
     return v;
@@ -426,10 +471,10 @@ const t = std.testing;
 test "java shift is masked before it reaches LLVM" {
     const int2 = [_]bytecode.Ty{ .int, .int };
     const insts = [_]bytecode.Inst{
-        .{ .at = 0, .op = .{ .iload = 0 }, .locals = &int2, .stack = &.{}, .leader = true },
-        .{ .at = 1, .op = .{ .iload = 1 }, .locals = &int2, .stack = &.{.int}, .leader = false },
-        .{ .at = 2, .op = .{ .bin = .shl }, .locals = &int2, .stack = &.{ .int, .int }, .leader = false },
-        .{ .at = 3, .op = .iret, .locals = &int2, .stack = &.{.int}, .leader = false },
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .int } }, .locals = &int2, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .load = .{ .slot = 1, .ty = .int } }, .locals = &int2, .stack = &.{.int}, .leader = false },
+        .{ .at = 2, .op = .{ .bin = .{ .op = .shl, .ty = .int } }, .locals = &int2, .stack = &.{ .int, .int }, .leader = false },
+        .{ .at = 3, .op = .{ .ret_value = .int }, .locals = &int2, .stack = &.{.int}, .leader = false },
     };
     const methods = [_]program.VerifiedMethod{.{
         .entry_name = "T.class",
