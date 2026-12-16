@@ -108,11 +108,42 @@ control() {
     echo "fixtures: ok: coverage rejected the missing iadd in op_iadd"
 }
 
+# Bind offsets from the exact JAR to interpreter breakpoints, including
+# instructions inside loops and methods in the ASM-generated Ops class.
+trace_fixture() {
+    trace_jar=$1
+    trace_dir=$2
+    shift 2
+    bounded javap -p -s -c -classpath "$trace_jar" com.example.Main "$@" >"$trace_dir/javap.txt" || return 1
+    bounded java -cp "$out/tools" Trace "$dir/coverage.txt" "$trace_dir" "$trace_jar" >"$trace_dir/hits"
+}
+
+# Keep both the call and the expected output (23 * 2 - 7), but skip the
+# call at runtime. Only the missing interpreter hits should fail the test.
+trace_control() {
+    skipped="$out/skipped"
+    mkdir -p "$skipped/classes"
+    cp -R "$work/classes/com" "$skipped/classes/"
+    cp "$work/oracle.stdout" "$work/oracle.stderr" "$skipped/"
+    sed '/Ops.jumps(/s/println(Ops.jumps(23))/println(args.length > 0 ? Ops.jumps(23) : 39)/' \
+        "$dir/src/com/example/Main.java" >"$skipped/Main.java"
+    bounded javac --release 17 -cp "$skipped/classes" -d "$skipped/classes" "$skipped/Main.java"
+    jar --create --file "$skipped/test.jar" --main-class com.example.Main -C "$skipped/classes" .
+    if trace_fixture "$skipped/test.jar" "$skipped" com.example.Ops 2>"$skipped/error"; then
+        fail "coverage accepted an unexecuted jump"
+    fi
+    grep -qF 'Method com/example/Ops.jumps:(I)I' "$skipped/javap.txt" || fail "control lost the jump call"
+    grep -q 'never executed: .*method=Ops.jumps:(I)I instruction=goto_w' "$skipped/error" \
+        || fail "unexpected trace control failure: $(cat "$skipped/error")"
+    echo "fixtures: ok: coverage rejected the skipped call to Ops.jumps"
+}
+
 rm -rf "$out"
 bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
     || fail "generation failed (seed=$seed, repeat: $repeat)"
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
+    bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
     set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/
 fi
 count=0
@@ -138,6 +169,16 @@ for dir do
         [ "$status" = 0 ] || fail "Java exited $status: $(cat "$work/oracle.stderr")"
         [ "$(wc -l <"$work/oracle.stdout")" -eq "$(wc -l <"$work/results")" ] \
             || fail "incomplete Java output"
+    fi
+
+    if [ "$name" = stack-ops ] || [ "$name" = wide-locals ]; then
+        [ "$status" = 0 ] || fail "$name: Java exited $status"
+        if [ "$name" = stack-ops ]; then
+            trace_fixture "$work/$name.jar" "$work" com.example.Ops || fail "$name: execution coverage failed"
+            trace_control
+        else
+            trace_fixture "$work/$name.jar" "$work" || fail "$name: execution coverage failed"
+        fi
     fi
 
     bounded "$zjar" inspect "$work/$name.jar" >"$work/inspect.stdout" 2>"$work/inspect.stderr" \
@@ -209,6 +250,9 @@ if [ "$extra" != 0 ]; then
     echo "fixtures: $count passed (seed=$seed)"
     exit 0
 fi
+
+awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
+    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" || fail "incomplete instruction coverage"
 
 # CLI negative checks: a damaged archive fails with a non-zero status, names
 # the input on stderr and writes nothing to stdout.

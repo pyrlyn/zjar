@@ -1,6 +1,6 @@
 package com.example;
 
-/** More than 256 locals, so that javac writes wide iload, istore and iinc. */
+/** Short, indexed and wide local instructions for int and long. */
 public final class Main {
     private Main() {
     }
@@ -33,7 +33,7 @@ public final class Main {
         int v240 = a + 240, v241 = a + 241, v242 = a + 242, v243 = a + 243, v244 = a + 244, v245 = a + 245, v246 = a + 246, v247 = a + 247, v248 = a + 248, v249 = a + 249;
         int v250 = a + 250, v251 = a + 251, v252 = a + 252, v253 = a + 253, v254 = a + 254, v255 = a + 255, v256 = a + 256, v257 = a + 257, v258 = a + 258, v259 = a + 259;
         long big = (long) v259 << 33;
-        int sum = 0;
+        int sum = v2 + v3;
         for (int i = 0; i < 5; i++) {
             v255 += v0;
             v256 += v1;
@@ -47,7 +47,26 @@ public final class Main {
         return sum + v128 * 3 + v259;
     }
 
+    // Long locals occupy two slots. Shift the starting slot to exercise
+    // both parities of the compact load and store instructions.
+    static long even(long x) {
+        x ^= 1L;
+        long y = x << 33;
+        long z = y + 0x123456789L;
+        return x ^ y ^ z;
+    }
+
+    static long odd(int n, long x) {
+        n = ~n;
+        x += n;
+        long y = x >>> n;
+        return x ^ y;
+    }
+
     public static void main(String[] args) {
+        System.out.println(even(0L));
+        System.out.println(even(Long.MAX_VALUE));
+        System.out.println(odd(12, Long.MIN_VALUE));
         System.out.println(many(0));
         System.out.println(many(-1000));
         System.out.println(many(Integer.MAX_VALUE));
