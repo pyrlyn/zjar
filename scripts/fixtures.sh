@@ -8,7 +8,7 @@
 # fail without leaving an output file.
 set -eu
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 out="$root/build/fixtures"
 zjar="$root/zig-out/bin/zjar"
 timeout_s=30
@@ -25,13 +25,22 @@ fail() {
     exit 1
 }
 
-# Native programs run where the JDK of this script cannot be read or started.
-java_home=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')
+# Hide the oracle JDK and block launchers and JVM libraries from other JDKs.
+# Only the binary under test may be executed.
+properties=$(java -XshowSettings:properties -version 2>&1)
+echo "$properties" | grep -q ' java.specification.version = 17$' || fail "Java 17 required for the oracle"
+java_home=$(echo "$properties" | sed -n 's/^ *java.home = //p')
 [ -x "$java_home/bin/java" ] || fail "cannot find the JDK of 'java'"
 java_home=$(cd "$java_home" && pwd -P)
-no_java="(version 1)(allow default)(deny file-read* process-exec* (subpath \"$java_home\"))"
-/usr/bin/sandbox-exec -p "$no_java" /usr/bin/true || fail "sandbox-exec does not work on this host"
-if /usr/bin/sandbox-exec -p "$no_java" "$java_home/bin/java" -version >/dev/null 2>&1; then
+no_java='(version 1)(allow default)
+    (deny file-read* (subpath (param "JDK")) (regex #"/(bin/java|lib/modules|libjvm[.]dylib)$"))
+    (deny process-exec*)
+    (allow process-exec* (literal (param "BIN")))'
+sandboxed() {
+    bounded env -i /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "$no_java" "$@"
+}
+sandboxed /usr/bin/true || fail "sandbox-exec does not work on this host"
+if sandboxed "$java_home/bin/java" -version >/dev/null 2>&1; then
     fail "the sandbox does not hide the JDK"
 fi
 
@@ -67,8 +76,9 @@ javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 (cd "$root" && zig build)
 
 rm -rf "$out"
+bounded java "$root/fixtures/Generate.java" "$out/seeded"
 count=0
-for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
+for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$out"/seeded/*/; do
     dir=${dir%/}
     name=$(basename "$dir")
     suite=$(basename "$(dirname "$dir")")
@@ -116,14 +126,12 @@ for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
             >"$work/build.stdout" 2>"$work/build.stderr" \
             || fail "$suite/$name: zjar build --opt $opt failed: $(cat "$work/build.stderr")"
         [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
-        # No variable of this shell reaches the program: no PATH, no JAVA_HOME.
         nstatus=0
-        # The sandbox hides the JDK from it.
-        bounded env -i /usr/bin/sandbox-exec -p "$no_java" "$native" \
-            >"$work/native.stdout" 2>"$work/native.stderr" || nstatus=$?
-        cmp -s "$work/oracle.stdout" "$work/native.stdout" \
+        sandboxed "$native" >"$native.stdout" 2>"$native.stderr" || nstatus=$?
+        echo "$nstatus" >"$native.status"
+        cmp -s "$work/oracle.stdout" "$native.stdout" \
             || fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
-        cmp -s "$work/oracle.stderr" "$work/native.stderr" \
+        cmp -s "$work/oracle.stderr" "$native.stderr" \
             || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
         [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
 
