@@ -146,6 +146,13 @@ pub const Narrow = enum {
     }
 };
 
+pub const Switch = struct {
+    default: u16,
+    /// Strictly increasing. `targets[i]` belongs to `keys[i]`.
+    keys: []const i32,
+    targets: []const u16,
+};
+
 pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
@@ -166,6 +173,7 @@ pub const InstOp = union(enum) {
     narrow: Narrow,
     branch: struct { cond: Cond, target: u16 },
     goto: u16,
+    @"switch": *const Switch,
     ret,
     iret,
     push_out,
@@ -211,6 +219,7 @@ const Raw = struct {
     local: ?u16 = null,
     imm: i32 = 0,
     cp: ?u16 = null,
+    @"switch": ?*const Switch = null,
 };
 
 const State = struct { locals: []const Ty, stack: []const Ty };
@@ -315,6 +324,11 @@ pub fn verify(
                 .ret, .iret => break,
                 .goto => |target| {
                     try flow.enter(target, now, .jump);
+                    break;
+                },
+                .@"switch" => |s| {
+                    try flow.enter(s.default, now, .jump);
+                    for (s.targets) |target| try flow.enter(target, now, .jump);
                     break;
                 },
                 else => {},
@@ -505,6 +519,10 @@ fn exec(
             return .{ .branch = .{ .cond = cond, .target = in.target orelse return mark(spot, code, in, error.BadBranchTarget) } };
         },
         0xa7, 0xc8 => return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) },
+        0xaa, 0xab => {
+            try w.popInt();
+            return .{ .@"switch" = in.@"switch" orelse return mark(spot, code, in, error.BadSwitch) };
+        },
         0xac => {
             // Anything left below the result is discarded (JVMS 6.5 ireturn).
             try w.popInt();
@@ -934,11 +952,8 @@ const Cur = struct {
     }
 };
 
-const ExtraTarget = struct { at: u16, abs: u16 };
-
 fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) VerifyError![]Raw {
     var raw: std.ArrayList(Raw) = .empty;
-    var extra: std.ArrayList(ExtraTarget) = .empty;
     var at: usize = 0;
     while (at < code.len) {
         const start = at;
@@ -954,7 +969,7 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
             },
             .fixed => {
                 if (start + info.len > code.len) return truncated(spot, code_offset, start, op);
-                try fillFixed(code, code_offset, spot, &item, &extra);
+                try fillFixed(code, code_offset, spot, &item);
                 at = start + info.len;
                 item.len = info.len;
             },
@@ -968,11 +983,11 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
                 at = start + len;
             },
             .tableswitch => {
-                at = try parseTable(arena, code, code_offset, spot, start, &extra);
+                item.@"switch", at = try parseTable(arena, code, code_offset, spot, start);
                 item.len = @intCast(at - start);
             },
             .lookupswitch => {
-                at = try parseLookup(arena, code, code_offset, spot, start, &extra);
+                item.@"switch", at = try parseLookup(arena, code, code_offset, spot, start);
                 item.len = @intCast(at - start);
             },
         }
@@ -982,11 +997,12 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
     const starts = try arena.alloc(bool, code.len);
     @memset(starts, false);
     for (raw.items) |in| starts[in.at] = true;
-    for (raw.items) |in| if (in.target) |tg| {
-        if (tg >= code.len or !starts[tg]) return branchErr(spot, code_offset, in.at, in.op);
-    };
-    for (extra.items) |tg| {
-        if (tg.abs >= code.len or !starts[tg.abs]) return branchErr(spot, code_offset, tg.at, code[tg.at]);
+    for (raw.items) |in| {
+        if (in.target) |tg| if (!starts[tg]) return branchErr(spot, code_offset, in.at, in.op);
+        if (in.@"switch") |s| {
+            if (!starts[s.default]) return branchErr(spot, code_offset, in.at, in.op);
+            for (s.targets) |tg| if (!starts[tg]) return branchErr(spot, code_offset, in.at, in.op);
+        }
     }
     return raw.toOwnedSlice(arena);
 }
@@ -996,7 +1012,6 @@ fn fillFixed(
     code_offset: usize,
     spot: *Spot,
     item: *Raw,
-    extra: *std.ArrayList(ExtraTarget),
 ) VerifyError!void {
     const op = item.op;
     const at = item.at;
@@ -1020,7 +1035,6 @@ fn fillFixed(
         0xc8, 0xc9 => item.target = try relTarget(code, code_offset, spot, at, 4),
         else => {},
     }
-    _ = extra;
 }
 
 fn relTarget(code: []const u8, code_offset: usize, spot: *Spot, at: u16, width: usize) VerifyError!u16 {
@@ -1051,77 +1065,60 @@ fn wideLen(code: []const u8, code_offset: usize, spot: *Spot, at: usize) VerifyE
     return len;
 }
 
-fn parseTable(
-    arena: Allocator,
-    code: []const u8,
-    code_offset: usize,
-    spot: *Spot,
-    at: usize,
-    extra: *std.ArrayList(ExtraTarget),
-) VerifyError!usize {
+/// The instruction at `at` and the offset after it.
+const Parsed = struct { *const Switch, usize };
+
+fn parseTable(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot, at: usize) VerifyError!Parsed {
     var pos = (at + 4) & ~@as(usize, 3);
     if (pos + 12 > code.len) return truncated(spot, code_offset, at, 0xaa);
-    try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
-    pos += 4;
-    const low = readI32(code, pos);
-    pos += 4;
-    const high = readI32(code, pos);
-    pos += 4;
-    const span = @as(i64, high) - low + 1;
-    if (span <= 0) return switchErr(spot, code_offset, at, 0xaa);
-    if (span > 65536) return switchErr(spot, code_offset, at, 0xaa);
-    const nbytes = @as(usize, @intCast(span)) * 4;
-    if (pos + nbytes > code.len) return truncated(spot, code_offset, at, 0xaa);
-    var n: usize = 0;
-    while (n < span) : (n += 1) {
-        try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
+    const default = try switchTarget(code, code_offset, spot, at, pos);
+    const low = readI32(code, pos + 4);
+    const high = readI32(code, pos + 8);
+    pos += 12;
+    if (low > high) return switchErr(spot, code_offset, at, 0xaa);
+    const n: usize = @intCast(@as(i64, high) - low + 1);
+    if (n > (code.len - pos) / 4) return truncated(spot, code_offset, at, 0xaa);
+    const keys = try arena.alloc(i32, n);
+    const targets = try arena.alloc(u16, n);
+    for (keys, targets, 0..) |*key, *target, i| {
+        key.* = @intCast(@as(i64, low) + @as(i64, @intCast(i)));
+        target.* = try switchTarget(code, code_offset, spot, at, pos);
         pos += 4;
     }
-    return pos;
+    return .{ try newSwitch(arena, .{ .default = default, .keys = keys, .targets = targets }), pos };
 }
 
-fn parseLookup(
-    arena: Allocator,
-    code: []const u8,
-    code_offset: usize,
-    spot: *Spot,
-    at: usize,
-    extra: *std.ArrayList(ExtraTarget),
-) VerifyError!usize {
+fn parseLookup(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot, at: usize) VerifyError!Parsed {
     var pos = (at + 4) & ~@as(usize, 3);
     if (pos + 8 > code.len) return truncated(spot, code_offset, at, 0xab);
-    try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
-    pos += 4;
-    const npairs = readI32(code, pos);
-    pos += 4;
+    const default = try switchTarget(code, code_offset, spot, at, pos);
+    const npairs = readI32(code, pos + 4);
+    pos += 8;
     if (npairs < 0) return switchErr(spot, code_offset, at, 0xab);
-    const bytes = @as(usize, @intCast(npairs)) * 8;
-    if (pos + bytes > code.len) return truncated(spot, code_offset, at, 0xab);
-    var prev_match: i32 = 0;
-    var n: i32 = 0;
-    while (n < npairs) : (n += 1) {
-        const match = readI32(code, pos);
-        pos += 4;
-        if (n > 0 and match <= prev_match) return switchErr(spot, code_offset, at, 0xab);
-        prev_match = match;
-        try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
-        pos += 4;
+    const n: usize = @intCast(npairs);
+    if (n > (code.len - pos) / 8) return truncated(spot, code_offset, at, 0xab);
+    const keys = try arena.alloc(i32, n);
+    const targets = try arena.alloc(u16, n);
+    for (keys, targets, 0..) |*key, *target, i| {
+        key.* = readI32(code, pos);
+        if (i > 0 and key.* <= keys[i - 1]) return switchErr(spot, code_offset, at, 0xab);
+        target.* = try switchTarget(code, code_offset, spot, at, pos + 4);
+        pos += 8;
     }
-    return pos;
+    return .{ try newSwitch(arena, .{ .default = default, .keys = keys, .targets = targets }), pos };
 }
 
-fn addRel(
-    arena: Allocator,
-    code: []const u8,
-    code_offset: usize,
-    spot: *Spot,
-    extra: *std.ArrayList(ExtraTarget),
-    at: usize,
-    rel: i32,
-) VerifyError!void {
-    const abs = @as(i64, @intCast(at)) + rel;
+fn newSwitch(arena: Allocator, s: Switch) VerifyError!*const Switch {
+    const out = try arena.create(Switch);
+    out.* = s;
+    return out;
+}
+
+/// The target of the switch at `at` whose offset is stored at `pos`.
+fn switchTarget(code: []const u8, code_offset: usize, spot: *Spot, at: usize, pos: usize) VerifyError!u16 {
+    const abs = @as(i64, @intCast(at)) + readI32(code, pos);
     if (abs < 0 or abs >= code.len) return branchErr(spot, code_offset, @intCast(at), code[at]);
-    try extra.append(arena, .{ .at = @intCast(at), .abs = @intCast(abs) });
+    return @intCast(abs);
 }
 
 fn readI32(code: []const u8, at: usize) i32 {
@@ -1280,6 +1277,56 @@ test "wide instructions use a two-byte index and increment" {
     try expectFail(error.BadWide, "()V", "\xc4\x60\x00\x00\xb1", 2, 2, null, 0);
 }
 
+// iload_0; switch at 1 with two padding bytes; 24: iconst_1; ireturn; 26: iconst_2; ireturn
+const table_code = "\x1a\xaa\x00\x00" ++ "\x00\x00\x00\x19" ++ "\xff\xff\xff\xff" ++ "\x00\x00\x00\x00" ++
+    "\x00\x00\x00\x17" ++ "\x00\x00\x00\x19" ++ "\x04\xac\x05\xac";
+const lookup_code = "\x1a\xab\x00\x00" ++ "\x00\x00\x00\x1d" ++ "\x00\x00\x00\x02" ++
+    "\xff\xff\xff\xff\x00\x00\x00\x1b" ++ "\x00\x00\x00\x07\x00\x00\x00\x1d" ++ "\x04\xac\x05\xac";
+const table_map = "\x00\x02\x18\x01";
+const lookup_map = "\x00\x02\x1c\x01";
+
+test "switches keep their keys and targets" {
+    const table = try run("(I)I", table_code, 1, 1, table_map);
+    defer table.arena.deinit();
+    const ts = table.insts[1].op.@"switch";
+    try t.expectEqual(@as(u16, 26), ts.default);
+    try t.expectEqualSlices(i32, &.{ -1, 0 }, ts.keys);
+    try t.expectEqualSlices(u16, &.{ 24, 26 }, ts.targets);
+    const lookup = try run("(I)I", lookup_code, 1, 1, lookup_map);
+    defer lookup.arena.deinit();
+    const ls = lookup.insts[1].op.@"switch";
+    try t.expectEqual(@as(u16, 30), ls.default);
+    try t.expectEqualSlices(i32, &.{ -1, 7 }, ls.keys);
+    try t.expectEqualSlices(u16, &.{ 28, 30 }, ls.targets);
+}
+
+test "damaged switches are malformed" {
+    // Every target needs a frame.
+    try expectFail(error.MissingStackMap, "(I)I", table_code, 1, 1, "\x00\x01\x18", 26);
+    // Nothing on the stack to switch on.
+    try expectFail(error.BadStack, "(I)I", "\x00" ++ table_code[1..], 1, 1, table_map, 1);
+    // high below low, and a range that does not fit into the method.
+    var code = table_code.*;
+    code[15] = 0xfe;
+    @memset(code[12..15], 0xff);
+    try expectFail(error.BadSwitch, "(I)I", &code, 1, 1, table_map, 1);
+    code[12] = 0x7f;
+    try expectFail(error.TruncatedInstruction, "(I)I", &code, 1, 1, table_map, 1);
+    // A case into the middle of an instruction.
+    code = table_code.*;
+    code[19] = 2;
+    try expectFail(error.BadBranchTarget, "(I)I", &code, 1, 1, table_map, 1);
+    // Keys that do not increase, a negative and a huge number of pairs.
+    var pairs = lookup_code.*;
+    @memset(pairs[20..24], 0xff);
+    try expectFail(error.BadSwitch, "(I)I", &pairs, 1, 1, lookup_map, 1);
+    pairs = lookup_code.*;
+    pairs[8] = 0xff;
+    try expectFail(error.BadSwitch, "(I)I", &pairs, 1, 1, lookup_map, 1);
+    pairs[8] = 0x7f;
+    try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
+}
+
 test "idiv is a real instruction this stage refuses" {
     try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6c\xac", 2, 0, null, 2);
     try t.expectEqualStrings("idiv", opcode.describe(0x6c).name);
@@ -1369,15 +1416,24 @@ test "fuzz verify" {
 
 fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
     // A loop, a branch and a merge with a value on the stack, then damage.
-    var code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac".*;
-    var smt = "\x00\x03\x00\x10\x40\x01".*;
+    const loop_code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac";
+    const loop_map = "\x00\x03\x00\x10\x40\x01";
+    // Or a switch.
+    const seeds = [_][2][]const u8{ .{ loop_code, loop_map }, .{ table_code, table_map }, .{ lookup_code, lookup_map } };
+    const seed = seeds[smith.valueRangeAtMost(u8, 0, seeds.len - 1)];
+    var code_buf: [64]u8 = undefined;
+    var smt_buf: [8]u8 = undefined;
+    const code = code_buf[0..seed[0].len];
+    const smt = smt_buf[0..seed[1].len];
+    @memcpy(code, seed[0]);
+    @memcpy(smt, seed[1]);
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const damaged_code = CT.mutate(smith, &code);
+    const damaged_code = CT.mutate(smith, code);
     if (damaged_code.len == 0) return;
     const max_stack = smith.valueRangeAtMost(u16, 0, 4);
     const max_locals = smith.valueRangeAtMost(u16, 1, 4);
-    const cf = try buildClass(&arena, "(I)I", damaged_code, max_stack, max_locals, CT.mutate(smith, &smt));
+    const cf = try buildClass(&arena, "(I)I", damaged_code, max_stack, max_locals, CT.mutate(smith, smt));
     var spot: Spot = .{};
     if (verify(arena.allocator(), &cf, &cf.methods[0], &spot)) |insts| {
         try t.expect(insts.len != 0 and insts[0].leader);

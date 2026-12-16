@@ -1,4 +1,4 @@
-//! Textual LLVM IR for the milestone 1 subset.
+//! Textual LLVM IR for the supported subset.
 //!
 //! The triple and data layout are those of the Zig 0.17.1 clang on
 //! `arm64-apple-macosx15.0.0` (plan.md open question 16 is not closed; this
@@ -119,6 +119,13 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try w.print("\n  br i1 %c{d}, label %b{d}, label %b{d}\n", .{
                     bi, f.blocks[br.then_block].at, f.blocks[br.else_block].at,
                 });
+            },
+            .@"switch" => |s| {
+                try w.writeAll("  switch i32 ");
+                try writeVal(w, f, s.value);
+                try w.print(", label %b{d} [\n", .{f.blocks[s.default].at});
+                for (s.keys, s.blocks) |key, block| try w.print("    i32 {d}, label %b{d}\n", .{ key, f.blocks[block].at });
+                try w.writeAll("  ]\n");
             },
         }
     }

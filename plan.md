@@ -83,6 +83,7 @@ Complete the verifier and resolution rules for each claimed class-file version. 
 Progress (the boundary is in [docs/support.md](docs/support.md)):
 
 - Stack instructions, `i2b`/`i2c`/`i2s`, `wide` forms of the integer instructions, and `byte`/`char`/`short` in static method signatures are done (`fixtures/ints`). No category-2 values, no allocation.
+- `tableswitch` and `lookupswitch` are done (`fixtures/ints/switch`).
 
 ### 3.3 Objects, initialization and runtime
 

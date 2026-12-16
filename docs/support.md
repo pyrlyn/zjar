@@ -116,6 +116,8 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x91` | `i2b` | keeps the low 8 bits, sign-extended |
 | `0x92` | `i2c` | keeps the low 16 bits, zero-extended |
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
+| `0xaa` | `tableswitch` | |
+| `0xab` | `lookupswitch` | |
 | `0xc4` | `wide` | with `iload`, `istore` and `iinc` |
 
 There are no `long` or `double` values yet, so every stack entry is one slot. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
