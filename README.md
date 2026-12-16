@@ -9,7 +9,7 @@ Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM byt
 - `zjar inspect app.jar [--main-class <name>]` reads a JAR with a bounded, read-only ZIP reader (stored and deflated entries, CRC-checked, size limits, no ZIP64, no extraction to disk) and parses the main section of `META-INF/MANIFEST.MF`.
 - Every `.class` entry goes through the class-file parser (`src/classfile.zig`): bounded reads, constant-pool indices and kinds checked, modified UTF-8, class and member names, field and method descriptors, access flags, `Code` attributes, `BootstrapMethods` and attribute lengths.
 - From `main`, `inspect` and `build` decode bytecode and verify the supported subset: instruction bounds, branch targets, local indexes, stack merges against `StackMapTable`, and `invokestatic` targets in the same JAR. Missing or inconsistent frames at reachable branch targets are errors. The verifier does not synthesize frames. `inspect` lists the reachable methods. A malformed method and a valid but unsupported instruction are different errors.
-- `zjar build app.jar -o app` lowers that subset to LLVM IR and links an arm64 Mach-O with `zig clang` / `zig cc`. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
+- `zjar build app.jar -o app` lowers that subset to LLVM IR and produces an arm64 Mach-O. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
 - The report lists entries, the entry point (`public static void main(String[])` of `Main-Class` or `--main-class`), methods, class-file versions and the things milestone 1 refuses (multi-release JARs, `Class-Path`, versions other than the Java 17 baseline, preview classes) or cannot load (a class stored under another name, a missing or non-static `main`).
 - `inspect` and `build` describe a problem with the same words: the JAR entry, the manifest line, the class and method, the bytecode or class-file offset, then the kind of error (damaged input, invalid entry point, incompatible class-file version, unsupported input, unsupported host, toolchain failure, I/O error). Nothing is written to stdout when inspection fails.
 - The fixtures are built from Java source at test time. Their native builds are compared with the reference JVM (stdout, stderr, exit status).
@@ -36,7 +36,9 @@ Exit status is provisional: `0` on success, `1` on any failure, until the exit c
 
 ## Build and test
 
-Tools are pinned in [mise.toml](mise.toml): Zig 0.17.1, Temurin JDK 17 (fixtures and oracle only) and CUE (CI generation).
+[mise.toml](mise.toml) pins Zig 0.17.1, Temurin JDK 17 (fixtures and oracle only) and CUE (CI generation).
+
+AOT builds need no separate LLVM installation. `zjar build` uses the same Zig 0.17.1 executable that built zjar. `zig clang` compiles textual LLVM IR into an arm64 object. `zig cc` compiles the C entry shim and links the Mach-O executable.
 
 ```bash
 mise install
@@ -109,7 +111,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 | `src/program.zig` | Reachable methods from `main` |
 | `src/lower.zig` | Stack bytecode to SSA, including masked shifts |
 | `src/llvm_emit.zig` | Textual LLVM IR |
-| `src/link.zig` | `zig clang` / `zig cc` link to arm64 Mach-O |
+| `src/link.zig` | Compile LLVM IR with `zig clang` and link an arm64 Mach-O with `zig cc` |
 | `src/compile.zig` | `zjar build` |
 | `src/text.zig` | Escaping of names taken from the archive |
 | `src/diagnostic.zig` | Kinds of errors and the text shared by `inspect` and `build` |

@@ -1,6 +1,6 @@
 # Pinned toolchain (plan.md section 2, task 1, and section 10).
-# LLVM IR is compiled with the Clang bundled in the pinned Zig (`zig clang`,
-# `zig cc`). A separate LLVM distribution is still open question 16.
+# AOT uses Zig 0.17.1 for both LLVM IR compilation (`zig clang`) and
+# linking (`zig cc`). No separate LLVM installation is required.
 [tools]
 zig = "0.17.1"
 java = "temurin-17.0.21.1+2"

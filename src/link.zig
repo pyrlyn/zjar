@@ -1,7 +1,7 @@
-//! Link textual LLVM IR to an arm64 Mach-O with the Zig 0.17.1 clang.
+//! Build an arm64 Mach-O using the Zig 0.17.1 executable that built zjar.
 //!
-//! The compiler and the linker are `zig clang` and `zig cc` from the Zig
-//! binary that built zjar. Work happens in a new scratch directory next to
+//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles the C shim
+//! and links the executable. Work happens in a new scratch directory next to
 //! the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
 //! build machine out of it, so the same input gives the same bytes.
