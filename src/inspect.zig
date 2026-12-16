@@ -9,6 +9,7 @@ const std = @import("std");
 const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
 const classfile = @import("classfile.zig");
+const safe = @import("text.zig").safe;
 
 /// Milestone 1 baseline: Java 17 class files (plan.md section 2). Whether
 /// other major versions are accepted is open question 3; inspect only reports.
@@ -84,7 +85,7 @@ pub fn run(
             // Versioned entries of multi-release JARs are reported separately.
             const expected = e.name[0 .. e.name.len - ".class".len];
             if (!std.mem.startsWith(u8, e.name, "META-INF/versions/") and !std.mem.eql(u8, cf.thisName(), expected))
-                try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} declares class {s}; it cannot be loaded under this name", .{ e.name, cf.thisName() }));
+                try notes.append(gpa, try std.fmt.allocPrint(gpa, "{f} declares class {f}; it cannot be loaded under this name", .{ safe(e.name), safe(cf.thisName()) }));
         } else {
             n_other += 1;
         }
@@ -113,14 +114,14 @@ pub fn run(
         if (mf.get("Multi-Release")) |v| if (std.ascii.eqlIgnoreCase(v, "true"))
             try notes.append(gpa, try gpa.dupe(u8, "Multi-Release: true (multi-release JARs are refused in milestone 1)"));
         if (mf.get("Class-Path")) |v|
-            try notes.append(gpa, try std.fmt.allocPrint(gpa, "Class-Path: {s} (external classpath is refused in milestone 1)", .{v}));
+            try notes.append(gpa, try std.fmt.allocPrint(gpa, "Class-Path: {f} (external classpath is refused in milestone 1)", .{safe(v)}));
     }
 
     if (opts.main_class) |name| {
-        try out.print("main-class: {s} (from --main-class)\n", .{name});
+        try out.print("main-class: {f} (from --main-class)\n", .{safe(name)});
         try entryPoint(gpa, arena, &archive, name, "--main-class", out, &notes, diag);
     } else if (main_class) |name| {
-        try out.print("main-class: {s}\n", .{name});
+        try out.print("main-class: {f}\n", .{safe(name)});
         try entryPoint(gpa, arena, &archive, name, "Main-Class", out, &notes, diag);
     } else {
         try out.print("main-class: none ({s}; pass --main-class)\n", .{if (m == null) "no META-INF/MANIFEST.MF" else "no Main-Class in the manifest"});
@@ -137,6 +138,9 @@ pub fn run(
         try out.print("  {d}.{d}: {d} class(es)\n", .{ major, minor, count });
         if (minor == 0xffff)
             try notes.append(gpa, try std.fmt.allocPrint(gpa, "preview class files (major {d}, minor 65535) are refused", .{major}))
+        else if (major >= 56 and minor != 0)
+            // JVMS 4.1: from major 56 on, only 0 and 65535 are defined.
+            try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} is not valid (minor must be 0 or 65535)", .{ major, minor }))
         else if (major != baseline_major)
             try notes.append(gpa, try std.fmt.allocPrint(gpa, "major version {d} differs from the milestone 1 baseline {d} (accepted set: plan.md open question 3)", .{ major, baseline_major }));
     }
@@ -179,27 +183,27 @@ fn entryPoint(
             // A bad command-line value is an error; a bad manifest value is reported.
             if (std.mem.eql(u8, source, "--main-class")) return error.BadMainClassName;
             try out.writeAll("entry-point: none\n");
-            try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {s} is not a valid class name", .{ source, name }));
+            try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} is not a valid class name", .{ source, safe(name) }));
             return;
         },
     };
     defer gpa.free(path);
     const e = archive.find(path) orelse {
         try out.writeAll("entry-point: none\n");
-        try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {s} has no entry {s}", .{ source, name, path }));
+        try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} has no entry {f}", .{ source, safe(name), safe(path) }));
         return;
     };
     const cf = try parseEntry(gpa, arena, archive, e, diag);
     diag.entry = null;
     if (classfile.findMain(&cf)) |main| {
-        try out.print("entry-point: {s}.{s}{s}\n", .{ cf.thisName(), main.name, main.descriptor });
+        try out.print("entry-point: {f}.{s}{s}\n", .{ safe(cf.thisName()), main.name, main.descriptor });
     } else |err| {
         try out.writeAll("entry-point: none\n");
         const why = switch (err) {
             error.MainMethodNotFound => "declares no main([Ljava/lang/String;)V",
             error.MainMethodNotPublicStatic => "declares main([Ljava/lang/String;)V, but not public static",
         };
-        try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {s} {s}", .{ source, name, why }));
+        try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} {s}", .{ source, safe(name), why }));
     }
 }
 
@@ -340,6 +344,30 @@ test "milestone 1 refusals are reported as notes" {
     try t.expect(std.mem.indexOf(u8, report, "a/Misnamed.class declares class a/Other") != null);
 }
 
+test "names from the JAR cannot forge report lines" {
+    const cls = try testClass("a/X\nentry-point: forged\x1bc", 61, 0, null);
+    defer t.allocator.free(cls);
+    const bytes = try zip.testing.build(t.allocator, &.{.{ .name = "a/X.class", .data = cls }}, "");
+    defer t.allocator.free(bytes);
+    var diag: Diagnostic = .{};
+    const report = try inspectToString(bytes, .{}, &diag);
+    defer t.allocator.free(report);
+    try t.expect(std.mem.indexOf(u8, report, "\nentry-point: forged") == null);
+    try t.expect(std.mem.indexOfScalar(u8, report, 0x1b) == null);
+    try t.expect(std.mem.indexOf(u8, report, "declares class a/X\\x0aentry-point: forged\\x1bc") != null);
+}
+
+test "a minor version Java 17 does not define is noted" {
+    const odd = try testClass("a/Odd", 61, 3, null);
+    defer t.allocator.free(odd);
+    const bytes = try zip.testing.build(t.allocator, &.{.{ .name = "a/Odd.class", .data = odd }}, "");
+    defer t.allocator.free(bytes);
+    var diag: Diagnostic = .{};
+    const report = try inspectToString(bytes, .{}, &diag);
+    defer t.allocator.free(report);
+    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 61.3 is not valid") != null);
+}
+
 test "errors name the offending entry, class-file offset and manifest line" {
     var diag: Diagnostic = .{};
     const bad_class = try zip.testing.build(t.allocator, &.{.{ .name = "x/Y.class", .data = "\xca\xfe\xba\xbe\x00" }}, "");
@@ -375,10 +403,22 @@ test "fuzz inspect" {
 }
 
 fn fuzzInspect(_: void, smith: *std.testing.Smith) !void {
-    var buf: [4096]u8 = undefined;
-    const n = smith.slice(&buf);
+    // A valid JAR with a damaged class and manifest (their CRCs match, so the
+    // damage reaches the parsers), then damage to the archive itself.
+    const class = try testClass("a/Main", 61, 0, public_static);
+    defer t.allocator.free(class);
+    var mf = "Manifest-Version: 1.0\r\nMain-Class: a.M\r\n ain\r\n\r\n".*;
+    const jar = try zip.testing.build(t.allocator, &.{
+        .{ .name = "META-INF/MANIFEST.MF", .data = CT.mutate(smith, &mf) },
+        .{ .name = "a/Main.class", .data = CT.mutate(smith, class) },
+    }, "");
+    defer t.allocator.free(jar);
+    const input = CT.mutate(smith, jar);
     var w: std.Io.Writer.Allocating = .init(t.allocator);
     defer w.deinit();
     var diag: Diagnostic = .{};
-    run(t.allocator, "fuzz.jar", buf[0..n], .{}, &w.writer, &diag) catch {};
+    run(t.allocator, "fuzz.jar", input, .{}, &w.writer, &diag) catch |err| switch (err) {
+        error.OutOfMemory, error.WriteFailed => return err,
+        else => {},
+    };
 }

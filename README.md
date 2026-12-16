@@ -52,6 +52,7 @@ mise run test
 | `src/zip.zig` | Bounded ZIP reader and its tests |
 | `src/manifest.zig` | Manifest main-section parser and its tests |
 | `src/classfile.zig` | Class-file parser, entry-point selection, a test class builder and their tests |
+| `src/text.zig` | Escaping of names taken from the archive |
 | `src/inspect.zig` | `zjar inspect` report |
 | `src/main.zig` | Command-line entry point |
 | `fixtures/<suite>/<name>/` | Java sources of a fixture and the expected JVM stdout |
