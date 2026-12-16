@@ -11,6 +11,7 @@ const compile = @import("compile.zig");
 const link = @import("link.zig");
 const program = @import("program.zig");
 const build_options = @import("build_options");
+const safe = @import("text.zig").safe;
 
 pub const version = "0.0.0-dev";
 
@@ -155,9 +156,9 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Op
     var diag: inspect.Diagnostic = .{};
     inspect.run(gpa, path, bytes, opts, &report.writer, &diag) catch |err| {
         try stderr.print("zjar: error: {s}", .{path});
-        if (diag.entry) |e| try stderr.print("!/{s}", .{e});
+        if (diag.entry) |e| try stderr.print("!/{f}", .{safe(e)});
         if (diag.line) |l| try stderr.print(":{d}", .{l});
-        if (diag.class.member_name) |n| try stderr.print(": {s}{s}", .{ n, diag.class.member_descriptor orelse "" });
+        if (diag.class.member_name) |n| try stderr.print(": {f}{f}", .{ safe(n), safe(diag.class.member_descriptor orelse "") });
         if (diag.class.offset) |o| try stderr.print(": class-file offset {d}", .{o});
         try stderr.print(": {t}\n", .{err});
         return 1;
@@ -175,4 +176,5 @@ test {
     _ = @import("bytecode.zig");
     _ = @import("program.zig");
     _ = @import("lower.zig");
+    _ = @import("text.zig");
 }

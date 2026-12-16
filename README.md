@@ -80,6 +80,7 @@ The supported instructions are the ones marked in `src/opcode.zig`: integer cons
 | `src/llvm_emit.zig` | Textual LLVM IR |
 | `src/link.zig` | `zig clang` / `zig cc` link to arm64 Mach-O |
 | `src/compile.zig` | `zjar build` |
+| `src/text.zig` | Escaping of names taken from the archive |
 | `src/inspect.zig` | `zjar inspect` report |
 | `src/main.zig` | Command-line entry point |
 | `fixtures/<suite>/<name>/` | Java sources of a fixture and the expected JVM stdout |

@@ -52,6 +52,7 @@ pub const FormatError = error{
     BadModifiedUtf8,
     BadClassName,
     BadMemberName,
+    DuplicateMember,
     BadFieldDescriptor,
     BadMethodDescriptor,
     BadMethodHandle,
@@ -471,8 +472,12 @@ const Parser = struct {
                         return error.BadMemberName;
                 },
                 .name_and_type => |nt| {
-                    _ = try p.utf8At(nt.name);
-                    _ = try p.utf8At(nt.descriptor);
+                    const name = try p.utf8At(nt.name);
+                    const descriptor = try p.utf8At(nt.descriptor);
+                    if (!isUnqualifiedName(name)) return error.BadMemberName;
+                    if (descriptor.len > 0 and descriptor[0] == '(') {
+                        if (methodDescriptorSlots(descriptor) == null) return error.BadMethodDescriptor;
+                    } else if (!isFieldDescriptor(descriptor)) return error.BadFieldDescriptor;
                 },
                 .method_handle => |mh| try p.checkMethodHandle(mh),
                 .dynamic, .invoke_dynamic => |d| {
@@ -640,7 +645,10 @@ const Parser = struct {
         return @popCount(f & (acc.public | acc.private | acc.protected)) <= 1;
     }
 
-    fn checkFieldFlags(p: *Parser, f: u16) FormatError!void {
+    fn checkFieldFlags(p: *Parser, flags: u16) FormatError!void {
+        // Unassigned bits are ignored (JVMS 4.5).
+        const f = flags & (acc.public | acc.private | acc.protected | acc.static | acc.final |
+            acc.volatile_ | acc.transient | acc.synthetic | acc.@"enum");
         if (!atMostOneVisibility(f)) return error.BadAccessFlags;
         if (f & acc.final != 0 and f & acc.volatile_ != 0) return error.BadAccessFlags;
         if (p.access_flags & acc.interface != 0) {
@@ -650,12 +658,14 @@ const Parser = struct {
         }
     }
 
-    fn checkMethodFlags(p: *Parser, f: u16, name: []const u8) FormatError!void {
+    fn checkMethodFlags(p: *Parser, flags: u16, name: []const u8) FormatError!void {
+        // Unassigned bits are ignored (JVMS 4.6).
+        const f = flags & (acc.public | acc.private | acc.protected | acc.static | acc.final |
+            acc.synchronized | acc.bridge | acc.varargs | acc.native | acc.abstract | acc.strict | acc.synthetic);
         if (!atMostOneVisibility(f)) return error.BadAccessFlags;
         const in_interface = p.access_flags & acc.interface != 0;
         // ACC_STRICT is meaningless from version 61 on (JVMS 4.6).
         const strict: u16 = if (p.major >= 46 and p.major < 61) acc.strict else 0;
-        if (std.mem.eql(u8, name, "<clinit>")) return; // flags other than ACC_STATIC are ignored
         if (std.mem.eql(u8, name, "<init>")) {
             if (in_interface) return error.BadMemberName;
             const allowed = acc.public | acc.private | acc.protected | acc.varargs | acc.strict | acc.synthetic;
@@ -704,16 +714,18 @@ const Parser = struct {
         p.diag.member_descriptor = descriptor;
         if (!isMethodName(name)) return error.BadMemberName;
         const slots = methodDescriptorSlots(descriptor) orelse return error.BadMethodDescriptor;
+        const is_clinit = std.mem.eql(u8, name, "<clinit>");
         if (std.mem.eql(u8, name, "<init>") and !returnsVoid(descriptor)) return error.BadMethodDescriptor;
-        if (std.mem.eql(u8, name, "<clinit>") and p.major >= 51 and flags & acc.static != 0 and !std.mem.eql(u8, descriptor, "()V"))
+        if (is_clinit and p.major >= 51 and flags & acc.static != 0 and !std.mem.eql(u8, descriptor, "()V"))
             return error.BadMethodDescriptor;
-        try p.checkMethodFlags(flags, name);
+        // For <clinit> only ACC_STATIC and ACC_STRICT count (JVMS 4.6).
+        if (!is_clinit) try p.checkMethodFlags(flags, name);
         const arg_slots = slots + @intFromBool(flags & acc.static == 0);
         if (arg_slots > 255) return error.TooManyArgumentSlots;
 
         const attrs = try p.attributes(r);
         const code_attr = try p.single(attrs, "Code");
-        const has_body = flags & (acc.abstract | acc.native) == 0;
+        const has_body = is_clinit or flags & (acc.abstract | acc.native) == 0;
         if (has_body and code_attr == null) {
             p.mark(start);
             return error.MissingCodeAttribute;
@@ -730,6 +742,26 @@ const Parser = struct {
             .attributes = attrs,
             .code = if (code_attr) |a| try p.code(r, a, @intCast(arg_slots)) else null,
         };
+    }
+
+    const MemberKey = struct { name: []const u8, descriptor: []const u8 };
+    const MemberSet = std.HashMapUnmanaged(MemberKey, void, struct {
+        pub fn hash(_: @This(), k: MemberKey) u64 {
+            return std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, k.name), k.descriptor);
+        }
+        pub fn eql(_: @This(), a: MemberKey, b: MemberKey) bool {
+            return std.mem.eql(u8, a.name, b.name) and std.mem.eql(u8, a.descriptor, b.descriptor);
+        }
+    }, std.hash_map.default_max_load_percentage);
+
+    /// No two fields, and no two methods, share a name and descriptor
+    /// (JVMS 4.5, 4.6). Otherwise a reference would be ambiguous.
+    fn unique(p: *Parser, seen: *MemberSet, start: usize, name: []const u8, descriptor: []const u8) Error!void {
+        const gop = try seen.getOrPut(p.arena, .{ .name = name, .descriptor = descriptor });
+        if (gop.found_existing) {
+            p.mark(start);
+            return error.DuplicateMember;
+        }
     }
 
     fn classFile(p: *Parser, bytes: []const u8) Error!ClassFile {
@@ -765,20 +797,31 @@ const Parser = struct {
         for (interfaces) |*iface| {
             p.mark(r.pos);
             iface.* = try r.int(u16);
-            _ = try p.classAt(iface.*);
+            const name = try p.classAt(iface.*);
+            if (name.len > 0 and name[0] == '[') return error.BadClassName;
         }
 
         p.mark(r.pos);
         const n_fields = try r.int(u16);
         try r.needItems(n_fields, 8);
         const fields = try p.arena.alloc(Field, n_fields);
-        for (fields) |*f| f.* = try p.field(&r);
+        var seen: MemberSet = .empty;
+        for (fields) |*f| {
+            const start = r.pos;
+            f.* = try p.field(&r);
+            try p.unique(&seen, start, f.name, f.descriptor);
+        }
 
         p.mark(r.pos);
         const n_methods = try r.int(u16);
         try r.needItems(n_methods, 8);
         const methods = try p.arena.alloc(Method, n_methods);
-        for (methods) |*m| m.* = try p.method(&r);
+        seen = .empty;
+        for (methods) |*m| {
+            const start = r.pos;
+            m.* = try p.method(&r);
+            try p.unique(&seen, start, m.name, m.descriptor);
+        }
         p.diag.member_name = null;
         p.diag.member_descriptor = null;
 
@@ -939,6 +982,14 @@ pub const testing = struct {
         try o.attrs(spec.attributes);
         try o.bytes(spec.trailing);
         return o.list.toOwnedSlice(gpa);
+    }
+
+    /// Fuzzing support: overwrites a few bytes of a valid input in place and
+    /// sometimes cuts it short. Random bytes alone never get past the magic.
+    pub fn mutate(smith: *std.testing.Smith, bytes: []u8) []u8 {
+        while (!smith.eosWeightedSimple(3, 1)) bytes[smith.index(bytes.len)] = smith.value(u8);
+        if (smith.boolWeighted(7, 1)) return bytes[0..smith.index(bytes.len)];
+        return bytes;
     }
 
     pub const Handler = struct { start: u16, end: u16, handler: u16, catch_type: u16 };
@@ -1396,6 +1447,81 @@ test "access flags" {
     try expectSpecError(error.BadAccessFlags, s);
 }
 
+test "duplicate members are rejected" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    const two_helpers = f.methods ++ [_]T.MemberSpec{f.methods[2]};
+    s.methods = &two_helpers;
+    try expectSpecError(error.DuplicateMember, s);
+
+    s = f.spec();
+    const field: T.MemberSpec = .{ .access = acc.private, .name = cp_field, .descriptor = cp_int_desc };
+    s.fields = &.{ field, field };
+    try expectSpecError(error.DuplicateMember, s);
+
+    // The descriptor is part of the identity: an overload is not a duplicate.
+    s = f.spec();
+    var overload = f.methods[1];
+    overload.name = cp_helper;
+    const overloaded = f.methods ++ [_]T.MemberSpec{overload};
+    s.methods = &overloaded;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+}
+
+test "NameAndType is checked even when nothing refers to it" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    const bad_descriptor = base_cp ++ [_][]const u8{T.nameAndType(cp_helper, cp_main)};
+    s.constants = &bad_descriptor;
+    try expectSpecError(error.BadFieldDescriptor, s);
+    const bad_name = base_cp ++ [_][]const u8{ T.utf8("a;b"), T.nameAndType(22, cp_int_desc) };
+    s.constants = &bad_name;
+    try expectSpecError(error.BadMemberName, s);
+}
+
+test "flags the format ignores do not reject a class" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    var s = f.spec();
+
+    // JVMS 4.6: for <clinit> only ACC_STATIC (and ACC_STRICT) count, so a
+    // native bit does not make it a method without a body.
+    const cp = base_cp ++ [_][]const u8{T.utf8("<clinit>")}; // 22
+    s.constants = &cp;
+    var clinit = f.methods[0];
+    clinit.name = 22;
+    clinit.access = acc.static | acc.native;
+    const with_clinit = f.methods ++ [_]T.MemberSpec{clinit};
+    s.methods = &with_clinit;
+    const cf = try parseSpec(&arena, s, &diag);
+    try t.expect(cf.methods[3].code != null);
+
+    // Unassigned access-flag bits are ignored (JVMS 4.5, 4.6).
+    s = f.spec();
+    var methods = f.methods;
+    methods[0].access |= 0x2000;
+    s.methods = &methods;
+    _ = try parseSpec(&arena, s, &diag);
+}
+
+test "an interface entry must name a class, not an array" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    const cp = base_cp ++ [_][]const u8{ T.utf8("[I"), T.class(22) };
+    s.constants = &cp;
+    s.interfaces = &.{23};
+    try expectSpecError(error.BadClassName, s);
+}
+
 test "too many argument slots" {
     const f = try Fixture.create();
     defer f.destroy();
@@ -1480,12 +1606,24 @@ test "fuzz parse" {
 }
 
 fn fuzzParse(_: void, smith: *std.testing.Smith) !void {
-    var buf: [2048]u8 = undefined;
-    const n = smith.slice(&buf);
+    const f = try Fixture.create();
+    defer f.destroy();
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
+    const cp = base_cp ++ [_][]const u8{
+        T.methodHandle(6, 15), // 22
+        T.utf8("BootstrapMethods"), // 23
+        T.ref2(18, 0, 14), // 24
+    };
+    var spec = f.spec();
+    spec.constants = &cp;
+    spec.attributes = &.{.{ .name = 23, .data = "\x00\x01\x00\x16\x00\x01\x00\x10" }};
+    const bytes = T.mutate(smith, try T.build(arena.allocator(), spec));
     var diag: Diagnostic = .{};
-    if (parse(arena.allocator(), buf[0..n], &diag)) |cf| {
+    if (parse(arena.allocator(), bytes, &diag)) |cf| {
         _ = findMain(&cf) catch {};
-    } else |_| {}
+    } else |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => try t.expect(diag.offset.? <= bytes.len),
+    }
 }
