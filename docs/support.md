@@ -151,7 +151,11 @@ The stack instructions work on `int` and `long` in every form of JVMS 6.5; separ
 
 ### Division
 
-`idiv`, `irem`, `ldiv` and `lrem` are refused: division by zero and `MIN_VALUE / -1` are undefined in LLVM, and how an uncaught `ArithmeticException` should look is not decided (plan.md open questions 1 and 18).
+`idiv`, `irem`, `ldiv` and `lrem` remain unsupported until zjar supports Java exception handling ([owner decision, 2026-12-16](../plan.md#12-ownership-and-decision-log)). For a reachable instruction, `inspect` reports a note and `build` fails with `UnsupportedOpcode` in both optimization modes, even for a known nonzero divisor.
+
+In Java, a zero divisor throws `ArithmeticException` for both division and remainder. A handler in the current method or a caller can catch it. A native crash or unconditional exit would bypass that handler.
+
+For both `int` and `long`, Java rounds the quotient toward zero and gives a nonzero remainder the sign of the dividend. `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns zero without throwing. Any future implementation must handle a zero divisor and the pair `(MIN_VALUE, -1)` before executing LLVM `sdiv` or `srem`, since both cases have undefined behavior in LLVM.
 
 ## Errors
 

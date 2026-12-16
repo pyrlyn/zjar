@@ -42,7 +42,7 @@ Keep stdout and stderr separable, return documented exit codes, and include the 
 - Decode class files and constant pools with checked bounds, checked references and method descriptors. Understand the attributes needed by the subset; preserve Java rules for optional attributes and do not silently ignore a required semantic feature.
 - Make the initial subset explicit in a checked-in opcode table: integer constants, local integer load/store, stack operations needed by fixtures, 32-bit arithmetic/bitwise operations, comparisons, branches and loops, return, and same-JAR static calls with supported signatures. Support static helper methods across classes and recursion within the subset. Reject unsupported reachable initialization, fields, exception handling and allocation instead of substituting approximations.
 - Support exactly documented output intrinsics, initially `System.out.println(int)` and, if the literal-only path fits, `println(String)` for constant literals. Match the whole recognized bytecode pattern and reject unsupported uses of those library values. Do not claim a functional implementation of `System`, `PrintStream` or Java strings.
-- Test integer wrapping, masked shifts, signed comparisons and the Java `MIN_VALUE / -1` rule. Implement divide-by-zero with matching documented observable semantics or make division an explicitly unimplemented opcode for milestone 1; do not emit undefined LLVM behavior or silently change the result.
+- Test integer wrapping, masked shifts and signed comparisons. Refuse reachable `idiv`, `irem`, `ldiv` and `lrem` until Java exception handling is supported (section 12).
 - Do not support heap objects, actual argument arrays, reflection, JNI, dynamic loading, threads, full exceptions, `invokedynamic` or the general JDK in this milestone.
 
 ### Compiler architecture and tasks
@@ -84,7 +84,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 
 - Stack instructions, `i2b`/`i2c`/`i2s`, `wide` forms of the integer instructions, and `byte`/`char`/`short` in static method signatures are done (`fixtures/ints`). No allocation.
 - `tableswitch` and `lookupswitch` are done (`fixtures/ints/switch`).
-- `long` is done except division: values, locals, signatures, `println(long)` (`fixtures/ints/long`). `double` and `float` are not.
+- `long` values, locals, signatures and `println(long)` are done (`fixtures/ints/long`). [Integer division and remainder](docs/support.md#division) are deferred for both widths until section 3.3 provides exception handling. `double` and `float` are not supported.
 
 ### 3.3 Objects, initialization and runtime
 
@@ -136,7 +136,7 @@ Progress (see README.md for commands):
 - Step 3 done: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`), class-file parser (`src/classfile.zig`) and `zjar inspect` (`src/inspect.zig`).
 - Step 4 done: instruction decoder and verifier (`src/bytecode.zig`), reachable methods (`src/program.zig`) and SSA lowering (`src/lower.zig`).
 - Step 5 done: textual LLVM IR (`src/llvm_emit.zig`) and the arm64 link with Zig's bundled Clang (`src/link.zig`). Whether that is the pinned toolchain for good is open question 16.
-- Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`. `idiv` and `irem` are refused; open question 1 is not decided.
+- Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`.
 - Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/support.md.
 - A minimal CI (section 10) runs from step 1 as a proposed answer to open question 9; exit status is provisional (`0`/`1`) until open question 4 is decided.
 
@@ -195,7 +195,8 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 
 - **Unit tests:** ZIP central-directory and entry parsing (stored and deflated), manifest parsing (folded lines, CRLF, `Main-Class`), constant-pool and descriptor decoding, instruction-boundary decoding, CFG construction, stack-shape validation, and IR lowering of integer operations. Each reader is tested on small byte fixtures before it is connected to the compiler.
 - **Oracle fixtures:** Java 17 sources (`javac --release 17`) compiled into JARs at test time, run on the pinned reference JDK and on the Zjar-built executable; compare stdout, stderr and exit status.
-- **Differential tests:** integer wrapping, masked shifts, signed comparisons, the `MIN_VALUE / -1` rule, division by zero if division is implemented, branch joins, loops and recursive static calls, at the supported optimization levels, with time bounds on every process.
+- **Differential tests:** integer wrapping, masked shifts, signed comparisons, branch joins, loops and recursive static calls, at the supported optimization levels, with time bounds on every process.
+- **Integer division and remainder.** Test refusal for reachable instructions. Before enabling them, compare both widths with Java 17 for negative operands, `MIN_VALUE / -1`, `MIN_VALUE % -1` and zero divisors with caught and uncaught `ArithmeticException`.
 - **Negative tests:** truncated archives, bad CRC, duplicate class entries, limit violations, unsupported class-file versions, preview classes, multi-release JARs, unsupported manifest classpath behavior, missing `Main-Class` or class, invalid `main` signature, invalid branch targets or stack states, unsupported opcodes, unresolved symbols and a wrong target. Each must give its distinct diagnostic, a documented non-zero exit code and no file at the final output path.
 - **Fuzzing:** ZIP, manifest, constant-pool and method decoders with bounded time and memory, deterministic seeds, and minimized crashing or diverging inputs checked in as regressions.
 - **Binary checks:** `file`/`otool` inspection that the output is arm64 Mach-O with no JVM linkage, and a run with no JVM on the runtime path.
@@ -231,14 +232,15 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 | 2026-12-12 | Reference cycles under reference counting are handled with weak references on back-pointers, so strong cycles do not form in the first place | Dictated by the owner; resolves open question 10 |
 | 2026-12-13 | Memory management by compilation path: AOT compilation uses reference counting (ARC) with weak references and no GC; JIT compilation adds a GC. Owner's words: «слабые ссылки нужны при компиляции ARC», «не добавляется GC при ARC, потому что там слабые ссылки, и там нету GC», «там слабые ссылки при AOT-компиляции. А если компиляция JIT, то туда добавляется GC» | Dictated by the owner; resolves open question 11, the weak-reference part of question 14 and the memory-management part of question 12; recorded in sections 1 and 3.3; how fields become weak stays open (question 13) |
 | 2026-12-13 | License: Apache License 2.0 (`LICENSE` at the repository root) | Dictated by the owner; resolves open question 19 |
+| 2026-12-16 | Keep `idiv`, `irem`, `ldiv` and `lrem` unsupported until Java exception handling can preserve both caught and uncaught `ArithmeticException`. | Owner decision resolving question 1 |
 
 ## 13. Open questions and known inconsistencies
 
 Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Status: questions 10, 11 and 19 are resolved, and question 14 is partly resolved; all other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
+Questions 1, 10, 11 and 19 are resolved. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
-1. **Division in milestone 1:** the subset lists "32-bit arithmetic/bitwise operations", which would include `idiv`/`irem`, but a later bullet allows making division "an explicitly unimplemented opcode for milestone 1". Decide whether division is in the milestone 1 opcode table.
+1. **Integer division and remainder — RESOLVED (2026-12-16).** Defer all four instructions until Java exception handling is available (section 12). Terminating the process on a zero divisor would bypass a Java handler in the current method or a caller.
 2. **`println(String)` for constant literals:** listed as conditional ("if the literal-only path fits"). Decide before the opcode and intrinsic table is frozen.
 3. **Accepted class-file versions:** the baseline is major version 61, but the plan also says to "test and document the exact accepted class-file versions". Decide whether older major versions (for example 52–60) are accepted or only 61.
 4. **Exit codes:** the CLI section requires documented exit codes, but no values are defined yet. A proposal to decide on: `0` success, `1` invalid command line or I/O error, `2` malformed input, `3` valid input outside the supported subset, `4` toolchain or linker failure, `5` unsupported target.
@@ -255,7 +257,7 @@ Status: questions 10, 11 and 19 are resolved, and question 14 is partly resolved
 15. **Reference counting with threads and exceptions:** once section 3.4 threads exist, counts must be atomic or ownership must be thread-confined; decrements must also run on exception-unwinding paths (LLVM cleanup landing pads). Decide the counting model and how finalization/`Cleaner` timing relates to it.
 16. **Pinned LLVM tools:** task 6 verifies LLVM IR and invokes a pinned external LLVM/Clang. `mise.toml` pins only Zig, the JDK and CUE so far. Decide which LLVM distribution and version provide `opt`/`llc`/`clang` on macOS arm64, and whether Zig's bundled Clang (`zig cc`) is acceptable for the link step.
 17. **Verifying `main` after merge:** section 10 runs CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`, so the merged result is only checked if branches must be up to date before merging or a merge queue (`merge_group` trigger) is used. Decide which.
-18. **Intrinsic bytecode pattern:** `System.out.println(int)` compiles to `getstatic java/lang/System.out` plus `invokevirtual`, and `println(String)` also needs `ldc` of a string constant, while section 2 rejects field access. State that `getstatic System.out` and string `ldc` are accepted only inside the recognized intrinsic pattern. If division by zero is implemented as an uncaught `ArithmeticException`, the JVM's stderr contains a stack trace with line numbers; define how stderr is compared for that case.
+18. **Intrinsic bytecode pattern:** `System.out.println(int)` compiles to `getstatic java/lang/System.out` plus `invokevirtual`, and `println(String)` also needs `ldc` of a string constant, while section 2 rejects field access. State that `getstatic System.out` and string `ldc` are accepted only inside the recognized intrinsic pattern. When implementing exceptions in section 3.3, define how to compare stderr for uncaught exceptions, including stack traces and line numbers.
 19. **License — RESOLVED (2026-12-13):** the repository is licensed under the Apache License 2.0 (`LICENSE`, recorded in section 12). Reuse of OpenJDK library code (GPLv2 with Classpath Exception) under section 3.5 still needs a license review before any code is taken over, as section 8 requires.
 
 ## 14. Glossary
