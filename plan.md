@@ -47,12 +47,12 @@ Keep stdout and stderr separable, return documented exit codes, and include the 
 
 ### Compiler architecture and tasks
 
-1. Set up minimal CI and pin the Zig compiler, supported LLVM/Clang toolchain and deployment target in a reproducible setup. Record what is needed on the host and disallow implicit network installation during compilation.
+1. Set up minimal CI and pin Zig 0.17.1 in `mise.toml` for AOT builds. Fix the deployment target to macOS 15 on arm64. Record what is needed on the host and disallow implicit network installation during compilation.
 2. Implement bounded JAR and class-file readers. Test them independently on small byte fixtures before connecting them to the compiler. Emit stable diagnostics for malformed archives, versions, constants and descriptors.
 3. Decode instruction boundaries, branch targets, local slots and operand effects. Build basic blocks and a control-flow graph. Validate stack types and merges against required `StackMapTable` frames. Reject missing or inconsistent required frames. Treat unreachable code deliberately; archive structural validation is separate from support checks on reachable methods.
 4. Resolve `main` and enumerate statically reachable methods. Reject unsupported instructions and unresolved symbols with actionable diagnostics. Avoid compiling unused library methods merely because their class is present.
-5. Lower stack operations to a typed, testable internal IR with explicit block edges and value merges. Define integer semantics there, then lower to LLVM IR. Start with textual LLVM IR and a pinned external LLVM/Clang invocation; revisit the LLVM C API only when diagnostics, packaging or timings justify it. Do not couple the class-file parser to LLVM.
-6. Generate the target triple and data layout using the pinned toolchain. Verify the LLVM IR, generate an arm64 object, link a Mach-O with a small Zig/C-ABI entry shim, and surface linker diagnostics. First produce a debuggable unoptimized binary; exercise an optimized build too to catch semantic errors. Run toolchain processes without a shell, in an isolated scratch directory.
+5. Lower stack operations to a typed, testable internal IR with explicit block edges and value merges. Define integer semantics there, then emit textual LLVM IR. Revisit the LLVM C API only when diagnostics, packaging or timings justify it. Do not couple the class-file parser to LLVM.
+6. Match the target triple and data layout of Zig 0.17.1. Compile textual LLVM IR into an arm64 object with `zig clang`. Compile the C entry shim and link the Mach-O executable with `zig cc`. Surface compiler and linker diagnostics. First produce a debuggable unoptimized binary; exercise an optimized build too to catch semantic errors. Run toolchain processes without a shell, in an isolated scratch directory.
 7. Make `inspect` share the parser and verifier with `build`. Report entry-point selection, version, reachable methods and unsupported items without executing bytecode, invoking the linker, or writing into the input archive.
 8. Extend CI with the full fixture suite. Build every example JAR from source and document the commands. Record SHA, target, installed toolchain and which coverage ran; do not count platform skips as passes.
 
@@ -135,7 +135,7 @@ Progress (see README.md for commands):
 - Step 2 done: the fixtures in `fixtures/m1`, built with `javac --release 17` at test time, with the JVM oracle recorded by `scripts/fixtures.sh`.
 - Step 3 done: bounded ZIP reader (`src/zip.zig`), manifest parser (`src/manifest.zig`), class-file parser (`src/classfile.zig`) and `zjar inspect` (`src/inspect.zig`).
 - Step 4 done: instruction decoder and verifier (`src/bytecode.zig`), reachable methods (`src/program.zig`) and SSA lowering (`src/lower.zig`).
-- Step 5 done: textual LLVM IR (`src/llvm_emit.zig`) and the arm64 link with Zig's bundled Clang (`src/link.zig`). Whether that is the pinned toolchain for good is open question 16.
+- Step 5 done: `src/llvm_emit.zig` emits textual LLVM IR. `src/link.zig` invokes `zig clang` and `zig cc` from the Zig 0.17.1 executable that built zjar.
 - Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`.
 - Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/support.md.
 - Exit status is provisional (`0`/`1`) until open question 4 is decided.
@@ -207,7 +207,7 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 Minimal CI starts with step 1 of section 5. Later steps extend the checks as features land.
 
 - Describe CI workflows in CUE and generate the GitHub Actions YAML from it; check in CI that the committed YAML matches the CUE source.
-- Install Zig, the JDK, LLVM/Clang where needed, and other tools through mise with pinned versions.
+- Install Zig 0.17.1, the JDK and CUE through mise at the pinned versions. The AOT job uses `zig clang` and `zig cc` without a separate LLVM installation.
 - Run on GitHub-hosted runners. The first target is macOS arm64, so the milestone 1 job needs a macOS arm64 runner; add other hosts only when they are in scope.
 - Trigger CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`.
 - Branch protection requires the GitHub Actions check `macOS arm64` to pass on a branch up to date with `main` before merging. This applies to administrators too. If `main` advances, update the PR branch and rerun the check.
@@ -225,7 +225,7 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 ## 12. Ownership and decision log
 
 - Owner and decision maker: the repository owner. Changes to scope, the supported subset, CLI behavior or exit codes are recorded here.
-- Decisions already stated in this plan: standalone AOT is the primary architecture; the inspector is built as a small tool; a JVM-assisted launcher is not part of the AOT milestone and is never used as a silent fallback; the first target is macOS arm64; the initial Java baseline is Java 17 class files (major version 61); textual LLVM IR with a pinned external LLVM/Clang invocation comes before the LLVM C API.
+- Decisions already stated in this plan: standalone AOT is the primary architecture; the inspector is built as a small tool; a JVM-assisted launcher is not part of the AOT milestone and is never used as a silent fallback; the first target is macOS arm64; the initial Java baseline is Java 17 class files (major version 61); AOT uses textual LLVM IR and the compiler drivers bundled with Zig 0.17.1.
 
 | Date | Decision | Status |
 | --- | --- | --- |
@@ -243,12 +243,13 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 | 2026-12-16 | The M1 verifier rejects missing or inconsistent required stack map frames. | Resolves question 7 for M1 |
 | 2026-12-16 | Minimal CI starts at step 1 and grows with the M1 implementation. | Resolves question 9 for M1 |
 | 2026-12-16 | Protect `main` with the required `macOS arm64` check and require PR branches to be up to date before merging. Do not use a merge queue. | Owner decision resolving question 17 |
+| 2026-12-16 | Use `zig clang` and `zig cc` from Zig 0.17.1 for standalone AOT. No separate LLVM distribution is required. | Owner decision resolving question 16 |
 
 ## 13. Open questions and known inconsistencies
 
 Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Questions 1, 10, 11, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
+Questions 1, 10, 11, 16, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
 1. **Integer division and remainder — RESOLVED (2026-12-16).** Defer all four instructions until Java exception handling is available (section 12). Terminating the process on a zero divisor would bypass a Java handler in the current method or a caller.
 2. **String literals — RESOLVED for M1 (2026-12-16).** M1 rejects `println(String)` even when the argument is a constant literal.
@@ -265,7 +266,7 @@ Questions 1, 10, 11, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are r
 13. **Which fields are weak back-pointers:** weak references are used (decisions for questions 10 and 11), but how a field becomes weak has not been decided. The question concerns the AOT path (ARC); the JIT path adds a GC (decision 2026-12-13). The decision for question 10 makes back-pointers weak, but JVM bytecode does not mark back-pointers, and library classes the user did not write (for example the `prev` link of a doubly linked list node) contain them too. Decide how a field becomes weak (owner-provided declarations, annotations, inference, or a combination), what happens to an undeclared cycle (leak, diagnostic, or refusal), and how a field Java treats as strong but Zjar treats as weak is kept from freeing a still-reachable object and diverging from the JVM oracle.
 14. **Section 3.3 wording versus reference counting — partly RESOLVED (2026-12-13):** weak references are needed when compiling ARC, so they come with ARC rather than later; section 3.3 now says so (recorded in section 12). Still open: section 3.3 says "never assume deterministic reclamation", while reference counting reclaims deterministically. Decide whether deterministic reclamation is a guarantee or only an implementation detail programs must not observe.
 15. **Reference counting with threads and exceptions:** once section 3.4 threads exist, counts must be atomic or ownership must be thread-confined; decrements must also run on exception-unwinding paths (LLVM cleanup landing pads). Decide the counting model and how finalization/`Cleaner` timing relates to it.
-16. **Pinned LLVM tools:** task 6 verifies LLVM IR and invokes a pinned external LLVM/Clang. `mise.toml` pins only Zig, the JDK and CUE so far. Decide which LLVM distribution and version provide `opt`/`llc`/`clang` on macOS arm64, and whether Zig's bundled Clang (`zig cc`) is acceptable for the link step.
+16. **AOT toolchain — RESOLVED (2026-12-16).** Zig 0.17.1 provides `zig clang` for LLVM IR compilation and `zig cc` for compiling the entry shim and linking. AOT needs no separate `opt`, `llc` or `clang` installation. The role of LLVM in the JIT remains open (see [docs/jit-next.md](docs/jit-next.md)).
 17. **Verifying changes to `main` — RESOLVED (2026-12-16).** Require an up-to-date PR branch and a passing `macOS arm64` check before merging (section 10). No merge queue or `merge_group` trigger is needed. Merging does not start a separate CI run on the resulting `main` commit.
 18. **Intrinsic bytecode pattern:** `System.out.println(int)` compiles to `getstatic java/lang/System.out` plus `invokevirtual`, and `println(String)` also needs `ldc` of a string constant, while section 2 rejects field access. State that `getstatic System.out` and string `ldc` are accepted only inside the recognized intrinsic pattern. When implementing exceptions in section 3.3, define how to compare stderr for uncaught exceptions, including stack traces and line numbers.
 19. **License — RESOLVED (2026-12-13):** the repository is licensed under the Apache License 2.0 (`LICENSE`, recorded in section 12). Reuse of OpenJDK library code (GPLv2 with Classpath Exception) under section 3.5 still needs a license review before any code is taken over, as section 8 requires.

@@ -1,9 +1,9 @@
 //! Textual LLVM IR for the supported subset.
 //!
-//! The triple and data layout are those of the Zig 0.17.1 clang on
-//! `arm64-apple-macosx15.0.0` (plan.md open question 16 is not closed; this
-//! stage uses the compiler already pinned in mise.toml). Arithmetic is
-//! wrapping: no `nsw` or `nuw`. Shifts are already masked in the IR.
+//! The triple and data layout match `zig clang` from Zig 0.17.1 for
+//! `arm64-apple-macosx15.0.0` (plan.md section 12).
+//! Arithmetic wraps without `nsw` or `nuw`. Shifts are already masked
+//! in the IR.
 
 const std = @import("std");
 const lower = @import("lower.zig");
