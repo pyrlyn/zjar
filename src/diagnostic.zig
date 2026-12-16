@@ -1,0 +1,228 @@
+//! What went wrong and where, in one form for `inspect` and `build`.
+//!
+//! Every error of the compiler belongs to one `Kind`, so a damaged file, a
+//! wrong entry point, another Java version, valid code outside the subset
+//! and a toolchain failure can be told apart. The kinds are text only; exit
+//! codes stay provisional (plan.md open question 4).
+
+const std = @import("std");
+const Io = std.Io;
+const safe = @import("text.zig").safe;
+
+pub const Kind = enum {
+    /// The archive, the manifest, a class file or its bytecode is damaged or
+    /// breaks a JVM rule.
+    malformed,
+    /// No usable `public static void main(String[])` in the named class.
+    entry_point,
+    /// A class file of another Java version, or with preview features.
+    version,
+    /// A valid input that this version does not compile.
+    unsupported,
+    /// The machine zjar runs on cannot be the target.
+    host,
+    /// `zig clang` or `zig cc` is missing or failed.
+    toolchain,
+    /// Reading the input or writing the output failed.
+    io,
+    /// A defect in zjar: verified bytecode could not be lowered.
+    internal,
+
+    pub fn label(k: Kind) []const u8 {
+        return switch (k) {
+            .malformed => "malformed input",
+            .entry_point => "invalid entry point",
+            .version => "incompatible class-file version",
+            .unsupported => "unsupported input",
+            .host => "unsupported host",
+            .toolchain => "toolchain failure",
+            .io => "I/O error",
+            .internal => "internal error",
+        };
+    }
+};
+
+pub fn kindOf(err: anyerror) Kind {
+    return switch (err) {
+        // Archive (zip.zig)
+        error.NoEndOfCentralDirectory,
+        error.TrailingData,
+        error.CentralDirectoryOutOfBounds,
+        error.BadCentralHeader,
+        error.BadLocalHeader,
+        error.LocalHeaderMismatch,
+        error.EntryOutOfBounds,
+        error.OverlappingEntries,
+        error.InvalidEntryName,
+        error.DuplicateEntry,
+        error.StoredSizeMismatch,
+        error.SizeMismatch,
+        error.CorruptDeflate,
+        error.CrcMismatch,
+        // Manifest (manifest.zig)
+        error.InvalidHeader,
+        error.InvalidHeaderName,
+        error.ContinuationWithoutHeader,
+        error.DuplicateHeader,
+        error.InvalidUtf8,
+        // Class file (classfile.zig)
+        error.TruncatedClassFile,
+        error.BadClassMagic,
+        error.TrailingClassBytes,
+        error.UnknownConstantTag,
+        error.ConstantTagNotAllowed,
+        error.BadConstantIndex,
+        error.WrongConstantKind,
+        error.BadModifiedUtf8,
+        error.BadClassName,
+        error.BadMemberName,
+        error.DuplicateMember,
+        error.BadFieldDescriptor,
+        error.BadMethodDescriptor,
+        error.BadMethodHandle,
+        error.BadBootstrapMethod,
+        error.BadAccessFlags,
+        error.BadAttributeLength,
+        error.DuplicateAttribute,
+        error.MissingCodeAttribute,
+        error.UnexpectedCodeAttribute,
+        error.BadCodeAttribute,
+        error.TooManyArgumentSlots,
+        // Bytecode (bytecode.zig)
+        error.TruncatedInstruction,
+        error.BadOpcode,
+        error.BadBranchTarget,
+        error.BadSwitch,
+        error.BadWide,
+        error.FallOffCode,
+        error.BadLocalIndex,
+        error.BadStack,
+        error.StackOverflow,
+        error.MissingStackMap,
+        error.InconsistentStackMap,
+        error.BadStackMap,
+        error.BadReturn,
+        error.BadConstant,
+        // Linkage between classes (program.zig)
+        error.IllegalAccess,
+        error.BadMethodRef,
+        error.BadSuperclass,
+        => .malformed,
+
+        error.BadMainClassName,
+        error.MainClassMissing,
+        error.EntryNotFound,
+        error.WrongClassName,
+        error.MainMethodNotFound,
+        error.MainMethodNotPublicStatic,
+        => .entry_point,
+
+        error.UnsupportedClassVersion,
+        error.ClassVersionNotBaseline,
+        => .version,
+
+        error.ArchiveTooLarge,
+        error.TooManyEntries,
+        error.EntryTooLarge,
+        error.TotalTooLarge,
+        error.MultiDiskUnsupported,
+        error.Zip64Unsupported,
+        error.EncryptedEntry,
+        error.UnsupportedCompression,
+        error.MultiReleaseUnsupported,
+        error.ClassPathUnsupported,
+        error.UnsupportedOpcode,
+        error.UnsupportedConstant,
+        error.UnsupportedField,
+        error.UnsupportedInvoke,
+        error.UnsupportedSignature,
+        error.UnsupportedExceptionHandler,
+        error.UnsupportedType,
+        error.MethodTooLarge,
+        error.UnresolvedMethod,
+        error.MissingCode,
+        error.UnsupportedClassInitializer,
+        error.UnsupportedSuperclass,
+        => .unsupported,
+
+        error.WrongHost => .host,
+        error.ToolchainMissing, error.ToolchainFailed, error.BadMachO => .toolchain,
+        error.BadIr => .internal,
+        else => .io,
+    };
+}
+
+/// Where in the input. Slices are owned by whoever filled it in.
+pub const Location = struct {
+    entry: ?[]const u8 = null,
+    /// 1-based line, for the manifest.
+    line: ?usize = null,
+    class_name: ?[]const u8 = null,
+    member_name: ?[]const u8 = null,
+    member_descriptor: ?[]const u8 = null,
+    bytecode_offset: ?u16 = null,
+    /// Used when there is no bytecode offset.
+    class_file_offset: ?usize = null,
+    /// The instruction or attribute at the offset.
+    detail: ?[]const u8 = null,
+};
+
+/// `<entry>[:line]: <class>.<member>: <offset>: <kind>: <error> [detail]`,
+/// leaving out what is not known. Names from the JAR are escaped.
+pub fn write(w: *Io.Writer, at: Location, err: anyerror) Io.Writer.Error!void {
+    if (at.entry) |e| {
+        try w.print("{f}", .{safe(e)});
+        if (at.line) |l| try w.print(":{d}", .{l});
+        try w.writeAll(": ");
+    }
+    if (at.class_name != null or at.member_name != null) {
+        if (at.class_name) |c| try w.print("{f}", .{safe(c)});
+        if (at.class_name != null and at.member_name != null) try w.writeAll(".");
+        if (at.member_name) |m| try w.print("{f}{f}", .{ safe(m), safe(at.member_descriptor orelse "") });
+        try w.writeAll(": ");
+    }
+    if (at.bytecode_offset) |o| {
+        try w.print("bytecode offset {d}: ", .{o});
+    } else if (at.class_file_offset) |o| {
+        try w.print("class-file offset {d}: ", .{o});
+    }
+    try w.print("{s}: {t}", .{ kindOf(err).label(), err });
+    if (at.detail) |d| try w.print(" {s}", .{d});
+}
+
+const t = std.testing;
+
+fn expectText(expected: []const u8, at: Location, err: anyerror) !void {
+    var w: Io.Writer.Allocating = .init(t.allocator);
+    defer w.deinit();
+    try write(&w.writer, at, err);
+    try t.expectEqualStrings(expected, w.written());
+}
+
+test "diagnostic text" {
+    try expectText("a/B.class: a/B.f(I)I: bytecode offset 2: unsupported input: UnsupportedOpcode idiv", .{
+        .entry = "a/B.class",
+        .class_name = "a/B",
+        .member_name = "f",
+        .member_descriptor = "(I)I",
+        .bytecode_offset = 2,
+        .class_file_offset = 99,
+        .detail = "idiv",
+    }, error.UnsupportedOpcode);
+    try expectText("META-INF/MANIFEST.MF:3: malformed input: InvalidHeader", .{ .entry = "META-INF/MANIFEST.MF", .line = 3 }, error.InvalidHeader);
+    try expectText("invalid entry point: MainClassMissing", .{}, error.MainClassMissing);
+}
+
+test "every input error has a kind of its own" {
+    const Input = @import("zip.zig").Error || @import("manifest.zig").Error || @import("classfile.zig").Error ||
+        @import("classfile.zig").MainError || @import("bytecode.zig").VerifyError;
+    inline for (@typeInfo(Input).error_set.error_names.?) |name| {
+        const err = @field(anyerror, name);
+        if (err == error.OutOfMemory) continue;
+        // `.io` is the fallback of kindOf.
+        if (kindOf(err) == .io) {
+            std.debug.print("no kind for {t}\n", .{err});
+            return error.TestUnexpectedResult;
+        }
+    }
+}

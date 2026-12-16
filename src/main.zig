@@ -9,9 +9,8 @@ const zip = @import("zip.zig");
 const inspect = @import("inspect.zig");
 const compile = @import("compile.zig");
 const link = @import("link.zig");
-const program = @import("program.zig");
 const build_options = @import("build_options");
-const safe = @import("text.zig").safe;
+const diagnostic = @import("diagnostic.zig");
 
 pub const version = "0.0.0-dev";
 
@@ -115,7 +114,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
 
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, jar_path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
-        try stderr.print("zjar: error: {s}: cannot read archive: {t}\n", .{ jar_path, err });
+        try stderr.print("zjar: error: {s}: I/O error: cannot read archive: {t}\n", .{ jar_path, err });
         return 1;
     };
     defer gpa.free(bytes);
@@ -123,30 +122,25 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
     compile.compile(gpa, io, bytes, main_class, out_path, level, build_options.zig_exe, &diag) catch |err| {
-        try stderr.print("zjar: error: {s}", .{jar_path});
-        if (diag.program.entry != null or diag.program.class_name != null or diag.program.bytecode_offset != null) {
-            try stderr.writeAll(": ");
-            if (diag.manifest_line) |l| try stderr.print("line {d}: ", .{l});
-            try program.writeError(&diag.program, err, stderr);
-        } else {
-            try stderr.print(": {t}", .{err});
-        }
-        if (diag.detail.items.len != 0) {
-            try stderr.writeAll("\n");
-            try stderr.writeAll(diag.detail.items);
-            if (diag.detail.items[diag.detail.items.len - 1] != '\n') try stderr.writeAll("\n");
-        } else {
-            try stderr.writeAll("\n");
-        }
+        try reportError(stderr, jar_path, diag.location(), err);
+        const detail = std.mem.trimEnd(u8, diag.detail.items, "\n");
+        if (detail.len != 0) try stderr.print("{s}\n", .{detail});
         return 1;
     };
     return 0;
 }
 
+/// `zjar: error: <jar>[!/<entry>...]: <kind>: <error>`
+fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location, err: anyerror) !void {
+    try stderr.print("zjar: error: {s}{s}", .{ jar_path, if (at.entry != null) "!/" else ": " });
+    try diagnostic.write(stderr, at, err);
+    try stderr.writeAll("\n");
+}
+
 fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
-        try stderr.print("zjar: error: {s}: cannot read archive: {t}\n", .{ path, err });
+        try stderr.print("zjar: error: {s}: I/O error: cannot read archive: {t}\n", .{ path, err });
         return 1;
     };
     defer gpa.free(bytes);
@@ -156,12 +150,7 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Op
     defer report.deinit();
     var diag: inspect.Diagnostic = .{};
     inspect.run(gpa, path, bytes, opts, &report.writer, &diag) catch |err| {
-        try stderr.print("zjar: error: {s}", .{path});
-        if (diag.entry) |e| try stderr.print("!/{f}", .{safe(e)});
-        if (diag.line) |l| try stderr.print(":{d}", .{l});
-        if (diag.class.member_name) |n| try stderr.print(": {f}{f}", .{ safe(n), safe(diag.class.member_descriptor orelse "") });
-        if (diag.class.offset) |o| try stderr.print(": class-file offset {d}", .{o});
-        try stderr.print(": {t}\n", .{err});
+        try reportError(stderr, path, diag.location(), err);
         return 1;
     };
     try stdout.writeAll(report.written());
@@ -178,4 +167,6 @@ test {
     _ = @import("program.zig");
     _ = @import("lower.zig");
     _ = @import("text.zig");
+    _ = @import("diagnostic.zig");
+    _ = @import("link.zig");
 }

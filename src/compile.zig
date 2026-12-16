@@ -4,6 +4,7 @@
 //! There is no JVM fallback.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const zip = @import("zip.zig");
@@ -12,6 +13,7 @@ const program = @import("program.zig");
 const lower = @import("lower.zig");
 const llvm_emit = @import("llvm_emit.zig");
 const link = @import("link.zig");
+const diagnostic = @import("diagnostic.zig");
 
 pub const Diag = struct {
     program: program.Diag = .{},
@@ -23,6 +25,12 @@ pub const Diag = struct {
     pub fn deinit(d: *Diag, gpa: Allocator) void {
         d.program.deinit(gpa);
         d.detail.deinit(gpa);
+    }
+
+    pub fn location(d: *const Diag) diagnostic.Location {
+        var at = d.program.location();
+        at.line = d.manifest_line;
+        return at;
     }
 };
 
@@ -36,6 +44,8 @@ pub fn compile(
     zig_exe: []const u8,
     diag: *Diag,
 ) !void {
+    // Before any work: on another host nothing below can succeed.
+    if (!link.hostSupported(builtin.cpu.arch, builtin.os.tag)) return error.WrongHost;
     const main_name = try mainClass(gpa, bytes, main_override, diag);
     defer gpa.free(main_name);
     var loaded = program.load(gpa, bytes, main_name, .{ .require_java_17 = true }, &diag.program) catch |err| return err;

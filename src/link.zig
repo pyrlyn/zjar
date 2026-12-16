@@ -7,7 +7,6 @@
 //! build machine out of it, so the same input gives the same bytes.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const llvm_emit = @import("llvm_emit.zig");
@@ -15,7 +14,6 @@ const llvm_emit = @import("llvm_emit.zig");
 pub const Level = enum { none, speed };
 
 pub const LinkError = error{
-    WrongHost,
     ToolchainMissing,
     ToolchainFailed,
     OutputDirMissing,
@@ -39,6 +37,12 @@ const shim =
     \\}
 ;
 
+/// Milestone 1 compiles for the machine it runs on, and only this one (how a
+/// target is chosen is plan.md open question 5).
+pub fn hostSupported(arch: std.Target.Cpu.Arch, os: std.Target.Os.Tag) bool {
+    return arch == .aarch64 and os == .macos;
+}
+
 pub fn link(
     gpa: Allocator,
     io: Io,
@@ -48,7 +52,6 @@ pub fn link(
     level: Level,
     detail: *std.ArrayList(u8),
 ) LinkError!void {
-    if (builtin.cpu.arch != .aarch64 or builtin.os.tag != .macos) return error.WrongHost;
     const opt: []const u8 = if (level == .speed) "-O2" else "-O0";
     // A random name, created exclusively: whatever is already there is not ours.
     var nonce: u64 = undefined;
@@ -120,4 +123,40 @@ fn isArm64Executable(bytes: []const u8) bool {
     const filetype = std.mem.readInt(u32, bytes[12..16], .little);
     // MH_MAGIC_64, CPU_TYPE_ARM64, MH_EXECUTE.
     return magic == 0xfeedfacf and cpu == 0x0100000c and filetype == 2;
+}
+
+const t = std.testing;
+
+test "only macOS arm64 is a supported host" {
+    try t.expect(hostSupported(.aarch64, .macos));
+    try t.expect(!hostSupported(.x86_64, .macos));
+    try t.expect(!hostSupported(.aarch64, .linux));
+}
+
+test "a toolchain failure keeps the existing output and leaves no scratch files" {
+    var tmp = t.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "app", .data = "previous" });
+    const output = try std.fmt.allocPrint(t.allocator, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    defer t.allocator.free(output);
+
+    const Case = struct { tool: []const u8, err: anyerror };
+    for ([_]Case{
+        .{ .tool = "/nonexistent/zig", .err = error.ToolchainMissing },
+        .{ .tool = "/usr/bin/false", .err = error.ToolchainFailed },
+        // Claims success without producing anything.
+        .{ .tool = "/usr/bin/true", .err = error.FileNotFound },
+    }) |c| {
+        var detail: std.ArrayList(u8) = .empty;
+        defer detail.deinit(t.allocator);
+        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", output, .none, &detail));
+    }
+
+    const kept = try tmp.dir.readFileAlloc(t.io, "app", t.allocator, .limited(64));
+    defer t.allocator.free(kept);
+    try t.expectEqualStrings("previous", kept);
+    var it = tmp.dir.iterate();
+    var files: usize = 0;
+    while (try it.next(t.io)) |_| files += 1;
+    try t.expectEqual(@as(usize, 1), files);
 }

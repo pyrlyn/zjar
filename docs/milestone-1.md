@@ -1,0 +1,124 @@
+# Milestone 1: what zjar compiles and what it refuses
+
+This is the support table for the first milestone of [plan.md](../plan.md). "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
+
+## From a JAR to a running program
+
+```bash
+mise install
+```
+
+```bash
+mise run test
+```
+
+```bash
+zig-out/bin/zjar build build/fixtures/m1/loop-branch-call/loop-branch-call.jar -o loop
+```
+
+```bash
+./loop
+```
+
+It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is needed only to build the fixture and for the comparison.
+
+## Input
+
+| Item | Supported | Refused |
+| --- | --- | --- |
+| Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
+| Archive | One JAR; stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
+| Manifest | `Main-Class`, or `--main-class` | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
+| Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
+| Entry point | `public static void main(String[])` that does not use its array | Anything else |
+| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
+| Static calls | Methods in the JAR with `int`/`boolean` parameters and an `int`, `boolean` or `void` result: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Output | `System.out.println(int)` | Every other use of `System.out`, and `println(String)` |
+
+Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
+
+Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop.
+
+## Instructions
+
+A unit test compares this list with the table in `src/opcode.zig`.
+
+| Opcode | Instruction | Note |
+| --- | --- | --- |
+| `0x00` | `nop` | |
+| `0x02` | `iconst_m1` | |
+| `0x03` | `iconst_0` | |
+| `0x04` | `iconst_1` | |
+| `0x05` | `iconst_2` | |
+| `0x06` | `iconst_3` | |
+| `0x07` | `iconst_4` | |
+| `0x08` | `iconst_5` | |
+| `0x10` | `bipush` | |
+| `0x11` | `sipush` | |
+| `0x12` | `ldc` | `int` constants only |
+| `0x13` | `ldc_w` | `int` constants only |
+| `0x15` | `iload` | |
+| `0x1a` | `iload_0` | |
+| `0x1b` | `iload_1` | |
+| `0x1c` | `iload_2` | |
+| `0x1d` | `iload_3` | |
+| `0x36` | `istore` | |
+| `0x3b` | `istore_0` | |
+| `0x3c` | `istore_1` | |
+| `0x3d` | `istore_2` | |
+| `0x3e` | `istore_3` | |
+| `0x60` | `iadd` | wraps |
+| `0x64` | `isub` | wraps |
+| `0x68` | `imul` | wraps |
+| `0x74` | `ineg` | wraps |
+| `0x78` | `ishl` | shift count masked with 31 |
+| `0x7a` | `ishr` | shift count masked with 31 |
+| `0x7c` | `iushr` | shift count masked with 31 |
+| `0x7e` | `iand` | |
+| `0x80` | `ior` | |
+| `0x82` | `ixor` | |
+| `0x84` | `iinc` | wraps; not with `wide` |
+| `0x99` | `ifeq` | |
+| `0x9a` | `ifne` | |
+| `0x9b` | `iflt` | |
+| `0x9c` | `ifge` | |
+| `0x9d` | `ifgt` | |
+| `0x9e` | `ifle` | |
+| `0x9f` | `if_icmpeq` | |
+| `0xa0` | `if_icmpne` | |
+| `0xa1` | `if_icmplt` | |
+| `0xa2` | `if_icmpge` | |
+| `0xa3` | `if_icmpgt` | |
+| `0xa4` | `if_icmple` | |
+| `0xa7` | `goto` | |
+| `0xac` | `ireturn` | |
+| `0xb1` | `return` | |
+| `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println(int)` |
+| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println(I)V` |
+| `0xb8` | `invokestatic` | see "Static calls" above |
+| `0xc8` | `goto_w` | |
+
+`idiv` and `irem` are refused: division by zero and `MIN_VALUE / -1` are undefined in LLVM, and how an uncaught `ArithmeticException` should look is not decided (plan.md open questions 1 and 18).
+
+## Errors
+
+`inspect` and `build` print the same text. `inspect` fails only on a damaged file or a bad `--main-class`; it reports the other refusals as notes.
+
+```text
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.div(II)I: bytecode offset 2: unsupported input: UnsupportedOpcode idiv
+```
+
+| Text | Meaning |
+| --- | --- |
+| `malformed input` | The archive, manifest, class file or bytecode is damaged, or classes do not fit together |
+| `invalid entry point` | The class is missing, or has no usable `main` |
+| `incompatible class-file version` | Not Java 17, or preview features |
+| `unsupported input` | Valid, but outside the tables above |
+| `unsupported host` | Not macOS on Apple Silicon |
+| `toolchain failure` | The Zig compiler or linker is missing or failed; its message follows |
+| `I/O error` | The JAR cannot be read or the output cannot be written |
+| `internal error` | A defect in zjar |
+
+The entry, class, method and offset are printed when they are known. The exit status is `1` for every failure until plan.md open question 4 is decided. A failed build creates no output file and leaves an existing one unchanged.
+
+The same JAR, zjar and toolchain give byte-identical executables.
