@@ -21,9 +21,20 @@ import java.util.regex.Pattern;
 
 /** Require a Java 17 interpreter hit at each requested javap offset in the fixture JAR. */
 public final class Trace {
-    record Probe(String method, String opcode, int offset) {
+    record Probe(String method, String opcode, int offset, String operand) {
+        String selector() {
+            if (opcode.equals("goto_w")) {
+                // javap prints an absolute target. JVM displacements start at the opcode.
+                int delta = Integer.parseInt(operand) - offset;
+                if (delta > Short.MAX_VALUE) return "goto_w:far-forward";
+                if (delta < Short.MIN_VALUE) return "goto_w:far-backward";
+            }
+            return opcode + ":" + operand;
+        }
+
         public String toString() {
-            return "method=" + method + " instruction=" + opcode + " offset=" + offset;
+            return "method=" + method + " instruction=" + opcode + " offset=" + offset
+                    + (operand.isEmpty() ? "" : " operand=" + operand);
         }
     }
 
@@ -67,7 +78,7 @@ public final class Trace {
     private void readOffsets(Path listing, Map<String, Set<String>> required) throws IOException {
         Pattern owner = Pattern.compile(".* class com[.]example[.](\\w+) .*");
         Pattern header = Pattern.compile("  .*?static \\w+ (\\w+)\\(.*");
-        Pattern instruction = Pattern.compile("\\s+(\\d+): ([a-z][a-z0-9_]*).*");
+        Pattern instruction = Pattern.compile("\\s+(\\d+): ([a-z][a-z0-9_]*)(.*)");
         String type = "", method = "";
         for (String line : Files.readAllLines(listing)) {
             var cls = owner.matcher(line);
@@ -84,8 +95,12 @@ public final class Trace {
                 int offset = Integer.parseInt(insn.group(1));
                 String opcode = insn.group(2);
                 var ops = required.get(method);
-                if (ops.remove(opcode) || ops.contains("*") || (offset == 0 && inputs.containsKey(method))) {
-                    probes.add(new Probe(method, opcode, offset));
+                String operand = insn.group(3).split("//", 2)[0].replace(" ", "");
+                Probe probe = new Probe(method, opcode, offset, operand);
+                boolean named = ops.remove(opcode);
+                boolean qualified = ops.remove(probe.selector());
+                if (named || qualified || ops.contains("*") || (offset == 0 && inputs.containsKey(method))) {
+                    probes.add(probe);
                 }
             }
         }
