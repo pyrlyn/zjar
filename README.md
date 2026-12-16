@@ -2,17 +2,17 @@
 
 Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM bytecode of an application JAR into a native executable through LLVM. The first target is macOS on Apple Silicon (arm64 Mach-O). The produced executable must not start, embed or link a JVM.
 
-**Status:** early development; milestone 1 is complete. `zjar build` compiles one small subset of a Java 17 JAR to an arm64 Mach-O. [docs/milestone-1.md](docs/milestone-1.md) lists what is supported, what is refused, and the commands from a JAR to a running program. No general Java compatibility or performance claim is made. The roadmap, scope and decisions are in [plan.md](plan.md).
+**Status:** early development; milestone 1 is complete. `zjar build` compiles one small subset of a Java 17 JAR to an arm64 Mach-O. [docs/support.md](docs/support.md) lists what is supported, what is refused, and the commands from a JAR to a running program. No general Java compatibility or performance claim is made. The roadmap, scope and decisions are in [plan.md](plan.md).
 
 ## What works today
 
 - `zjar inspect app.jar [--main-class <name>]` reads a JAR with a bounded, read-only ZIP reader (stored and deflated entries, CRC-checked, size limits, no ZIP64, no extraction to disk) and parses the main section of `META-INF/MANIFEST.MF`.
 - Every `.class` entry goes through the class-file parser (`src/classfile.zig`): bounded reads, constant-pool indices and kinds checked, modified UTF-8, class and member names, field and method descriptors, access flags, `Code` attributes, `BootstrapMethods` and attribute lengths.
-- From `main`, `inspect` and `build` decode bytecode and verify the milestone 1 subset: instruction bounds, branch targets, local indexes, stack merges against `StackMapTable`, and `invokestatic` targets in the same JAR. `inspect` lists the reachable methods. A malformed method and a valid but unsupported instruction are different errors.
+- From `main`, `inspect` and `build` decode bytecode and verify the supported subset: instruction bounds, branch targets, local indexes, stack merges against `StackMapTable`, and `invokestatic` targets in the same JAR. `inspect` lists the reachable methods. A malformed method and a valid but unsupported instruction are different errors.
 - `zjar build app.jar -o app` lowers that subset to LLVM IR and links an arm64 Mach-O with `zig clang` / `zig cc`. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
 - The report lists entries, the entry point (`public static void main(String[])` of `Main-Class` or `--main-class`), methods, class-file versions and the things milestone 1 refuses (multi-release JARs, `Class-Path`, versions other than the Java 17 baseline, preview classes) or cannot load (a class stored under another name, a missing or non-static `main`).
 - `inspect` and `build` describe a problem with the same words: the JAR entry, the manifest line, the class and method, the bytecode or class-file offset, then the kind of error (damaged input, invalid entry point, incompatible class-file version, unsupported input, unsupported host, toolchain failure, I/O error). Nothing is written to stdout when inspection fails.
-- The milestone 1 fixtures are built from Java source at test time. Their native builds are compared with the reference JVM (stdout, stderr, exit status).
+- The fixtures are built from Java source at test time. Their native builds are compared with the reference JVM (stdout, stderr, exit status).
 
 ```text
 $ zjar inspect build/fixtures/m1/loop-branch-call/loop-branch-call.jar
@@ -50,7 +50,7 @@ mise run build
 mise run test
 ```
 
-`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles every fixture under `fixtures/m1/` with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed`, runs it with an empty environment in a sandbox that hides the JDK, and compares those three results with the JVM. It checks that each binary is an arm64 Mach-O that links only `libSystem`, and that a second build gives the same bytes. The fixtures under `fixtures/negative/`, and JARs the script damages on purpose, must be refused with the expected text (`expected.stderr` of the fixture); a refused build must not create an output file or change an existing one. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
+`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles every fixture under `fixtures/m1/` and `fixtures/ints/` with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed`, runs it with an empty environment in a sandbox that hides the JDK, and compares those three results with the JVM. It checks that each binary is an arm64 Mach-O that links only `libSystem`, and that a second build gives the same bytes. The fixtures under `fixtures/negative/`, and JARs the script damages on purpose, must be refused with the expected text (`expected.stderr` of the fixture); a refused build must not create an output file or change an existing one. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
 
 ```bash
 zjar build app.jar -o app
@@ -60,9 +60,9 @@ zjar build app.jar -o app
 zjar build app.jar -o app --opt speed
 ```
 
-## What this stage does not do
+## What is supported and what is not
 
-The supported instructions are the ones marked in `src/opcode.zig` and listed in [docs/milestone-1.md](docs/milestone-1.md#instructions): integer constants, integer loads and stores, `iinc`, wrapping `iadd`/`isub`/`imul`/`ineg`, masked `ishl`/`ishr`/`iushr`, `iand`/`ior`/`ixor`, integer branches, `goto`, `ireturn`/`return`, `invokestatic` of `(I|Z)*` to `I`/`Z`/`V` in the same JAR (also a method inherited from a superclass, a private method of a nestmate, and an accessible method of another package), and the `System.out.println(int)` pattern (`getstatic java/lang/System.out` plus `invokevirtual println(I)V`). `main(String[])` may ignore its array. Shifts are masked with 31 before LLVM sees them. Arithmetic has no `nsw`/`nuw`.
+The supported instructions are the ones marked in `src/opcode.zig` and listed in [docs/support.md](docs/support.md#instructions): integer constants, integer loads and stores, `iinc`, wrapping `iadd`/`isub`/`imul`/`ineg`, masked `ishl`/`ishr`/`iushr`, `iand`/`ior`/`ixor`, the stack instructions (`pop`, `dup`, `swap` and their variants), `i2b`/`i2c`/`i2s`, `wide` forms of the integer instructions, integer branches, `goto`, `ireturn`/`return`, `invokestatic` with parameters and a result of type `int` or narrower (or `void`) in the same JAR (also a method inherited from a superclass, a private method of a nestmate, and an accessible method of another package), and the `System.out.println(int)` pattern (`getstatic java/lang/System.out` plus `invokevirtual println(I)V`). `main(String[])` may ignore its array. Shifts are masked with 31 before LLVM sees them. Arithmetic has no `nsw`/`nuw`.
 
 `idiv` and `irem` are refused. plan.md open question 1 is not decided. `println(String)` is not supported. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions, no JNI, no reflection, no threads, and no general JDK. Class files other than major 61 minor 0 are refused by `build`. The host must be macOS arm64; there is no target flag. Exit codes are still only `0` and `1`. Arguments passed to the native binary are ignored. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
 
@@ -73,7 +73,7 @@ The supported instructions are the ones marked in `src/opcode.zig` and listed in
 | `src/zip.zig` | Bounded ZIP reader and its tests |
 | `src/manifest.zig` | Manifest main-section parser and its tests |
 | `src/classfile.zig` | Class-file parser, entry-point selection, a test class builder and their tests |
-| `src/opcode.zig` | Milestone 1 opcode table |
+| `src/opcode.zig` | Opcode table |
 | `src/bytecode.zig` | Instruction decoder and verifier |
 | `src/program.zig` | Reachable methods from `main` |
 | `src/lower.zig` | Stack bytecode to SSA, including masked shifts |
@@ -86,7 +86,7 @@ The supported instructions are the ones marked in `src/opcode.zig` and listed in
 | `src/main.zig` | Command-line entry point |
 | `fixtures/<suite>/<name>/` | Java sources of a fixture and the expected JVM stdout |
 | `scripts/fixtures.sh` | Builds fixtures and records the JVM oracle |
-| `docs/milestone-1.md` | Supported input and instructions, refusals, error kinds |
+| `docs/support.md` | Supported input and instructions, refusals, error kinds |
 | `ci/ci.cue` | Source of `.github/workflows/ci.yml`; regenerate with `mise run ci:gen` |
 
 ## CI

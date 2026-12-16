@@ -1,4 +1,4 @@
-//! Milestone 1 opcode table (plan.md section 2).
+//! Opcode table (plan.md sections 2 and 3.2).
 //!
 //! Every JVM opcode byte is classified here. `supported` is the subset
 //! `zjar build` may compile. A real opcode with `supported == false` is a
@@ -67,6 +67,9 @@ const supported = blk: {
         0x15, 0x1a, 0x1b, 0x1c, 0x1d, // iload
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
+        0xc4, // wide, of the supported instructions it can modify
+        0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, // pop pop2 dup* swap
+        0x91, 0x92, 0x93, // i2b i2c i2s
         0x60, 0x64, 0x68, 0x74, // iadd isub imul ineg
         0x78, 0x7a, 0x7c, // ishl ishr iushr
         0x7e, 0x80, 0x82, // iand ior ixor
@@ -327,12 +330,10 @@ test "opcode table classifies every byte" {
             },
             .wide, .tableswitch, .lookupswitch => {
                 try t.expectEqual(@as(u8, 0), info.len);
-                try t.expect(!info.supported);
                 try t.expect(!stdEqlEmpty(info.name));
                 valid += 1;
             },
         }
-        if (info.supported) try t.expect(info.form == .fixed);
     }
     // nop .. jsr_w, with no holes.
     try t.expectEqual(@as(usize, 0xca), valid);
@@ -343,10 +344,10 @@ test "opcode table classifies every byte" {
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }
 
-test "docs/milestone-1.md lists exactly the supported instructions" {
+test "docs/support.md lists exactly the supported instructions" {
     const std = @import("std");
     var listed: [256]bool = @splat(false);
-    var lines = std.mem.splitScalar(u8, @embedFile("milestone-1.md"), '\n');
+    var lines = std.mem.splitScalar(u8, @embedFile("support.md"), '\n');
     while (lines.next()) |line| {
         // | `0x60` | `iadd` | ... |
         if (!std.mem.startsWith(u8, line, "| `0x")) continue;

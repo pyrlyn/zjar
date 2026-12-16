@@ -1,0 +1,106 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
+import jdk.internal.org.objectweb.asm.ClassWriter;
+import jdk.internal.org.objectweb.asm.Label;
+import jdk.internal.org.objectweb.asm.MethodVisitor;
+import jdk.internal.org.objectweb.asm.Opcodes;
+
+/** Writes com/example/Ops.class: stack instructions that javac uses only with long, arrays or fields. */
+public final class Gen implements Opcodes {
+    private static ClassWriter cw;
+
+    public static void main(String[] args) throws Exception {
+        cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(V17, ACC_PUBLIC | ACC_FINAL | ACC_SUPER, "com/example/Ops", null, "java/lang/Object", null);
+        op("pop", POP, 3);
+        op("pop2", POP2, 2);
+        op("dup", DUP, 5);
+        op("dupX1", DUP_X1, 5);
+        op("dupX2", DUP_X2, 5);
+        op("dup2", DUP2, 6);
+        op("dup2X1", DUP2_X1, 6);
+        op("dup2X2", DUP2_X2, 6);
+        op("swap", SWAP, 4);
+        rawResult("rawByte", "(I)B");
+        rawResult("rawChar", "(I)C");
+        rawResult("rawShort", "(I)S");
+        rawResult("rawBoolean", "(I)Z");
+        receiver();
+        loop();
+        cw.visitEnd();
+        Path out = Path.of(args[0], "com", "example", "Ops.class");
+        Files.createDirectories(out.getParent());
+        Files.write(out, cw.toByteArray());
+    }
+
+    private static MethodVisitor begin(String name, String desc) {
+        MethodVisitor m = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, name, desc, null, null);
+        m.visitCode();
+        return m;
+    }
+
+    private static void end(MethodVisitor m) {
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+    }
+
+    /** Pushes four arguments, runs one instruction and folds what is left, so that the order shows. */
+    private static void op(String name, int opcode, int left) {
+        MethodVisitor m = begin(name, "(IIII)I");
+        for (int i = 0; i < 4; i++) {
+            m.visitVarInsn(ILOAD, i);
+        }
+        m.visitInsn(opcode);
+        for (int i = 1; i < left; i++) {
+            m.visitIntInsn(BIPUSH, 31);
+            m.visitInsn(IMUL);
+            m.visitInsn(IADD);
+        }
+        m.visitInsn(IRETURN);
+        end(m);
+    }
+
+    /** Returns an int as a narrower type without a conversion: ireturn itself narrows it. */
+    private static void rawResult(String name, String desc) {
+        MethodVisitor m = begin(name, desc);
+        m.visitVarInsn(ILOAD, 0);
+        m.visitInsn(IRETURN);
+        end(m);
+    }
+
+    /** The PrintStream goes through dup, swap and pop too. */
+    private static void receiver() {
+        MethodVisitor m = begin("printTwice", "(I)V");
+        m.visitVarInsn(ILOAD, 0);
+        m.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+        m.visitInsn(DUP_X1);
+        m.visitInsn(SWAP);
+        m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
+        m.visitInsn(DUP);
+        m.visitVarInsn(ILOAD, 0);
+        m.visitInsn(INEG);
+        m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
+        m.visitInsn(POP);
+        m.visitInsn(RETURN);
+        end(m);
+    }
+
+    /** Fibonacci numbers that live only on the stack while the loop runs. */
+    private static void loop() {
+        MethodVisitor m = begin("stackLoop", "(I)I");
+        Label head = new Label();
+        m.visitInsn(ICONST_0);
+        m.visitInsn(ICONST_1);
+        m.visitLabel(head);
+        m.visitFrame(F_FULL, 1, new Object[] {INTEGER}, 2, new Object[] {INTEGER, INTEGER});
+        m.visitInsn(DUP_X1);
+        m.visitInsn(IADD);
+        m.visitIincInsn(0, -1);
+        m.visitVarInsn(ILOAD, 0);
+        m.visitJumpInsn(IFGT, head);
+        m.visitInsn(SWAP);
+        m.visitInsn(POP);
+        m.visitInsn(IRETURN);
+        end(m);
+    }
+}

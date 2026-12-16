@@ -15,7 +15,7 @@ pub fn build(b: *std.Build) void {
     });
     root_module.addOptions("build_options", options);
     // A test compares the documented instruction list with the opcode table.
-    root_module.addAnonymousImport("milestone-1.md", .{ .root_source_file = b.path("docs/milestone-1.md") });
+    root_module.addAnonymousImport("support.md", .{ .root_source_file = b.path("docs/support.md") });
 
     const exe = b.addExecutable(.{ .name = "zjar", .root_module = root_module });
     b.installArtifact(exe);

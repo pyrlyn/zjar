@@ -1,4 +1,4 @@
-//! Instruction decoder and verifier for the milestone 1 subset.
+//! Instruction decoder and verifier for the supported subset.
 //!
 //! Decoding covers every JVM opcode length, including instructions this
 //! stage will not compile, so a truncated instruction is not confused with
@@ -88,6 +88,64 @@ pub const Cond = enum {
 
 pub const Bin = enum { add, sub, mul, @"and", @"or", xor, shl, shr, ushr };
 
+/// Instructions that only move stack entries. The subset has no long or
+/// double, so every entry is one slot (a category 1 value).
+pub const Shuffle = enum {
+    pop,
+    pop2,
+    dup,
+    dup_x1,
+    dup_x2,
+    dup2,
+    dup2_x1,
+    dup2_x2,
+    swap,
+
+    pub const max_take = 4;
+
+    pub const Shape = struct {
+        /// How many entries are taken off the stack.
+        take: u8,
+        /// What is put back, bottom first, as indices into the taken entries
+        /// (0 is the deepest).
+        put: []const u8,
+    };
+
+    pub fn shape(s: Shuffle) Shape {
+        return switch (s) {
+            .pop => .{ .take = 1, .put = &.{} },
+            .pop2 => .{ .take = 2, .put = &.{} },
+            .dup => .{ .take = 1, .put = &.{ 0, 0 } },
+            .dup_x1 => .{ .take = 2, .put = &.{ 1, 0, 1 } },
+            .dup_x2 => .{ .take = 3, .put = &.{ 2, 0, 1, 2 } },
+            .dup2 => .{ .take = 2, .put = &.{ 0, 1, 0, 1 } },
+            .dup2_x1 => .{ .take = 3, .put = &.{ 1, 2, 0, 1, 2 } },
+            .dup2_x2 => .{ .take = 4, .put = &.{ 2, 3, 0, 1, 2, 3 } },
+            .swap => .{ .take = 2, .put = &.{ 1, 0 } },
+        };
+    }
+};
+
+/// The types narrower than int. Their values are ints on the stack.
+pub const Narrow = enum {
+    byte,
+    char,
+    short,
+    boolean,
+
+    /// The narrowing `ireturn` does for a method with this descriptor
+    /// (JVMS 6.5 ireturn), or null when the result is an int.
+    pub fn ofResult(desc: []const u8) ?Narrow {
+        return switch (desc[desc.len - 1]) {
+            'B' => .byte,
+            'C' => .char,
+            'S' => .short,
+            'Z' => .boolean,
+            else => null,
+        };
+    }
+};
+
 pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
@@ -104,6 +162,8 @@ pub const InstOp = union(enum) {
     iinc: struct { local: u16, by: i16 },
     bin: Bin,
     ineg,
+    shuffle: Shuffle,
+    narrow: Narrow,
     branch: struct { cond: Cond, target: u16 },
     goto: u16,
     ret,
@@ -123,18 +183,22 @@ pub const Inst = struct {
     stack: []const Ty = &.{},
 };
 
-/// `(I|Z)*` arguments and an `I`, `Z` or `V` result. `main(String[])` is not
-/// in this set; the loader admits it separately.
+/// Arguments of type int or narrower, and such a result or void.
+/// `main(String[])` is not in this set; the loader admits it separately.
 pub fn acceptsDescriptor(desc: []const u8) bool {
     if (desc.len < 3 or desc[0] != '(') return false;
     var i: usize = 1;
     while (i < desc.len and desc[i] != ')') : (i += 1) {
-        if (desc[i] != 'I' and desc[i] != 'Z') return false;
+        if (!isIntLike(desc[i])) return false;
     }
     if (i >= desc.len or desc[i] != ')') return false;
     if (i + 2 != desc.len) return false;
-    return switch (desc[i + 1]) {
-        'I', 'Z', 'V' => true,
+    return desc[i + 1] == 'V' or isIntLike(desc[i + 1]);
+}
+
+fn isIntLike(ty: u8) bool {
+    return switch (ty) {
+        'B', 'C', 'I', 'S', 'Z' => true,
         else => false,
     };
 }
@@ -413,6 +477,27 @@ fn exec(
             try w.push(.int);
             return .ineg;
         },
+        0x57...0x5f => {
+            const op: Shuffle = @fromBackingInt(@intCast(in.op - 0x57));
+            const shape = op.shape();
+            var taken: [Shuffle.max_take]Ty = undefined;
+            var n: usize = shape.take;
+            while (n > 0) {
+                n -= 1;
+                taken[n] = try w.pop();
+            }
+            for (shape.put) |i| try w.push(taken[i]);
+            return .{ .shuffle = op };
+        },
+        0x91, 0x92, 0x93 => {
+            try w.popInt();
+            try w.push(.int);
+            return .{ .narrow = switch (in.op) {
+                0x91 => .byte,
+                0x92 => .char,
+                else => .short,
+            } };
+        },
         0x99...0xa4 => {
             const cond = condOf(in.op);
             var n: u8 = 0;
@@ -604,11 +689,14 @@ fn condOf(op: u8) Cond {
     };
 }
 
-fn returnsInt(desc: []const u8) bool {
-    return desc.len > 0 and (desc[desc.len - 1] == 'I' or desc[desc.len - 1] == 'Z');
+/// The result is an int on the stack. Only for a descriptor that
+/// `acceptsDescriptor` admits, or `main`.
+pub fn returnsInt(desc: []const u8) bool {
+    return std.mem.indexOfScalar(u8, desc, ')').? + 2 == desc.len and isIntLike(desc[desc.len - 1]);
 }
 
-fn countArgs(desc: []const u8) u8 {
+/// Only for a descriptor that `acceptsDescriptor` admits.
+pub fn countArgs(desc: []const u8) u8 {
     var n: u8 = 0;
     var i: usize = 1;
     while (i < desc.len and desc[i] != ')') : (i += 1) n += 1;
@@ -873,6 +961,10 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
             .wide => {
                 const len = try wideLen(code, code_offset, spot, start);
                 item.len = @intCast(len);
+                // From here on it is the instruction it widens.
+                item.op = code[start + 1];
+                item.local = std.mem.readInt(u16, code[start + 2 ..][0..2], .big);
+                if (item.op == 0x84) item.imm = std.mem.readInt(i16, code[start + 4 ..][0..2], .big);
                 at = start + len;
             },
             .tableswitch => {
@@ -1148,6 +1240,44 @@ test "branch into the middle of an instruction is malformed" {
 
 test "local index past max_locals is malformed" {
     try expectFail(error.BadLocalIndex, "()V", "\x1a\xb1", 1, 0, null, 0);
+}
+
+test "stack instructions move entries as JVMS 6.5 says" {
+    // Entries a b c d, d on top, against the "form 1" operand stacks.
+    const cases = [_]struct { Shuffle, []const u8 }{
+        .{ .pop, "abc" },        .{ .pop2, "ab" },        .{ .dup, "abcdd" },
+        .{ .dup_x1, "abdcd" },   .{ .dup_x2, "adbcd" },   .{ .dup2, "abcdcd" },
+        .{ .dup2_x1, "acdbcd" }, .{ .dup2_x2, "cdabcd" }, .{ .swap, "abdc" },
+    };
+    for (cases) |case| {
+        const shape = case[0].shape();
+        try t.expect(shape.take <= Shuffle.max_take);
+        const rest = "abcd"[0 .. 4 - shape.take];
+        const taken = "abcd"[4 - shape.take ..];
+        try t.expectEqualStrings(case[1][0..rest.len], rest);
+        try t.expectEqual(case[1].len, rest.len + shape.put.len);
+        for (shape.put, case[1][rest.len..]) |i, want| try t.expectEqual(want, taken[i]);
+        try t.expectEqualStrings(@tagName(case[0]), opcode.describe(@as(u8, 0x57) + @backingInt(case[0])).name);
+    }
+}
+
+test "stack instructions check the depth" {
+    try expectFail(error.BadStack, "()V", "\x04\x5f\xb1", 2, 0, null, 1); // iconst_1; swap
+    try expectFail(error.StackOverflow, "()V", "\x04\x59\xb1", 1, 0, null, 1); // iconst_1; dup
+}
+
+test "wide instructions use a two-byte index and increment" {
+    // wide iinc 256 -300; wide iload 256; ireturn, after wide istore 256
+    const got = try run("()I", "\x04\xc4\x36\x01\x00\xc4\x84\x01\x00\xfe\xd4\xc4\x15\x01\x00\xac", 1, 257, null);
+    defer got.arena.deinit();
+    try t.expectEqual(@as(u16, 256), got.insts[1].op.istore);
+    try t.expectEqual(@as(u16, 256), got.insts[2].op.iinc.local);
+    try t.expectEqual(@as(i16, -300), got.insts[2].op.iinc.by);
+    try t.expectEqual(@as(u16, 256), got.insts[3].op.iload);
+    try expectFail(error.BadLocalIndex, "()V", "\xc4\x15\x01\x00\xb1", 1, 256, null, 0);
+    // wide lload is a real instruction; wide iadd is not.
+    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x16\x00\x00\xb1", 2, 2, null, 0);
+    try expectFail(error.BadWide, "()V", "\xc4\x60\x00\x00\xb1", 2, 2, null, 0);
 }
 
 test "idiv is a real instruction this stage refuses" {

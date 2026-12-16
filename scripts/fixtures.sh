@@ -25,7 +25,6 @@ fail() {
     exit 1
 }
 
-# $1 is an arm64 Mach-O that needs only the system library; $2 is its label.
 # Native programs run where the JDK of this script cannot be read or started.
 java_home=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')
 [ -x "$java_home/bin/java" ] || fail "cannot find the JDK of 'java'"
@@ -36,6 +35,7 @@ if /usr/bin/sandbox-exec -p "$no_java" "$java_home/bin/java" -version >/dev/null
     fail "the sandbox does not hide the JDK"
 fi
 
+# $1 is an arm64 Mach-O that needs only the system library; $2 is its label.
 check_binary() {
     file "$1" | grep -q 'Mach-O 64-bit executable arm64' || fail "$2: not an arm64 Mach-O: $(file "$1")"
     [ "$(lipo -archs "$1")" = arm64 ] || fail "$2: lipo reports $(lipo -archs "$1")"
@@ -47,11 +47,16 @@ check_binary() {
     codesign --verify "$1" 2>/dev/null || fail "$2: invalid code signature"
 }
 
-# Compiles the fixture in $1 and packs $2/$3.jar.
+# Compiles the fixture in $1 and packs $2/$3.jar. Gen.java, if there is one,
+# first writes classes with bytecode that javac does not produce. It uses the
+# copy of ASM inside the pinned JDK.
 fixture_jar() {
     mkdir -p "$2/classes"
+    if [ -f "$1/Gen.java" ]; then
+        java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$1/Gen.java" "$2/classes"
+    fi
     # shellcheck disable=SC2046
-    javac --release 17 -encoding UTF-8 -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    javac --release 17 -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
     jar --create --file "$2/$3.jar" --date "$jar_date" \
         --main-class com.example.Main -C "$2/classes" .
 }
@@ -63,7 +68,7 @@ javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 
 rm -rf "$out"
 count=0
-for dir in "$root"/fixtures/m1/*/; do
+for dir in "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/; do
     dir=${dir%/}
     name=$(basename "$dir")
     suite=$(basename "$(dirname "$dir")")
@@ -138,7 +143,7 @@ done
 # the input on stderr and writes nothing to stdout.
 neg="$out/negative"
 mkdir -p "$neg"
-first_jar=$(find "$out" -name '*.jar' ! -name again.jar | sort | head -n 1)
+first_jar="$out/m1/loop-branch-call/loop-branch-call.jar"
 head -c 100 "$first_jar" >"$neg/truncated.jar"
 printf 'not a zip' >"$neg/garbage.jar"
 for bad in "$neg/truncated.jar" "$neg/garbage.jar" "$neg/missing.jar"; do
