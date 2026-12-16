@@ -1,13 +1,13 @@
 //! Bounded class-file reader (JVMS 17, chapter 4), shared by `inspect` and
-//! the future `build` (plan.md section 2, tasks 2 and 7).
+//! `build` (plan.md section 2, tasks 2 and 7).
 //!
 //! `parse` checks the format: every read is bounded, every constant-pool
 //! reference is checked for range and kind, names and descriptors are
 //! validated, and attribute lengths must match their contents. It does not
-//! decode instructions; the verifier does that from `Code.code`. Which
-//! class-file versions a build accepts is a policy decided by the caller
-//! (plan.md open question 3); `parse` only rejects versions whose format it
-//! cannot read and constants the declared version does not allow.
+//! decode instructions; the verifier does that from `Code.code`. The caller
+//! enforces the M1 build requirement of version 61.0. The parser checks
+//! that it can read the format and that the declared version allows the
+//! constants used, so `inspect` can report other readable versions.
 //!
 //! Slices in the result point into the input bytes; arrays are allocated
 //! from the arena passed to `parse`.

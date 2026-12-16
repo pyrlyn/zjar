@@ -36,25 +36,25 @@ Keep stdout and stderr separable, return documented exit codes, and include the 
 
 ### Input and compatibility contract
 
-- One seekable JAR, no external classpath. Choose a single initial Java baseline: fixtures compiled with Java 17 (`javac --release 17`, class-file major version 61). Test and document the exact accepted class-file versions; reject anything outside that set. No preview classes.
+- One seekable JAR, no external classpath. Compile fixtures with `javac --release 17`. Require version 61.0 (Java 17) for every class in the JAR at build time. Reject all other versions, including preview classes.
 - Parse the ZIP central directory and stored/deflated entries. Limit expansion, total bytes, entry count and nesting; reject duplicate class entries, truncated data and invalid CRC. Do not extract archive paths to disk or execute anything from the input.
-- Read `META-INF/MANIFEST.MF` including folded lines and CRLF. Resolve `Main-Class` or a CLI override. Require `public static void main(String[])`. Initially accept unused arguments, not a fake Java array with observable semantics. Refuse manifests that require unsupported classpath behavior and reject multi-release JARs in this milestone.
+- Read `META-INF/MANIFEST.MF` including folded lines and CRLF. Resolve `Main-Class` or a CLI override. Require `public static void main(String[])`. The native executable ignores command-line arguments. Reject reachable bytecode that uses the argument array. Refuse manifests that require unsupported classpath behavior and reject multi-release JARs in this milestone.
 - Decode class files and constant pools with checked bounds, checked references and method descriptors. Understand the attributes needed by the subset; preserve Java rules for optional attributes and do not silently ignore a required semantic feature.
 - Make the initial subset explicit in a checked-in opcode table: integer constants, local integer load/store, stack operations needed by fixtures, 32-bit arithmetic/bitwise operations, comparisons, branches and loops, return, and same-JAR static calls with supported signatures. Support static helper methods across classes and recursion within the subset. Reject unsupported reachable initialization, fields, exception handling and allocation instead of substituting approximations.
-- Support exactly documented output intrinsics, initially `System.out.println(int)` and, if the literal-only path fits, `println(String)` for constant literals. Match the whole recognized bytecode pattern and reject unsupported uses of those library values. Do not claim a functional implementation of `System`, `PrintStream` or Java strings.
+- Milestone 1 supports `System.out.println(int)`. Reject `println(String)` even for string literals. Match the whole recognized bytecode pattern and reject unsupported uses of those library values. Do not claim a functional implementation of `System`, `PrintStream` or Java strings.
 - Test integer wrapping, masked shifts and signed comparisons. Refuse reachable `idiv`, `irem`, `ldiv` and `lrem` until Java exception handling is supported (section 12).
 - Do not support heap objects, actual argument arrays, reflection, JNI, dynamic loading, threads, full exceptions, `invokedynamic` or the general JDK in this milestone.
 
 ### Compiler architecture and tasks
 
-1. Pin the Zig compiler, supported LLVM/Clang toolchain and deployment target in a reproducible setup. Record what is needed on the host and disallow implicit network installation during compilation.
+1. Set up minimal CI and pin the Zig compiler, supported LLVM/Clang toolchain and deployment target in a reproducible setup. Record what is needed on the host and disallow implicit network installation during compilation.
 2. Implement bounded JAR and class-file readers. Test them independently on small byte fixtures before connecting them to the compiler. Emit stable diagnostics for malformed archives, versions, constants and descriptors.
-3. Decode instruction boundaries, branch targets, local slots and operand effects. Build basic blocks and a control-flow graph. Validate stack shapes/types and compatible merge states, including malformed or inconsistent stack-map information as required by the subset. Treat unreachable code deliberately; archive structural validation is separate from support checks on reachable methods.
+3. Decode instruction boundaries, branch targets, local slots and operand effects. Build basic blocks and a control-flow graph. Validate stack types and merges against required `StackMapTable` frames. Reject missing or inconsistent required frames. Treat unreachable code deliberately; archive structural validation is separate from support checks on reachable methods.
 4. Resolve `main` and enumerate statically reachable methods. Reject unsupported instructions and unresolved symbols with actionable diagnostics. Avoid compiling unused library methods merely because their class is present.
 5. Lower stack operations to a typed, testable internal IR with explicit block edges and value merges. Define integer semantics there, then lower to LLVM IR. Start with textual LLVM IR and a pinned external LLVM/Clang invocation; revisit the LLVM C API only when diagnostics, packaging or timings justify it. Do not couple the class-file parser to LLVM.
 6. Generate the target triple and data layout using the pinned toolchain. Verify the LLVM IR, generate an arm64 object, link a Mach-O with a small Zig/C-ABI entry shim, and surface linker diagnostics. First produce a debuggable unoptimized binary; exercise an optimized build too to catch semantic errors. Run toolchain processes without a shell, in an isolated scratch directory.
 7. Make `inspect` share the parser and verifier with `build`. Report entry-point selection, version, reachable methods and unsupported items without executing bytecode, invoking the linker, or writing into the input archive.
-8. Add CI, example JAR sources and documented commands. Build fixture JARs from source, not from unexplained binaries. Record SHA, target, installed toolchain and which coverage ran; do not count platform skips as passes.
+8. Extend CI with the full fixture suite. Build every example JAR from source and document the commands. Record SHA, target, installed toolchain and which coverage ran; do not count platform skips as passes.
 
 ### Milestone 1 acceptance checklist
 
@@ -64,7 +64,7 @@ Keep stdout and stderr separable, return documented exit codes, and include the 
 - [x] At least one fixture uses a loop, both sides of a branch, locals, and a static call in another class. Its native stdout, stderr and exit status match the reference JVM run. (`fixtures/m1/loop-branch-call`)
 - [x] Integer edge cases, branch joins and recursive static calls pass differential tests at the supported optimization levels. Process tests are time-bounded. (all of `fixtures/m1`, at `--opt none` and `--opt speed`)
 - [x] The produced binary is arm64 Mach-O, runs on a machine or isolated environment with no JVM on the runtime path, and has no JVM linkage in the binary inspection. (empty environment, and a sandbox in which the JDK cannot be read or started)
-- [x] Bad archive/class bytes, invalid branch/stack state, missing entry point or class, unsupported bytecode, and wrong target each produce a distinct diagnosable failure with no final artifact. ("Wrong target" is a check of the host, tested only as a unit; a target option is open question 5.)
+- [x] Bad archive/class bytes, invalid branch/stack state, missing entry point or class, unsupported bytecode, and wrong target each produce a distinct diagnosable failure with no final artifact. The host check has a unit test. Only macOS arm64 is supported and there is no `--target` option.
 - [x] The same input produces equivalent output/metadata across repeat builds, excluding declared linker/signature nondeterminism. A small documented sample demonstrates the full JAR → executable path.
 - [x] Tests and scope table are green at the exact commit; commands and current limitations appear in the documentation.
 
@@ -121,13 +121,13 @@ Add optimization only after establishing semantics: reachability, devirtualizati
 
 ## 5. First implementation sequence
 
-1. Repository structure and pinned build/test entry points.
+1. Repository structure, pinned build/test entry points and minimal CI.
 2. One deliberately tiny Java source fixture and its JVM oracle.
 3. Safe JAR reader, manifest parser, class-file reader and `inspect`.
 4. CFG and verifier, then IR lowering for one integer-returning static helper.
 5. LLVM object emission, runtime entry shim, arm64 link and first native execution.
 6. Expand to branches, loops, calls and output; add negative tests and write the versioned support matrix.
-7. Add CI and document the exact successful replay. Do not start claiming full Java support.
+7. Extend the existing CI job to cover all milestone 1 checks and document the exact successful replay. Do not start claiming full Java support.
 
 Progress (see README.md for commands):
 
@@ -138,7 +138,7 @@ Progress (see README.md for commands):
 - Step 5 done: textual LLVM IR (`src/llvm_emit.zig`) and the arm64 link with Zig's bundled Clang (`src/link.zig`). Whether that is the pinned toolchain for good is open question 16.
 - Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`.
 - Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/support.md.
-- A minimal CI (section 10) runs from step 1 as a proposed answer to open question 9; exit status is provisional (`0`/`1`) until open question 4 is decided.
+- Exit status is provisional (`0`/`1`) until open question 4 is decided.
 
 ## 6. Goals and non-goals
 
@@ -204,6 +204,8 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 
 ## 10. Continuous integration
 
+Minimal CI starts with step 1 of section 5. Later steps extend the checks as features land.
+
 - Describe CI workflows in CUE and generate the GitHub Actions YAML from it; check in CI that the committed YAML matches the CUE source.
 - Install Zig, the JDK, LLVM/Clang where needed, and other tools through mise with pinned versions.
 - Run on GitHub-hosted runners. The first target is macOS arm64, so the milestone 1 job needs a macOS arm64 runner; add other hosts only when they are in scope.
@@ -233,22 +235,28 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 | 2026-12-13 | Memory management by compilation path: AOT compilation uses reference counting (ARC) with weak references and no GC; JIT compilation adds a GC. Owner's words: «слабые ссылки нужны при компиляции ARC», «не добавляется GC при ARC, потому что там слабые ссылки, и там нету GC», «там слабые ссылки при AOT-компиляции. А если компиляция JIT, то туда добавляется GC» | Dictated by the owner; resolves open question 11, the weak-reference part of question 14 and the memory-management part of question 12; recorded in sections 1 and 3.3; how fields become weak stays open (question 13) |
 | 2026-12-13 | License: Apache License 2.0 (`LICENSE` at the repository root) | Dictated by the owner; resolves open question 19 |
 | 2026-12-16 | Keep `idiv`, `irem`, `ldiv` and `lrem` unsupported until Java exception handling can preserve both caught and uncaught `ArithmeticException`. | Owner decision resolving question 1 |
+| 2026-12-16 | M1 excludes `println(String)`, including string literals. | Resolves question 2 for M1 |
+| 2026-12-16 | M1 builds require Java 17 class files (61.0) throughout the JAR. | Resolves question 3 for M1 |
+| 2026-12-16 | M1 builds target the macOS arm64 host with no target selector. | Resolves question 5 for M1 |
+| 2026-12-16 | M1 executables ignore arguments. The entry point must leave its argument array unused. | Resolves question 6 for M1 |
+| 2026-12-16 | The M1 verifier rejects missing or inconsistent required stack map frames. | Resolves question 7 for M1 |
+| 2026-12-16 | Minimal CI starts at step 1 and grows with the M1 implementation. | Resolves question 9 for M1 |
 
 ## 13. Open questions and known inconsistencies
 
 Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Questions 1, 10, 11 and 19 are resolved. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
+Questions 1, 10, 11 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
 1. **Integer division and remainder — RESOLVED (2026-12-16).** Defer all four instructions until Java exception handling is available (section 12). Terminating the process on a zero divisor would bypass a Java handler in the current method or a caller.
-2. **`println(String)` for constant literals:** listed as conditional ("if the literal-only path fits"). Decide before the opcode and intrinsic table is frozen.
-3. **Accepted class-file versions:** the baseline is major version 61, but the plan also says to "test and document the exact accepted class-file versions". Decide whether older major versions (for example 52–60) are accepted or only 61.
+2. **String literals — RESOLVED for M1 (2026-12-16).** M1 rejects `println(String)` even when the argument is a constant literal.
+3. **Accepted class-file versions — RESOLVED for M1 (2026-12-16).** `build` accepts only 61.0 for every class in the JAR. `inspect` can report other readable versions.
 4. **Exit codes:** the CLI section requires documented exit codes, but no values are defined yet. A proposal to decide on: `0` success, `1` invalid command line or I/O error, `2` malformed input, `3` valid input outside the supported subset, `4` toolchain or linker failure, `5` unsupported target.
-5. **"Wrong target" failure:** the acceptance checklist requires a distinct failure for a wrong target, but the provisional CLI has no target option. Decide whether the target is fixed to the host in milestone 1 (and the check is about the host) or a target option is added.
-6. **Program arguments:** milestone 1 "accept[s] unused arguments". Clarify whether arguments passed to the produced executable are ignored or cause an error when the program could observe them.
-7. **Stack maps:** milestone 1 accepts only class-file version 61, where `StackMapTable` is mandatory for methods with branches. Clarify whether missing or inconsistent stack maps are rejected or recomputed by the verifier.
+5. **Host and target — RESOLVED for M1 (2026-12-16).** `build` checks for a macOS arm64 host and produces an arm64 Mach-O. There is no `--target` option.
+6. **Program arguments — RESOLVED for M1 (2026-12-16).** The executable ignores arguments. A program that reads the `String[]` passed to `main` is outside the subset.
+7. **Stack maps — RESOLVED for M1 (2026-12-16).** At each reachable branch target, the verifier checks the inferred state against its frame. Missing or incompatible required frames are errors. The verifier does not synthesize replacements.
 8. **Output path with `--emit-llvm`:** `-o app.ll` writes LLVM IR rather than an executable; state whether the "no final artifact after a failed build" rule applies to it in the same way.
-9. **Order of CI:** section 2 task 8 and section 5 step 7 both add CI near the end, while the repository has no CI yet. Decide whether a minimal CI lands with step 1 so every later step is checked.
+9. **Order of CI — RESOLVED for M1 (2026-12-16).** Minimal CI starts at step 1. Step 7 completes the milestone checks and replay instructions.
 10. **Reference cycles under reference counting — RESOLVED (2026-12-12):** reference counting is required for the AOT path once objects are supported, but plain reference counting does not reclaim cycles. Decision: back-pointers are weak references, so strong reference cycles do not form in the first place (recorded in section 12).
 11. **Reference counting and section 3.3 — RESOLVED (2026-12-13):** section 3.3 said to "start with a simple correctness-first allocator and collector as soon as heap support lands". Decision: no GC is added with ARC, because weak references are used instead; section 3.3 now names an allocator plus reference counting with weak references for the AOT path (recorded in section 12). The "no GC" rule is specific to AOT compilation: in the JIT path a GC is added (decision 2026-12-13).
 12. **JIT variant scope — partly RESOLVED (2026-12-13):** the JIT variant (LLVM together with ZJIT and ZGC) is recorded as a separate variant. Memory-management model: decided — in the JIT path a GC is added, while the AOT path keeps reference counting with weak references and no GC (recorded in section 12). Still open: its milestones, and whether it shares the milestone 1 subset.

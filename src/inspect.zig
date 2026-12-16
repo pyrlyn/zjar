@@ -14,8 +14,8 @@ const program = @import("program.zig");
 const diagnostic = @import("diagnostic.zig");
 const safe = @import("text.zig").safe;
 
-/// Milestone 1 baseline: Java 17 class files (plan.md section 2). Whether
-/// other major versions are accepted is open question 3; inspect only reports.
+/// M1 builds require version 61.0 (Java 17) for every class in the JAR.
+/// Inspection also reports other versions the parser can read.
 pub const baseline_major: u16 = 61;
 
 pub const Diagnostic = struct {

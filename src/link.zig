@@ -41,8 +41,8 @@ const shim =
     \\}
 ;
 
-/// Milestone 1 compiles for the machine it runs on, and only this one (how a
-/// target is chosen is plan.md open question 5).
+/// M1 builds target the macOS arm64 host. The CLI has no target selector,
+/// so a different host results in WrongHost.
 pub fn hostSupported(arch: std.Target.Cpu.Arch, os: std.Target.Os.Tag) bool {
     return arch == .aarch64 and os == .macos;
 }
