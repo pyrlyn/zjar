@@ -3,7 +3,8 @@
 //! The triple and data layout match `zig clang` from Zig 0.17.1 for
 //! `arm64-apple-macosx15.0.0` (plan.md section 12).
 //! Arithmetic wraps without `nsw` or `nuw`. Shifts are already masked
-//! in the IR.
+//! in the IR. Floating-point instructions carry no fast-math flags: those
+//! let LLVM ignore a NaN or the sign of a zero, which Java programs can see.
 
 const std = @import("std");
 const lower = @import("lower.zig");
@@ -28,6 +29,7 @@ fn tyName(ty: ?bytecode.Prim) []const u8 {
     return switch (ty orelse return "void") {
         .int => "i32",
         .long => "i64",
+        .double => "double",
     };
 }
 
@@ -75,15 +77,22 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try writeVal(w, f, c.arg);
                 try w.print(" to {s}\n", .{tyName(to)});
             },
-            .lcmp => |c| {
-                for ([_][]const u8{ "sgt", "slt" }) |cond| {
-                    try w.print("  %v{d}.{s} = icmp {s} i64 ", .{ c.dst, cond, cond });
+            .cmp => |c| {
+                // greater - less. Of the two conditions on doubles, the
+                // unordered one (`u`) is the one a NaN makes true.
+                const greater: []const u8, const less: []const u8 = switch (c.op) {
+                    .lcmp => .{ "icmp sgt", "icmp slt" },
+                    .dcmpl => .{ "fcmp ogt", "fcmp ult" },
+                    .dcmpg => .{ "fcmp ugt", "fcmp olt" },
+                };
+                for ([_][]const u8{ "gt", "lt" }, [_][]const u8{ greater, less }) |cond, inst| {
+                    try w.print("  %v{d}.{s} = {s} {s} ", .{ c.dst, cond, inst, tyName(c.op.operand()) });
                     try writeVal(w, f, c.lhs);
                     try w.writeAll(", ");
                     try writeVal(w, f, c.rhs);
                     try w.print("\n  %v{d}.{s}.i32 = zext i1 %v{d}.{s} to i32\n", .{ c.dst, cond, c.dst, cond });
                 }
-                try w.print("  %v{d} = sub i32 %v{d}.sgt.i32, %v{d}.slt.i32\n", .{ c.dst, c.dst, c.dst });
+                try w.print("  %v{d} = sub i32 %v{d}.gt.i32, %v{d}.lt.i32\n", .{ c.dst, c.dst, c.dst });
             },
             .call => |c| {
                 try w.writeAll("  ");
@@ -141,6 +150,9 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
         .param => |p| try w.print("%a{d}", .{p}),
         .iconst => |n| try w.print("{d}", .{n}),
         .lconst => |n| try w.print("{d}", .{n}),
+        // LLVM reads 16 hex digits as the bits of a double. Decimal text must
+        // be exact and has no spelling for NaN.
+        .dconst => |bits| try w.print("0x{X:0>16}", .{bits}),
         .inst => try w.print("%v{d}", .{id}),
     }
 }
@@ -150,6 +162,7 @@ fn binName(op: bytecode.Bin) []const u8 {
         .add => "add",
         .sub => "sub",
         .mul => "mul",
+        .div => "fdiv",
         .@"and" => "and",
         .@"or" => "or",
         .xor => "xor",

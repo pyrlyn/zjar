@@ -65,13 +65,17 @@ const supported = blk: {
         0x10, 0x11, // bipush sipush
         0x12, 0x13, // ldc ldc_w (integer constants only; the verifier checks the kind)
         0x15, 0x1a, 0x1b, 0x1c, 0x1d, // iload
-        0x09, 0x0a, 0x14, // lconst ldc2_w (long constants only)
+        0x09, 0x0a, 0x14, // lconst ldc2_w (not a dynamic constant)
         0x16, 0x1e, 0x1f, 0x20, 0x21, // lload
         0x37, 0x3f, 0x40, 0x41, 0x42, // lstore
         0x61, 0x65, 0x69, 0x75, // ladd lsub lmul lneg
         0x79, 0x7b, 0x7d, // lshl lshr lushr
         0x7f, 0x81, 0x83, // land lor lxor
         0x85, 0x88, 0x94, // i2l l2i lcmp
+        0x0e, 0x0f, // dconst
+        0x18, 0x26, 0x27, 0x28, 0x29, // dload
+        0x39, 0x47, 0x48, 0x49, 0x4a, // dstore
+        0x6f, 0x97, 0x98, // ddiv dcmpl dcmpg
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
         0xc4, // wide, of the supported instructions it can modify
@@ -84,7 +88,7 @@ const supported = blk: {
         0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, // if_icmp*
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
-        0xac, 0xad, 0xb1, // ireturn lreturn return
+        0xac, 0xad, 0xaf, 0xb1, // ireturn lreturn dreturn return
         0xb2, // getstatic, only java/lang/System.out
         0xb6, // invokevirtual, only PrintStream.println of int or long
         0xb8, // invokestatic of a subset descriptor in this JAR
@@ -348,6 +352,8 @@ test "opcode table classifies every byte" {
     try t.expect(describe(0x60).supported); // iadd
     try t.expect(!describe(0x6c).supported); // idiv
     try t.expect(!describe(0x70).supported); // irem
+    try t.expect(describe(0x6f).supported); // ddiv
+    try t.expect(!describe(0x73).supported); // drem
     try t.expectEqualStrings("idiv", describe(0x6c).name);
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }

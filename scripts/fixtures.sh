@@ -226,7 +226,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/
 fi
 count=0
 for dir do
@@ -256,13 +256,16 @@ for dir do
 
     if [ -f "$dir/coverage.txt" ]; then
         [ "$status" = 0 ] || fail "$name: Java exited $status"
-        if [ "$name" = stack-ops ]; then
+        # Gen.java writes the class Ops.
+        if [ -f "$dir/Gen.java" ]; then
             trace_fixture "$work/$name.jar" "$work" com.example.Ops || fail "$name: execution coverage failed"
+        else
+            trace_fixture "$work/$name.jar" "$work" || fail "$name: execution coverage failed"
+        fi
+        if [ "$name" = stack-ops ]; then
             lcmp_control
             trace_control
             increment_control
-        else
-            trace_fixture "$work/$name.jar" "$work" || fail "$name: execution coverage failed"
         fi
     fi
 
@@ -340,7 +343,7 @@ if [ "$extra" != 0 ]; then
 fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
-    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" || fail "incomplete instruction coverage"
+    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out/doubles/divide-compare/hits" || fail "incomplete instruction coverage"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"

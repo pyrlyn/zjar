@@ -84,7 +84,8 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 
 - Stack instructions, `i2b`/`i2c`/`i2s`, `wide` forms of the integer instructions, and `byte`/`char`/`short` in static method signatures are done (`fixtures/ints`). No allocation.
 - `tableswitch` and `lookupswitch` are done (`fixtures/ints/switch`).
-- `long` values, locals, signatures and `println(long)` are done (`fixtures/ints/long`). [Integer division and remainder](docs/support.md#division) are deferred for both widths until section 3.3 provides exception handling. `double` and `float` are not supported.
+- `long` values, locals, signatures and `println(long)` are done (`fixtures/ints/long`). [Integer division and remainder](docs/support.md#division) are deferred for both widths until section 3.3 provides exception handling.
+- `double` locals, arguments, results, constants, `ddiv` and comparisons are done (`fixtures/doubles/divide-compare`), including NaN, signed zeros and subnormals. `ddiv` was the first operation because it creates all three and never throws. Next: `dadd`, `dsub`, `dmul`, `dneg` and the conversions between `double` and `int`/`long`. `drem`, `float` and `println(double)` come later: `println(double)` needs the Java 17 `Double.toString` algorithm.
 
 ### 3.3 Objects, initialization and runtime
 

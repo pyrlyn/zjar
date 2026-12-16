@@ -4,9 +4,9 @@
 //! with 31 (63 for a long) and then the shift, so the IR does not hand LLVM
 //! an unbounded shift count. `System.out.println` is one effect; the
 //! `PrintStream` reference is not a value. Locals and the stack are tracked
-//! by JVM slot; the second slot of a long holds no value. A method's parameters enter through a block of
-//! their own, because bytecode may branch back to offset 0 and an LLVM entry
-//! block must not have predecessors.
+//! by JVM slot; the second slot of a long or a double holds no value. A method's
+//! parameters enter through a block of their own, because bytecode may branch
+//! back to offset 0 and an LLVM entry block must not have predecessors.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -27,6 +27,8 @@ pub const Val = union(enum) {
     param: u16,
     iconst: i32,
     lconst: i64,
+    /// The bits of the double.
+    dconst: u64,
     /// Defined by a phi or a body instruction. Printed as `%vN`.
     inst,
 };
@@ -45,7 +47,7 @@ pub const Effect = union(enum) {
     /// Int to long with or without the sign, or the low half of a long.
     conv: struct { dst: Value, op: enum { sext, zext, trunc }, arg: Value },
     /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
-    lcmp: struct { dst: Value, lhs: Value, rhs: Value },
+    cmp: struct { dst: Value, op: bytecode.Cmp, lhs: Value, rhs: Value },
     call: struct { dst: ?Value, func: usize, args: []Value },
     println: struct { ty: Prim, arg: Value },
 };
@@ -203,10 +205,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 .nop => {},
                 .iconst => |v| try push(&stack, arena, try addVal(&vals, arena, .{ .iconst = v })),
                 .lconst => |v| try pushPrim(&stack, arena, .long, try addVal(&vals, arena, .{ .lconst = v })),
+                .dconst => |bits| try pushPrim(&stack, arena, .double, try addVal(&vals, arena, .{ .dconst = bits })),
                 .load => |local| try pushPrim(&stack, arena, local.ty, locals[local.slot] orelse return error.BadIr),
                 .store => |local| {
                     locals[local.slot] = try popPrim(&stack, local.ty);
-                    if (local.ty == .long) locals[local.slot + 1] = null;
+                    if (local.ty.slots() == 2) locals[local.slot + 1] = null;
                 },
                 .iinc => |inc| {
                     const cur = locals[inc.local] orelse return error.BadIr;
@@ -250,11 +253,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .conv = .{ .dst = dst, .op = .trunc, .arg = arg } });
                     try push(&stack, arena, dst);
                 },
-                .lcmp => {
-                    const rhs = try popPrim(&stack, .long);
-                    const lhs = try popPrim(&stack, .long);
+                .cmp => |op| {
+                    const rhs = try popPrim(&stack, op.operand());
+                    const lhs = try popPrim(&stack, op.operand());
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .lcmp = .{ .dst = dst, .lhs = lhs, .rhs = rhs } });
+                    try effects[bi].append(arena, .{ .cmp = .{ .dst = dst, .op = op, .lhs = lhs, .rhs = rhs } });
                     try push(&stack, arena, dst);
                 },
                 .shuffle => |op| {
@@ -408,17 +411,18 @@ fn valueTy(ty: bytecode.Ty) ?Prim {
     return switch (ty) {
         .int => .int,
         .long => .long,
-        .top, .long2, .object, .unsupported => null,
+        .double => .double,
+        .top, .long2, .double2, .object, .unsupported => null,
     };
 }
 
 fn pushPrim(stack: *std.ArrayList(?Value), arena: Allocator, ty: Prim, v: Value) LowerError!void {
     try push(stack, arena, v);
-    if (ty == .long) try push(stack, arena, null);
+    if (ty.slots() == 2) try push(stack, arena, null);
 }
 
 fn popPrim(stack: *std.ArrayList(?Value), ty: Prim) LowerError!Value {
-    if (ty == .long) try popMarker(stack);
+    if (ty.slots() == 2) try popMarker(stack);
     return pop(stack);
 }
 
@@ -498,4 +502,43 @@ test "java shift is masked before it reaches LLVM" {
     try t.expect(std.mem.indexOf(u8, text, "shl i32") != null);
     try t.expect(std.mem.indexOf(u8, text, "nsw") == null);
     try t.expect(std.mem.indexOf(u8, text, "nuw") == null);
+}
+
+test "double division and comparisons keep the Java results" {
+    const double2 = [_]bytecode.Ty{ .double, .double2, .double, .double2 };
+    for ([_]struct { bytecode.Cmp, []const u8, []const u8 }{
+        // An unordered pair makes the second comparison true: 0 - 1.
+        .{ .dcmpl, "fcmp ogt double ", "fcmp ult double " },
+        // Here the first one: 1 - 0.
+        .{ .dcmpg, "fcmp ugt double ", "fcmp olt double " },
+    }) |case| {
+        // a / b compared with -0.0
+        const insts = [_]bytecode.Inst{
+            .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .double } }, .locals = &double2, .stack = &.{}, .leader = true },
+            .{ .at = 1, .op = .{ .load = .{ .slot = 2, .ty = .double } }, .leader = false },
+            .{ .at = 2, .op = .{ .bin = .{ .op = .div, .ty = .double } }, .leader = false },
+            .{ .at = 3, .op = .{ .dconst = @bitCast(@as(f64, -0.0)) }, .leader = false },
+            .{ .at = 6, .op = .{ .cmp = case[0] }, .leader = false },
+            .{ .at = 7, .op = .{ .ret_value = .int }, .leader = false },
+        };
+        const methods = [_]program.VerifiedMethod{.{
+            .entry_name = "T.class",
+            .class_name = "T",
+            .method_name = "div",
+            .descriptor = "(DD)I",
+            .insts = &insts,
+        }};
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
+        var w: std.Io.Writer.Allocating = .init(t.allocator);
+        defer w.deinit();
+        try @import("llvm_emit.zig").emit(&ir, &w.writer);
+        const text = w.written();
+        // The type right after the operation: no fast-math flag in between.
+        for ([_][]const u8{ "= fdiv double %v", case[1], case[2], ", 0x8000000000000000\n" }) |part| {
+            try t.expect(std.mem.indexOf(u8, text, part) != null);
+        }
+    }
 }

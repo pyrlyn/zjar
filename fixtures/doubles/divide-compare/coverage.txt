@@ -1,0 +1,15 @@
+Main.divide:(DD)D * dload_0 dload_2 ddiv dstore dload dreturn
+Main.compare:(DD)I * dcmpg dcmpl
+Main.kind:(D)I * dconst_0 dconst_1 ddiv
+Main.halvings:(D)I * ldc2_w dstore_0
+Main.select:(IDJD)D arg=1 dload_1 dreturn
+Main.select:(IDJD)D arg=0 dload dreturn
+Main.slots:(ID)D arg=6 *
+Main.slots:(ID)D arg=0 if_icmpge dreturn
+Main.even:(DD)D * dstore_0 dstore_2
+Main.odd:(IDD)D arg=1 dstore_1 dstore_3 dload_1 dreturn
+Main.odd:(IDD)D arg=0 dload_3 dreturn
+Main.wide:(D)D * dstore:254 dload:254 dstore_w:256 dload_w:256
+Main.stack:(D)V * dup2 pop2
+Ops.rawDcmpl:(DD)I * dcmpl ireturn
+Ops.rawDcmpg:(DD)I * dcmpg ireturn

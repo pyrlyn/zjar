@@ -32,8 +32,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])` that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
-| Static calls | Methods in the JAR whose parameters are `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println(int)` and `println(long)` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
+| Static calls | Methods in the JAR whose parameters are `double`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Output | `System.out.println(int)` and `println(long)` | Every other method of `System.out`, also `println(double)`, `println(char)`, `println(boolean)` and `println(String)` |
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
@@ -118,10 +118,10 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
-| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore` and `iinc` |
+| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `dload`, `dstore` and `iinc` |
 | `0x09` | `lconst_0` | |
 | `0x0a` | `lconst_1` | |
-| `0x14` | `ldc2_w` | `long` constants only |
+| `0x14` | `ldc2_w` | `long` and `double` constants only |
 | `0x16` | `lload` | |
 | `0x1e` | `lload_0` | |
 | `0x1f` | `lload_1` | |
@@ -146,8 +146,34 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x88` | `l2i` | keeps the low 32 bits |
 | `0x94` | `lcmp` | |
 | `0xad` | `lreturn` | |
+| `0x0e` | `dconst_0` | |
+| `0x0f` | `dconst_1` | |
+| `0x18` | `dload` | |
+| `0x26` | `dload_0` | |
+| `0x27` | `dload_1` | |
+| `0x28` | `dload_2` | |
+| `0x29` | `dload_3` | |
+| `0x39` | `dstore` | |
+| `0x47` | `dstore_0` | |
+| `0x48` | `dstore_1` | |
+| `0x49` | `dstore_2` | |
+| `0x4a` | `dstore_3` | |
+| `0x6f` | `ddiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x97` | `dcmpl` | -1 if an operand is NaN |
+| `0x98` | `dcmpg` | 1 if an operand is NaN |
+| `0xaf` | `dreturn` | |
 
-The stack instructions work on `int` and `long` in every form of JVMS 6.5; separating the two slots of a `long` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+The stack instructions work on `int`, `long` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+
+### Floating point
+
+`double` works in locals, arguments, results and constants, with division and all six comparisons. Every other `double` instruction is refused: `dadd`, `dsub`, `dmul`, `drem`, `dneg` and the conversions to and from `double`. So are `println(double)` and everything about `float`.
+
+`ddiv` never throws in Java. Dividing by zero gives an infinity or NaN, so it does not depend on the exception support that [integer division](#division) waits for. It becomes LLVM `fdiv` without fast-math flags. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes.
+
+A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
+
+Which NaN a division produces is not specified here. No supported instruction can tell one from another.
 
 ### Division
 

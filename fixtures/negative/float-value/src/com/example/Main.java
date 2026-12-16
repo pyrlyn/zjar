@@ -4,11 +4,11 @@ public final class Main {
     private Main() {
     }
 
-    static double half(int v) {
-        return v * 0.5;
+    static float half(float v) {
+        return v / 2.0f;
     }
 
     public static void main(String[] args) {
-        System.out.println((int) half(42));
+        System.out.println(half(5.0f) < 3.0f ? 1 : 0);
     }
 }
