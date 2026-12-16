@@ -39,6 +39,12 @@ public final class Main {
     }
 
     public static void main(String[] args) {
+        // Keep the exact comparison results first for the fixture control.
+        System.out.println(Ops.rawLcmp(Long.MIN_VALUE, Long.MAX_VALUE));
+        System.out.println(Ops.rawLcmp(Long.MIN_VALUE, Long.MIN_VALUE));
+        System.out.println(Ops.rawLcmp(Long.MAX_VALUE, Long.MIN_VALUE));
+        System.out.println(Ops.rawLcmp(0xffffffffL, 0x100000000L));
+        System.out.println(Ops.rawLcmp(0x100000000L, 0xffffffffL));
         System.out.println(Ops.jumps(23));
         System.out.println(Ops.longSlots(0x12345678abcdef01L));
         Ops.increments(Integer.MIN_VALUE);

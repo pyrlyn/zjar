@@ -34,6 +34,7 @@ public final class Gen implements Opcodes {
         longOp("dup2X2IntInt", DUP2_X2, "JII", "IIJII");
         longOp("dup2X2IntLong", DUP2_X2, "IIJ", "JIIJ");
         longOp("dup2X2Long", DUP2_X2, "JJ", "JJJ");
+        rawLcmp();
         jumps();
         constants();
         longSlots();
@@ -119,6 +120,16 @@ public final class Gen implements Opcodes {
         m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
         m.visitInsn(POP);
         m.visitInsn(RETURN);
+        end(m);
+    }
+
+    /** Return the comparison itself. A branch would only observe its sign. */
+    private static void rawLcmp() {
+        MethodVisitor m = begin("rawLcmp", "(JJ)I");
+        m.visitVarInsn(LLOAD, 0);
+        m.visitVarInsn(LLOAD, 2);
+        m.visitInsn(LCMP);
+        m.visitInsn(IRETURN);
         end(m);
     }
 
