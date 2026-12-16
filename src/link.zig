@@ -1,23 +1,28 @@
 //! Link textual LLVM IR to an arm64 Mach-O with the Zig 0.17.1 clang.
 //!
 //! The compiler and the linker are `zig clang` and `zig cc` from the Zig
-//! binary that built zjar. Work happens in a scratch directory. The output
-//! path is replaced only after the file is a 64-bit arm64 executable.
+//! binary that built zjar. Work happens in a new scratch directory next to
+//! the output. The output path is replaced, by a rename, only after the file
+//! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
+//! build machine out of it, so the same input gives the same bytes.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const llvm_emit = @import("llvm_emit.zig");
 
 pub const Level = enum { none, speed };
 
 pub const LinkError = error{
     WrongHost,
+    ToolchainMissing,
     ToolchainFailed,
+    OutputDirMissing,
     BadMachO,
     OutOfMemory,
 } || std.process.RunError || Io.Dir.WriteFileError || Io.Dir.ReadFileAllocError ||
-    Io.Dir.DeleteTreeError || Io.Dir.CreateDirPathError || Io.Dir.RenameError ||
+    Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.RenameError ||
     Io.Cancelable || Io.UnexpectedError;
 
 const shim =
@@ -45,11 +50,16 @@ pub fn link(
 ) LinkError!void {
     if (builtin.cpu.arch != .aarch64 or builtin.os.tag != .macos) return error.WrongHost;
     const opt: []const u8 = if (level == .speed) "-O2" else "-O0";
-    const scratch = try std.fmt.allocPrint(gpa, "{s}.zjar-tmp", .{output_path});
+    // A random name, created exclusively: whatever is already there is not ours.
+    var nonce: u64 = undefined;
+    io.random(std.mem.asBytes(&nonce));
+    const scratch = try std.fmt.allocPrint(gpa, "{s}.zjar-{x:0>16}", .{ output_path, nonce });
     defer gpa.free(scratch);
     const cwd = Io.Dir.cwd();
-    cwd.deleteTree(io, scratch) catch {};
-    try cwd.createDirPath(io, scratch);
+    cwd.createDir(io, scratch, .default_dir) catch |err| return switch (err) {
+        error.FileNotFound => error.OutputDirMissing,
+        else => err,
+    };
     defer cwd.deleteTree(io, scratch) catch {};
 
     const ll = try std.fmt.allocPrint(gpa, "{s}/program.ll", .{scratch});
@@ -62,10 +72,10 @@ pub fn link(
     try cwd.writeFile(io, .{ .sub_path = cc, .data = shim });
 
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "clang", "-target", "arm64-apple-macosx15.0.0", opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
+        zig_exe, "clang", "-target", llvm_emit.triple, opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
     });
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "cc", "-target", "aarch64-macos", opt, "shim.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "shim.c", "program.o", "-o", "linked",
     });
 
     const bytes = try cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024));
@@ -81,13 +91,20 @@ fn runTool(
     detail: *std.ArrayList(u8),
     argv: []const []const u8,
 ) !void {
-    const result = try std.process.run(gpa, io, .{
+    const result = std.process.run(gpa, io, .{
         .argv = argv,
         .cwd = .{ .path = cwd_path },
         .timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } },
         .stdout_limit = .limited(1 << 20),
         .stderr_limit = .limited(1 << 20),
-    });
+    }) catch |err| switch (err) {
+        error.FileNotFound => {
+            detail.clearRetainingCapacity();
+            try detail.print(gpa, "cannot run {s}", .{argv[0]});
+            return error.ToolchainMissing;
+        },
+        else => return err,
+    };
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);
     if (result.term.success()) return;

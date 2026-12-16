@@ -9,9 +9,13 @@
 //!
 //! Java 17 class files carry a StackMapTable. At each branch target the
 //! recomputed locals and stack must be assignable to that frame (a live int
-//! is assignable to `top`, which is how javac marks a dead local). A target
-//! other than offset 0 without a frame is malformed. A frame that is present
-//! and disagrees is malformed. plan.md open question 7 is unchanged.
+//! is assignable to `top`, which is how javac marks a dead local). A branch
+//! target without a frame is malformed, and so is a frame that disagrees.
+//! plan.md open question 7 is unchanged.
+//!
+//! Type states are kept only where a block starts, and their total size per
+//! method is limited, so a forged `max_locals` or frame list cannot exhaust
+//! memory.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -30,7 +34,6 @@ pub const VerifyError = error{
     BadLocalIndex,
     BadStack,
     StackOverflow,
-    IncompatibleMerge,
     MissingStackMap,
     InconsistentStackMap,
     BadStackMap,
@@ -44,6 +47,7 @@ pub const VerifyError = error{
     UnsupportedReference,
     UnsupportedExceptionHandler,
     UnsupportedType,
+    MethodTooLarge,
     OutOfMemory,
 };
 
@@ -58,7 +62,6 @@ pub fn failureKind(err: anyerror) ?Failure {
         error.BadLocalIndex,
         error.BadStack,
         error.StackOverflow,
-        error.IncompatibleMerge,
         error.MissingStackMap,
         error.InconsistentStackMap,
         error.BadStackMap,
@@ -73,6 +76,7 @@ pub fn failureKind(err: anyerror) ?Failure {
         error.UnsupportedReference,
         error.UnsupportedExceptionHandler,
         error.UnsupportedType,
+        error.MethodTooLarge,
         => .unsupported,
         else => null,
     };
@@ -146,9 +150,11 @@ pub const InstOp = union(enum) {
 pub const Inst = struct {
     at: u16,
     op: InstOp,
-    locals: []const Ty,
-    stack: []const Ty,
+    /// Starts a basic block. Only then are `locals` and `stack` (the types on
+    /// entry) filled in.
     leader: bool,
+    locals: []const Ty = &.{},
+    stack: []const Ty = &.{},
 };
 
 /// `(I|Z)*` arguments and an `I`, `Z` or `V` result. `main(String[])` is not
@@ -177,12 +183,19 @@ const Raw = struct {
     cp: ?u16 = null,
 };
 
-const Saved = struct {
-    seen: bool = false,
-    leader: bool = false,
-    locals: []const Ty = &.{},
-    stack: []const Ty = &.{},
-    op: ?InstOp = null,
+const State = struct { locals: []const Ty, stack: []const Ty };
+
+/// Limit on the type-state cells one method may need. A method of the
+/// largest legal size with ordinary frames stays far below it.
+const max_state_cells: usize = 4 * 1024 * 1024;
+
+const Budget = struct {
+    left: usize = max_state_cells,
+
+    fn charge(b: *Budget, cells: usize) VerifyError!void {
+        if (cells > b.left) return error.MethodTooLarge;
+        b.left -= cells;
+    }
 };
 
 const MapFrame = struct {
@@ -190,8 +203,6 @@ const MapFrame = struct {
     locals: []const Ty,
     stack: []const Ty,
 };
-
-const How = enum { next, jump, cond_fall };
 
 pub fn verify(
     arena: Allocator,
@@ -217,144 +228,140 @@ pub fn verify(
         spot.class_file_offset = code.code_offset;
         return error.BadLocalIndex;
     }
-    const frames = try parseStackMap(arena, cf, code, prefix, spot);
-    for (frames) |f| {
-        if (insnIndex(raw, f.at) == null) {
+    var budget: Budget = .{};
+    const frames = parseStackMap(arena, cf, code, prefix, &budget, spot) catch |err| {
+        if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
+        return err;
+    };
+
+    // Instruction and frame indices by bytecode offset.
+    const insn_at = try arena.alloc(?u32, code.code.len);
+    @memset(insn_at, null);
+    for (raw, 0..) |in, i| insn_at[in.at] = @intCast(i);
+    const frame_at = try arena.alloc(?u32, code.code.len);
+    @memset(frame_at, null);
+    for (frames, 0..) |f, i| {
+        if (insn_at[f.at] == null) {
             spot.bytecode_offset = f.at;
             spot.class_file_offset = code.code_offset + f.at;
             spot.opcode_name = "StackMapTable";
             return error.BadStackMap;
         }
-    }
-    if (raw.len == 0) return error.FallOffCode;
-
-    const slots = try arena.alloc(Saved, raw.len);
-    for (slots) |*s| s.* = .{};
-
-    const entry_locals = try padLocals(arena, prefix, code.max_locals);
-    var entry_stack: []const Ty = &.{};
-    if (findFrame(frames, 0)) |f| {
-        if (frameUnsupported(f)) return unsupportedType(spot, code, 0);
-        const padded = try padFrame(arena, f, code.max_locals);
-        if (!assignable(entry_locals, entry_stack, padded.locals, padded.stack)) {
-            return inconsistent(spot, code, 0);
-        }
-        entry_stack = padded.stack;
-        slots[0] = .{
-            .seen = true,
-            .leader = true,
-            .locals = padded.locals,
-            .stack = padded.stack,
-        };
-    } else {
-        slots[0] = .{
-            .seen = true,
-            .leader = true,
-            .locals = entry_locals,
-            .stack = &.{},
-        };
+        frame_at[f.at] = @intCast(i);
     }
 
-    var queue: std.ArrayList(usize) = .empty;
-    try queue.append(arena, 0);
-    var qh: usize = 0;
+    const entry = try arena.alloc(?State, raw.len);
+    @memset(entry, null);
+    const ops = try arena.alloc(?InstOp, raw.len);
+    @memset(ops, null);
+    var flow: Flow = .{
+        .arena = arena,
+        .spot = spot,
+        .code = code,
+        .insn_at = insn_at,
+        .frames = frames,
+        .frame_at = frame_at,
+        .budget = &budget,
+        .entry = entry,
+    };
+    try flow.enter(0, .{ .locals = try padLocals(arena, prefix, code.max_locals), .stack = &.{} }, .fall);
+
     const work_locals = try arena.alloc(Ty, code.max_locals);
     const work_stack = try arena.alloc(Ty, code.max_stack);
-
-    while (qh < queue.items.len) : (qh += 1) {
-        const idx = queue.items[qh];
-        const in = raw[idx];
-        @memcpy(work_locals, slots[idx].locals);
-        const entry_depth = slots[idx].stack.len;
-        if (entry_depth > work_stack.len) return mark(spot, code, in, error.StackOverflow);
-        @memcpy(work_stack[0..entry_depth], slots[idx].stack);
-        var depth: usize = entry_depth;
-        const produced = try exec(cf, method, code, in, work_locals, work_stack, &depth, spot);
-        slots[idx].op = produced;
-
-        switch (produced) {
-            .ret, .iret => {},
-            .branch => |b| {
-                try arrive(arena, spot, raw, slots, frames, code, &queue, b.target, work_locals, work_stack[0..depth], .jump);
-                const fall = idx + 1;
-                if (fall >= raw.len or raw[fall].at != in.at + in.len) return mark(spot, code, in, error.FallOffCode);
-                try arrive(arena, spot, raw, slots, frames, code, &queue, raw[fall].at, work_locals, work_stack[0..depth], .cond_fall);
-            },
-            .goto => |target| {
-                try arrive(arena, spot, raw, slots, frames, code, &queue, target, work_locals, work_stack[0..depth], .jump);
-            },
-            else => {
-                const fall = idx + 1;
-                if (fall >= raw.len or raw[fall].at != in.at + in.len) return mark(spot, code, in, error.FallOffCode);
-                try arrive(arena, spot, raw, slots, frames, code, &queue, raw[fall].at, work_locals, work_stack[0..depth], .next);
-            },
+    var qh: usize = 0;
+    while (qh < flow.queue.items.len) : (qh += 1) {
+        var idx: usize = flow.queue.items[qh];
+        const start = entry[idx].?;
+        @memcpy(work_locals, start.locals);
+        // Frames deeper than max_stack are refused when they are parsed.
+        @memcpy(work_stack[0..start.stack.len], start.stack);
+        var depth: usize = start.stack.len;
+        while (true) {
+            const in = raw[idx];
+            const op = try exec(cf, method, code, in, work_locals, work_stack, &depth, spot);
+            ops[idx] = op;
+            const now: State = .{ .locals = work_locals, .stack = work_stack[0..depth] };
+            switch (op) {
+                .ret, .iret => break,
+                .goto => |target| {
+                    try flow.enter(target, now, .jump);
+                    break;
+                },
+                else => {},
+            }
+            idx += 1;
+            if (idx == raw.len) return mark(spot, code, in, error.FallOffCode);
+            const next = raw[idx].at;
+            switch (op) {
+                .branch => |b| {
+                    try flow.enter(b.target, now, .jump);
+                    try flow.enter(next, now, .fall);
+                    break;
+                },
+                else => if (frame_at[next] != null) {
+                    try flow.enter(next, now, .fall);
+                    break;
+                },
+            }
         }
     }
 
     var out: std.ArrayList(Inst) = .empty;
-    for (raw, slots) |in, saved| {
-        if (!saved.seen) continue;
-        const op = saved.op orelse return mark(spot, code, in, error.FallOffCode);
+    for (raw, ops, entry) |in, maybe_op, state| {
+        const op = maybe_op orelse continue; // unreachable
         try out.append(arena, .{
             .at = in.at,
             .op = op,
-            .locals = saved.locals,
-            .stack = saved.stack,
-            .leader = saved.leader,
+            .leader = state != null,
+            .locals = if (state) |st| st.locals else &.{},
+            .stack = if (state) |st| st.stack else &.{},
         });
     }
     return out.toOwnedSlice(arena);
 }
 
-fn arrive(
+const Flow = struct {
     arena: Allocator,
     spot: *Spot,
-    raw: []const Raw,
-    slots: []Saved,
-    frames: []const MapFrame,
     code: classfile.Code,
-    queue: *std.ArrayList(usize),
-    target: u16,
-    locals: []const Ty,
-    stack: []const Ty,
-    how: How,
-) VerifyError!void {
-    const idx = insnIndex(raw, target) orelse {
-        spot.bytecode_offset = target;
-        spot.class_file_offset = code.code_offset + target;
-        return error.BadBranchTarget;
-    };
-    const at = raw[idx].at;
-    var use_locals = locals;
-    var use_stack = stack;
-    if (findFrame(frames, at)) |f| {
-        if (frameUnsupported(f)) return unsupportedType(spot, code, at);
-        const padded = try padFrame(arena, f, code.max_locals);
-        if (!assignable(locals, stack, padded.locals, padded.stack)) return inconsistent(spot, code, at);
-        use_locals = padded.locals;
-        use_stack = padded.stack;
-    } else if (how == .jump and at != 0) {
-        spot.bytecode_offset = at;
-        spot.class_file_offset = code.code_offset + at;
-        return error.MissingStackMap;
+    insn_at: []const ?u32,
+    frames: []const MapFrame,
+    frame_at: []const ?u32,
+    budget: *Budget,
+    /// Types on entry, for instructions that start a block.
+    entry: []?State,
+    queue: std.ArrayList(u32) = .empty,
+
+    /// Control reaches the block at `target` with the types `now`.
+    fn enter(f: *Flow, target: u16, now: State, how: enum { fall, jump }) VerifyError!void {
+        // `decode` has checked that every target is an instruction.
+        const idx = f.insn_at[target].?;
+        f.budget.charge(now.locals.len + now.stack.len) catch |err| return f.fail(target, err);
+        if (f.frame_at[target]) |fi| {
+            const want: State = f.entry[idx] orelse blk: {
+                const frame = f.frames[fi];
+                if (frameUnsupported(frame)) return f.fail(target, error.UnsupportedType);
+                break :blk .{ .locals = try padLocals(f.arena, frame.locals, f.code.max_locals), .stack = frame.stack };
+            };
+            if (!assignable(now.locals, now.stack, want.locals, want.stack)) return f.fail(target, error.InconsistentStackMap);
+            if (f.entry[idx] != null) return;
+            f.entry[idx] = want;
+        } else {
+            if (how == .jump) return f.fail(target, error.MissingStackMap);
+            // Without a frame the only way in is from the instruction before
+            // (or the method entry), so this happens once.
+            f.entry[idx] = .{ .locals = try f.arena.dupe(Ty, now.locals), .stack = try f.arena.dupe(Ty, now.stack) };
+        }
+        try f.queue.append(f.arena, idx);
     }
 
-    if (slots[idx].seen) {
-        const forward = assignable(use_locals, use_stack, slots[idx].locals, slots[idx].stack);
-        const back = assignable(slots[idx].locals, slots[idx].stack, use_locals, use_stack);
-        if (findFrame(frames, at) == null and !(forward and back)) return inconsistentMerge(spot, code, at);
-        if (findFrame(frames, at) != null and !forward) return inconsistent(spot, code, at);
-        if (how != .next) slots[idx].leader = true;
-        return;
+    fn fail(f: *Flow, at: u16, err: VerifyError) VerifyError {
+        f.spot.bytecode_offset = at;
+        f.spot.class_file_offset = f.code.code_offset + at;
+        f.spot.opcode_name = if (err == error.MethodTooLarge) null else "StackMapTable";
+        return err;
     }
-    slots[idx] = .{
-        .seen = true,
-        .leader = how != .next,
-        .locals = try arena.dupe(Ty, use_locals),
-        .stack = try arena.dupe(Ty, use_stack),
-    };
-    try queue.append(arena, idx);
-}
+};
 
 fn exec(
     cf: *const classfile.ClassFile,
@@ -397,8 +404,7 @@ fn exec(
             if (slot >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
             switch (locals[slot]) {
                 .int => {},
-                .object => return mark(spot, code, in, error.UnsupportedReference),
-                .top, .unsupported => return mark(spot, code, in, error.BadStack),
+                .object, .top, .unsupported => return mark(spot, code, in, error.BadStack),
             }
             try w.push(.int);
             return .{ .iload = slot };
@@ -449,13 +455,12 @@ fn exec(
         },
         0xa7, 0xc8 => return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) },
         0xac => {
+            // Anything left below the result is discarded (JVMS 6.5 ireturn).
             try w.popInt();
-            if (depth.* != 0) return mark(spot, code, in, error.BadStack);
             if (!returnsInt(method.descriptor)) return mark(spot, code, in, error.BadReturn);
             return .iret;
         },
         0xb1 => {
-            if (depth.* != 0) return mark(spot, code, in, error.BadStack);
             if (!std.mem.endsWith(u8, method.descriptor, ")V")) return mark(spot, code, in, error.BadReturn);
             return .ret;
         },
@@ -482,7 +487,11 @@ fn exec(
             return .println;
         },
         0xb8 => {
-            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
+            const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            // A static interface method is valid Java 17, but outside the subset.
+            if (cp < cf.constants.len and cf.constants[cp] == .interface_methodref)
+                return mark(spot, code, in, error.UnsupportedInvoke);
+            const m = try member(cf, cp, .method, spot, code, in);
             if (!acceptsDescriptor(m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
             const args = countArgs(m.descriptor);
             var n: u8 = 0;
@@ -575,8 +584,8 @@ fn intConstant(
     if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
     return switch (cf.constants[index]) {
         .integer => |v| v,
-        .unused => mark(spot, code, in, error.BadConstant),
-        else => mark(spot, code, in, error.UnsupportedConstant),
+        .float, .string, .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
+        else => mark(spot, code, in, error.BadConstant),
     };
 }
 
@@ -647,26 +656,6 @@ fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyErro
     return err;
 }
 
-fn inconsistent(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
-    spot.bytecode_offset = at;
-    spot.class_file_offset = code.code_offset + at;
-    spot.opcode_name = "StackMapTable";
-    return error.InconsistentStackMap;
-}
-
-fn inconsistentMerge(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
-    spot.bytecode_offset = at;
-    spot.class_file_offset = code.code_offset + at;
-    return error.IncompatibleMerge;
-}
-
-fn unsupportedType(spot: *Spot, code: classfile.Code, at: u16) VerifyError {
-    spot.bytecode_offset = at;
-    spot.class_file_offset = code.code_offset + at;
-    spot.opcode_name = "StackMapTable";
-    return error.UnsupportedType;
-}
-
 fn oneAssignable(have: Ty, want: Ty) bool {
     return switch (want) {
         .top => true,
@@ -676,7 +665,7 @@ fn oneAssignable(have: Ty, want: Ty) bool {
             else => false,
         },
         .object => |want_name| switch (have) {
-            .object => |have_name| std.mem.eql(u8, have_name, want_name),
+            .object => |have_name| std.mem.eql(u8, have_name, want_name) or std.mem.eql(u8, want_name, "java/lang/Object"),
             else => false,
         },
     };
@@ -695,28 +684,10 @@ fn padLocals(arena: Allocator, prefix: []const Ty, max_locals: u16) VerifyError!
     return out;
 }
 
-fn padFrame(arena: Allocator, f: MapFrame, max_locals: u16) VerifyError!struct { locals: []const Ty, stack: []const Ty } {
-    if (f.locals.len > max_locals) return error.BadStackMap;
-    return .{
-        .locals = try padLocals(arena, f.locals, max_locals),
-        .stack = f.stack,
-    };
-}
-
 fn frameUnsupported(f: MapFrame) bool {
     for (f.locals) |ty| if (ty == .unsupported) return true;
     for (f.stack) |ty| if (ty == .unsupported) return true;
     return false;
-}
-
-fn findFrame(frames: []const MapFrame, at: u16) ?MapFrame {
-    for (frames) |f| if (f.at == at) return f;
-    return null;
-}
-
-fn insnIndex(raw: []const Raw, at: u16) ?usize {
-    for (raw, 0..) |in, i| if (in.at == at) return i;
-    return null;
 }
 
 fn argumentPrefix(
@@ -783,6 +754,7 @@ fn parseStackMap(
     cf: *const classfile.ClassFile,
     code: classfile.Code,
     prefix: []const Ty,
+    budget: *Budget,
     spot: *Spot,
 ) VerifyError![]MapFrame {
     const data = code.stack_map_table orelse return &.{};
@@ -817,6 +789,7 @@ fn parseStackMap(
             const k = @as(usize, kind) - 251;
             const added = try arena.alloc(Ty, k);
             for (added) |*item| item.* = try cur.vtype(cf, spot, code);
+            try budget.charge(locals.len + k);
             const merged = try arena.alloc(Ty, locals.len + k);
             @memcpy(merged[0..locals.len], locals);
             @memcpy(merged[locals.len..], added);
@@ -824,9 +797,12 @@ fn parseStackMap(
         } else if (kind == 255) {
             delta = try cur.half(spot, code);
             const nloc: usize = try cur.half(spot, code);
+            // Every type takes at least one byte.
+            try cur.need(nloc, spot, code);
             const locs = try arena.alloc(Ty, nloc);
             for (locs) |*item| item.* = try cur.vtype(cf, spot, code);
             const nstk: usize = try cur.half(spot, code);
+            try cur.need(nstk, spot, code);
             stack = try arena.alloc(Ty, nstk);
             for (stack) |*item| item.* = try cur.vtype(cf, spot, code);
             next_locals = locs;
@@ -1034,8 +1010,8 @@ fn parseTable(
     const high = readI32(code, pos);
     pos += 4;
     const span = @as(i64, high) - low + 1;
-    if (span <= 0) return switchErr(spot, code_offset, at);
-    if (span > 65536) return switchErr(spot, code_offset, at);
+    if (span <= 0) return switchErr(spot, code_offset, at, 0xaa);
+    if (span > 65536) return switchErr(spot, code_offset, at, 0xaa);
     const nbytes = @as(usize, @intCast(span)) * 4;
     if (pos + nbytes > code.len) return truncated(spot, code_offset, at, 0xaa);
     var n: usize = 0;
@@ -1060,7 +1036,7 @@ fn parseLookup(
     pos += 4;
     const npairs = readI32(code, pos);
     pos += 4;
-    if (npairs < 0) return switchErr(spot, code_offset, at);
+    if (npairs < 0) return switchErr(spot, code_offset, at, 0xab);
     const bytes = @as(usize, @intCast(npairs)) * 8;
     if (pos + bytes > code.len) return truncated(spot, code_offset, at, 0xab);
     var prev_match: i32 = 0;
@@ -1068,7 +1044,7 @@ fn parseLookup(
     while (n < npairs) : (n += 1) {
         const match = readI32(code, pos);
         pos += 4;
-        if (n > 0 and match <= prev_match) return switchErr(spot, code_offset, at);
+        if (n > 0 and match <= prev_match) return switchErr(spot, code_offset, at, 0xab);
         prev_match = match;
         try addRel(arena, code, code_offset, spot, extra, at, readI32(code, pos));
         pos += 4;
@@ -1108,10 +1084,10 @@ fn branchErr(spot: *Spot, code_offset: usize, at: u16, op: u8) VerifyError {
     return error.BadBranchTarget;
 }
 
-fn switchErr(spot: *Spot, code_offset: usize, at: usize) VerifyError {
+fn switchErr(spot: *Spot, code_offset: usize, at: usize, op: u8) VerifyError {
     spot.bytecode_offset = @intCast(at);
     spot.class_file_offset = code_offset + at;
-    spot.opcode_name = opcode.describe(if (at < 0) 0xaa else 0xaa).name;
+    spot.opcode_name = opcode.describe(op).name;
     return error.BadSwitch;
 }
 
@@ -1223,6 +1199,56 @@ test "unreachable idiv is not compiled and is not a refusal" {
     try t.expect(got.insts[0].op == .ret);
 }
 
+test "a loop head at offset 0 needs its frame too" {
+    // L0: iinc 0 -1; iload_0; ifgt L0; iload_0; ireturn
+    const code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\xac";
+    const got = try run("(I)I", code, 1, 1, "\x00\x01\x00");
+    defer got.arena.deinit();
+    try t.expect(got.insts[0].leader);
+    try expectFail(error.MissingStackMap, "(I)I", code, 1, 1, null, 0);
+}
+
+test "values left below the result are discarded" {
+    const got = try run("()I", "\x04\x05\xac", 2, 0, null);
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 3), got.insts.len);
+}
+
+test "iload of a reference is malformed" {
+    try expectFail(error.BadStack, "(Ljava/lang/String;)V", "\x1a\x3c\xb1", 1, 2, null, 0);
+}
+
+test "a frame may widen a reference to Object" {
+    // goto +3; return, with a frame that types local 0 as java/lang/Object
+    const got = try run("(Ljava/lang/String;)V", "\xa7\x00\x03\xb1", 0, 1, "\x00\x01\xff\x00\x03\x00\x01\x07\x00\x04\x00\x00");
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 2), got.insts.len);
+}
+
+test "type states are bounded" {
+    // 4000 branches to their own fall-through, each with a frame, in a method
+    // that claims 65535 locals: 6 GiB of types without a limit.
+    const n = 4000;
+    const gpa = t.allocator;
+    const code = try gpa.alloc(u8, 4 * n + 1);
+    defer gpa.free(code);
+    for (0..n) |i| @memcpy(code[4 * i ..][0..4], "\x03\x99\x00\x03");
+    code[4 * n] = 0xb1;
+    const smt = try gpa.alloc(u8, 2 + n);
+    defer gpa.free(smt);
+    std.mem.writeInt(u16, smt[0..2], n, .big);
+    @memset(smt[2..], 3);
+    smt[2] = 4;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    var spot: Spot = .{};
+    const huge = try buildClass(&arena, "()V", code, 1, 65535, smt);
+    try t.expectError(error.MethodTooLarge, verify(arena.allocator(), &huge, &huge.methods[0], &spot));
+    try t.expect(spot.bytecode_offset != null);
+    const normal = try buildClass(&arena, "()V", code, 1, 10, smt);
+    _ = try verify(arena.allocator(), &normal, &normal.methods[0], &spot);
+}
+
 test "empty stack on ireturn is malformed" {
     try expectFail(error.BadStack, "()I", "\xac", 1, 0, null, 0);
 }
@@ -1244,15 +1270,33 @@ fn expectFail(
     try t.expectEqual(offset, spot.bytecode_offset.?);
 }
 
-test "fuzz decode" {
-    try std.testing.fuzz({}, fuzzDecode, .{});
+test "fuzz verify" {
+    try std.testing.fuzz({}, fuzzVerify, .{});
 }
 
-fn fuzzDecode(_: void, smith: *std.testing.Smith) !void {
-    var buf: [128]u8 = undefined;
-    const n = smith.slice(&buf);
+fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
+    // A loop, a branch and a merge with a value on the stack, then damage.
+    var code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac".*;
+    var smt = "\x00\x03\x00\x10\x40\x01".*;
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
+    const damaged_code = CT.mutate(smith, &code);
+    if (damaged_code.len == 0) return;
+    const max_stack = smith.valueRangeAtMost(u16, 0, 4);
+    const max_locals = smith.valueRangeAtMost(u16, 1, 4);
+    const cf = try buildClass(&arena, "(I)I", damaged_code, max_stack, max_locals, CT.mutate(smith, &smt));
     var spot: Spot = .{};
-    _ = decode(arena.allocator(), buf[0..n], 0, &spot) catch {};
+    if (verify(arena.allocator(), &cf, &cf.methods[0], &spot)) |insts| {
+        try t.expect(insts.len != 0 and insts[0].leader);
+    } else |err| {
+        if (err == error.OutOfMemory) return err;
+        try t.expect(failureKind(err) != null);
+        try t.expect(spot.bytecode_offset.? <= damaged_code.len);
+    }
+}
+
+test "the fuzz seed itself verifies" {
+    const got = try run("(I)I", "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac", 2, 1, "\x00\x03\x00\x10\x40\x01");
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 11), got.insts.len);
 }

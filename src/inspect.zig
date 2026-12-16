@@ -148,7 +148,7 @@ pub fn run(
                 try reachable.append(gpa, try gpa.dupe(u8, "none"));
             } else {
                 for (prog.methods) |meth| {
-                    try reachable.append(gpa, try std.fmt.allocPrint(gpa, "{s}.{s}{s}", .{ meth.class_name, meth.method_name, meth.descriptor }));
+                    try reachable.append(gpa, try std.fmt.allocPrint(gpa, "{f}.{f}{f}", .{ safe(meth.class_name), safe(meth.method_name), safe(meth.descriptor) }));
                 }
             }
         } else |err| switch (err) {

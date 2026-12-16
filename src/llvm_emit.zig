@@ -8,9 +8,12 @@
 const std = @import("std");
 const lower = @import("lower.zig");
 const bytecode = @import("bytecode.zig");
+const safe = @import("text.zig").safe;
 
 pub const datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
 pub const triple = "arm64-apple-macosx15.0.0";
+/// The same target in Zig's spelling, for `zig cc`.
+pub const zig_target = "aarch64-macos.15.0";
 
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
@@ -33,7 +36,8 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 }
 
 fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func) std.Io.Writer.Error!void {
-    try w.print("; {s}.{s}{s}\n", .{ f.class_name, f.method_name, f.descriptor });
+    // Escaped: a line break in a name would end the comment.
+    try w.print("; {f}.{f}{f}\n", .{ safe(f.class_name), safe(f.method_name), safe(f.descriptor) });
     if (f.returns_int) {
         try w.print("define i32 @zjar_f{d}(", .{index});
     } else {
@@ -43,7 +47,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
         if (p != 0) try w.writeAll(", ");
         try w.print("i32 %a{d}", .{p});
     }
-    try w.writeAll(") {\n");
+    try w.print(") {{\nentry:\n  br label %b{d}\n", .{f.blocks[0].at});
     for (f.blocks, 0..) |b, bi| {
         try w.print("b{d}:\n", .{b.at});
         for (b.phis) |phi| {
@@ -52,7 +56,11 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 if (i != 0) try w.writeAll(",");
                 try w.writeAll(" [ ");
                 try writeVal(w, f, inc orelse 0);
-                try w.print(", %b{d} ]", .{f.blocks[pred].at});
+                if (pred == lower.entry_pred) {
+                    try w.writeAll(", %entry ]");
+                } else {
+                    try w.print(", %b{d} ]", .{f.blocks[pred].at});
+                }
             }
             try w.writeAll("\n");
         }

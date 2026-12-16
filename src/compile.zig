@@ -15,6 +15,8 @@ const link = @import("link.zig");
 
 pub const Diag = struct {
     program: program.Diag = .{},
+    /// 1-based line, when the manifest cannot be parsed.
+    manifest_line: ?usize = null,
     /// Toolchain stderr, when the failure is the compiler or the linker.
     detail: std.ArrayList(u8) = .empty,
 
@@ -50,19 +52,20 @@ pub fn compile(
 }
 
 fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Diag) ![]u8 {
-    if (override) |name| return gpa.dupe(u8, name);
     var failed: ?[]const u8 = null;
     var archive = zip.open(gpa, bytes, .{}, &failed) catch |err| {
         if (failed) |name| diag.program.entry = try gpa.dupe(u8, name);
         return err;
     };
     defer archive.deinit(gpa);
-    const entry = archive.find("META-INF/MANIFEST.MF") orelse return error.MainClassMissing;
+    const entry = archive.find("META-INF/MANIFEST.MF") orelse
+        return gpa.dupe(u8, override orelse return error.MainClassMissing);
     const data = try archive.read(gpa, entry);
     defer gpa.free(data);
     var line: usize = 0;
     var mf = manifest.parse(gpa, data, &line) catch |err| {
         diag.program.entry = try gpa.dupe(u8, "META-INF/MANIFEST.MF");
+        diag.manifest_line = line;
         return err;
     };
     defer mf.deinit();
@@ -74,6 +77,5 @@ fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Di
         diag.program.entry = try gpa.dupe(u8, "META-INF/MANIFEST.MF");
         return error.ClassPathUnsupported;
     }
-    const name = mf.get("Main-Class") orelse return error.MainClassMissing;
-    return gpa.dupe(u8, name);
+    return gpa.dupe(u8, override orelse mf.get("Main-Class") orelse return error.MainClassMissing);
 }

@@ -12,7 +12,7 @@ Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM byt
 - `zjar build app.jar -o app` lowers that subset to LLVM IR and links an arm64 Mach-O with `zig clang` / `zig cc`. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
 - The report lists entries, the entry point (`public static void main(String[])` of `Main-Class` or `--main-class`), methods, class-file versions and the things milestone 1 refuses (multi-release JARs, `Class-Path`, versions other than the Java 17 baseline, preview classes) or cannot load (a class stored under another name, a missing or non-static `main`).
 - Errors name the input file, the JAR entry and, for the manifest, the line; for a class file, the field or method and the byte offset in the class file. Nothing is written to stdout when inspection fails.
-- Two milestone 1 fixtures are built from Java source at test time and run on the reference JVM to record the oracle output.
+- The milestone 1 fixtures are built from Java source at test time. Their native builds are compared with the reference JVM (stdout, stderr, exit status).
 
 ```text
 $ zjar inspect build/fixtures/m1/loop-branch-call/loop-branch-call.jar
@@ -50,7 +50,7 @@ mise run build
 mise run test
 ```
 
-`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles every fixture under `fixtures/m1/` with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed` and compares those three results with the JVM. It also refuses a truncated class, `idiv`, and a missing `main`, and checks that the output file is absent. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
+`mise run test` runs the unit tests (`zig build test`) and `scripts/fixtures.sh`. The script compiles every fixture under `fixtures/m1/` with `javac --release 17`, packs a repeatable JAR, records the JVM's stdout, stderr and exit status, checks `zjar inspect`, then builds a native binary at `--opt none` and `--opt speed`, runs it with an empty environment and compares those three results with the JVM. It checks that each binary is an arm64 Mach-O that links only `libSystem`, and that a second build gives the same bytes. The fixtures under `fixtures/negative/` must be refused with the text in their `expected.stderr`; a refused build must not create an output file or change an existing one. `mise run test:fuzz` runs a bounded fuzz smoke run; `zig build test --fuzz` fuzzes without a bound.
 
 ```bash
 zjar build app.jar -o app
@@ -62,9 +62,9 @@ zjar build app.jar -o app --opt speed
 
 ## What this stage does not do
 
-The supported instructions are the ones marked in `src/opcode.zig`: integer constants, integer loads and stores, `iinc`, wrapping `iadd`/`isub`/`imul`/`ineg`, masked `ishl`/`ishr`/`iushr`, `iand`/`ior`/`ixor`, integer branches, `goto`, `ireturn`/`return`, `invokestatic` of `(I|Z)*` to `I`/`Z`/`V` in the same JAR, and the `System.out.println(int)` pattern (`getstatic java/lang/System.out` plus `invokevirtual println(I)V`). `main(String[])` may ignore its array. Shifts are masked with 31 before LLVM sees them. Arithmetic has no `nsw`/`nuw`.
+The supported instructions are the ones marked in `src/opcode.zig`: integer constants, integer loads and stores, `iinc`, wrapping `iadd`/`isub`/`imul`/`ineg`, masked `ishl`/`ishr`/`iushr`, `iand`/`ior`/`ixor`, integer branches, `goto`, `ireturn`/`return`, `invokestatic` of `(I|Z)*` to `I`/`Z`/`V` in the same JAR (also a method inherited from a superclass, a private method of a nestmate, and an accessible method of another package), and the `System.out.println(int)` pattern (`getstatic java/lang/System.out` plus `invokevirtual println(I)V`). `main(String[])` may ignore its array. Shifts are masked with 31 before LLVM sees them. Arithmetic has no `nsw`/`nuw`.
 
-`idiv` and `irem` are refused. plan.md open question 1 is not decided. `println(String)` is not supported. There is no heap, no objects beyond the println receiver, no fields, no exceptions, no JNI, no reflection, no threads, and no general JDK. Class files other than major 61 minor 0 are refused by `build`. The host must be macOS arm64; there is no target flag. Exit codes are still only `0` and `1`. Arguments passed to the native binary are ignored. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
+`idiv` and `irem` are refused. plan.md open question 1 is not decided. `println(String)` is not supported. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions, no JNI, no reflection, no threads, and no general JDK. Class files other than major 61 minor 0 are refused by `build`. The host must be macOS arm64; there is no target flag. Exit codes are still only `0` and `1`. Arguments passed to the native binary are ignored. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
 
 ## Layout
 

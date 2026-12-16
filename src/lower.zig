@@ -3,7 +3,9 @@
 //! Integer wraparound is the wrapping operator. A Java shift becomes an `and`
 //! with 31 and then the shift, so the IR does not hand LLVM an unbounded
 //! shift count. `System.out.println(int)` is one effect; the `PrintStream`
-//! reference is not a value.
+//! reference is not a value. A method's parameters enter through a block of
+//! their own, because bytecode may branch back to offset 0 and an LLVM entry
+//! block must not have predecessors.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -14,6 +16,9 @@ const program = @import("program.zig");
 pub const LowerError = error{ BadIr, OutOfMemory };
 
 pub const Value = u32;
+
+/// Stands for the method entry in `Block.preds` of block 0.
+pub const entry_pred = std.math.maxInt(usize);
 
 pub const Val = union(enum) {
     param: u16,
@@ -51,6 +56,7 @@ pub const Term = union(enum) {
 pub const Block = struct {
     /// Bytecode offset of the first instruction. Also the LLVM label.
     at: u16,
+    /// Predecessor blocks; `entry_pred` is the method entry.
     preds: []usize,
     phis: []Phi,
     effects: []Effect,
@@ -98,6 +104,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
     const blocks_n = starts.items.len;
     const preds = try arena.alloc(std.ArrayList(usize), blocks_n);
     for (preds) |*p| p.* = .empty;
+    try preds[0].append(arena, entry_pred);
 
     const succ_of = try arena.alloc([2]?usize, blocks_n);
     for (starts.items, 0..) |_, bi| {
@@ -140,7 +147,6 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         local_phi[bi] = try arena.alloc(?Value, nlocals);
         @memset(local_phi[bi], null);
         stack_phi[bi] = try arena.alloc(?Value, entry.stack.len);
-        if (bi == 0) continue;
         for (entry.locals, 0..) |ty, slot| {
             if (ty != .int) continue;
             const dst = try addVal(&vals, arena, .inst);
@@ -169,18 +175,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         const end = if (bi + 1 < starts.items.len) starts.items[bi + 1] else insts.len;
         @memset(locals, null);
         stack.clearRetainingCapacity();
-        if (bi == 0) {
-            var param_i: u16 = 0;
-            for (insts[0].locals, 0..) |ty, slot| {
-                if (ty != .int) continue;
-                if (isMain(method)) return error.BadIr;
-                locals[slot] = try addVal(&vals, arena, .{ .param = param_i });
-                param_i += 1;
-            }
-        } else {
-            for (local_phi[bi], 0..) |phi, slot| locals[slot] = phi;
-            for (stack_phi[bi]) |phi| try stack.append(arena, phi);
-        }
+        for (local_phi[bi], 0..) |phi, slot| locals[slot] = phi;
+        for (stack_phi[bi]) |phi| try stack.append(arena, phi);
 
         var stopped = false;
         for (insts[start..end]) |in| {
@@ -264,7 +260,15 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     stopped = true;
                 },
                 .iret => {
-                    terms[bi] = .{ .iret = try pop(&stack) };
+                    var result = try pop(&stack);
+                    if (method.descriptor[method.descriptor.len - 1] == 'Z') {
+                        // A boolean result is narrowed to its low bit (JVMS 6.5 ireturn).
+                        const one = try addVal(&vals, arena, .{ .iconst = 1 });
+                        const narrowed = try addVal(&vals, arena, .inst);
+                        try effects[bi].append(arena, .{ .bin = .{ .dst = narrowed, .op = .@"and", .lhs = result, .rhs = one } });
+                        result = narrowed;
+                    }
+                    terms[bi] = .{ .iret = result };
                     stopped = true;
                 },
             }
@@ -275,21 +279,28 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         end_stack[bi] = try arena.dupe(?Value, stack.items);
     }
 
+    // Parameters are ints in consecutive locals. `main` has none: its array
+    // is not a value here, and no supported instruction can read it.
+    const params: u16 = if (isMain(method)) 0 else countParams(method.descriptor);
+    const entry_locals = try arena.alloc(?Value, nlocals);
+    @memset(entry_locals, null);
+    for (0..params) |i| entry_locals[i] = try addVal(&vals, arena, .{ .param = @intCast(i) });
+
     // Phi operands are the predecessor's values at the matching local or stack slot.
     for (starts.items, 0..) |start, bi| {
-        if (bi == 0) continue;
         const entry = insts[start];
         for (preds[bi].items, 0..) |pred, pi| {
             var phi_i: usize = 0;
             for (entry.locals, 0..) |ty, slot| {
                 if (ty != .int) continue;
-                const v = end_locals[pred][slot] orelse return error.BadIr;
+                const from = if (pred == entry_pred) entry_locals else end_locals[pred];
+                const v = from[slot] orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
                 phi_i += 1;
             }
             for (entry.stack, 0..) |ty, slot| {
                 if (ty != .int) continue;
-                if (slot >= end_stack[pred].len) return error.BadIr;
+                if (pred == entry_pred or slot >= end_stack[pred].len) return error.BadIr;
                 const v = end_stack[pred][slot] orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
                 phi_i += 1;
@@ -309,7 +320,6 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         };
     }
     const returns_int = !isMain(method) and returnsInt(method.descriptor);
-    const params: u16 = if (isMain(method)) 0 else countParams(method.descriptor);
     return .{
         .class_name = method.class_name,
         .method_name = method.method_name,

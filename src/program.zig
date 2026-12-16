@@ -10,6 +10,7 @@ const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
 const zip = @import("zip.zig");
 const bytecode = @import("bytecode.zig");
+const safe = @import("text.zig").safe;
 
 pub const java_17_major: u16 = 61;
 
@@ -63,22 +64,24 @@ pub fn failureKind(err: anyerror) ?bytecode.Failure {
         error.UnresolvedMethod,
         error.MissingCode,
         error.UnsupportedClassInitializer,
+        error.UnsupportedSuperclass,
         error.ClassVersionNotBaseline,
         => .unsupported,
         error.IllegalAccess,
         error.BadMethodRef,
-        error.DuplicateClass,
+        error.WrongClassName,
+        error.BadSuperclass,
         => .malformed,
         else => null,
     };
 }
 
 pub fn writeError(diag: *const Diag, err: anyerror, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    if (diag.entry) |e| try w.print("{s}", .{e});
+    if (diag.entry) |e| try w.print("{f}", .{safe(e)});
     if (diag.class_name) |c| {
         if (diag.entry != null) try w.writeAll(": ");
-        try w.writeAll(c);
-        if (diag.method_name) |m| try w.print(".{s}{s}", .{ m, diag.method_descriptor orelse "" });
+        try w.print("{f}", .{safe(c)});
+        if (diag.method_name) |m| try w.print(".{f}{f}", .{ safe(m), safe(diag.method_descriptor orelse "") });
     }
     if (diag.bytecode_offset) |o| {
         try w.print(": bytecode offset {d}", .{o});
@@ -92,6 +95,19 @@ pub fn writeError(diag: *const Diag, err: anyerror, w: *std.Io.Writer) std.Io.Wr
 const Loaded = struct {
     entry_name: []const u8,
     cf: classfile.ClassFile,
+    /// Number of the superclass walk that initialized this class; 0 is none.
+    init_walk: usize = 0,
+};
+
+/// The classes the JVM could load from the JAR, by internal name. An entry
+/// that declares another class is not loadable and is left out.
+const Classes = struct {
+    list: []Loaded,
+    by_name: std.StringHashMapUnmanaged(usize),
+
+    fn find(c: *const Classes, name: []const u8) ?usize {
+        return c.by_name.get(name);
+    }
 };
 
 const Job = struct { class_index: usize, method_index: usize };
@@ -160,16 +176,14 @@ fn loadInner(
             });
             return err;
         };
-        const entry_name = try arena.dupe(u8, e.name);
-        for (classes.items) |prev| {
-            if (std.mem.eql(u8, prev.cf.thisName(), cf.thisName())) {
-                try publish(gpa, diag, .{ .entry = entry_name, .class_name = cf.thisName() });
-                return error.DuplicateClass;
-            }
-        }
-        try classes.append(arena, .{ .entry_name = entry_name, .cf = cf });
+        try classes.append(arena, .{ .entry_name = try arena.dupe(u8, e.name), .cf = cf });
     }
     const loaded = classes.items;
+    var world: Classes = .{ .list = loaded, .by_name = .empty };
+    for (loaded, 0..) |*c, i| {
+        const name = c.cf.thisName();
+        if (std.mem.eql(u8, c.entry_name[0 .. c.entry_name.len - ".class".len], name)) try world.by_name.put(arena, name, i);
+    }
 
     if (policy.require_java_17) {
         for (loaded) |c| {
@@ -197,6 +211,13 @@ fn loadInner(
     if (!isBaseline(&loaded[entry_index].cf)) {
         return .{ .methods = &.{}, .skipped = true };
     }
+    if (world.find(loaded[entry_index].cf.thisName()) != entry_index) {
+        try publish(gpa, diag, .{
+            .entry = loaded[entry_index].entry_name,
+            .class_name = loaded[entry_index].cf.thisName(),
+        });
+        return error.WrongClassName;
+    }
 
     const main_method = classfile.findMain(&loaded[entry_index].cf) catch |err| {
         try publish(gpa, diag, .{
@@ -208,9 +229,16 @@ fn loadInner(
         return err;
     };
     const main_index = methodIndex(&loaded[entry_index].cf, main_method.name, main_method.descriptor).?;
+    if (main_method.code == null) {
+        try publish(gpa, diag, .{
+            .entry = loaded[entry_index].entry_name,
+            .class_name = loaded[entry_index].cf.thisName(),
+            .method_name = main_method.name,
+            .method_descriptor = main_method.descriptor,
+        });
+        return error.MissingCode;
+    }
 
-    const clinit_done = try arena.alloc(bool, loaded.len);
-    @memset(clinit_done, false);
     var jobs: std.ArrayList(Job) = .empty;
     try jobs.append(arena, .{ .class_index = entry_index, .method_index = main_index });
     var methods: std.ArrayList(VerifiedMethod) = .empty;
@@ -219,7 +247,7 @@ fn loadInner(
         const job = jobs.items[ji];
         const class = &loaded[job.class_index];
         const method = &class.cf.methods[job.method_index];
-        try touchClass(gpa, diag, loaded, clinit_done, job.class_index);
+        try initialize(gpa, diag, &world, job.class_index, ji + 1);
         var spot: bytecode.Spot = .{};
         const insts = bytecode.verify(arena, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
@@ -240,12 +268,12 @@ fn loadInner(
             .descriptor = method.descriptor,
             .insts = insts,
         });
-        for (insts) |in| {
+        for (insts) |*in| {
             const call = switch (in.op) {
-                .call => |c| c,
+                .call => |*c| c,
                 else => continue,
             };
-            const target = resolve(loaded, class.cf.thisName(), call) catch |err| {
+            const target = resolve(&world, job.class_index, call.*) catch |err| {
                 try publish(gpa, diag, .{
                     .entry = class.entry_name,
                     .class_name = class.cf.thisName(),
@@ -257,6 +285,8 @@ fn loadInner(
                 });
                 return err;
             };
+            // Later stages look the method up by the class that declares it.
+            call.class_name = loaded[target.class_index].cf.thisName();
             var known = false;
             for (jobs.items) |prev| {
                 if (prev.class_index == target.class_index and prev.method_index == target.method_index) {
@@ -270,16 +300,55 @@ fn loadInner(
     return .{ .methods = methods.items, .skipped = false };
 }
 
-fn touchClass(
-    gpa: Allocator,
-    diag: *Diag,
-    loaded: []const Loaded,
-    done: []bool,
-    index: usize,
-) !void {
-    if (done[index]) return;
-    done[index] = true;
-    const class = &loaded[index];
+/// Checks what the JVM runs when it initializes class `index` (JVMS 5.5):
+/// the static initializers of the class, its superclasses and, to be safe,
+/// every interface above them. The subset has none of these, so anything but
+/// an empty initializer is refused. Leaving one out would change the program.
+fn initialize(gpa: Allocator, diag: *Diag, world: *const Classes, index: usize, walk: usize) !void {
+    var at: ?usize = index;
+    while (at) |i| {
+        const class = &world.list[i];
+        if (class.init_walk == walk) return refuseClass(gpa, diag, class, error.BadSuperclass); // its own superclass
+        if (class.init_walk != 0) return; // checked for an earlier class
+        class.init_walk = walk;
+        try checkInitializer(gpa, diag, class);
+        for (class.cf.interfaces) |iface| {
+            try checkInterfaces(gpa, diag, world, class, class.cf.className(iface));
+        }
+        const super = class.cf.superName() orelse return;
+        if (std.mem.eql(u8, super, "java/lang/Object")) return;
+        at = world.find(super) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass);
+        const above = &world.list[at.?].cf;
+        if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(&class.cf, above))
+            return refuseClass(gpa, diag, class, error.BadSuperclass);
+    }
+}
+
+fn checkInterfaces(gpa: Allocator, diag: *Diag, world: *const Classes, user: *const Loaded, name: []const u8) !void {
+    // Superinterfaces of the interface come with it; `init_walk` is not used
+    // here, so a chain is followed at most as far as there are classes.
+    var pending: std.ArrayList(usize) = .empty;
+    defer pending.deinit(gpa);
+    var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    defer seen.deinit(gpa);
+    try pending.append(gpa, world.find(name) orelse return refuseClass(gpa, diag, user, error.UnsupportedSuperclass));
+    while (pending.pop()) |i| {
+        if ((try seen.getOrPut(gpa, i)).found_existing) continue;
+        const class = &world.list[i];
+        if (class.cf.access_flags & classfile.acc.interface == 0) return refuseClass(gpa, diag, user, error.BadSuperclass);
+        try checkInitializer(gpa, diag, class);
+        for (class.cf.interfaces) |next| {
+            try pending.append(gpa, world.find(class.cf.className(next)) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass));
+        }
+    }
+}
+
+fn refuseClass(gpa: Allocator, diag: *Diag, class: *const Loaded, err: anyerror) anyerror {
+    try publish(gpa, diag, .{ .entry = class.entry_name, .class_name = class.cf.thisName() });
+    return err;
+}
+
+fn checkInitializer(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
     if (!isBaseline(&class.cf)) {
         try publish(gpa, diag, .{
             .entry = class.entry_name,
@@ -289,15 +358,7 @@ fn touchClass(
         return error.ClassVersionNotBaseline;
     }
     const clinit = class.cf.findMethod("<clinit>", "()V") orelse return;
-    const code = clinit.code orelse {
-        try publish(gpa, diag, .{
-            .entry = class.entry_name,
-            .class_name = class.cf.thisName(),
-            .method_name = clinit.name,
-            .method_descriptor = clinit.descriptor,
-        });
-        return error.UnsupportedClassInitializer;
-    };
+    const code = clinit.code.?; // the parser requires a body
     if (code.exception_table.len != 0 or !std.mem.eql(u8, code.code, "\xb1")) {
         try publish(gpa, diag, .{
             .entry = class.entry_name,
@@ -311,27 +372,78 @@ fn touchClass(
     }
 }
 
-fn resolve(loaded: []const Loaded, caller: []const u8, call: bytecode.Call) !Job {
-    const class_index: usize = find: {
-        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.cf.thisName(), call.class_name)) break :find i;
-        return error.UnresolvedMethod;
-    };
-    const method_index = methodIndex(&loaded[class_index].cf, call.method_name, call.descriptor) orelse {
-        return error.UnresolvedMethod;
-    };
-    const method = &loaded[class_index].cf.methods[method_index];
-    if (method.access_flags & classfile.acc.static == 0) return error.BadMethodRef;
-    if (!canAccess(caller, call.class_name, method.access_flags)) return error.IllegalAccess;
-    if (method.access_flags & (classfile.acc.native | classfile.acc.abstract) != 0 or method.code == null) {
-        return error.MissingCode;
+/// Resolves a static call (JVMS 5.4.3.3): the method may be declared in a
+/// superclass of the named class, and both must be accessible to the caller.
+fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
+    const caller = &world.list[caller_index].cf;
+    var class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
+    const named = &world.list[class_index].cf;
+    if (!classAccessible(caller, named)) return error.IllegalAccess;
+    if (named.access_flags & classfile.acc.interface != 0) return error.BadMethodRef;
+    for (0..world.list.len) |_| {
+        const cf = &world.list[class_index].cf;
+        if (methodIndex(cf, call.method_name, call.descriptor)) |method_index| {
+            const method = &cf.methods[method_index];
+            if (method.access_flags & classfile.acc.static == 0) return error.BadMethodRef;
+            if (!methodAccessible(world, caller, cf, method.access_flags)) return error.IllegalAccess;
+            if (method.code == null) return error.MissingCode;
+            return .{ .class_index = class_index, .method_index = method_index };
+        }
+        class_index = world.find(cf.superName() orelse break) orelse break;
     }
-    return .{ .class_index = class_index, .method_index = method_index };
+    return error.UnresolvedMethod;
 }
 
-fn canAccess(from: []const u8, to: []const u8, flags: u16) bool {
+fn classAccessible(from: *const classfile.ClassFile, to: *const classfile.ClassFile) bool {
+    return to.access_flags & classfile.acc.public != 0 or samePackage(from.thisName(), to.thisName());
+}
+
+fn methodAccessible(world: *const Classes, from: *const classfile.ClassFile, to: *const classfile.ClassFile, flags: u16) bool {
     if (flags & classfile.acc.public != 0) return true;
-    if (flags & classfile.acc.private != 0) return std.mem.eql(u8, from, to);
-    return std.mem.eql(u8, packageOf(from), packageOf(to));
+    if (flags & classfile.acc.private != 0)
+        return std.mem.eql(u8, nestHost(world, from), nestHost(world, to));
+    if (samePackage(from.thisName(), to.thisName())) return true;
+    if (flags & classfile.acc.protected == 0) return false;
+    var cf = from;
+    for (0..world.list.len) |_| {
+        if (std.mem.eql(u8, cf.thisName(), to.thisName())) return true;
+        const super = world.find(cf.superName() orelse return false) orelse return false;
+        cf = &world.list[super].cf;
+    }
+    return false;
+}
+
+/// Nest host of `cf` (JVMS 5.4.4). A claimed host counts only when it is in
+/// the same package and lists `cf` as a member; otherwise `cf` is its own.
+fn nestHost(world: *const Classes, cf: *const classfile.ClassFile) []const u8 {
+    const own = cf.thisName();
+    const claim = attribute(cf, "NestHost") orelse return own;
+    if (claim.len != 2) return own;
+    const host = classConstant(cf, std.mem.readInt(u16, claim[0..2], .big)) orelse return own;
+    if (!samePackage(own, host)) return own;
+    const host_cf = &world.list[world.find(host) orelse return own].cf;
+    const members = attribute(host_cf, "NestMembers") orelse return own;
+    if (members.len < 2 or members.len != 2 + 2 * @as(usize, std.mem.readInt(u16, members[0..2], .big))) return own;
+    var i: usize = 2;
+    while (i < members.len) : (i += 2) {
+        const member = classConstant(host_cf, std.mem.readInt(u16, members[i..][0..2], .big)) orelse continue;
+        if (std.mem.eql(u8, member, own)) return host;
+    }
+    return own;
+}
+
+fn attribute(cf: *const classfile.ClassFile, name: []const u8) ?[]const u8 {
+    for (cf.attributes) |a| if (std.mem.eql(u8, a.name, name)) return a.data;
+    return null;
+}
+
+fn classConstant(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
+    if (index >= cf.constants.len or cf.constants[index] != .class) return null;
+    return cf.className(index);
+}
+
+fn samePackage(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, packageOf(a), packageOf(b));
 }
 
 fn packageOf(internal: []const u8) []const u8 {
@@ -375,6 +487,32 @@ test "idiv in main names the method and the bytecode offset" {
     try t.expectEqual(.unsupported, failureKind(error.UnsupportedOpcode).?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
+}
+
+test "a JAR damaged anywhere is refused with a known error" {
+    try std.testing.fuzz({}, fuzzLoad, .{});
+}
+
+fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
+    var code = "\x10\x07\x3c\x84\x01\xff\x1b\x9d\xff\xfc\xb1".*;
+    var smt = "\x00\x01\xfc\x00\x03\x01".*;
+    const bytes = try jarWithMain(t.allocator, CT.mutate(smith, &code), 1, 2, CT.mutate(smith, &smt));
+    defer t.allocator.free(bytes);
+    var diag: Diag = .{};
+    defer diag.deinit(t.allocator);
+    if (load(t.allocator, bytes, "com.example.Main", .{ .require_java_17 = true }, &diag)) |program| {
+        var p = program;
+        defer p.deinit();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        // Whatever verifies must also lower.
+        _ = try @import("lower.zig").lower(arena.allocator(), p.methods);
+    } else |err| switch (err) {
+        error.OutOfMemory => return err,
+        // An empty body is refused by the class-file parser.
+        error.BadCodeAttribute => {},
+        else => try t.expect(failureKind(err) != null),
+    }
 }
 
 fn jarWithMain(

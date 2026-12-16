@@ -126,6 +126,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         try stderr.print("zjar: error: {s}", .{jar_path});
         if (diag.program.entry != null or diag.program.class_name != null or diag.program.bytecode_offset != null) {
             try stderr.writeAll(": ");
+            if (diag.manifest_line) |l| try stderr.print("line {d}: ", .{l});
             try program.writeError(&diag.program, err, stderr);
         } else {
             try stderr.print(": {t}", .{err});
