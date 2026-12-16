@@ -352,8 +352,8 @@ test "opcode table classifies every byte" {
     // nop .. jsr_w, with no holes.
     try t.expectEqual(@as(usize, 0xca), valid);
     try t.expect(describe(0x60).supported); // iadd
-    try t.expect(!describe(0x6c).supported); // idiv
-    try t.expect(!describe(0x70).supported); // irem
+    for ([_]u8{ 0x6c, 0x6d, 0x70, 0x71 }) |op| try t.expect(describe(op).supported); // idiv ldiv irem lrem
+    try t.expect(!describe(0x6e).supported); // fdiv
     try t.expect(describe(0x6f).supported); // ddiv
     try t.expect(!describe(0x73).supported); // drem
     try t.expectEqualStrings("idiv", describe(0x6c).name);
