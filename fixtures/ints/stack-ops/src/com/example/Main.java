@@ -40,6 +40,11 @@ public final class Main {
 
     public static void main(String[] args) {
         System.out.println(Ops.jumps(23));
+        System.out.println(Ops.longSlots(0x12345678abcdef01L));
+        Ops.increments(Integer.MIN_VALUE);
+        Ops.increments(Integer.MAX_VALUE);
+        Ops.highIncrements(Integer.MIN_VALUE);
+        Ops.highIncrements(Integer.MAX_VALUE);
         System.out.println(Ops.constants(Integer.MAX_VALUE));
         all(1, 2, 3, 4);
         all(-7, 1000003, Integer.MIN_VALUE, Integer.MAX_VALUE);

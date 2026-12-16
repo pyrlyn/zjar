@@ -36,6 +36,9 @@ public final class Gen implements Opcodes {
         longOp("dup2X2Long", DUP2_X2, "JJ", "JJJ");
         jumps();
         constants();
+        longSlots();
+        increments("increments", new int[] {255, 256}, new int[] {-32768, -129, -128, -1, 0, 1, 127, 128, 32767});
+        increments("highIncrements", new int[] {32767, 32768, 65534}, new int[] {-32768, 32767});
         cw.visitEnd();
         Path out = Path.of(args[0], "com", "example", "Ops.class");
         Files.createDirectories(out.getParent());
@@ -123,20 +126,58 @@ public final class Gen implements Opcodes {
     private static void jumps() {
         MethodVisitor m = begin("jumps", "(I)I");
         Label twice = new Label();
+        Label back = new Label();
         Label finish = new Label();
         m.visitVarInsn(ILOAD, 0);
-        // ASM accepts the explicit JVM opcode even for a short displacement.
         m.visitJumpInsn(0xc8, twice); // goto_w
         m.visitLabel(finish);
         m.visitFrame(F_SAME1, 0, null, 1, new Object[] {INTEGER});
         m.visitIntInsn(BIPUSH, 7);
         m.visitInsn(ISUB);
+        // Both goto_w displacements must exceed the signed short range.
+        for (int i = 0; i < 32768; i++) m.visitInsn(NOP);
         m.visitInsn(IRETURN);
+        m.visitLabel(back);
+        m.visitFrame(F_SAME1, 0, null, 1, new Object[] {INTEGER});
+        m.visitJumpInsn(0xc8, finish); // goto_w
         m.visitLabel(twice);
         m.visitFrame(F_SAME1, 0, null, 1, new Object[] {INTEGER});
         m.visitInsn(ICONST_2);
         m.visitInsn(IMUL);
-        m.visitJumpInsn(GOTO, finish);
+        m.visitJumpInsn(GOTO, back);
+        end(m);
+    }
+
+    /** Move a live long across overlapping slot pairs and into the last legal pair. */
+    private static void longSlots() {
+        MethodVisitor m = begin("longSlots", "(J)J");
+        m.visitVarInsn(LLOAD, 0);
+        for (int slot : new int[] {255, 256, 32767, 32768, 65533}) {
+            m.visitInsn(LCONST_1);
+            m.visitInsn(LADD);
+            m.visitVarInsn(LSTORE, slot);
+            m.visitVarInsn(LLOAD, slot);
+        }
+        m.visitVarInsn(LLOAD, 0);
+        m.visitInsn(LADD);
+        m.visitInsn(LRETURN);
+        end(m);
+    }
+
+    /** Restart from the input and print each result so opposite increments cannot cancel. */
+    private static void increments(String name, int[] slots, int[] deltas) {
+        MethodVisitor m = begin(name, "(I)V");
+        for (int slot : slots) {
+            for (int delta : deltas) {
+                m.visitVarInsn(ILOAD, 0);
+                m.visitVarInsn(ISTORE, slot);
+                m.visitIincInsn(slot, delta);
+                m.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+                m.visitVarInsn(ILOAD, slot);
+                m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
+            }
+        }
+        m.visitInsn(RETURN);
         end(m);
     }
 
