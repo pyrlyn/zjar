@@ -1,0 +1,2 @@
+Main.isOdd:(I)Z * invokestatic arg=0 arg=8
+Main.isEven:(I)Z * invokestatic

@@ -162,6 +162,10 @@ public final class Main {
         all(Integer.MAX_VALUE - 2);
         all(Integer.MAX_VALUE - 1);
         all(Integer.MAX_VALUE);
+        // b & 3 must be 3 to reach the nested lookup with a key other than 5.
+        System.out.println(onStack(500000, 3));
+        System.out.println(onStack(7, 3));
+        print(127);
         System.out.println(inLoop(1000));
         System.out.println(constant());
     }

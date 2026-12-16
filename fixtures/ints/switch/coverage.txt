@@ -1,0 +1,2 @@
+Main.onStack:(II)I * tableswitch lookupswitch iconst_2 iconst_3
+Main.print:(I)V * lookupswitch arg=127

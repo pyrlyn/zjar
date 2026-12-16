@@ -1,0 +1,3 @@
+Main.loop:(I)J * lcmp arg=0 arg=1
+Main.slots:(I)J * iinc arg=0 arg=1
+Main.select:(IJ)J * ifle i2l arg=0 arg=-2147483648

@@ -1,0 +1,2 @@
+Main.down:(I)I * iinc arg=5 arg=6
+Main.pick:(III)I * isub imul

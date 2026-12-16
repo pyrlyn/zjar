@@ -11,6 +11,8 @@ public class Main extends Open {
         System.out.println(Open.shared(7));
         System.out.println(guarded(9));
         System.out.println(isOdd(9) ? 1 : 0);
+        System.out.println(isOdd(0) ? 1 : 0);
+        System.out.println(isOdd(8) ? 1 : 0);
     }
 
     private static int secret() {
