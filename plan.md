@@ -210,6 +210,7 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 - Install Zig, the JDK, LLVM/Clang where needed, and other tools through mise with pinned versions.
 - Run on GitHub-hosted runners. The first target is macOS arm64, so the milestone 1 job needs a macOS arm64 runner; add other hosts only when they are in scope.
 - Trigger CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`.
+- Branch protection requires the GitHub Actions check `macOS arm64` to pass on a branch up to date with `main` before merging. This applies to administrators too. If `main` advances, update the PR branch and rerun the check.
 - Do not add security-scan workflows.
 - CI builds the compiler and fixture JARs from source, runs unit, differential, negative and a bounded fuzz smoke run, performs the binary checks, and records the commit SHA, target, installed toolchain versions and which coverage ran. Platform skips are reported by name, not counted as passes.
 
@@ -241,12 +242,13 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 | 2026-12-16 | M1 executables ignore arguments. The entry point must leave its argument array unused. | Resolves question 6 for M1 |
 | 2026-12-16 | The M1 verifier rejects missing or inconsistent required stack map frames. | Resolves question 7 for M1 |
 | 2026-12-16 | Minimal CI starts at step 1 and grows with the M1 implementation. | Resolves question 9 for M1 |
+| 2026-12-16 | Protect `main` with the required `macOS arm64` check and require PR branches to be up to date before merging. Do not use a merge queue. | Owner decision resolving question 17 |
 
 ## 13. Open questions and known inconsistencies
 
 Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Questions 1, 10, 11 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
+Questions 1, 10, 11, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
 1. **Integer division and remainder — RESOLVED (2026-12-16).** Defer all four instructions until Java exception handling is available (section 12). Terminating the process on a zero divisor would bypass a Java handler in the current method or a caller.
 2. **String literals — RESOLVED for M1 (2026-12-16).** M1 rejects `println(String)` even when the argument is a constant literal.
@@ -264,7 +266,7 @@ Questions 1, 10, 11 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resol
 14. **Section 3.3 wording versus reference counting — partly RESOLVED (2026-12-13):** weak references are needed when compiling ARC, so they come with ARC rather than later; section 3.3 now says so (recorded in section 12). Still open: section 3.3 says "never assume deterministic reclamation", while reference counting reclaims deterministically. Decide whether deterministic reclamation is a guarantee or only an implementation detail programs must not observe.
 15. **Reference counting with threads and exceptions:** once section 3.4 threads exist, counts must be atomic or ownership must be thread-confined; decrements must also run on exception-unwinding paths (LLVM cleanup landing pads). Decide the counting model and how finalization/`Cleaner` timing relates to it.
 16. **Pinned LLVM tools:** task 6 verifies LLVM IR and invokes a pinned external LLVM/Clang. `mise.toml` pins only Zig, the JDK and CUE so far. Decide which LLVM distribution and version provide `opt`/`llc`/`clang` on macOS arm64, and whether Zig's bundled Clang (`zig cc`) is acceptable for the link step.
-17. **Verifying `main` after merge:** section 10 runs CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`, so the merged result is only checked if branches must be up to date before merging or a merge queue (`merge_group` trigger) is used. Decide which.
+17. **Verifying changes to `main` — RESOLVED (2026-12-16).** Require an up-to-date PR branch and a passing `macOS arm64` check before merging (section 10). No merge queue or `merge_group` trigger is needed. Merging does not start a separate CI run on the resulting `main` commit.
 18. **Intrinsic bytecode pattern:** `System.out.println(int)` compiles to `getstatic java/lang/System.out` plus `invokevirtual`, and `println(String)` also needs `ldc` of a string constant, while section 2 rejects field access. State that `getstatic System.out` and string `ldc` are accepted only inside the recognized intrinsic pattern. When implementing exceptions in section 3.3, define how to compare stderr for uncaught exceptions, including stack traces and line numbers.
 19. **License — RESOLVED (2026-12-13):** the repository is licensed under the Apache License 2.0 (`LICENSE`, recorded in section 12). Reuse of OpenJDK library code (GPLv2 with Classpath Exception) under section 3.5 still needs a license review before any code is taken over, as section 8 requires.
 
