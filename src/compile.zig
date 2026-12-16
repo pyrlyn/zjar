@@ -57,7 +57,7 @@ pub fn compile(
     const ir = try lower.lower(arena.allocator(), loaded.methods);
     var text: Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
-    try llvm_emit.emit(&ir, &text.writer);
+    llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
     try link.link(gpa, io, zig_exe, text.written(), output_path, level, &diag.detail);
 }
 

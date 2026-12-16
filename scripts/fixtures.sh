@@ -311,19 +311,33 @@ fi
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" || fail "incomplete instruction coverage"
 
-# CLI negative checks: a damaged archive fails with a non-zero status, names
-# the input on stderr and writes nothing to stdout.
+# Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"
 mkdir -p "$neg"
+expect_failure() {
+    wanted=$1
+    shift
+    actual=0
+    bounded "$zjar" "$@" >"$neg/stdout" 2>"$neg/stderr" || actual=$?
+    [ "$actual" = "$wanted" ] || fail "zjar $*: exit $actual, expected $wanted: $(cat "$neg/stderr")"
+    [ ! -s "$neg/stdout" ] || fail "zjar $* wrote to stdout"
+    [ -s "$neg/stderr" ] || fail "zjar $* gave no diagnostic"
+}
+
 first_jar="$out/m1/loop-branch-call/loop-branch-call.jar"
+for option in --help --version; do
+    bounded "$zjar" "$option" >"$neg/stdout" 2>"$neg/stderr" || fail "$option failed"
+    [ -s "$neg/stdout" ] && [ ! -s "$neg/stderr" ] || fail "unexpected output for $option"
+done
+expect_failure 1 --unknown
+expect_failure 1 build "$first_jar" --opt invalid -o "$neg/invalid"
+expect_failure 1 inspect "$neg/missing.jar"
+grep -qF "$neg/missing.jar" "$neg/stderr" || fail "inspect error does not name the missing file"
 head -c 100 "$first_jar" >"$neg/truncated.jar"
 printf 'not a zip' >"$neg/garbage.jar"
-for bad in "$neg/truncated.jar" "$neg/garbage.jar" "$neg/missing.jar"; do
-    if bounded "$zjar" inspect "$bad" >"$neg/stdout" 2>"$neg/stderr"; then
-        fail "inspect accepted $bad"
-    fi
-    [ ! -s "$neg/stdout" ] || fail "inspect wrote to stdout for $bad"
-    grep -q "$bad" "$neg/stderr" || fail "inspect error does not name $bad"
+for bad in "$neg/truncated.jar" "$neg/garbage.jar"; do
+    expect_failure 2 inspect "$bad"
+    grep -qF "$bad" "$neg/stderr" || fail "inspect error does not name $bad"
 done
 # A damaged class inside a valid JAR: stderr names the entry and the
 # class-file offset, stdout stays empty.
@@ -333,47 +347,48 @@ cp -R "$first_dir/classes" "$neg/classes"
 head -c 40 "$first_dir/classes/com/example/Main.class" >"$neg/classes/com/example/Main.class"
 jar --create --file "$neg/bad-class.jar" --date "$jar_date" \
     --main-class com.example.Main -C "$neg/classes" .
-if bounded "$zjar" inspect "$neg/bad-class.jar" >"$neg/stdout" 2>"$neg/stderr"; then
-    fail "inspect accepted a truncated class"
-fi
-[ ! -s "$neg/stdout" ] || fail "inspect wrote to stdout for a truncated class"
+expect_failure 2 inspect "$neg/bad-class.jar"
 grep -qF 'bad-class.jar!/com/example/Main.class: class-file offset ' "$neg/stderr" \
     || fail "truncated class error does not name the entry and offset: $(cat "$neg/stderr")"
 
 # An invalid --main-class value is a command-line error.
-if bounded "$zjar" inspect "$first_jar" --main-class com/example/Main >"$neg/stdout" 2>"$neg/stderr"; then
-    fail "inspect accepted --main-class com/example/Main"
-fi
+expect_failure 1 inspect "$first_jar" --main-class com/example/Main
 grep -q BadMainClassName "$neg/stderr" || fail "bad --main-class not reported: $(cat "$neg/stderr")"
 echo "fixtures: ok: negative CLI checks"
 
 # A refused build neither creates the output file nor touches one that exists,
 # and leaves no scratch directory.
 refuse_build() {
-    label=$1
-    jar=$2
-    needle=$3
-    shift 3
+    expected_status=$1
+    label=$2
+    jar=$3
+    needle=$4
+    shift 4
     dest="$neg/dest"
     rm -rf "$dest"
     mkdir -p "$dest"
     echo previous >"$dest/existing"
     for target in "$dest/fresh" "$dest/existing"; do
-        if bounded "$zjar" build "$jar" -o "$target" "$@" >"$neg/stdout" 2>"$neg/stderr"; then
-            fail "build accepted $label"
-        fi
-        [ ! -s "$neg/stdout" ] || fail "build wrote stdout for $label"
+        expect_failure "$expected_status" build "$jar" -o "$target" "$@"
         grep -qF -- "$needle" "$neg/stderr" || fail "$label: error does not contain '$needle': $(cat "$neg/stderr")"
     done
     [ "$(ls -A "$dest")" = existing ] || fail "$label: the refused build left files: $(ls -A "$dest")"
     [ "$(cat "$dest/existing")" = previous ] || fail "$label: the refused build changed an existing file"
 }
 
-refuse_build truncated-class "$neg/bad-class.jar" 'malformed input: TruncatedClassFile'
-refuse_build truncated-archive "$neg/truncated.jar" 'malformed input: NoEndOfCentralDirectory'
-refuse_build missing-class "$first_jar" 'com/example/Gone.class: com.example.Gone: invalid entry point: EntryNotFound' \
+refuse_build 2 truncated-class "$neg/bad-class.jar" 'malformed input: TruncatedClassFile'
+refuse_build 2 truncated-archive "$neg/truncated.jar" 'malformed input: NoEndOfCentralDirectory'
+refuse_build 2 missing-class "$first_jar" 'com/example/Gone.class: com.example.Gone: invalid entry point: EntryNotFound' \
     --main-class com.example.Gone
-refuse_build missing-archive "$neg/missing.jar" 'I/O error: cannot read archive: FileNotFound'
+refuse_build 1 missing-archive "$neg/missing.jar" 'I/O error: cannot read archive: FileNotFound'
+
+refuse_build 1 bad-override "$first_jar" 'BadMainClassName' --main-class com/example/Main
+
+# Make the pinned Zig fail in the child process without changing the installation.
+(
+    export ZIG_LIB_DIR="$neg/missing-zig-lib"
+    refuse_build 4 toolchain "$first_jar" 'toolchain failure: ToolchainFailed'
+)
 
 # Packs $1.jar from the classes of the first fixture with Main.class passed
 # through the perl program $2.
@@ -388,28 +403,38 @@ damaged_jar() {
 
 # Same structure, but the verifier no longer finds the frames it needs.
 damaged_jar no-frames 's/StackMapTable/StackMapTablf/'
-refuse_build no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
+refuse_build 2 no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
+# A version too old for the reader fails even during inspection.
+damaged_jar ancient 'substr($_, 7, 1) = "\x2c"'
+expect_failure 3 inspect "$neg/ancient.jar"
+grep -qF 'UnsupportedClassVersion' "$neg/stderr" || fail "inspect did not report the unsupported version"
 # Minor version 65535 marks preview features; major 60 is Java 16.
 damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
-refuse_build preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
+refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
 damaged_jar java-16 'substr($_, 7, 1) = "\x3c"'
 bounded "$zjar" inspect "$neg/java-16.jar" >"$neg/stdout" 2>"$neg/stderr" \
     || fail "inspect failed on Java 16: $(cat "$neg/stderr")"
+[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 16 note to stderr"
 grep -qxF '  - class-file version 60.0 (build accepts only 61.0)' "$neg/stdout" \
     || fail "inspect did not explain the Java 16 version mismatch: $(cat "$neg/stdout")"
-refuse_build java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+refuse_build 3 java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
 
 # A manifest without Main-Class.
 printf 'Created-By: test\n' >"$neg/manifest.txt"
 jar --create --file "$neg/no-main-class.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
-refuse_build no-main-class "$neg/no-main-class.jar" 'invalid entry point: MainClassMissing'
+refuse_build 2 no-main-class "$neg/no-main-class.jar" 'invalid entry point: MainClassMissing'
 
 for dir in "$root"/fixtures/negative/*/; do
     dir=${dir%/}
     name=$(basename "$dir")
     fixture_jar "$dir" "$neg/$name" "$name"
     while IFS= read -r needle; do
-        refuse_build "$name" "$neg/$name/$name.jar" "$needle"
+        case $needle in
+        *'invalid entry point'*) code=2 ;;
+        *'unsupported input'*) code=3 ;;
+        *) fail "$name: no expected exit code for $needle" ;;
+        esac
+        refuse_build "$code" "$name" "$neg/$name/$name.jar" "$needle"
         # `inspect` explains the refusal with the same words, as a note.
         bounded "$zjar" inspect "$neg/$name/$name.jar" >"$neg/stdout" 2>"$neg/stderr" \
             || fail "$name: inspect failed: $(cat "$neg/stderr")"
@@ -420,18 +445,21 @@ for dir in "$root"/fixtures/negative/*/; do
     done <"$dir/expected.stderr"
 done
 
+# A malformed name from the manifest is an input error, unlike a bad CLI override.
+printf 'Main-Class: com/example/Main\n' >"$neg/manifest.txt"
+jar --create --file "$neg/bad-name.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
+refuse_build 2 bad-name "$neg/bad-name.jar" 'BadMainClassName'
+
 # The manifest is checked even when --main-class names the entry class.
 for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
     printf '%s\n' "$header" >"$neg/manifest.txt"
     jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
-    refuse_build "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF: unsupported input: ' --main-class com.example.Main
+    refuse_build 3 "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF: unsupported input: ' --main-class com.example.Main
 done
 
-# The linker step fails: the output path is a directory that is not empty.
+# Publishing the output fails after linking. This is a filesystem error.
 mkdir -p "$neg/occupied/inside"
-if bounded "$zjar" build "$first_jar" -o "$neg/occupied" >"$neg/stdout" 2>"$neg/stderr"; then
-    fail "build replaced a directory"
-fi
+expect_failure 1 build "$first_jar" -o "$neg/occupied"
 [ -d "$neg/occupied/inside" ] || fail "build removed a directory at the output path"
 [ -z "$(find "$neg" -maxdepth 1 -name 'occupied.zjar-*')" ] || fail "build left its scratch directory"
 echo "fixtures: ok: negative builds leave no output"

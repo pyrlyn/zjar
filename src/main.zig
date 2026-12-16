@@ -1,7 +1,4 @@
 //! zjar command-line entry point.
-//!
-//! Exit status is provisional: 0 on success, 1 on any failure, until plan.md
-//! open question 4 fixes the documented exit codes.
 
 const std = @import("std");
 const Io = std.Io;
@@ -11,6 +8,7 @@ const compile = @import("compile.zig");
 const link = @import("link.zig");
 const build_options = @import("build_options");
 const diagnostic = @import("diagnostic.zig");
+const ExitCode = diagnostic.ExitCode;
 
 pub const version = "0.0.0-dev";
 
@@ -25,11 +23,14 @@ const usage =
     \\
 ;
 
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: std.process.Init) void {
     const arena = init.arena.allocator();
     const gpa = init.gpa;
     const io = init.io;
-    const args = try init.minimal.args.toSlice(arena);
+    const args = init.minimal.args.toSlice(arena) catch |err| {
+        std.debug.print("zjar: error: {t}\n", .{err});
+        std.process.exit(@backingInt(diagnostic.kindOf(err).exitCode()));
+    };
 
     var stderr_buf: [1024]u8 = undefined;
     var stderr_w: Io.File.Writer = .init(.stderr(), io, &stderr_buf);
@@ -38,23 +39,25 @@ pub fn main(init: std.process.Init) !void {
     var stdout_w: Io.File.Writer = .init(.stdout(), io, &stdout_buf);
     const stdout = &stdout_w.interface;
 
-    const code = run(gpa, io, args, stdout, stderr) catch |err| blk: {
+    var code = run(gpa, io, args, stdout, stderr) catch |err| blk: {
         stderr.print("zjar: error: {t}\n", .{err}) catch {};
-        break :blk 1;
+        break :blk diagnostic.kindOf(err).exitCode();
     };
-    stdout.flush() catch {};
+    stdout.flush() catch {
+        if (code == .success) code = .usage_or_io;
+    };
     stderr.flush() catch {};
-    std.process.exit(code);
+    std.process.exit(@backingInt(code));
 }
 
-fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
     if (args.len == 2 and (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))) {
         try stdout.writeAll(usage);
-        return 0;
+        return .success;
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
         try stdout.print("zjar {s}\n", .{version});
-        return 0;
+        return .success;
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "build")) {
         return buildCmd(gpa, io, args, stderr);
@@ -65,15 +68,15 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
             opts.main_class = args[4];
         } else if (args.len != 3) {
             try stderr.writeAll(usage);
-            return 1;
+            return .usage_or_io;
         }
         return inspectCmd(gpa, io, args[2], opts, stdout, stderr);
     }
     try stderr.writeAll(usage);
-    return 1;
+    return .usage_or_io;
 }
 
-fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: *Io.Writer) !u8 {
+fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: *Io.Writer) !ExitCode {
     var jar: ?[]const u8 = null;
     var output: ?[]const u8 = null;
     var main_class: ?[]const u8 = null;
@@ -94,54 +97,66 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
                 level = .speed;
             } else {
                 try stderr.writeAll(usage);
-                return 1;
+                return .usage_or_io;
             }
         } else if (jar == null and !std.mem.startsWith(u8, args[i], "-")) {
             jar = args[i];
         } else {
             try stderr.writeAll(usage);
-            return 1;
+            return .usage_or_io;
         }
     }
     const jar_path = jar orelse {
         try stderr.writeAll(usage);
-        return 1;
+        return .usage_or_io;
     };
     const out_path = output orelse {
         try stderr.writeAll(usage);
-        return 1;
+        return .usage_or_io;
     };
 
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, jar_path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
-        try stderr.print("zjar: error: {s}: I/O error: cannot read archive: {t}\n", .{ jar_path, err });
-        return 1;
+        return reportReadError(stderr, jar_path, err);
     };
     defer gpa.free(bytes);
 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
     compile.compile(gpa, io, bytes, main_class, out_path, level, build_options.zig_exe, &diag) catch |err| {
-        try reportError(stderr, jar_path, diag.location(), err);
+        const code = try reportError(stderr, jar_path, diag.location(), err, main_class);
         const detail = std.mem.trimEnd(u8, diag.detail.items, "\n");
         if (detail.len != 0) try stderr.print("{s}\n", .{detail});
-        return 1;
+        return code;
     };
-    return 0;
+    return .success;
+}
+
+fn reportReadError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
+    switch (err) {
+        error.StreamTooLong => return reportError(stderr, path, .{}, error.ArchiveTooLarge, null),
+        error.OutOfMemory => return reportError(stderr, path, .{}, err, null),
+        else => {
+            try stderr.print("zjar: error: {s}: I/O error: cannot read archive: {t}\n", .{ path, err });
+            return .usage_or_io;
+        },
+    }
 }
 
 /// `zjar: error: <jar>[!/<entry>...]: <kind>: <error>`
-fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location, err: anyerror) !void {
+fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location, err: anyerror, main_override: ?[]const u8) !ExitCode {
     try stderr.print("zjar: error: {s}{s}", .{ jar_path, if (at.entry != null) "!/" else ": " });
     try diagnostic.write(stderr, at, err);
     try stderr.writeAll("\n");
+    // The same invalid name can come from the command line or the manifest.
+    if (err == error.BadMainClassName and main_override != null) return .usage_or_io;
+    return diagnostic.kindOf(err).exitCode();
 }
 
-fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
-        try stderr.print("zjar: error: {s}: I/O error: cannot read archive: {t}\n", .{ path, err });
-        return 1;
+        return reportReadError(stderr, path, err);
     };
     defer gpa.free(bytes);
 
@@ -150,11 +165,25 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Op
     defer report.deinit();
     var diag: inspect.Diagnostic = .{};
     inspect.run(gpa, path, bytes, opts, &report.writer, &diag) catch |err| {
-        try reportError(stderr, path, diag.location(), err);
-        return 1;
+        // The report is still in memory. Only allocation can fail here on write.
+        if (err == error.WriteFailed) return reportError(stderr, path, diag.location(), error.OutOfMemory, null);
+        return reportError(stderr, path, diag.location(), err, opts.main_class);
     };
     try stdout.writeAll(report.written());
-    return 0;
+    return .success;
+}
+
+test "CLI reports internal errors and archive limits with their own status" {
+    const t = std.testing;
+    var buffer: [256]u8 = undefined;
+    var stderr = Io.Writer.fixed(&buffer);
+    try t.expectEqual(ExitCode.internal, try reportError(&stderr, "a.jar", .{}, error.BadIr, null));
+    try t.expectEqual(ExitCode.unsupported, try reportReadError(&stderr, "b.jar", error.StreamTooLong));
+    try t.expectEqualStrings(
+        "zjar: error: a.jar: internal error: BadIr\n" ++
+            "zjar: error: b.jar: unsupported input: ArchiveTooLarge\n",
+        stderr.buffered(),
+    );
 }
 
 test {

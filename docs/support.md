@@ -159,7 +159,7 @@ For both `int` and `long`, Java rounds the quotient toward zero and gives a nonz
 
 ## Errors
 
-`inspect` and `build` print the same text. `inspect` fails only on a damaged file or a bad `--main-class`; it reports the other refusals as notes.
+`inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
 zjar: error: app.jar!/com/example/Main.class: com/example/Main.div(II)I: bytecode offset 2: unsupported input: UnsupportedOpcode idiv
@@ -168,14 +168,30 @@ zjar: error: app.jar!/com/example/Main.class: com/example/Main.div(II)I: bytecod
 | Text | Meaning |
 | --- | --- |
 | `malformed input` | The archive, manifest, class file or bytecode is damaged, or classes do not fit together |
-| `invalid entry point` | The class is missing, or has no usable `main` |
+| `invalid entry point` | The main class name is invalid, the class is missing or it has no usable `main` |
 | `incompatible class-file version` | Not Java 17, or preview features |
 | `unsupported input` | Valid, but outside the tables above |
 | `unsupported host` | Not macOS on Apple Silicon |
 | `toolchain failure` | The Zig compiler or linker is missing or failed; its message follows |
 | `I/O error` | The JAR cannot be read or the output cannot be written |
-| `internal error` | A defect in zjar |
+| `internal error` | A defect in zjar or a memory allocation failure |
 
-The entry, class, method and offset are printed when they are known. The exit status is `1` for every failure until plan.md open question 4 is decided. A failed build creates no output file and leaves an existing one unchanged.
+The entry, class, method and offset are printed when they are known. A failed build creates no output file and leaves an existing one unchanged.
 
 The same JAR, zjar and toolchain give byte-identical executables.
+
+## CLI exit codes
+
+These codes apply to the `zjar` command. The generated executable has its own exit status.
+
+| Code | Meaning | Examples |
+| --- | --- | --- |
+| `0` | Success | Help, version, a completed build or an inspection report, including one with notes |
+| `1` | Invalid command line or I/O failure | Unknown option, invalid `--main-class` syntax, unreadable JAR or unwritable destination |
+| `2` | Malformed input or invalid entry point | Damaged ZIP, malformed class, missing `Main-Class` without an override, missing class or unusable `main` |
+| `3` | Input outside the supported subset | Incompatible class-file version, preview features, unsupported bytecode or archive limits exceeded |
+| `4` | Toolchain or linker failure | Missing Zig, compiler failure, linker timeout or invalid Mach-O output |
+| `5` | Unsupported target | `build` on a host other than macOS arm64 |
+| `6` | Internal failure | Invalid compiler IR or memory allocation failure |
+
+For example, `--main-class com/example/Main` is a command-line error (`1`). The same invalid name in the manifest is an input error for `build` (`2`). A syntactically valid override naming a missing class also gives `2` on build. A successful `inspect` report about a missing class still gives `0`.

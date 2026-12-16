@@ -30,7 +30,7 @@ zjar build app.jar --main-class com.example.Main -o app
 zjar build app.jar --emit-llvm -o app.ll
 ~~~
 
-Keep stdout and stderr separable, return documented exit codes, and include the JAR entry, class, method descriptor and bytecode offset in relevant errors. The native executable must not be left at its final path after a failed build. Defer configuration, package-manager integration and dependency downloading until they are necessary.
+Keep stdout and stderr separable, return the [documented CLI exit codes](docs/support.md#cli-exit-codes), and include the JAR entry, class, method descriptor and bytecode offset in relevant errors. The native executable must not be left at its final path after a failed build. Defer configuration, package-manager integration and dependency downloading until they are necessary.
 
 ## 2. Milestone 1: a real executable on macOS arm64
 
@@ -138,7 +138,6 @@ Progress (see README.md for commands):
 - Step 5 done: `src/llvm_emit.zig` emits textual LLVM IR. `src/link.zig` invokes `zig clang` and `zig cc` from the Zig 0.17.1 executable that built zjar.
 - Step 6 done: branches, loops, calls, `System.out.println(int)`, negative fixtures (`fixtures/negative`) and the support table ([docs/support.md](docs/support.md)), which a unit test compares with `src/opcode.zig`.
 - Step 7 done: CI runs the unit, fixture and fuzz smoke tests; the commands are in the README and in docs/support.md.
-- Exit status is provisional (`0`/`1`) until open question 4 is decided.
 
 ## 6. Goals and non-goals
 
@@ -197,7 +196,7 @@ Section 4 defines the overall strategy. For milestone 1 it maps to these test la
 - **Oracle fixtures:** Java 17 sources (`javac --release 17`) compiled into JARs at test time, run on the pinned reference JDK and on the Zjar-built executable; compare stdout, stderr and exit status.
 - **Differential tests:** integer wrapping, masked shifts, signed comparisons, branch joins, loops and recursive static calls, at the supported optimization levels, with time bounds on every process.
 - **Integer division and remainder.** Test refusal for reachable instructions. Before enabling them, compare both widths with Java 17 for negative operands, `MIN_VALUE / -1`, `MIN_VALUE % -1` and zero divisors with caught and uncaught `ArithmeticException`.
-- **Negative tests:** truncated archives, bad CRC, duplicate class entries, limit violations, unsupported class-file versions, preview classes, multi-release JARs, unsupported manifest classpath behavior, missing `Main-Class` or class, invalid `main` signature, invalid branch targets or stack states, unsupported opcodes, unresolved symbols and a wrong target. Each must give its distinct diagnostic, a documented non-zero exit code and no file at the final output path.
+- **Negative tests:** truncated archives, bad CRC, duplicate class entries, limit violations, unsupported class-file versions, preview classes, multi-release JARs, unsupported manifest classpath behavior, missing `Main-Class` or class, invalid `main` signature, invalid branch targets or stack states, unsupported opcodes, unresolved symbols and a wrong target. Each must give its distinct diagnostic, the exact documented exit code and no new output file. A failed build must preserve any existing output.
 - **Fuzzing:** ZIP, manifest, constant-pool and method decoders with bounded time and memory, deterministic seeds, and minimized crashing or diverging inputs checked in as regressions.
 - **Binary checks:** `file`/`otool` inspection that the output is arm64 Mach-O with no JVM linkage, and a run with no JVM on the runtime path.
 - **Repeatability:** build the same input twice and compare output and metadata, excluding declared linker/signature nondeterminism.
@@ -244,17 +243,18 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 | 2026-12-16 | Minimal CI starts at step 1 and grows with the M1 implementation. | Resolves question 9 for M1 |
 | 2026-12-16 | Protect `main` with the required `macOS arm64` check and require PR branches to be up to date before merging. Do not use a merge queue. | Owner decision resolving question 17 |
 | 2026-12-16 | Use `zig clang` and `zig cc` from Zig 0.17.1 for standalone AOT. No separate LLVM distribution is required. | Owner decision resolving question 16 |
+| 2026-12-16 | Adopt CLI exit codes 0–5 as proposed and reserve 6 for internal errors. Successful inspections with notes return 0. | Owner decision resolving question 4 |
 
 ## 13. Open questions and known inconsistencies
 
 Questions are open unless marked RESOLVED; resolutions are recorded in section 12 and in the section they affect.
 
-Questions 1, 10, 11, 16, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
+Questions 1, 4, 10, 11, 16, 17 and 19 are resolved. Questions 2, 3, 5, 6, 7 and 9 are resolved for M1. Questions 12 and 14 are partly resolved. All other questions remain open. Questions 13–19 were added in the repository review of 2026-12-12.
 
 1. **Integer division and remainder — RESOLVED (2026-12-16).** Defer all four instructions until Java exception handling is available (section 12). Terminating the process on a zero divisor would bypass a Java handler in the current method or a caller.
 2. **String literals — RESOLVED for M1 (2026-12-16).** M1 rejects `println(String)` even when the argument is a constant literal.
 3. **Accepted class-file versions — RESOLVED for M1 (2026-12-16).** `build` accepts only 61.0 for every class in the JAR. `inspect` can report other readable versions.
-4. **Exit codes:** the CLI section requires documented exit codes, but no values are defined yet. A proposal to decide on: `0` success, `1` invalid command line or I/O error, `2` malformed input, `3` valid input outside the supported subset, `4` toolchain or linker failure, `5` unsupported target.
+4. **CLI exit codes — RESOLVED (2026-12-16).** `zjar` returns `0` for success, `1` for an invalid command line or I/O error, `2` for malformed input or an invalid entry point, `3` for unsupported input or class-file versions, `4` for a toolchain or linker failure, `5` for an unsupported target and `6` for an internal error. See [CLI exit codes](docs/support.md#cli-exit-codes).
 5. **Host and target — RESOLVED for M1 (2026-12-16).** `build` checks for a macOS arm64 host and produces an arm64 Mach-O. There is no `--target` option.
 6. **Program arguments — RESOLVED for M1 (2026-12-16).** The executable ignores arguments. A program that reads the `String[]` passed to `main` is outside the subset.
 7. **Stack maps — RESOLVED for M1 (2026-12-16).** At each reachable branch target, the verifier checks the inferred state against its frame. Missing or incompatible required frames are errors. The verifier does not synthesize replacements.
