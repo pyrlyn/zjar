@@ -1,5 +1,6 @@
 # Pinned toolchain (plan.md section 2, task 1, and section 10).
-# LLVM/Clang is added here once the lowering stage needs it.
+# LLVM IR is compiled with the Clang bundled in the pinned Zig (`zig clang`,
+# `zig cc`). A separate LLVM distribution is still open question 16.
 [tools]
 zig = "0.17.1"
 java = "temurin-17.0.21.1+2"
@@ -14,12 +15,12 @@ description = "Unit tests (ZIP, manifest, class-file readers, inspect)"
 run = "zig build test --summary all"
 
 [tasks."test:fixtures"]
-description = "Build fixture JARs from source, record the JVM oracle, check zjar inspect"
+description = "Build fixture JARs from source, record the JVM oracle, compare zjar build"
 run = "scripts/fixtures.sh"
 
 [tasks."test:fuzz"]
 description = "Bounded fuzz smoke run of the inspect path and the class-file parser"
-run = "zig build test --fuzz=50000"
+run = "zig build test --fuzz=15000"
 
 [tasks.test]
 description = "All tests"

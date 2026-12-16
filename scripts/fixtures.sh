@@ -3,8 +3,9 @@
 # oracle: stdout, stderr, exit status) and checks `zjar inspect` on it.
 #
 # Output goes to build/fixtures/<suite>/<name>/. Fixture JARs are never
-# checked in (plan.md section 2, task 8). Once `zjar build` exists this script
-# also runs the native executable and compares it with the oracle.
+# checked in (plan.md section 2, task 8). Positive fixtures are also compiled
+# with `zjar build` and compared with the JVM oracle. Negative fixtures must
+# fail without leaving an output file.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +25,27 @@ fail() {
     exit 1
 }
 
+# $1 is an arm64 Mach-O that needs only the system library; $2 is its label.
+check_binary() {
+    file "$1" | grep -q 'Mach-O 64-bit executable arm64' || fail "$2: not an arm64 Mach-O: $(file "$1")"
+    [ "$(lipo -archs "$1")" = arm64 ] || fail "$2: lipo reports $(lipo -archs "$1")"
+    libs=$(otool -L "$1" | tail -n +2 | awk '{print $1}')
+    [ "$libs" = /usr/lib/libSystem.B.dylib ] || fail "$2: links more than libSystem: $libs"
+    if nm -u "$1" | grep -Eqi 'jvm|java|JNI'; then
+        fail "$2: undefined JVM symbol"
+    fi
+    codesign --verify "$1" 2>/dev/null || fail "$2: invalid code signature"
+}
+
+# Compiles the fixture in $1 and packs $2/$3.jar.
+fixture_jar() {
+    mkdir -p "$2/classes"
+    # shellcheck disable=SC2046
+    javac --release 17 -encoding UTF-8 -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    jar --create --file "$2/$3.jar" --date "$jar_date" \
+        --main-class com.example.Main -C "$2/classes" .
+}
+
 javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 [ "$javac_major" = 17 ] || fail "javac 17 required (found: $(javac -version 2>&1)); run inside mise"
 
@@ -31,18 +53,12 @@ javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 
 rm -rf "$out"
 count=0
-for dir in "$root"/fixtures/*/*/; do
+for dir in "$root"/fixtures/m1/*/; do
     dir=${dir%/}
     name=$(basename "$dir")
     suite=$(basename "$(dirname "$dir")")
     work="$out/$suite/$name"
-    mkdir -p "$work/classes"
-
-    srcs=$(find "$dir/src" -name '*.java' | sort)
-    # shellcheck disable=SC2086
-    javac --release 17 -encoding UTF-8 -d "$work/classes" $srcs
-    jar --create --file "$work/$name.jar" --date "$jar_date" \
-        --main-class com.example.Main -C "$work/classes" .
+    fixture_jar "$dir" "$work" "$name"
 
     status=0
     bounded java -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
@@ -54,6 +70,14 @@ for dir in "$root"/fixtures/*/*/; do
         || fail "$suite/$name: inspect did not report the main class"
     grep -qxF 'entry-point: com/example/Main.main([Ljava/lang/String;)V' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report the entry point"
+    grep -qxF '  com/example/Main.main([Ljava/lang/String;)V' "$work/inspect.stdout" \
+        || fail "$suite/$name: inspect did not reach main: $(sed -n '/^reachable:/,/^methods:/p' "$work/inspect.stdout")"
+    if [ "$name" = loop-branch-call ]; then
+        for method in 'com/example/Util.isEven(I)Z' 'com/example/Util.square(I)I' 'com/example/Util.factorial(I)I'; do
+            grep -qxF "  $method" "$work/inspect.stdout" \
+                || fail "$suite/$name: inspect did not reach $method"
+        done
+    fi
     grep -Eqx '  61\.0: [0-9]+ class\(es\)' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report class-file version 61.0"
     if grep -q '^  - ' "$work/inspect.stdout"; then
@@ -70,7 +94,29 @@ for dir in "$root"/fixtures/*/*/; do
         --main-class com.example.Main -C "$work/classes" .
     cmp -s "$work/$name.jar" "$work/again.jar" || fail "$suite/$name: JAR build is not repeatable"
 
-    echo "fixtures: ok: $suite/$name (oracle exit $status)"
+    for opt in none speed; do
+        native="$work/native-$opt"
+        rm -f "$native"
+        bounded "$zjar" build "$work/$name.jar" -o "$native" --opt "$opt" \
+            >"$work/build.stdout" 2>"$work/build.stderr" \
+            || fail "$suite/$name: zjar build --opt $opt failed: $(cat "$work/build.stderr")"
+        [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
+        # No variable of this shell reaches the program: no PATH, no JAVA_HOME.
+        nstatus=0
+        bounded env -i "$native" >"$work/native.stdout" 2>"$work/native.stderr" || nstatus=$?
+        cmp -s "$work/oracle.stdout" "$work/native.stdout" \
+            || fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
+        cmp -s "$work/oracle.stderr" "$work/native.stderr" \
+            || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
+        [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
+
+        # Repeatability: the same JAR gives the same bytes under another name.
+        bounded "$zjar" build "$work/$name.jar" -o "$work/again-$opt" --opt "$opt" \
+            || fail "$suite/$name: second zjar build --opt $opt failed"
+        cmp -s "$native" "$work/again-$opt" || fail "$suite/$name: native build --opt $opt is not repeatable"
+        check_binary "$native" "$suite/$name --opt $opt"
+    done
+    echo "fixtures: ok: $suite/$name (oracle exit $status, native matches at --opt none and speed)"
     count=$((count + 1))
 done
 
@@ -111,4 +157,55 @@ if bounded "$zjar" inspect "$first_jar" --main-class com/example/Main >"$neg/std
 fi
 grep -q BadMainClassName "$neg/stderr" || fail "bad --main-class not reported: $(cat "$neg/stderr")"
 echo "fixtures: ok: negative CLI checks"
-echo "fixtures: $count passed; native comparison skipped: zjar build not implemented"
+
+# A refused build neither creates the output file nor touches one that exists,
+# and leaves no scratch directory.
+refuse_build() {
+    label=$1
+    jar=$2
+    needle=$3
+    shift 3
+    dest="$neg/dest"
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    echo previous >"$dest/existing"
+    for target in "$dest/fresh" "$dest/existing"; do
+        if bounded "$zjar" build "$jar" -o "$target" "$@" >"$neg/stdout" 2>"$neg/stderr"; then
+            fail "build accepted $label"
+        fi
+        [ ! -s "$neg/stdout" ] || fail "build wrote stdout for $label"
+        grep -qF -- "$needle" "$neg/stderr" || fail "$label: error does not contain '$needle': $(cat "$neg/stderr")"
+    done
+    [ "$(ls -A "$dest")" = existing ] || fail "$label: the refused build left files: $(ls -A "$dest")"
+    [ "$(cat "$dest/existing")" = previous ] || fail "$label: the refused build changed an existing file"
+}
+
+refuse_build truncated-class "$neg/bad-class.jar" 'com/example/Main.class'
+refuse_build truncated-archive "$neg/truncated.jar" 'NoEndOfCentralDirectory'
+refuse_build missing-class "$first_jar" 'com/example/Gone.class' --main-class com.example.Gone
+
+for dir in "$root"/fixtures/negative/*/; do
+    dir=${dir%/}
+    name=$(basename "$dir")
+    fixture_jar "$dir" "$neg/$name" "$name"
+    while IFS= read -r needle; do
+        refuse_build "$name" "$neg/$name/$name.jar" "$needle"
+    done <"$dir/expected.stderr"
+done
+
+# The manifest is checked even when --main-class names the entry class.
+for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
+    printf '%s\n' "$header" >"$neg/manifest.txt"
+    jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
+    refuse_build "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF' --main-class com.example.Main
+done
+
+# The linker step fails: the output path is a directory that is not empty.
+mkdir -p "$neg/occupied/inside"
+if bounded "$zjar" build "$first_jar" -o "$neg/occupied" >"$neg/stdout" 2>"$neg/stderr"; then
+    fail "build replaced a directory"
+fi
+[ -d "$neg/occupied/inside" ] || fail "build removed a directory at the output path"
+[ -z "$(find "$neg" -maxdepth 1 -name 'occupied.zjar-*')" ] || fail "build left its scratch directory"
+echo "fixtures: ok: negative builds leave no output"
+echo "fixtures: $count passed"

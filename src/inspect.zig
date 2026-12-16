@@ -2,13 +2,15 @@
 //! invoking a linker or writing anything (plan.md section 2, task 7).
 //!
 //! It covers the archive, the manifest, a full format check of every class
-//! file (the same parser `build` uses) and entry-point selection. CFG,
-//! verifier and reachability output land with those stages.
+//! file (the same parser `build` uses), entry-point selection and the methods
+//! reachable from that entry. A method the milestone 1 subset cannot compile
+//! is a note here; `build` will refuse it.
 
 const std = @import("std");
 const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
 const classfile = @import("classfile.zig");
+const program = @import("program.zig");
 const safe = @import("text.zig").safe;
 
 /// Milestone 1 baseline: Java 17 class files (plan.md section 2). Whether
@@ -117,16 +119,58 @@ pub fn run(
             try notes.append(gpa, try std.fmt.allocPrint(gpa, "Class-Path: {f} (external classpath is refused in milestone 1)", .{safe(v)}));
     }
 
+    var entry_name: ?[]const u8 = null;
     if (opts.main_class) |name| {
         try out.print("main-class: {f} (from --main-class)\n", .{safe(name)});
         try entryPoint(gpa, arena, &archive, name, "--main-class", out, &notes, diag);
+        entry_name = name;
     } else if (main_class) |name| {
         try out.print("main-class: {f}\n", .{safe(name)});
         try entryPoint(gpa, arena, &archive, name, "Main-Class", out, &notes, diag);
+        entry_name = name;
     } else {
         try out.print("main-class: none ({s}; pass --main-class)\n", .{if (m == null) "no META-INF/MANIFEST.MF" else "no Main-Class in the manifest"});
         try out.writeAll("entry-point: none\n");
     }
+
+    var reachable: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (reachable.items) |line| gpa.free(line);
+        reachable.deinit(gpa);
+    }
+    if (entry_name) |name| {
+        var vdiag: program.Diag = .{};
+        defer vdiag.deinit(gpa);
+        if (program.load(gpa, bytes, name, .{}, &vdiag)) |loaded| {
+            var prog = loaded;
+            defer prog.deinit();
+            if (prog.skipped or prog.methods.len == 0) {
+                try reachable.append(gpa, try gpa.dupe(u8, "none"));
+            } else {
+                for (prog.methods) |meth| {
+                    try reachable.append(gpa, try std.fmt.allocPrint(gpa, "{f}.{f}{f}", .{ safe(meth.class_name), safe(meth.method_name), safe(meth.descriptor) }));
+                }
+            }
+        } else |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.EntryNotFound, error.MainMethodNotFound, error.MainMethodNotPublicStatic, error.BadMainClassName => {
+                try reachable.append(gpa, try gpa.dupe(u8, "none"));
+            },
+            else => {
+                if (program.failureKind(err) != null) {
+                    var msg: std.Io.Writer.Allocating = .init(gpa);
+                    defer msg.deinit();
+                    try program.writeError(&vdiag, err, &msg.writer);
+                    try notes.append(gpa, try gpa.dupe(u8, msg.written()));
+                }
+                try reachable.append(gpa, try gpa.dupe(u8, "none"));
+            },
+        }
+    } else {
+        try reachable.append(gpa, try gpa.dupe(u8, "none"));
+    }
+    try out.writeAll("reachable:\n");
+    for (reachable.items) |line| try out.print("  {s}\n", .{line});
 
     try out.print("methods: {d} (bytecode {d} bytes)\n", .{ n_methods, n_code_bytes });
 
@@ -265,6 +309,8 @@ test "report for a minimal executable JAR" {
         \\entries: 4 (classes 2, directories 1, other 1)
         \\main-class: com.example.Main
         \\entry-point: com/example/Main.main([Ljava/lang/String;)V
+        \\reachable:
+        \\  com/example/Main.main([Ljava/lang/String;)V
         \\methods: 1 (bytecode 1 bytes)
         \\class-file versions:
         \\  61.0: 2 class(es)
