@@ -39,6 +39,8 @@ public final class Main {
     }
 
     public static void main(String[] args) {
+        System.out.println(Ops.jumps(23));
+        System.out.println(Ops.constants(Integer.MAX_VALUE));
         all(1, 2, 3, 4);
         all(-7, 1000003, Integer.MIN_VALUE, Integer.MAX_VALUE);
         longs(1, 2, 3, 4);

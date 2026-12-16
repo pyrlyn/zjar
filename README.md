@@ -60,6 +60,10 @@ mise run test:integers -- 0x5eed17
 
 [The coverage check](scripts/coverage.awk) reads the arithmetic, conversion and comparison rows of [the support table](docs/support.md) and checks `javap -p -s -c` on each JAR. It follows straight-line calls from `main` through `run` to each printed helper result. Each helper must execute the expected instruction immediately after loading its parameters. A control recompiles one program without the addition in `op_iadd` and requires rejection even though `mix` still adds.
 
+For [stack-ops](fixtures/ints/stack-ops/coverage.txt) and [wide-locals](fixtures/ints/wide-locals/coverage.txt), each row lists a method with its JVM descriptor and the instructions it must execute. [Trace.java](scripts/Trace.java) uses the Java Debug Interface to set a one-shot breakpoint at the first `javap` offset of each listed instruction in that method. A second Java 17 interpreter run must hit every breakpoint and match the ordinary oracle. The negative control skips a call to `Ops.jumps` while preserving the call site and output. See `build/fixtures/ints/<case>/javap.txt` and `hits` for the disassembly and observed offsets.
+
+[The combined check](scripts/check-coverage.awk) requires coverage for every supported opcode, counting the five supported forms of `wide` separately. This checks at least one execution per instruction form. It does not measure every possible operand, branch path or bytecode offset.
+
 Look in `build/fixtures/seeded/<case>/` or `build/integers/seeded/<case>/` for the source, JAR, disassembly, and separate stdout, stderr and status files for Java and both binaries. Each line of `results` identifies the method, instruction and input behind the corresponding output line.
 
 ```bash

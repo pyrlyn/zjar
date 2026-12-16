@@ -5,7 +5,7 @@ import jdk.internal.org.objectweb.asm.Label;
 import jdk.internal.org.objectweb.asm.MethodVisitor;
 import jdk.internal.org.objectweb.asm.Opcodes;
 
-/** Writes com/example/Ops.class: stack instructions that javac uses only with long, arrays or fields. */
+/** Writes com/example/Ops.class with stack forms and encodings that javac rarely emits. */
 public final class Gen implements Opcodes {
     private static ClassWriter cw;
 
@@ -34,6 +34,8 @@ public final class Gen implements Opcodes {
         longOp("dup2X2IntInt", DUP2_X2, "JII", "IIJII");
         longOp("dup2X2IntLong", DUP2_X2, "IIJ", "JIIJ");
         longOp("dup2X2Long", DUP2_X2, "JJ", "JJJ");
+        jumps();
+        constants();
         cw.visitEnd();
         Path out = Path.of(args[0], "com", "example", "Ops.class");
         Files.createDirectories(out.getParent());
@@ -114,6 +116,49 @@ public final class Gen implements Opcodes {
         m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
         m.visitInsn(POP);
         m.visitInsn(RETURN);
+        end(m);
+    }
+
+    /** Take both jump widths with a live int. Falling through changes the result. */
+    private static void jumps() {
+        MethodVisitor m = begin("jumps", "(I)I");
+        Label twice = new Label();
+        Label finish = new Label();
+        m.visitVarInsn(ILOAD, 0);
+        // ASM accepts the explicit JVM opcode even for a short displacement.
+        m.visitJumpInsn(0xc8, twice); // goto_w
+        m.visitLabel(finish);
+        m.visitFrame(F_SAME1, 0, null, 1, new Object[] {INTEGER});
+        m.visitIntInsn(BIPUSH, 7);
+        m.visitInsn(ISUB);
+        m.visitInsn(IRETURN);
+        m.visitLabel(twice);
+        m.visitFrame(F_SAME1, 0, null, 1, new Object[] {INTEGER});
+        m.visitInsn(ICONST_2);
+        m.visitInsn(IMUL);
+        m.visitJumpInsn(GOTO, finish);
+        end(m);
+    }
+
+    /** Feed every short int constant and both pool index widths into the result. */
+    private static void constants() {
+        MethodVisitor m = begin("constants", "(I)I");
+        m.visitVarInsn(ILOAD, 0);
+        for (int op = ICONST_M1; op <= ICONST_5; op++) {
+            m.visitIntInsn(BIPUSH, 31);
+            m.visitInsn(IMUL);
+            m.visitInsn(op);
+            m.visitInsn(IADD);
+        }
+        m.visitIntInsn(SIPUSH, -12345);
+        m.visitInsn(IXOR);
+        m.visitLdcInsn(0x76543210);
+        m.visitInsn(IADD);
+        // Force the next integer past constant-pool index 255 (ldc_w).
+        for (int i = 0; i < 256; i++) cw.newConst(i);
+        m.visitLdcInsn(0x89abcdef);
+        m.visitInsn(IXOR);
+        m.visitInsn(IRETURN);
         end(m);
     }
 

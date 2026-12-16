@@ -1,0 +1,20 @@
+Ops.pop:(IIII)I pop iload_0 iload_1 iload_2 iload_3 ireturn
+Ops.pop2:(IIII)I pop2
+Ops.dup:(IIII)I dup
+Ops.dupX1:(IIII)I dup_x1
+Ops.dupX2:(IIII)I dup_x2
+Ops.dup2:(IIII)I dup2
+Ops.dup2X1:(IIII)I dup2_x1
+Ops.dup2X2:(IIII)I dup2_x2
+Ops.swap:(IIII)I swap
+Ops.pop2Long:(JJ)J pop2 nop lreturn
+Ops.dup2Long:(J)J dup2
+Ops.dupX2Long:(JI)J dup_x2
+Ops.dup2X1Long:(IJ)J dup2_x1
+Ops.dup2X2IntInt:(JII)J dup2_x2
+Ops.dup2X2IntLong:(IIJ)J dup2_x2
+Ops.dup2X2Long:(JJ)J dup2_x2
+Ops.printTwice:(I)V getstatic invokevirtual return
+Ops.jumps:(I)I goto_w goto
+Ops.constants:(I)I iconst_m1 iconst_0 iconst_1 iconst_2 iconst_3 iconst_4 iconst_5 bipush sipush ldc ldc_w
+Main.main:([Ljava/lang/String;)V invokestatic return

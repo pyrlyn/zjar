@@ -1,0 +1,4 @@
+Main.many:(I)I istore_1 istore_2 istore_3 istore iload istore_w iload_w iinc_w lstore_w lload_w
+Main.even:(J)J lconst_1 ldc2_w lstore_0 lload_0 lstore_2 lload_2 lstore lload
+Main.odd:(IJ)J istore_0 lstore_1 lload_1 lstore_3 lload_3
+Main.main:([Ljava/lang/String;)V lconst_0 getstatic invokestatic invokevirtual return
