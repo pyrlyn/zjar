@@ -1,5 +1,6 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import jdk.internal.org.objectweb.asm.ClassWriter;
 import jdk.internal.org.objectweb.asm.Label;
 import jdk.internal.org.objectweb.asm.MethodVisitor;
@@ -38,8 +39,10 @@ public final class Gen implements Opcodes {
         jumps();
         constants();
         longSlots();
-        increments("increments", new int[] {255, 256}, new int[] {-32768, -129, -128, -1, 0, 1, 127, 128, 32767});
-        increments("highIncrements", new int[] {32767, 32768, 65534}, new int[] {-32768, 32767});
+        boolean skipZero = args.length == 2 && args[1].equals("--skip-zero");
+        increments("increments", new int[] {255, 256},
+                new int[] {-32768, -129, -128, -1, 0, 1, 127, 128, 32767}, skipZero);
+        increments("highIncrements", new int[] {32767, 32768, 65534}, new int[] {-32768, 32767}, false);
         cw.visitEnd();
         Path out = Path.of(args[0], "com", "example", "Ops.class");
         Files.createDirectories(out.getParent());
@@ -176,13 +179,26 @@ public final class Gen implements Opcodes {
     }
 
     /** Restart from the input and print each result so opposite increments cannot cancel. */
-    private static void increments(String name, int[] slots, int[] deltas) {
+    private static void increments(String name, int[] slots, int[] deltas, boolean skipZero) {
         MethodVisitor m = begin(name, "(I)V");
         for (int slot : slots) {
             for (int delta : deltas) {
                 m.visitVarInsn(ILOAD, 0);
                 m.visitVarInsn(ISTORE, slot);
-                m.visitIincInsn(slot, delta);
+                if (skipZero && slot == 256 && delta == 0) {
+                    // Control: MAX skips just this no-op. MIN still executes it.
+                    Label print = new Label();
+                    m.visitVarInsn(ILOAD, 0);
+                    m.visitJumpInsn(IFGE, print);
+                    m.visitIincInsn(slot, delta);
+                    m.visitLabel(print);
+                    Object[] locals = new Object[slot + 1];
+                    Arrays.fill(locals, TOP);
+                    locals[0] = locals[slot] = INTEGER;
+                    m.visitFrame(F_FULL, locals.length, locals, 0, null);
+                } else {
+                    m.visitIincInsn(slot, delta);
+                }
                 m.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
                 m.visitVarInsn(ILOAD, slot);
                 m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(I)V", false);
