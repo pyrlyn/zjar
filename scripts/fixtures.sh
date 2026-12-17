@@ -343,7 +343,7 @@ if [ "$extra" != 0 ]; then
 fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
-    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out/doubles/divide-compare/hits" || fail "incomplete instruction coverage"
+    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits || fail "incomplete instruction coverage"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"

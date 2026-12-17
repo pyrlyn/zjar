@@ -9,6 +9,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.out.println((int) half(42.0));
+        System.out.println((float) half(42.0) < 30.0f ? 1 : 0);
     }
 }
