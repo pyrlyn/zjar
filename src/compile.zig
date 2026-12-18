@@ -1,7 +1,6 @@
 //! `zjar build`: one JAR, the milestone 1 subset, one arm64 Mach-O.
 //!
-//! A failure leaves the output path untouched. Division is refused.
-//! There is no JVM fallback.
+//! A failure leaves the output path untouched. There is no JVM fallback.
 
 const std = @import("std");
 const builtin = @import("builtin");
