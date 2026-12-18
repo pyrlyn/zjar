@@ -4,6 +4,8 @@ Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM byt
 
 **Status:** early development; milestone 1 is complete. `zjar build` compiles one small subset of a Java 17 JAR to an arm64 Mach-O. [docs/support.md](docs/support.md) lists what is supported, what is refused, and the commands from a JAR to a running program. No general Java compatibility or performance claim is made. The roadmap, scope and decisions are in [plan.md](plan.md).
 
+The documentation is an Obsidian vault that starts at [docs/Home.md](docs/Home.md).
+
 ## What works today
 
 - `zjar inspect app.jar [--main-class <name>]` reads a JAR with a bounded, read-only ZIP reader (stored and deflated entries, CRC-checked, size limits, no ZIP64, no extraction to disk) and parses the main section of `META-INF/MANIFEST.MF`.
