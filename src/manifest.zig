@@ -37,6 +37,15 @@ pub const Manifest = struct {
         }
         return null;
     }
+
+    /// `Main-Class` as the Java launcher uses it: without the whitespace
+    /// and control characters around the name (`String.trim`).
+    pub fn mainClass(m: *const Manifest) ?[]const u8 {
+        var name = m.get("Main-Class") orelse return null;
+        while (name.len != 0 and name[0] <= ' ') name = name[1..];
+        while (name.len != 0 and name[name.len - 1] <= ' ') name = name[0 .. name.len - 1];
+        return name;
+    }
 };
 
 fn validName(name: []const u8) bool {
@@ -125,6 +134,20 @@ test "LF and CR line endings, no trailing newline" {
     defer m2.deinit();
     try t.expectEqualStrings("lib/x.jar", m2.get("class-path").?);
     try t.expectEqualStrings("A", m2.get("Main-Class").?);
+}
+
+test "Main-Class is trimmed as the Java launcher trims it" {
+    var m = try parse(t.allocator, "Main-Class:  com.example.Main \t\r\nCreated-By:  x \r\n", null);
+    defer m.deinit();
+    try t.expectEqualStrings("com.example.Main", m.mainClass().?);
+    // Other headers keep their value as written.
+    try t.expectEqualStrings(" x ", m.get("Created-By").?);
+    var blank = try parse(t.allocator, "Main-Class:  \n", null);
+    defer blank.deinit();
+    try t.expectEqualStrings("", blank.mainClass().?);
+    var none = try parse(t.allocator, "Created-By: x\n", null);
+    defer none.deinit();
+    try t.expect(none.mainClass() == null);
 }
 
 test "multiple continuation lines are joined" {

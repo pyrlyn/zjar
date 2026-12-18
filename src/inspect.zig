@@ -123,7 +123,7 @@ pub fn run(
         };
         diag.entry = null;
         const mf = &m.?;
-        main_class = mf.get("Main-Class");
+        main_class = mf.mainClass();
         if (mf.get("Multi-Release")) |v| if (std.ascii.eqlIgnoreCase(v, "true"))
             try notes.append(gpa, try gpa.dupe(u8, "Multi-Release: true (multi-release JARs are refused in milestone 1)"));
         if (mf.get("Class-Path")) |v|
@@ -348,6 +348,22 @@ test "--main-class overrides the manifest" {
     try t.expect(std.mem.indexOf(u8, report, "entry-point: com/example/Other.main([Ljava/lang/String;)V\n") != null);
 
     try t.expectError(error.BadMainClassName, inspectToString(bytes, .{ .main_class = "com/example/Other" }, &diag));
+}
+
+test "whitespace around the manifest's Main-Class is ignored" {
+    const main = try testClass("com/example/Main", 61, 0, public_static);
+    defer t.allocator.free(main);
+    const bytes = try zip.testing.build(t.allocator, &.{
+        .{ .name = "META-INF/MANIFEST.MF", .data = "Main-Class:  com.example.Main \r\n" },
+        .{ .name = "com/example/Main.class", .data = main },
+    }, "");
+    defer t.allocator.free(bytes);
+    var diag: Diagnostic = .{};
+    const report = try inspectToString(bytes, .{}, &diag);
+    defer t.allocator.free(report);
+    try t.expect(std.mem.indexOf(u8, report, "main-class: com.example.Main\n") != null);
+    try t.expect(std.mem.indexOf(u8, report, "entry-point: com/example/Main.main([Ljava/lang/String;)V\n") != null);
+    try t.expect(std.mem.indexOf(u8, report, "notes:\n  none\n") != null);
 }
 
 test "entry-point problems are reported as notes" {

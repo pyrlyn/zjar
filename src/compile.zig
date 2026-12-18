@@ -87,5 +87,5 @@ fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Di
         diag.program.entry = try gpa.dupe(u8, "META-INF/MANIFEST.MF");
         return error.ClassPathUnsupported;
     }
-    return gpa.dupe(u8, override orelse mf.get("Main-Class") orelse return error.MainClassMissing);
+    return gpa.dupe(u8, override orelse mf.mainClass() orelse return error.MainClassMissing);
 }
