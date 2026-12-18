@@ -70,7 +70,10 @@ fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Di
     defer archive.deinit(gpa);
     const entry = archive.find("META-INF/MANIFEST.MF") orelse
         return gpa.dupe(u8, override orelse return error.MainClassMissing);
-    const data = try archive.read(gpa, entry);
+    const data = archive.read(gpa, entry) catch |err| {
+        diag.program.entry = try gpa.dupe(u8, entry.name);
+        return err;
+    };
     defer gpa.free(data);
     var line: usize = 0;
     var mf = manifest.parse(gpa, data, &line) catch |err| {
@@ -88,4 +91,16 @@ fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Di
         return error.ClassPathUnsupported;
     }
     return gpa.dupe(u8, override orelse mf.mainClass() orelse return error.MainClassMissing);
+}
+
+test "a manifest that cannot be read is named" {
+    const t = std.testing;
+    const bytes = try zip.testing.build(t.allocator, &.{
+        .{ .name = "META-INF/MANIFEST.MF", .data = "Main-Class: a.B\n", .crc_override = 1 },
+    }, "");
+    defer t.allocator.free(bytes);
+    var diag: Diag = .{};
+    defer diag.deinit(t.allocator);
+    try t.expectError(error.CrcMismatch, mainClass(t.allocator, bytes, null, &diag));
+    try t.expectEqualStrings("META-INF/MANIFEST.MF", diag.location().entry.?);
 }
