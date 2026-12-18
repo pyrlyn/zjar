@@ -23,9 +23,13 @@ pub const LinkError = error{
     Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.RenameError ||
     Io.Cancelable || Io.UnexpectedError;
 
+// zjar_uncaught_div_by_zero prints the first line `java -jar` prints for an
+// uncaught ArithmeticException from a zero divisor, without the stack
+// trace, and exits with the JVM's status 1.
 const shim =
     \\#include <stdio.h>
     \\#include <stdint.h>
+    \\#include <stdlib.h>
     \\void zjar_println_int(int32_t v) {
     \\    printf("%d\n", (int)v);
     \\    fflush(stdout);
@@ -33,6 +37,11 @@ const shim =
     \\void zjar_println_long(int64_t v) {
     \\    printf("%lld\n", (long long)v);
     \\    fflush(stdout);
+    \\}
+    \\__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
+    \\    fflush(stdout);
+    \\    fputs("Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n", stderr);
+    \\    exit(1);
     \\}
     \\extern void zjar_entry(void);
     \\int main(void) {

@@ -148,14 +148,19 @@ pub const Bin = enum {
     add,
     sub,
     mul,
-    /// Only of doubles. It cannot throw, unlike the integer divisions.
-    div,
     @"and",
     @"or",
     xor,
     shl,
     shr,
     ushr,
+    /// Of integers: signed, rounding toward zero. A zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE / -1` is `MIN_VALUE`. Of doubles it
+    /// cannot throw.
+    div,
+    /// Only of integers. Has the sign of the dividend. A zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE % -1` is 0.
+    rem,
 
     pub fn isShift(op: Bin) bool {
         return op == .shl or op == .shr or op == .ushr;
@@ -635,13 +640,15 @@ fn exec(
             if (locals[slot] != .int) return mark(spot, code, in, error.BadStack);
             return .{ .iinc = .{ .local = slot, .by = @intCast(in.imm) } };
         },
-        0x60, 0x61, 0x64, 0x65, 0x68, 0x69, 0x78...0x83 => {
+        0x60, 0x61, 0x64, 0x65, 0x68, 0x69, 0x6c, 0x6d, 0x70, 0x71, 0x78...0x83 => {
             // Each pair is the int form and then the long form.
             const ty: Prim = if (in.op & 1 == 0) .int else .long;
             const op: Bin = switch (in.op & ~@as(u8, 1)) {
                 0x60 => .add,
                 0x64 => .sub,
                 0x68 => .mul,
+                0x6c => .div,
+                0x70 => .rem,
                 0x78 => .shl,
                 0x7a => .shr,
                 0x7c => .ushr,
@@ -1702,13 +1709,28 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "idiv is a real instruction this stage refuses" {
-    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6c\xac", 2, 0, null, 2);
-    try t.expectEqualStrings("idiv", opcode.describe(0x6c).name);
+test "fdiv is a real instruction this stage refuses" {
+    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6e\xac", 2, 0, null, 2);
+    try t.expectEqualStrings("fdiv", opcode.describe(0x6e).name);
 }
 
-test "unreachable idiv is not compiled and is not a refusal" {
-    const got = try run("()V", "\xb1\x6c", 1, 0, null);
+test "integer division and remainder take two values of their width" {
+    // iload_0 iload_1 idiv iload_0 iload_1 irem iadd ireturn
+    const ints = try run("(II)I", "\x1a\x1b\x6c\x1a\x1b\x70\x60\xac", 3, 2, null);
+    defer ints.arena.deinit();
+    try t.expect(ints.insts[2].op.bin.op == .div and ints.insts[2].op.bin.ty == .int);
+    try t.expect(ints.insts[5].op.bin.op == .rem and ints.insts[5].op.bin.ty == .int);
+    // lload_0 lload_2 ldiv lload_0 lload_2 lrem ladd lreturn
+    const longs = try run("(JJ)J", "\x1e\x20\x6d\x1e\x20\x71\x61\xad", 6, 4, null);
+    defer longs.arena.deinit();
+    try t.expect(longs.insts[2].op.bin.op == .div and longs.insts[2].op.bin.ty == .long);
+    try t.expect(longs.insts[5].op.bin.op == .rem and longs.insts[5].op.bin.ty == .long);
+    // An int divisor under a long dividend is malformed.
+    try expectFail(error.BadStack, "(JI)J", "\x1e\x1c\x6d\xad", 3, 3, null, 2);
+}
+
+test "unreachable fdiv is not compiled and is not a refusal" {
+    const got = try run("()V", "\xb1\x6e", 1, 0, null);
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 1), got.insts.len);
     try t.expect(got.insts[0].op == .ret);

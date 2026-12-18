@@ -5,6 +5,15 @@
 //! Arithmetic wraps without `nsw` or `nuw`. Shifts are already masked
 //! in the IR. Floating-point instructions carry no fast-math flags: those
 //! let LLVM ignore a NaN or the sign of a zero, which Java programs can see.
+//!
+//! `sdiv` and `srem` are undefined in LLVM for a zero divisor and for
+//! `MIN_VALUE / -1`, so neither reaches them. A zero divisor branches to the
+//! function's `div0` block, which ends the program as an uncaught
+//! `ArithmeticException` would; the verifier refuses exception handlers, so
+//! no Java code could catch it. A divisor of -1 divides by 1 instead, and the
+//! result is the wrapping negation of the dividend (for `div`) or 0 (for
+//! `rem`). Each check splits the block; the part after the last check holds
+//! the block's terminator, so phis name that label.
 
 const std = @import("std");
 const lower = @import("lower.zig");
@@ -20,6 +29,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
     try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n");
+    try w.writeAll("declare void @zjar_uncaught_div_by_zero() noreturn nounwind cold\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n\n");
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
     // `main` has no parameters here and returns void.
@@ -54,13 +64,17 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 if (pred == lower.entry_pred) {
                     try w.writeAll(", %entry ]");
                 } else {
-                    try w.print(", %b{d} ]", .{f.blocks[pred].at});
+                    try w.writeAll(", %");
+                    try writeExitLabel(w, f.blocks[pred]);
+                    try w.writeAll(" ]");
                 }
             }
             try w.writeAll("\n");
         }
         for (b.effects) |e| switch (e) {
-            .bin => |bin| {
+            .bin => |bin| if (isDivision(e)) {
+                try emitDivision(w, f, bin.dst, bin.op == .rem, tyName(bin.ty), bin.lhs, bin.rhs);
+            } else {
                 try w.print("  %v{d} = {s} {s} ", .{ bin.dst, binName(bin.op, bin.ty), tyName(bin.ty) });
                 try writeVal(w, f, bin.lhs);
                 try w.writeAll(", ");
@@ -165,7 +179,47 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
             },
         }
     }
+    if (hasDivision(f)) try w.writeAll("div0:\n  call void @zjar_uncaught_div_by_zero()\n  unreachable\n");
     try w.writeAll("}\n\n");
+}
+
+fn emitDivision(w: *std.Io.Writer, f: lower.Func, dst: lower.Value, rem: bool, ty: []const u8, lhs: lower.Value, rhs: lower.Value) std.Io.Writer.Error!void {
+    try w.print("  %v{d}.zero = icmp eq {s} ", .{ dst, ty });
+    try writeVal(w, f, rhs);
+    try w.print(", 0\n  br i1 %v{d}.zero, label %div0, label %v{d}.ok\nv{d}.ok:\n", .{ dst, dst, dst });
+    try w.print("  %v{d}.m1 = icmp eq {s} ", .{ dst, ty });
+    try writeVal(w, f, rhs);
+    try w.print(", -1\n  %v{d}.d = select i1 %v{d}.m1, {s} 1, {s} ", .{ dst, dst, ty, ty });
+    try writeVal(w, f, rhs);
+    try w.print("\n  %v{d}.q = {s} {s} ", .{ dst, if (rem) "srem" else "sdiv", ty });
+    try writeVal(w, f, lhs);
+    try w.print(", %v{d}.d\n", .{dst});
+    if (rem) {
+        try w.print("  %v{d} = select i1 %v{d}.m1, {s} 0, {s} %v{d}.q\n", .{ dst, dst, ty, ty, dst });
+    } else {
+        try w.print("  %v{d}.n = sub {s} 0, %v{d}.q\n", .{ dst, ty, dst });
+        try w.print("  %v{d} = select i1 %v{d}.m1, {s} %v{d}.n, {s} %v{d}.q\n", .{ dst, dst, ty, dst, ty, dst });
+    }
+}
+
+/// An integer division or remainder. `ddiv` is one `fdiv`: it never traps.
+fn isDivision(e: lower.Effect) bool {
+    return e == .bin and e.bin.ty != .double and (e.bin.op == .div or e.bin.op == .rem);
+}
+
+fn hasDivision(f: lower.Func) bool {
+    for (f.blocks) |b| for (b.effects) |e| if (isDivision(e)) return true;
+    return false;
+}
+
+/// The label of the part of `b` that holds its terminator.
+fn writeExitLabel(w: *std.Io.Writer, b: lower.Block) std.Io.Writer.Error!void {
+    var i = b.effects.len;
+    while (i > 0) {
+        i -= 1;
+        if (isDivision(b.effects[i])) return w.print("v{d}.ok", .{b.effects[i].bin.dst});
+    }
+    try w.print("b{d}", .{b.at});
 }
 
 fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Error!void {
@@ -186,7 +240,10 @@ fn binName(op: bytecode.Bin, ty: bytecode.Prim) []const u8 {
         .add => if (double) "fadd" else "add",
         .sub => if (double) "fsub" else "sub",
         .mul => if (double) "fmul" else "mul",
-        .div => "fdiv",
+        // Integer `div` and `rem` are written by emitDivision, never as one
+        // instruction. `drem` is refused by the opcode table.
+        .div => if (double) "fdiv" else unreachable,
+        .rem => unreachable,
         .@"and" => "and",
         .@"or" => "or",
         .xor => "xor",

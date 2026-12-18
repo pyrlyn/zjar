@@ -26,9 +26,14 @@ public final class Generate {
         final StringBuilder prints = new StringBuilder();
 
         void add(String opcode, String result, String expression) {
+            add(opcode, result, expression, "y");
+        }
+
+        // `divisor` is the expression the driver passes for y.
+        void add(String opcode, String result, String expression, String divisor) {
             methods.append("    static " + result + " op_" + opcode + "(" + type + " x, "
                     + type + " y, int n) { return " + expression + "; }\n");
-            prints.append("        System.out.println(op_" + opcode + "(x, y, n));\n");
+            prints.append("        System.out.println(op_" + opcode + "(x, " + divisor + ", n));\n");
         }
 
         Probes(String type) {
@@ -37,6 +42,13 @@ public final class Generate {
             add(prefix + "add", type, "x + y");
             add(prefix + "sub", type, "x - y");
             add(prefix + "mul", type, "x * y");
+            // The driver must not branch, so it turns a zero y into 1 with
+            // arithmetic: (y | -y) >>> (width - 1) is 1 exactly when y != 0.
+            // Every other divisor, MIN_VALUE / -1 included, reaches the probe
+            // unchanged. fixtures/throws/ covers zero divisors.
+            String nonzero = "y + (((y | -y) >>> " + (type.equals("long") ? 63 : 31) + ") ^ 1)";
+            add(prefix + "div", type, "x / y", nonzero);
+            add(prefix + "rem", type, "x % y", nonzero);
             add(prefix + "neg", type, "-x");
             add(prefix + "and", type, "x & y");
             add(prefix + "or", type, "x | y");

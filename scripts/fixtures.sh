@@ -4,8 +4,11 @@
 #
 # Output goes to build/fixtures/<suite>/<name>/. Fixture JARs are never
 # checked in (plan.md section 2, task 8). Positive fixtures are also compiled
-# with `zjar build` and compared with the JVM oracle. Negative fixtures must
-# fail without leaving an output file.
+# with `zjar build` and compared with the JVM oracle. A fixture with an
+# `expected.exception` file ends in an uncaught exception: that file holds the
+# first stderr line of `java -jar`, the exit status must be 1, and the stack
+# trace below the first line is not compared. Negative fixtures must fail
+# without leaving an output file.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -226,7 +229,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/throws/*/
 fi
 count=0
 for dir do
@@ -235,6 +238,11 @@ for dir do
     suite=$(basename "$(dirname "$dir")")
     work="$out/$suite/$name"
     context="method=main instruction=invokestatic"
+    exception=
+    if [ -f "$dir/expected.exception" ]; then
+        exception=$(cat "$dir/expected.exception")
+        [ -n "$exception" ] || fail "$suite/$name: empty expected.exception"
+    fi
     fixture_jar "$dir" "$work" "$name"
     if [ "$suite" = seeded ]; then
         if ! coverage "$work/$name.jar" "$work" >"$work/results" 2>"$work/coverage.stderr"; then
@@ -248,6 +256,11 @@ for dir do
     status=0
     bounded java -Xint -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
+    if [ -n "$exception" ]; then
+        [ "$status" = 1 ] || fail "$suite/$name: Java exited $status, expected 1 for an uncaught exception"
+        [ "$(head -n 1 "$work/oracle.stderr")" = "$exception" ] \
+            || fail "$suite/$name: JVM stderr does not start with expected.exception: $(head -n 1 "$work/oracle.stderr")"
+    fi
     if [ "$suite" = seeded ]; then
         [ "$status" = 0 ] || fail "Java exited $status: $(cat "$work/oracle.stderr")"
         [ "$(wc -l <"$work/oracle.stdout")" -eq "$(wc -l <"$work/results")" ] \
@@ -322,8 +335,14 @@ for dir do
             fi
             fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         fi
-        cmp -s "$work/oracle.stderr" "$native.stderr" \
-            || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
+        if [ -n "$exception" ]; then
+            # Only the first line: zjar prints no stack trace.
+            printf '%s\n' "$(head -n 1 "$work/oracle.stderr")" | cmp -s - "$native.stderr" \
+                || fail "$suite/$name: native stderr (--opt $opt) is not the first line of the JVM's: $(cat "$native.stderr")"
+        else
+            cmp -s "$work/oracle.stderr" "$native.stderr" \
+                || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
+        fi
         [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
 
         # Repeatability: the same JAR gives the same bytes under another name.

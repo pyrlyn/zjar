@@ -5,9 +5,9 @@
 //! correct class file this stage refuses. A byte that is not an opcode is
 //! malformed input, not an unsupported feature.
 //!
-//! `idiv`, `irem`, `ldiv` and `lrem` require support for both caught and
-//! uncaught `ArithmeticException`. They remain unsupported for now
-//! (plan.md section 12).
+//! `idiv`, `irem`, `ldiv` and `lrem` are supported because the verifier
+//! refuses exception handlers: a zero divisor always ends the program with
+//! an uncaught `ArithmeticException` (plan.md section 12).
 //!
 //! `getstatic` and `invokevirtual` are marked supported only so the
 //! `System.out.println` patterns can be recognized. Any other use is
@@ -68,7 +68,7 @@ const supported = blk: {
         0x09, 0x0a, 0x14, // lconst ldc2_w (not a dynamic constant)
         0x16, 0x1e, 0x1f, 0x20, 0x21, // lload
         0x37, 0x3f, 0x40, 0x41, 0x42, // lstore
-        0x61, 0x65, 0x69, 0x75, // ladd lsub lmul lneg
+        0x61, 0x65, 0x69, 0x6d, 0x71, 0x75, // ladd lsub lmul ldiv lrem lneg
         0x79, 0x7b, 0x7d, // lshl lshr lushr
         0x7f, 0x81, 0x83, // land lor lxor
         0x85, 0x88, 0x94, // i2l l2i lcmp
@@ -83,7 +83,7 @@ const supported = blk: {
         0xc4, // wide, of the supported instructions it can modify
         0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, // pop pop2 dup* swap
         0x91, 0x92, 0x93, // i2b i2c i2s
-        0x60, 0x64, 0x68, 0x74, // iadd isub imul ineg
+        0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, // iadd isub imul idiv irem ineg
         0x78, 0x7a, 0x7c, // ishl ishr iushr
         0x7e, 0x80, 0x82, // iand ior ixor
         0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, // if*
@@ -352,8 +352,8 @@ test "opcode table classifies every byte" {
     // nop .. jsr_w, with no holes.
     try t.expectEqual(@as(usize, 0xca), valid);
     try t.expect(describe(0x60).supported); // iadd
-    try t.expect(!describe(0x6c).supported); // idiv
-    try t.expect(!describe(0x70).supported); // irem
+    for ([_]u8{ 0x6c, 0x6d, 0x70, 0x71 }) |op| try t.expect(describe(op).supported); // idiv ldiv irem lrem
+    try t.expect(!describe(0x6e).supported); // fdiv
     try t.expect(describe(0x6f).supported); // ddiv
     try t.expect(!describe(0x73).supported); // drem
     try t.expectEqualStrings("idiv", describe(0x6c).name);
