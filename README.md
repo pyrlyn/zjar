@@ -114,7 +114,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 
 [`double`](docs/support.md#floating-point) has arithmetic except `%`, comparisons and conversions from and to `int` and `long`. `drem`, `println(double)` and `float` are refused.
 
-A zero divisor in [integer division or remainder](docs/support.md#division) ends the program with status 1 and the first line of the JVM's report, `Exception in thread "main" java.lang.ArithmeticException: / by zero`, without a stack trace. Exception handlers are refused, so no compiled code could catch it. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions other than that uncaught one, no JNI, no reflection, no threads, and no general JDK. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
+A zero divisor in [integer division or remainder](docs/support.md#division) ends the program with status 1 and the first line of the JVM's report, `Exception in thread "main" java.lang.ArithmeticException: / by zero`, without a stack trace. Exception handlers are refused, so no compiled code could catch it. Static methods of interfaces are refused. A class whose method is called must have only superclasses and interfaces from the same JAR (or `java/lang/Object`), and none of them may have a static initializer that does anything. There is no heap, no objects beyond the println receiver, no fields, no exceptions other than that uncaught one, no JNI, no reflection, no threads, and no general JDK. Recursion that overflows the stack does not raise `StackOverflowError`: the native program crashes, or keeps running if LLVM turned the recursion into a loop. Reference counting is not in this stage, because nothing is allocated. A proposed policy for weak fields and cycles under ARC is in [docs/arc-weak-policy.md](docs/arc-weak-policy.md) and is not decided. The JIT slice is described in [docs/jit-next.md](docs/jit-next.md) and is not implemented.
 
 ## Layout
 
@@ -137,6 +137,7 @@ A zero divisor in [integer division or remainder](docs/support.md#division) ends
 | `fixtures/<suite>/<name>/` | Java sources of a fixture, the expected JVM stdout and, for an uncaught exception, the first stderr line |
 | `scripts/fixtures.sh` | Builds fixtures and records the JVM oracle |
 | `docs/support.md` | Supported input and instructions, refusals, error kinds |
+| `docs/arc-weak-policy.md` | Proposal (not decided): how fields become weak under ARC and what happens to cycles |
 | `ci/ci.cue` | Source of `.github/workflows/ci.yml`; regenerate with `mise run ci:gen` |
 
 ## CI
