@@ -1,14 +1,14 @@
-# Proposal: weak fields and cycles under ARC
+# Policy: weak fields and cycles under ARC
 
-Status: **proposal, partly decided.** Rule 3 (refuse unanswered cycles) was decided by the owner on 2026-12-20 and is recorded in [plan.md section 12](../plan.md#12-ownership-and-decision-log). The other rules are still proposals. This document answers [plan.md open question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15. The owner decides; until then nothing here is binding, and no object support depends on it yet.
+Status: **adopted.** The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off. No object support exists yet, so nothing here is implemented. This document answers [plan.md open question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15. The owner decides; until then nothing here is binding, and no object support depends on it yet.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
 ## The problem in one paragraph
 
-Java has no weak fields: every reference field is strong, and the JVM reclaims cycles with its collector. Zjar decided to prevent cycles by making back-pointers weak, but bytecode does not say which field is a back-pointer. If Zjar guesses wrong, either a cycle leaks (memory only), or a weak field is read after its referent was freed while Java would still see the object. The second case changes program behavior. This proposal makes weakness explicit, finds possible cycles at build time, and turns every case Zjar cannot prove safe into a diagnostic. Nothing becomes weak silently.
+Java has no weak fields: every reference field is strong, and the JVM reclaims cycles with its collector. Zjar decided to prevent cycles by making back-pointers weak, but bytecode does not say which field is a back-pointer. If Zjar guesses wrong, either a cycle leaks (memory only), or a weak field is read after its referent was freed while Java would still see the object. The second case changes program behavior. This policy makes weakness explicit, finds possible cycles at build time, and turns every case Zjar cannot prove safe into a diagnostic. Nothing becomes weak silently.
 
-## Proposed rules
+## Rules
 
 ### 1. A field is weak only when declared weak
 
@@ -58,22 +58,24 @@ An `acyclic` assertion can be wrong too, and that leaks. In test and debug build
 - `java.lang.ref.WeakReference` and `SoftReference` are library classes. Their referent slot is weak, and clearing it is legal Java behavior, so rule 4's trap does not apply to them. Under ARC a soft reference clears as soon as the last strong reference is gone, which is earlier than on a JVM. Tests must not depend on that timing.
 - Weak array elements, weak static fields and per-instance strength are not proposed. Each can be added later with its own declaration form.
 - Finalization, `Cleaner`, atomic counts and decrements on exception unwinding stay with question 15.
-- Deterministic reclamation (question 14): under this proposal, the timing of frees is an implementation detail that programs must not observe. Only rule 4's check and the debug leak report observe it, and both report errors rather than produce behavior.
+- Deterministic reclamation (question 14, still open): this policy suggests treating the timing of frees as an implementation detail that programs must not observe. Only rule 4's check and the debug leak report observe it, and both report errors rather than produce behavior.
 
-## Decisions the owner would record
+## Decisions recorded
 
-If accepted, the entry in plan.md section 12 would say:
+plan.md section 12 records, on 2026-12-20:
 
 1. Weak fields are declared in an ownership file (plus Zjar's own library declarations) and are never inferred.
 2. `build` refuses any possible cycle reachable from `main` that is neither broken by a weak field nor asserted `acyclic`.
 3. Weak fields are zeroing, and reading one the runtime cleared stops the program with a diagnostic, in every build mode.
 4. Debug and test builds report leaked cycles at exit; release builds do not.
 
-Item 2 was decided on 2026-12-20. Points still open: items 1, 3 and 4, whether rule 4's check may be turned off, and the file format and name of the ownership file.
+They are recorded as two entries: the first for rule 3, the second for all rules, including rule 6 (suggestions are text only).
+
+Still open: whether rule 4's check may be turned off, and the file format and name of the ownership file.
 
 ## References
 
 - [The Swift Programming Language: Automatic Reference Counting](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/automaticreferencecounting/) — `weak` and `unowned` references.
 - [Clang: Objective-C Automatic Reference Counting](https://clang.llvm.org/docs/AutomaticReferenceCounting.html) — `__weak` zeroing semantics.
 - [JVMS 17, chapter 4](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html) — field descriptors and attributes used to identify fields.
-- David F. Bacon and V. T. Rajan, *Concurrent Cycle Collection in Reference Counted Systems*, ECOOP 2001 — the cycle collector this proposal deliberately does not add.
+- David F. Bacon and V. T. Rajan, *Concurrent Cycle Collection in Reference Counted Systems*, ECOOP 2001 — the cycle collector this policy deliberately does not add.
