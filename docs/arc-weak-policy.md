@@ -1,6 +1,6 @@
 # Proposal: weak fields and cycles under ARC
 
-Status: **proposal, not decided.** This document answers [plan.md open question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15. The owner decides; until then nothing here is binding, and no object support depends on it yet.
+Status: **proposal, partly decided.** Rule 3 (refuse unanswered cycles) was decided by the owner on 2026-12-20 and is recorded in [plan.md section 12](../plan.md#12-ownership-and-decision-log). The other rules are still proposals. This document answers [plan.md open question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15. The owner decides; until then nothing here is binding, and no object support depends on it yet.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
@@ -31,7 +31,7 @@ For each possible cycle reachable from `main`, the ownership file must give one 
 - **break it:** declare a field on the cycle weak (rule 1), or
 - **assert it acyclic:** `acyclic com/example/Node`, meaning the owner states that instances never form a reference cycle at runtime. Lists, trees with parent pointers already weak, and immutable values are typical.
 
-A possible cycle with no answer makes `build` fail with exit 3 (outside the supported subset). The error names the classes and fields of the component and suggests candidates. This is strict on purpose: the alternative is an unbounded leak that nobody chose.
+**Decided (2026-12-20):** a possible cycle with no answer makes `build` fail with exit 3 (outside the supported subset). It does not only warn. The error names the classes and fields of the component and suggests candidates. This is strict on purpose: the alternative is an unbounded leak that nobody chose.
 
 `zjar inspect` reports the same components and suggestions without failing, so users can write the file before building.
 
@@ -69,7 +69,7 @@ If accepted, the entry in plan.md section 12 would say:
 3. Weak fields are zeroing, and reading one the runtime cleared stops the program with a diagnostic, in every build mode.
 4. Debug and test builds report leaked cycles at exit; release builds do not.
 
-Points the owner may want to change: whether rule 3 refuses or only warns, whether rule 4's check may be turned off, and the file format and name of the ownership file.
+Item 2 was decided on 2026-12-20. Points still open: items 1, 3 and 4, whether rule 4's check may be turned off, and the file format and name of the ownership file.
 
 ## References
 
