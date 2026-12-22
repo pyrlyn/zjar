@@ -1,3 +1,10 @@
+---
+title: "Next slice: JIT"
+tags:
+  - zjar
+  - research
+---
+
 # Next slice: JIT
 
 This note is the following slice. It is not a decision, and it does not implement anything.

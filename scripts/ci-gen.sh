@@ -16,5 +16,7 @@ if [ "${1:-}" = "--check" ]; then
         exit 1
     }
 else
-    generate >"$target"
+    # Generate first: a failed `cue export` must not truncate the workflow.
+    yaml=$(generate)
+    printf '%s\n' "$yaml" >"$target"
 fi
