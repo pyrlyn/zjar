@@ -17,7 +17,8 @@
 //!
 //! An object starts with a pointer to its type and its count, 8 bytes each.
 //! In an array the length follows, and the elements start at offset 24.
-//! `runtime.c` has the same layout as a struct. The functions that count
+//! `runtime.c` has the same layout as a struct. `@zjar_t` constants are the
+//! types of arrays: `@zjar_tI2` is `int[][]`. The functions that count
 //! and that check an access are written in LLVM IR next to the program, so
 //! that LLVM can put them into the loops that use them.
 
@@ -36,7 +37,8 @@ const object_code =
     \\@zjar_args = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\@zjar_out = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\
-    \\declare noalias ptr @zjar_new_array(i32, i32) nounwind
+    \\declare noalias ptr @zjar_new_array(ptr, i32) nounwind
+    \\declare noalias ptr @zjar_new_arrays(ptr, i32, ...) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare void @zjar_uncaught_null(ptr) noreturn nounwind cold
     \\declare void @zjar_uncaught_index(i32, i32) noreturn nounwind cold
@@ -114,6 +116,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
     try emitRoots(ir, w);
     try w.writeAll(object_code);
+    try emitTypes(ir, w);
     if (ir.inits.len != 0) try w.writeAll("@zjar_initializing = external global i32\n");
     for (ir.inits, 0..) |init, i| try emitInit(w, i, init);
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
@@ -135,6 +138,32 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         first = false;
     };
     try w.writeAll("]\n\n");
+}
+
+/// The types of the arrays that the program makes and of those in them: the
+/// name, the size of an element and the type of an element that is an array.
+fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    for (std.enums.values(bytecode.Elem)) |elem| {
+        if (elem == .ref) continue;
+        const letter = elem.arrayName()[1];
+        var most: usize = 0;
+        for (ir.funcs) |f| for (f.blocks) |b| for (b.effects) |e| {
+            if (e != .new_array) continue;
+            const name = e.new_array.class_name;
+            if (name[name.len - 1] == letter) most = @max(most, name.len - 1);
+        };
+        for (1..most + 1) |dimensions| {
+            try w.print("@zjar_n{c}{d} = private constant [{d} x i8] c\"{t}", .{ letter, dimensions, @tagName(elem).len + 2 * dimensions + 1, elem });
+            for (0..dimensions) |_| try w.writeAll("[]");
+            try w.print("\\00\"\n@zjar_t{c}{d} = internal constant {{ ptr, i64, ptr }} {{ ptr @zjar_n{c}{d}, ", .{ letter, dimensions, letter, dimensions });
+            if (dimensions == 1) {
+                try w.print("i64 {d}, ptr null }}\n", .{layout(elem).size});
+            } else {
+                try w.print("i64 {d}, ptr @zjar_t{c}{d} }}\n", .{ layout(.ref).size, letter, dimensions - 1 });
+            }
+        }
+    }
+    try w.writeAll("\n");
 }
 
 /// Initializes a class (JVMS 5.5). The mark is set first, so code that the
@@ -177,6 +206,7 @@ fn layout(elem: bytecode.Elem) Layout {
         .char => .{ .ty = "i16", .size = 2, .widen = "zext" },
         .short => .{ .ty = "i16", .size = 2, .widen = "sext" },
         .int, .float, .long, .double => .{ .ty = tyName(elem.prim()), .size = @as(u8, 4) * elem.prim().slots() },
+        .ref => .{ .ty = "ptr", .size = 8 },
     };
 }
 
@@ -306,9 +336,14 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try w.print("\n  %v{d} = zext i1 %v{d}.bit to i32\n", .{ s.dst, s.dst });
             },
             .new_array => |n| {
-                // Its number in the `newarray` instruction.
-                try w.print("  %v{d} = call ptr @zjar_new_array(i32 {d}, i32 ", .{ n.dst, @as(u8, @backingInt(n.elem)) + 4 });
-                try writeVal(w, f, n.length);
+                try w.print("  %v{d} = call ptr ", .{n.dst});
+                if (n.sizes.len > 1) try w.writeAll("(ptr, i32, ...) @zjar_new_arrays") else try w.writeAll("@zjar_new_array");
+                try w.print("(ptr @zjar_t{c}{d}", .{ n.class_name[n.class_name.len - 1], n.class_name.len - 1 });
+                if (n.sizes.len > 1) try w.print(", i32 {d}", .{n.sizes.len});
+                for (n.sizes) |size| {
+                    try w.writeAll(", i32 ");
+                    try writeVal(w, f, size);
+                }
                 try w.writeAll(")\n");
             },
             .array_length => |a| {
@@ -325,6 +360,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
             .array_store => |a| {
                 const l = layout(a.elem);
                 try emitElement(w, f, index, a);
+                if (a.old) |old| try w.print("  %v{d} = load {s}, ptr %e{d}\n", .{ old, l.ty, a.message });
                 if (l.widen != null) {
                     try w.print("  %e{d}.narrow = trunc i32 ", .{a.message});
                     try writeVal(w, f, a.arg);

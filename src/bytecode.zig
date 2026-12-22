@@ -161,15 +161,26 @@ pub const Elem = enum {
     short,
     int,
     long,
+    /// Another array.
+    ref,
 
-    /// `name` is a class name or a descriptor; they are the same for an array.
+    /// Null for what is not an array, and for one of objects, which this stage
+    /// does not have. `name` is a class name or a descriptor; they are the same
+    /// for an array.
     pub fn ofArray(name: []const u8) ?Elem {
-        for (std.enums.values(Elem)) |e| if (std.mem.eql(u8, name, e.arrayName())) return e;
-        return null;
+        const last = std.mem.trimStart(u8, name, "[");
+        const dimensions = name.len - last.len;
+        if (dimensions == 0 or last.len != 1 or Prim.of(last[0]) == null) return null;
+        if (dimensions > 1) return .ref;
+        return for (std.enums.values(Elem)) |e| {
+            if (std.mem.eql(u8, name, e.arrayName())) break e;
+        } else unreachable;
     }
 
+    /// Of an array with elements of a primitive type.
     pub fn arrayName(e: Elem) []const u8 {
         return switch (e) {
+            .ref => unreachable,
             .boolean => "[Z",
             .char => "[C",
             .float => "[F",
@@ -183,7 +194,7 @@ pub const Elem = enum {
 
     /// The type of an element on the stack.
     pub fn prim(e: Elem) Prim {
-        return Prim.of(e.arrayName()[1]).?;
+        return if (e == .ref) .ref else Prim.of(e.arrayName()[1]).?;
     }
 };
 
@@ -418,7 +429,9 @@ pub const Access = struct {
 pub const InstOp = union(enum) {
     nop,
     null,
-    new_array: Elem,
+    /// `sizes` is how many lengths are on the stack: `multianewarray` makes the
+    /// arrays in the array too.
+    new_array: struct { class_name: []const u8, sizes: u8 = 1 },
     array_load: Access,
     array_store: Access,
     /// The type of the elements does not matter.
@@ -633,7 +646,10 @@ pub fn verify(
             .stack = if (state) |st| st.stack else &.{},
         });
     }
-    try npe.addMessages(arena, cf, method, out.items);
+    npe.addMessages(arena, cf, method, out.items) catch |err| {
+        if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
+        return err;
+    };
     return out.toOwnedSlice(arena);
 }
 
@@ -909,7 +925,41 @@ fn exec(
             const elem = std.enums.values(Elem)[code_of_type - 4];
             try w.popInt();
             try w.push(.{ .object = elem.arrayName() });
-            return .{ .new_array = elem };
+            return .{ .new_array = .{ .class_name = elem.arrayName() } };
+        },
+        0xbd => {
+            const component = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
+            if (Elem.ofArray(component) == null) return mark(spot, code, in, error.UnsupportedType);
+            // At most 255 dimensions (JVMS 4.9.1).
+            if (component.len > 255) return mark(spot, code, in, error.BadArrayType);
+            const name = try std.mem.concat(arena, u8, &.{ "[", component });
+            try w.popInt();
+            try w.push(.{ .object = name });
+            return .{ .new_array = .{ .class_name = name } };
+        },
+        0xc5 => {
+            const name = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
+            const dimensions = name.len - std.mem.trimStart(u8, name, "[").len;
+            if (in.imm == 0 or in.imm > dimensions) return mark(spot, code, in, error.BadArrayType);
+            if (Elem.ofArray(name) == null) return mark(spot, code, in, error.UnsupportedType);
+            for (0..@intCast(in.imm)) |_| try w.popInt();
+            try w.push(.{ .object = name });
+            return .{ .new_array = .{ .class_name = name, .sizes = @intCast(in.imm) } };
+        },
+        0x32 => {
+            try w.popInt();
+            try w.push(try w.popOuterArray());
+            return .{ .array_load = .{ .elem = .ref } };
+        },
+        0x53 => {
+            const have = try w.popReference();
+            try w.popInt();
+            const want = try w.popOuterArray();
+            // The verifier accepts any reference and Java checks it when the
+            // program runs. There is no such check here yet; the compiler
+            // of a Java program needs a cast for that, which is refused too.
+            if (want != .null and !oneAssignable(have, want)) return mark(spot, code, in, error.UnsupportedType);
+            return .{ .array_store = .{ .elem = .ref } };
         },
         0xbe => {
             const elem: Elem = switch (try w.pop()) {
@@ -1236,6 +1286,17 @@ const Work = struct {
         if (ty == .object) {
             const elem = Elem.ofArray(ty.object);
             if (elem == named or (named == .byte and elem == .boolean)) return elem.?;
+        }
+        return mark(w.spot, w.code, w.in, error.BadStack);
+    }
+
+    /// An array of arrays, or null. The result is the type of what it holds.
+    fn popOuterArray(w: Work) VerifyError!Ty {
+        const ty = try w.pop();
+        if (ty == .null) return .null;
+        if (ty == .object and ty.object[0] == '[') {
+            const elem = Elem.ofArray(ty.object) orelse return mark(w.spot, w.code, w.in, error.UnsupportedType);
+            if (elem == .ref) return .{ .object = ty.object[1..] };
         }
         return mark(w.spot, w.code, w.in, error.BadStack);
     }
@@ -1760,7 +1821,10 @@ fn fillFixed(
             item.target = try relTarget(code, code_offset, spot, at, 2);
         },
         0xb9, 0xba => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
-        0xc5 => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
+        0xc5 => {
+            item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big);
+            item.imm = code[at + 3];
+        },
         0xc8, 0xc9 => item.target = try relTarget(code, code_offset, spot, at, 4),
         else => {},
     }
@@ -1914,6 +1978,12 @@ fn buildClass(
         CT.utf8(desc),
         CT.utf8("Code"),
         CT.utf8("StackMapTable"),
+        CT.utf8("[[I"),
+        CT.class(9),
+        CT.utf8(@as([254]u8, @splat('[')) ++ "I"),
+        CT.class(11),
+        CT.utf8(@as([255]u8, @splat('[')) ++ "J"),
+        CT.class(13),
     };
     // StackMapTable is nested inside Code, not a method attribute.
     var code_attrs: [1]CT.AttrSpec = undefined;
@@ -2201,9 +2271,9 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "anewarray is a real instruction this stage refuses" {
+test "an array of objects is refused as one" {
     // iconst_1 iconst_2 anewarray Object; pop; ireturn
-    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\xbd\x00\x04\x57\xac", 2, 0, null, 2);
+    try expectFail(error.UnsupportedType, "()I", "\x04\x05\xbd\x00\x04\x57\xac", 2, 0, null, 2);
     try t.expectEqualStrings("anewarray", opcode.describe(0xbd).name);
 }
 
@@ -2211,7 +2281,7 @@ test "newarray makes an array of its element type" {
     // iconst_1 iconst_2 newarray int; pop; ireturn
     const got = try run("()I", "\x04\x05\xbc\x0a\x57\xac", 2, 0, null);
     defer got.arena.deinit();
-    try t.expectEqual(Elem.int, got.insts[2].op.new_array);
+    try t.expectEqualStrings("[I", got.insts[2].op.new_array.class_name);
     // 4 to 11 are types.
     try expectFail(error.BadArrayType, "()I", "\x04\x05\xbc\x03\x57\xac", 2, 0, null, 2);
     try expectFail(error.BadArrayType, "()I", "\x04\x05\xbc\x0c\x57\xac", 2, 0, null, 2);
@@ -2241,6 +2311,84 @@ test "array instructions take an array of their type" {
     try expectFail(error.BadStack, "()I", "\x03\xbe\xac", 1, 0, null, 1);
     // aload_0 arraylength ireturn, of an array of references
     try expectFail(error.UnsupportedType, "([Ljava/lang/String;)I", "\x2a\xbe\xac", 1, 1, null, 0);
+}
+
+test "aaload and aastore take an array of arrays" {
+    // aload_0 iconst_0 aaload areturn
+    const rows = try run("([[I)[I", "\x2a\x03\x32\xb0", 2, 1, null);
+    defer rows.arena.deinit();
+    try t.expectEqual(Elem.ref, rows.insts[2].op.array_load.elem);
+    try expectFail(error.BadStack, "([[I)[J", "\x2a\x03\x32\xb0", 2, 1, null, 3);
+    try expectFail(error.BadStack, "([I)[I", "\x2a\x03\x32\xb0", 2, 1, null, 2);
+    try expectFail(error.BadStack, "([[I)I", "\x2a\x03\x2e\xac", 2, 1, null, 2);
+    // Its elements are unknown here, but it is not malformed. Null has none.
+    try expectFail(error.UnsupportedType, "([Ljava/lang/String;)V", "\x2a\x03\x32\x57\xb1", 2, 1, null, 0);
+    const none = try run("()[I", "\x01\x03\x32\xb0", 2, 0, null);
+    defer none.arena.deinit();
+    try t.expectEqualStrings("Cannot load from object array because \"null\" is null", none.insts[2].op.array_load.message);
+    // aload_0 iconst_0 aload_1 aastore return
+    const store = "\x2a\x03\x2b\x53\xb1";
+    const same = try run("([[I[I)V", store, 3, 2, null);
+    defer same.arena.deinit();
+    try t.expectEqual(Elem.ref, same.insts[3].op.array_store.elem);
+    // Java throws an ArrayStoreException for these.
+    try expectFail(error.UnsupportedType, "([[I[J)V", store, 3, 2, null, 3);
+    try expectFail(error.UnsupportedType, "([[I[[I)V", store, 3, 2, null, 3);
+    try expectFail(error.BadStack, "([[II)V", "\x2a\x03\x1b\x53\xb1", 3, 2, null, 3);
+    try expectFail(error.BadStack, "([I[I)V", store, 3, 2, null, 3);
+}
+
+test "anewarray and multianewarray make arrays of arrays" {
+    // iconst_1 anewarray int[][]; areturn
+    const outer = try run("()[[[I", "\x04\xbd\x00\x0a\xb0", 1, 0, null);
+    defer outer.arena.deinit();
+    try t.expectEqualStrings("[[[I", outer.insts[1].op.new_array.class_name);
+    try expectFail(error.BadStack, "()[[I", "\x04\xbd\x00\x0a\xb0", 1, 0, null, 4);
+    // An array has at most 255 dimensions.
+    const deepest = try run("()V", "\x04\xbd\x00\x0c\x57\xb1", 1, 0, null);
+    defer deepest.arena.deinit();
+    try t.expectEqual(@as(usize, 256), deepest.insts[1].op.new_array.class_name.len);
+    try expectFail(error.BadArrayType, "()V", "\x04\xbd\x00\x0e\x57\xb1", 1, 0, null, 1);
+    try expectFail(error.BadStack, "()V", "\x09\xbd\x00\x0a\x57\xb1", 2, 0, null, 1);
+    // iconst_1 iconst_2 multianewarray int[][] 2; areturn
+    const both = try run("()[[I", "\x04\x05\xc5\x00\x0a\x02\xb0", 2, 0, null);
+    defer both.arena.deinit();
+    try t.expectEqual(@as(u8, 2), both.insts[2].op.new_array.sizes);
+    // One size leaves the other int on the stack.
+    const outermost = try run("()[[I", "\x04\x05\xc5\x00\x0a\x01\xb0", 2, 0, null);
+    defer outermost.arena.deinit();
+    // No size, more than there are dimensions, and a class that is no array
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x0a\x00\xb1", 2, 0, null, 2);
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x0a\x03\xb1", 2, 0, null, 2);
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x02\x01\xb1", 2, 0, null, 2);
+    try expectFail(error.BadStack, "()V", "\x04\xc5\x00\x0a\x02\x57\xb1", 2, 0, null, 1);
+}
+
+test "the messages of a method have a limit" {
+    // aload_1, aload_0 n times, iconst_0, iaload n times, aaload, iconst_0,
+    // iaload, ireturn: q[a[a[...0]]][0], and the message names q[...]
+    for ([_]struct { u16, bool }{ .{ 200, true }, .{ 1100, false } }) |case| {
+        const n = case[0];
+        var code: std.ArrayList(u8) = .empty;
+        defer code.deinit(t.allocator);
+        try code.append(t.allocator, 0x2b);
+        try code.appendNTimes(t.allocator, 0x2a, n);
+        try code.append(t.allocator, 0x03);
+        try code.appendNTimes(t.allocator, 0x2e, n);
+        try code.appendSlice(t.allocator, "\x32\x03\x2e\xac");
+        if (case[1]) {
+            const got = try run("([I[[I)I", code.items, n + 2, 2, null);
+            got.arena.deinit();
+        } else try expectFail(error.MethodTooLarge, "([I[[I)I", code.items, n + 2, 2, null, 0);
+    }
+}
+
+test "names of arrays" {
+    for ([_]struct { []const u8, ?Elem }{
+        .{ "[I", .int },   .{ "[[Z", .ref }, .{ "[[[[J", .ref },           .{ "I", null },
+        .{ "[", null },    .{ "[[", null },  .{ "[[Ljava/lang/T;", null }, .{ "[V", null },
+        .{ "[[II", null }, .{ "", null },    .{ "T", null },
+    }) |case| try t.expectEqual(case[1], Elem.ofArray(case[0]));
 }
 
 test "a primitive array is only assignable to its own type" {

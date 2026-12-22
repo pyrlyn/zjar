@@ -82,11 +82,15 @@ pub const Effect = union(enum) {
     release: Value,
     /// 1 if both are the same reference, else 0. `rhs` is null for null.
     same: struct { dst: Value, lhs: Value, rhs: ?Value },
-    /// The new array has a count of one.
-    new_array: struct { dst: Value, elem: bytecode.Elem, length: Value },
+    /// The new array has a count of one. More than one size makes the arrays
+    /// in it too.
+    new_array: struct { dst: Value, class_name: []const u8, sizes: []const Value },
     /// `message` is an index into `Func.messages`.
+    /// A reference in `dst` has no count yet.
     array_load: struct { dst: Value, elem: bytecode.Elem, array: Value, index: Value, message: usize },
-    array_store: struct { elem: bytecode.Elem, array: Value, index: Value, arg: Value, message: usize },
+    /// The array takes over the count of a reference in `arg`, and `old` gets
+    /// what it held before, with its count.
+    array_store: struct { elem: bytecode.Elem, array: Value, index: Value, arg: Value, message: usize, old: ?Value = null },
     array_length: struct { dst: Value, array: Value, message: usize },
 };
 
@@ -303,10 +307,15 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     locals[local.slot] = new;
                     if (local.ty.slots() == 2) try counts.overwrite(local.slot + 1);
                 },
-                .new_array => |elem| {
-                    const length = try pop(&stack);
+                .new_array => |new| {
+                    const sizes = try arena.alloc(Value, new.sizes);
+                    var n = sizes.len;
+                    while (n > 0) {
+                        n -= 1;
+                        sizes[n] = try pop(&stack);
+                    }
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .elem = elem, .length = length } });
+                    try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .class_name = new.class_name, .sizes = sizes } });
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .array_load => |access| {
@@ -315,17 +324,27 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .array_load = .{ .dst = dst, .elem = access.elem, .array = array.v.?, .index = index, .message = messages.items.len } });
                     try messages.append(arena, access.message);
+                    if (access.elem == .ref) {
+                        // Before the array may be freed with what it holds.
+                        try effects[bi].append(arena, .{ .retain = dst });
+                        try stack.append(arena, .{ .v = dst, .count = .own });
+                    } else try pushPrim(&stack, arena, access.elem.prim(), dst);
                     try counts.drop(array);
-                    try pushPrim(&stack, arena, access.elem.prim(), dst);
                 },
                 .array_store => |access| {
-                    var arg = try popPrim(&stack, access.elem.prim());
+                    var arg: Value = undefined;
+                    if (access.elem == .ref) {
+                        var slot = try popSlot(&stack);
+                        arg = try counts.own(&slot);
+                    } else arg = try popPrim(&stack, access.elem.prim());
+                    const old: ?Value = if (access.elem == .ref) try addVal(&vals, arena, .inst) else null;
                     // The other narrow types lose their high bits in the store.
                     if (access.elem == .boolean) arg = try narrow(&vals, &effects[bi], arena, arg, .boolean);
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
-                    try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len } });
+                    try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
                     try messages.append(arena, access.message);
+                    if (old) |v| try effects[bi].append(arena, .{ .release = v });
                     try counts.drop(array);
                 },
                 .array_length => |access| {
@@ -946,11 +965,32 @@ test "each reference that stays gets a count" {
     // iconst_1 newarray dup pop areturn: a copy gets a count and loses it.
     try expectCounts("()[I", &.{
         .{ .at = 0, .op = .{ .iconst = 1 }, .locals = &.{}, .stack = &.{}, .leader = true },
-        .{ .at = 1, .op = .{ .new_array = .int }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 1, .op = .{ .new_array = .{ .class_name = "[I" } }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 3, .op = .{ .shuffle = .dup }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 4, .op = .{ .shuffle = .pop }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 5, .op = .{ .ret_value = .ref }, .locals = &.{}, .stack = &.{}, .leader = false },
     }, &.{ .retain, .release });
+}
+
+test "an array of arrays holds a count of each" {
+    const rows = [_]bytecode.Ty{.{ .object = "[[I" }};
+    // aload_0 iconst_0 aaload areturn: only the element and the parameter.
+    try expectCounts("([[I)[I", &.{
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &rows, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 2, .op = .{ .array_load = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 3, .op = .{ .ret_value = .ref }, .locals = &.{}, .stack = &.{}, .leader = false },
+    }, &.{ .retain, .release });
+    // aload_0 iconst_0 aload_1 aastore return: one for the new element, one
+    // less for the old one, and the parameters.
+    const both = [_]bytecode.Ty{ .{ .object = "[[I" }, .{ .object = "[I" } };
+    try expectCounts("([[I[I)V", &.{
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &both, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 2, .op = .{ .load = .{ .slot = 1, .ty = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 3, .op = .{ .array_store = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 4, .op = .ret, .locals = &.{}, .stack = &.{}, .leader = false },
+    }, &.{ .retain, .release, .release, .release });
 }
 
 test "an edge to a frame without a reference releases it" {

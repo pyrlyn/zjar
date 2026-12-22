@@ -1,0 +1,4 @@
+Main.triangle:(I)[[I arg=7 anewarray aastore aaload areturn
+Main.product:([[J[[J)[[J * multianewarray aaload
+Main.swap:([[III)V * aaload aastore
+Main.depth3:(I)I * multianewarray aaload aconst_null

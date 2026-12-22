@@ -1,12 +1,12 @@
 package com.example;
 
-/** An array that holds arrays is refused. */
+/** An array that holds objects could hold itself. It is refused. */
 public final class Main {
     private Main() {
     }
 
     static int size(int n) {
-        int[][] a = new int[n][];
+        Object[] a = new Object[n];
         return a.length;
     }
 

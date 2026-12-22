@@ -147,7 +147,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons, conversions and printing |
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
-| `fixtures/arrays/` | Arrays of primitive types, and when each one is freed |
+| `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/runtime/` | A C program that leaks, to check the leak report of the runtime |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |

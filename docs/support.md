@@ -228,6 +228,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x2f` | `laload` | see [Arrays](#arrays) |
 | `0x30` | `faload` | see [Arrays](#arrays) |
 | `0x31` | `daload` | see [Arrays](#arrays) |
+| `0x32` | `aaload` | see [Arrays](#arrays) |
 | `0x33` | `baload` | see [Arrays](#arrays) |
 | `0x34` | `caload` | see [Arrays](#arrays) |
 | `0x35` | `saload` | see [Arrays](#arrays) |
@@ -235,10 +236,13 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x50` | `lastore` | see [Arrays](#arrays) |
 | `0x51` | `fastore` | see [Arrays](#arrays) |
 | `0x52` | `dastore` | see [Arrays](#arrays) |
+| `0x53` | `aastore` | see [Arrays](#arrays); the type of the value must be known to fit |
 | `0x54` | `bastore` | see [Arrays](#arrays); keeps the low bit for a `boolean` |
 | `0x55` | `castore` | see [Arrays](#arrays) |
 | `0x56` | `sastore` | see [Arrays](#arrays) |
 | `0xbc` | `newarray` | see [Arrays](#arrays) |
+| `0xbd` | `anewarray` | see [Arrays](#arrays); only for arrays of primitive types |
+| `0xc5` | `multianewarray` | see [Arrays](#arrays); only for arrays of primitive types |
 | `0xbe` | `arraylength` | see [Arrays](#arrays) |
 | `0xb0` | `areturn` | |
 | `0xa5` | `if_acmpeq` | |
@@ -287,11 +291,12 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types with one dimension work: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of arrays or of objects is refused (`UnsupportedOpcode anewarray`), and so are the methods of an array, as `clone()`, and casts.
+Arrays of the eight primitive types work, with up to 255 dimensions: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of objects is refused (`UnsupportedType`), as `new Object[1]` and `new String[1][2]`, and so are the methods of an array, as `clone()`, and casts.
 
-- `newarray` fills the array with zeros. A negative size throws `NegativeArraySizeException`.
+- `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
 - A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
+- A store of an array into an array of arrays needs a value that has the type of the elements when it is compiled. Java checks the others when they run and may throw `ArrayStoreException`; here they are refused (`UnsupportedType aastore`). They need an `Object[]` or a cast in the source.
 - Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
 
 No compiled code can catch these exceptions, as [with a division](#division): the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
@@ -300,9 +305,9 @@ No compiled code can catch these exceptions, as [with a division](#division): th
 Exception in thread "main" java.lang.NullPointerException: Cannot load from int array because "<parameter2>" is null
 ```
 
-The name of a local variable is there when the class was compiled with `-g`, as in Java.
+The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away. Each local, stack slot and static field that holds a reference counts, and there is no garbage collector. An array of numbers holds no reference, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that nothing holds and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself, which is why it waits for the rest of that policy. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
@@ -333,7 +338,7 @@ The tests are [the division fixture](../fixtures/ints/division/src/com/example/M
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode anewarray
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedType anewarray
 ```
 
 | Text | Meaning |
