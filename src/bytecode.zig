@@ -41,6 +41,7 @@ pub const VerifyError = error{
     BadStackMap,
     BadReturn,
     BadConstant,
+    BadVariableRange,
     UnsupportedOpcode,
     UnsupportedConstant,
     UnsupportedField,
@@ -424,7 +425,8 @@ pub fn verify(
         return error.UnsupportedExceptionHandler;
     }
 
-    const raw = try decode(arena, code.code, code.code_offset, spot);
+    const raw, const starts = try decode(arena, code.code, code.code_offset, spot);
+    try checkVariableRanges(code, starts, spot);
     const prefix = try argumentPrefix(arena, cf, method, code.code_offset, spot);
     const prefix_slots = try slotsOf(arena, prefix);
     if (prefix_slots.len > code.max_locals) {
@@ -575,6 +577,23 @@ fn checkDeadCode(flow: *Flow, walk: Walk) VerifyError!void {
                 => {},
                 else => return err,
             };
+        }
+    }
+}
+
+/// JVMS 4.7.13: the range of a local variable starts and ends at an
+/// instruction. `classfile.parse` has checked the rest of the table.
+fn checkVariableRanges(code: classfile.Code, starts: []const bool, spot: *Spot) VerifyError!void {
+    for (code.attributes) |a| {
+        if (!std.mem.eql(u8, a.name, "LocalVariableTable")) continue;
+        var at: usize = 2;
+        while (at < a.data.len) : (at += 10) {
+            const start = std.mem.readInt(u16, a.data[at..][0..2], .big);
+            const end = @as(usize, start) + std.mem.readInt(u16, a.data[at + 2 ..][0..2], .big);
+            if (starts[start] and starts[end]) continue;
+            spot.bytecode_offset = start;
+            spot.class_file_offset = a.offset + 6 + at;
+            return error.BadVariableRange;
         }
     }
 }
@@ -1352,7 +1371,9 @@ const Cur = struct {
     }
 };
 
-fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) VerifyError![]Raw {
+/// The instructions, and for each offset up to the end whether one starts or
+/// the code ends there.
+fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) VerifyError!struct { []Raw, []const bool } {
     var raw: std.ArrayList(Raw) = .empty;
     var at: usize = 0;
     while (at < code.len) {
@@ -1402,7 +1423,7 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
         try raw.append(arena, item);
     }
 
-    const starts = try arena.alloc(bool, code.len);
+    const starts = try arena.alloc(bool, code.len + 1);
     @memset(starts, false);
     for (raw.items) |in| starts[in.at] = true;
     for (raw.items) |in| {
@@ -1412,7 +1433,9 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
             for (s.targets) |tg| if (!starts[tg]) return branchErr(spot, code_offset, in.at, in.op);
         }
     }
-    return raw.toOwnedSlice(arena);
+    // The end of the code ends a range of local variables too.
+    starts[code.len] = true;
+    return .{ try raw.toOwnedSlice(arena), starts };
 }
 
 fn fillFixed(
@@ -1942,6 +1965,34 @@ test "dead code that needs a class hierarchy is left alone" {
     const got = try run("()V", "\xb1\xa7\x00\x03\xb1", 0, 1, "\x00\x02\xfc\x00\x01\x07\x00\x04\xff\x00\x02\x00\x01\x07\x00\x02\x00\x00");
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 1), got.insts.len);
+}
+
+test "the range of a local variable is at instructions" {
+    // iinc 0 1; return: instructions at 0 and 3, the end at 4
+    const starts = [_]bool{ true, false, false, true, true };
+    const Case = struct { ?u16, *const [10]u8 };
+    for ([_]Case{
+        .{ null, "\x00\x00\x00\x04\x00\x01\x00\x01\x00\x00" },
+        .{ null, "\x00\x03\x00\x01\x00\x01\x00\x01\x00\x00" },
+        .{ 1, "\x00\x01\x00\x02\x00\x01\x00\x01\x00\x00" },
+        .{ 0, "\x00\x00\x00\x02\x00\x01\x00\x01\x00\x00" },
+    }) |case| {
+        const table = [_]u8{ 0, 1 } ++ case[1].*;
+        const code: classfile.Code = .{
+            .max_stack = 0,
+            .max_locals = 1,
+            .code = "\x84\x00\x01\xb1",
+            .code_offset = 0,
+            .exception_table = &.{},
+            .attributes = &.{.{ .name = "LocalVariableTable", .data = &table, .offset = 0 }},
+            .stack_map_table = null,
+        };
+        var spot: Spot = .{};
+        if (case[0]) |at| {
+            try t.expectError(error.BadVariableRange, checkVariableRanges(code, &starts, &spot));
+            try t.expectEqual(@as(?u16, at), spot.bytecode_offset);
+        } else try checkVariableRanges(code, &starts, &spot);
+    }
 }
 
 test "jsr and ret are not in Java 17 bytecode" {
