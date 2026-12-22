@@ -166,6 +166,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x67` | `dsub` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6b` | `dmul` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6f` | `ddiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x73` | `drem` | exact, sign of the dividend; see [Floating point](#floating-point) |
 | `0x77` | `dneg` | flips the sign, also of a zero |
 | `0x87` | `i2d` | exact |
 | `0x8a` | `l2d` | rounds to nearest, ties to even |
@@ -191,6 +192,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x66` | `fsub` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6a` | `fmul` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6e` | `fdiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x72` | `frem` | exact, sign of the dividend; see [Floating point](#floating-point) |
 | `0x76` | `fneg` | flips the sign, also of a zero |
 | `0x86` | `i2f` | rounds to nearest, ties to even |
 | `0x89` | `l2f` | rounds to nearest, ties to even, once |
@@ -206,9 +208,11 @@ The stack instructions work on `int`, `long`, `float` and `double` in every form
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `drem`, `frem`, arrays and fields of either type, `println(double)` and `println(float)` are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. Arrays and fields of either type, `println(double)` and `println(float)` are refused.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
+
+`drem` and `frem` follow JVMS 6.5: the quotient is rounded toward zero, the result is exact and it has the sign of the dividend, also when it is zero. This is C `fmod`, not the IEEE 754 remainder of `Math.IEEEremainder`. An infinite dividend, a zero divisor or a NaN operand gives NaN, never an exception; an infinite divisor returns a finite dividend unchanged. They become LLVM `frem`, which calls `fmod` or `fmodf` in libSystem, or inline code for a divisor that is a constant power of two. The tests are [the double](../fixtures/doubles/remainder/src/com/example/Main.java) and [the float](../fixtures/floats/remainder/src/com/example/Main.java) fixture.
 
 A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, as do `fcmpl` and `fcmpg`, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
 
@@ -241,7 +245,7 @@ The tests are [the division fixture](../fixtures/ints/division/src/com/example/M
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.wrap(F)F: bytecode offset 3: unsupported input: UnsupportedOpcode frem
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode newarray
 ```
 
 | Text | Meaning |
