@@ -32,7 +32,7 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
 ## Decisions
 
 - [[arc-weak-policy|Policy: weak fields and cycles under ARC]]: how the AOT path will treat weak
-  fields and reference cycles. Adopted, not implemented.
+  fields and reference cycles. Adopted. Only counting and the leak report exist, for arrays.
 
 ## Research
 

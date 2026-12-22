@@ -4,7 +4,7 @@ NR == FNR {
     if ($0 ~ /^\| `0x/) {
         split($0, fields, "`")
         if (fields[4] == "wide") {
-            split("iload_w istore_w lload_w lstore_w fload_w fstore_w dload_w dstore_w iinc_w", forms, " ")
+            split("iload_w istore_w lload_w lstore_w fload_w fstore_w dload_w dstore_w aload_w astore_w iinc_w", forms, " ")
             for (i in forms) required[forms[i]] = 1
         } else required[fields[4]] = 1
     }

@@ -52,8 +52,9 @@ no_java='(version 1)(allow default)
     (deny file-read* (subpath (param "JDK")) (regex #"/(bin/java|lib/modules|libjvm[.]dylib)$"))
     (deny process-exec*)
     (allow process-exec* (literal (param "BIN")))'
+# The allocator overwrites what the program frees, so a late use shows.
 sandboxed() {
-    bounded env -i /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "$no_java" "$@"
+    bounded env -i MallocScribble=1 /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "$no_java" "$@"
 }
 sandboxed /usr/bin/true || fail "sandbox-exec does not work on this host"
 if sandboxed "$java_home/bin/java" -version >/dev/null 2>&1; then
@@ -229,7 +230,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/throws/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -407,7 +408,19 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits || fail "incomplete instruction coverage"
+
+# Two of the arrays that this program makes stay, and no field holds them.
+# Without the option the runtime says nothing.
+for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do
+    bounded zig cc -target aarch64-macos.15.0 "$leaks" "$root/src/runtime.c" "$root/fixtures/runtime/leaks.c" \
+        -o "$out/leaks$leaks" || fail "the leak control does not compile"
+    sandboxed "$out/leaks$leaks" 2>"$out/leaks$leaks.stderr" || fail "the leak control exited $?"
+done
+printf 'zjar: leaked char[], count 1\nzjar: leaked long[], count 1\n' | cmp -s - "$out/leaks-DZJAR_REPORT_LEAKS.stderr" \
+    || fail "wrong leak report: $(cat "$out/leaks-DZJAR_REPORT_LEAKS.stderr")"
+[ ! -s "$out/leaks-UZJAR_REPORT_LEAKS.stderr" ] || fail "a leak report without the option"
+echo "fixtures: ok: leaked arrays are reported"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"

@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot read the array length because the return value of "com.example.Main.none(int, long[], boolean)" is null

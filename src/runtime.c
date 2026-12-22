@@ -1,7 +1,8 @@
 // C code that link.zig compiles into every executable: `main`, the println
-// methods and the report of an uncaught ArithmeticException.
+// methods, uncaught exceptions, and the arrays.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -273,21 +274,138 @@ void zjar_println_float(float v) {
 // How many static initializers are running.
 int32_t zjar_initializing;
 
-// Prints what `java -jar` prints for an uncaught ArithmeticException from a
-// zero divisor, without the stack traces, and exits with the JVM's status 1.
-// An initializer turns the exception into the cause of an
-// ExceptionInInitializerError, which passes through others as it is.
-__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
+// Starts what `java -jar` prints for an uncaught exception, without the stack
+// traces. An initializer turns an exception into the cause of an
+// ExceptionInInitializerError, but passes on a java.lang.Error as it is
+// (JVMS 5.5). No compiled code can catch either, so the program ends.
+static void start_uncaught(bool is_error) {
     fflush(stdout);
     fputs("Exception in thread \"main\" ", stderr);
-    if (zjar_initializing != 0) fputs("java.lang.ExceptionInInitializerError\nCaused by: ", stderr);
+    if (zjar_initializing != 0 && !is_error) fputs("java.lang.ExceptionInInitializerError\nCaused by: ", stderr);
+}
+
+__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
+    start_uncaught(false);
     fputs("java.lang.ArithmeticException: / by zero\n", stderr);
     exit(1);
+}
+
+__attribute__((noreturn, cold)) void zjar_uncaught_null(const char *message) {
+    start_uncaught(false);
+    fprintf(stderr, "java.lang.NullPointerException: %s\n", message);
+    exit(1);
+}
+
+__attribute__((noreturn, cold)) void zjar_uncaught_index(int32_t index, int32_t length) {
+    start_uncaught(false);
+    fprintf(stderr, "java.lang.ArrayIndexOutOfBoundsException: Index %d out of bounds for length %d\n", (int)index, (int)length);
+    exit(1);
+}
+
+struct type {
+    const char *name;
+    // Of an element.
+    size_t size;
+};
+
+// llvm_emit.zig knows this layout.
+struct object {
+    const struct type *type;
+    // How many locals, stack slots and static fields hold a reference to the
+    // object. It is freed when none is left.
+    int64_t count;
+};
+
+struct array {
+    struct object object;
+    int32_t length;
+    _Alignas(8) char elements[];
+};
+_Static_assert(offsetof(struct object, count) == 8, "llvm_emit.zig");
+_Static_assert(offsetof(struct array, length) == 16, "llvm_emit.zig");
+_Static_assert(offsetof(struct array, elements) == 24, "llvm_emit.zig");
+
+// In the order of the operand of `newarray`, which starts at 4.
+static const struct type array_types[] = {
+    {"boolean[]", 1}, {"char[]", 2}, {"float[]", 4}, {"double[]", 8},
+    {"byte[]", 1},    {"short[]", 2}, {"int[]", 4},  {"long[]", 8},
+};
+
+#ifdef ZJAR_REPORT_LEAKS
+// Every object that is not freed, in a ring. The links are in front of it.
+struct link {
+    struct link *next, *previous;
+};
+static struct link live = {&live, &live};
+
+static void *allocate(size_t size) {
+    struct link *link = calloc(1, sizeof *link + size);
+    if (link == NULL) return NULL;
+    link->next = live.next;
+    link->previous = &live;
+    live.next->previous = link;
+    live.next = link;
+    return link + 1;
+}
+
+void zjar_free(struct object *object) {
+    struct link *link = (struct link *)object - 1;
+    link->previous->next = link->next;
+    link->next->previous = link->previous;
+    free(link);
+}
+
+extern struct object **const zjar_roots[];
+extern const int64_t zjar_root_count;
+
+// Called when `main` has returned, so only static fields can still hold an
+// object. Each one that they do not hold is a count that went wrong or a
+// cycle. This frees nothing.
+static void report_leaks(void) {
+    for (int64_t i = 0; i < zjar_root_count; i++) {
+        if (*zjar_roots[i] != NULL) (*zjar_roots[i])->count = 0;
+    }
+    for (struct link *link = live.next; link != &live; link = link->next) {
+        const struct object *object = (const struct object *)(link + 1);
+        if (object->count == 0) continue;
+        fprintf(stderr, "zjar: leaked %s, count %lld\n", object->type->name, (long long)object->count);
+    }
+}
+#else
+static void *allocate(size_t size) {
+    return calloc(1, size);
+}
+
+void zjar_free(struct object *object) {
+    free(object);
+}
+#endif
+
+struct array *zjar_new_array(int32_t type_code, int32_t length) {
+    if (length < 0) {
+        start_uncaught(false);
+        fprintf(stderr, "java.lang.NegativeArraySizeException: %d\n", (int)length);
+        exit(1);
+    }
+    const struct type *type = &array_types[type_code - 4];
+    struct array *array = allocate(sizeof(struct array) + (size_t)length * type->size);
+    if (array == NULL) {
+        start_uncaught(true);
+        fputs("java.lang.OutOfMemoryError: Java heap space\n", stderr);
+        exit(1);
+    }
+    array->object.type = type;
+    array->object.count = 1;
+    array->length = length;
+    return array;
 }
 
 extern void zjar_entry(void);
 
 int main(void) {
     zjar_entry();
+#ifdef ZJAR_REPORT_LEAKS
+    report_leaks();
+#endif
     return 0;
 }

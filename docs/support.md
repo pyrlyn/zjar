@@ -38,15 +38,15 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
-| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. Static fields of primitive types and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. Static fields of primitive types and arrays of them, and [static initializers](#static-fields-and-initialization) | Other superclasses |
+| Static calls | Methods in the JAR whose parameters are of the eight primitive types or [arrays](#arrays) of one of them, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught `ArithmeticException` prints only the first line of the JVM's report, without the stack trace ([Division](#division)).
+Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught exception prints only the first line of the JVM's report, without the stack trace ([Division](#division), [Arrays](#arrays)). The memory for arrays has no limit of its own, such as `-Xmx`.
 
 ## Instructions
 
@@ -104,7 +104,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [fields of primitive types](#static-fields-and-initialization) |
+| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [fields of primitive types and arrays](#static-fields-and-initialization) |
 | `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
@@ -127,7 +127,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
-| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `fload`, `fstore`, `dload`, `dstore` and `iinc` |
+| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `fload`, `fstore`, `dload`, `dstore`, `aload`, `astore` and `iinc` |
 | `0x6c` | `idiv` | rounds toward zero; see [Division](#division) |
 | `0x70` | `irem` | sign of the dividend; see [Division](#division) |
 | `0x09` | `lconst_0` | |
@@ -213,12 +213,44 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x96` | `fcmpg` | 1 if an operand is NaN |
 | `0xae` | `freturn` | |
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
+| `0x01` | `aconst_null` | |
+| `0x19` | `aload` | not of the argument of `main` |
+| `0x2a` | `aload_0` | |
+| `0x2b` | `aload_1` | |
+| `0x2c` | `aload_2` | |
+| `0x2d` | `aload_3` | |
+| `0x3a` | `astore` | |
+| `0x4b` | `astore_0` | |
+| `0x4c` | `astore_1` | |
+| `0x4d` | `astore_2` | |
+| `0x4e` | `astore_3` | |
+| `0x2e` | `iaload` | see [Arrays](#arrays) |
+| `0x2f` | `laload` | see [Arrays](#arrays) |
+| `0x30` | `faload` | see [Arrays](#arrays) |
+| `0x31` | `daload` | see [Arrays](#arrays) |
+| `0x33` | `baload` | see [Arrays](#arrays) |
+| `0x34` | `caload` | see [Arrays](#arrays) |
+| `0x35` | `saload` | see [Arrays](#arrays) |
+| `0x4f` | `iastore` | see [Arrays](#arrays) |
+| `0x50` | `lastore` | see [Arrays](#arrays) |
+| `0x51` | `fastore` | see [Arrays](#arrays) |
+| `0x52` | `dastore` | see [Arrays](#arrays) |
+| `0x54` | `bastore` | see [Arrays](#arrays); keeps the low bit for a `boolean` |
+| `0x55` | `castore` | see [Arrays](#arrays) |
+| `0x56` | `sastore` | see [Arrays](#arrays) |
+| `0xbc` | `newarray` | see [Arrays](#arrays) |
+| `0xbe` | `arraylength` | see [Arrays](#arrays) |
+| `0xb0` | `areturn` | |
+| `0xa5` | `if_acmpeq` | |
+| `0xa6` | `if_acmpne` | |
+| `0xc6` | `ifnull` | |
+| `0xc7` | `ifnonnull` | |
 
-The stack instructions work on `int`, `long`, `float` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+The stack instructions work on `int`, `long`, `float`, `double` and references in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Static fields can hold both. Arrays and instance fields of either type are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Static fields and arrays can hold both. Instance fields are refused.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -234,11 +266,11 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types work, `volatile` ones as others because there is one thread. A field of a reference type is refused (`UnsupportedField`).
+Static fields of the eight primitive types and of [arrays](#arrays) of them work, `volatile` ones as others because there is one thread. A field of another reference type is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
-- A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero.
+- A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero or null.
 
 A class is initialized when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
 
@@ -252,6 +284,29 @@ Caused by: java.lang.ArithmeticException: / by zero
 ```
 
 The tests are [the static fixtures](../fixtures/statics/) and two of the [failing programs](../fixtures/throws/).
+
+### Arrays
+
+Arrays of the eight primitive types with one dimension work: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of arrays or of objects is refused (`UnsupportedOpcode anewarray`), and so are the methods of an array, as `clone()`, and casts.
+
+- `newarray` fills the array with zeros. A negative size throws `NegativeArraySizeException`.
+- A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
+- A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
+- Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
+
+No compiled code can catch these exceptions, as [with a division](#division): the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
+
+```text
+Exception in thread "main" java.lang.NullPointerException: Cannot load from int array because "<parameter2>" is null
+```
+
+The name of a local variable is there when the class was compiled with `-g`, as in Java.
+
+An array is freed when the last reference to it goes away. Each local, stack slot and static field that holds a reference counts, and there is no garbage collector. An array of numbers holds no reference, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that nothing holds and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+
+Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
+
+The tests are [the array fixtures](../fixtures/arrays/), the array programs among the [failing ones](../fixtures/throws/) and [the control of the leak report](../fixtures/runtime/leaks.c).
 
 ### Division
 
@@ -278,7 +333,7 @@ The tests are [the division fixture](../fixtures/ints/division/src/com/example/M
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode newarray
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode anewarray
 ```
 
 | Text | Meaning |

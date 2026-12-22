@@ -1,12 +1,12 @@
 package com.example;
 
-/** Arrays are not supported yet: the allocation is refused. */
+/** An array that holds arrays is refused. */
 public final class Main {
     private Main() {
     }
 
     static int size(int n) {
-        int[] a = new int[n];
+        int[][] a = new int[n][];
         return a.length;
     }
 

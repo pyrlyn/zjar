@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot store to byte/boolean array because "com.example.Main.flags" is null
