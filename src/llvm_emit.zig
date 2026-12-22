@@ -18,6 +18,7 @@
 const std = @import("std");
 const lower = @import("lower.zig");
 const bytecode = @import("bytecode.zig");
+const program = @import("program.zig");
 const safe = @import("text.zig").safe;
 
 pub const datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
@@ -32,9 +33,33 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll("declare void @zjar_uncaught_div_by_zero() noreturn nounwind cold\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
+    for (ir.fields, 0..) |f, i| {
+        try w.print("; {f}.{f}\n@zjar_s{d} = internal global i{d} {d}\n", .{ safe(f.class_name), safe(f.name), i, @as(u32, 32) * f.ty.slots(), f.bits });
+    }
+    if (ir.inits.len != 0) try w.writeAll("@zjar_initializing = external global i32\n");
+    for (ir.inits, 0..) |init, i| try emitInit(w, i, init);
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
     // `main` has no parameters here and returns void.
-    try w.print("define void @zjar_entry() {{\nentry:\n  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
+    try w.writeAll("define void @zjar_entry() {\nentry:\n");
+    if (ir.main_init) |init| try w.print("  call void @zjar_init{d}()\n", .{init});
+    try w.print("  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
+}
+
+/// Initializes a class (JVMS 5.5). The mark is set first, so code that the
+/// initializer reaches goes on with the class as it is, as in the JVM when
+/// the same thread is already initializing it. There is no failed state: an
+/// exception ends the program. The runtime reports one that is thrown while
+/// `zjar_initializing` is not 0 as an `ExceptionInInitializerError`.
+fn emitInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.Io.Writer.Error!void {
+    try w.print("; initializes {f}\n@zjar_begun{d} = internal global i1 false\n", .{ safe(init.class_name), index });
+    try w.print("define internal void @zjar_init{d}() {{\nentry:\n  %begun = load i1, ptr @zjar_begun{d}\n", .{ index, index });
+    try w.print("  br i1 %begun, label %done, label %run\nrun:\n  store i1 true, ptr @zjar_begun{d}\n", .{index});
+    for (init.before) |other| try w.print("  call void @zjar_init{d}()\n", .{other});
+    if (init.clinit) |func| {
+        try w.writeAll("  %depth = load i32, ptr @zjar_initializing\n  %deeper = add i32 %depth, 1\n");
+        try w.print("  store i32 %deeper, ptr @zjar_initializing\n  call void @zjar_f{d}()\n  store i32 %depth, ptr @zjar_initializing\n", .{func});
+    }
+    try w.writeAll("  br label %done\ndone:\n  ret void\n}\n\n");
 }
 
 fn tyName(ty: ?bytecode.Prim) []const u8 {
@@ -152,6 +177,13 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                     try writeVal(w, f, arg);
                 }
                 try w.writeAll(")\n");
+            },
+            .init => |init| try w.print("  call void @zjar_init{d}()\n", .{init}),
+            .get_static => |g| try w.print("  %v{d} = load {s}, ptr @zjar_s{d}\n", .{ g.dst, tyName(g.ty), g.field }),
+            .put_static => |p| {
+                try w.print("  store {s} ", .{tyName(p.ty)});
+                try writeVal(w, f, p.arg);
+                try w.print(", ptr @zjar_s{d}\n", .{p.field});
             },
             .println => |p| {
                 try w.print("  call void @zjar_println_{s}({s} ", .{ @tagName(p.ty), tyName(p.ty) });

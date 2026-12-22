@@ -130,6 +130,7 @@ pub fn kindOf(err: anyerror) Kind {
         // Linkage between classes (program.zig)
         error.IllegalAccess,
         error.BadMethodRef,
+        error.BadFieldRef,
         error.BadSuperclass,
         => .malformed,
 
@@ -164,8 +165,8 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnsupportedType,
         error.MethodTooLarge,
         error.UnresolvedMethod,
+        error.UnresolvedField,
         error.MissingCode,
-        error.UnsupportedClassInitializer,
         error.UnsupportedSuperclass,
         => .unsupported,
 

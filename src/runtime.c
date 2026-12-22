@@ -270,12 +270,18 @@ void zjar_println_float(float v) {
     fflush(stdout);
 }
 
-// Prints the first line `java -jar` prints for an uncaught
-// ArithmeticException from a zero divisor, without the stack trace, and
-// exits with the JVM's status 1.
+// How many static initializers are running.
+int32_t zjar_initializing;
+
+// Prints what `java -jar` prints for an uncaught ArithmeticException from a
+// zero divisor, without the stack traces, and exits with the JVM's status 1.
+// An initializer turns the exception into the cause of an
+// ExceptionInInitializerError, which passes through others as it is.
 __attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
     fflush(stdout);
-    fputs("Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n", stderr);
+    fputs("Exception in thread \"main\" ", stderr);
+    if (zjar_initializing != 0) fputs("java.lang.ExceptionInInitializerError\nCaused by: ", stderr);
+    fputs("java.lang.ArithmeticException: / by zero\n", stderr);
     exit(1);
 }
 

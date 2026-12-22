@@ -55,6 +55,11 @@ pub const Effect = union(enum) {
     /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
     cmp: struct { dst: Value, op: bytecode.Cmp, lhs: Value, rhs: Value },
     call: struct { dst: ?Value, func: usize, args: []Value },
+    /// Runs `Ir.inits` with this index, unless it has started before.
+    init: usize,
+    /// `field` is an index into `Ir.fields`.
+    get_static: struct { dst: Value, ty: Prim, field: usize },
+    put_static: struct { ty: Prim, field: usize, arg: Value },
     println: struct { ty: Prim, arg: Value },
 };
 
@@ -104,16 +109,28 @@ pub const Ir = struct {
     funcs: []const Func,
     /// Index of `main(String[])`, called from the process entry.
     main_func: usize,
+    /// `clinit` in `inits` is an index into `funcs`.
+    fields: []const program.StaticField = &.{},
+    inits: []const program.ClassInit = &.{},
+    /// Runs before `main_func`.
+    main_init: ?usize = null,
 };
 
-pub fn lower(arena: Allocator, methods: []const program.VerifiedMethod) LowerError!Ir {
+pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
+    const methods = loaded.methods;
     const funcs = try arena.alloc(Func, methods.len);
     var main_func: ?usize = null;
     for (methods, 0..) |m, i| {
         if (isMain(m)) main_func = i;
         funcs[i] = try lowerFunc(arena, m, methods);
     }
-    return .{ .funcs = funcs, .main_func = main_func orelse return error.BadIr };
+    return .{
+        .funcs = funcs,
+        .main_func = main_func orelse return error.BadIr,
+        .fields = loaded.fields,
+        .inits = loaded.inits,
+        .main_init = loaded.main_init,
+    };
 }
 
 fn isMain(m: program.VerifiedMethod) bool {
@@ -272,6 +289,18 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 },
                 .narrow => |to| try push(&stack, arena, try narrow(&vals, &effects[bi], arena, try pop(&stack), to)),
                 .push_out => try push(&stack, arena, null),
+                .get_static => |field| {
+                    if (field.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .get_static = .{ .dst = dst, .ty = field.prim(), .field = field.index } });
+                    try pushPrim(&stack, arena, field.prim(), dst);
+                },
+                .put_static => |field| {
+                    var arg = try popPrim(&stack, field.prim());
+                    if (bytecode.Narrow.ofResult(field.descriptor)) |to| arg = try narrow(&vals, &effects[bi], arena, arg, to);
+                    if (field.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    try effects[bi].append(arena, .{ .put_static = .{ .ty = field.prim(), .field = field.index, .arg = arg } });
+                },
                 .println => |ty| {
                     const v = try popPrim(&stack, ty);
                     try popMarker(&stack);
@@ -285,6 +314,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                         n -= 1;
                         args[n] = try popPrim(&stack, types[n]);
                     }
+                    if (c.init) |init| try effects[bi].append(arena, .{ .init = init });
                     const result = bytecode.resultOf(c.descriptor);
                     const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
                     try effects[bi].append(arena, .{ .call = .{ .dst = dst, .func = try funcIndex(methods, c), .args = args } });

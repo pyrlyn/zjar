@@ -38,7 +38,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
-| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
+| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. Static fields of primitive types and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
@@ -104,7 +104,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println` |
+| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [fields of primitive types](#static-fields-and-initialization) |
 | `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
@@ -212,12 +212,13 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x95` | `fcmpl` | -1 if an operand is NaN |
 | `0x96` | `fcmpg` | 1 if an operand is NaN |
 | `0xae` | `freturn` | |
+| `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
 
 The stack instructions work on `int`, `long`, `float` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Arrays and fields of either type are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Static fields can hold both. Arrays and instance fields of either type are refused.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -230,6 +231,27 @@ A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only ther
 `println(double)` and `println(float)` print what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
 
 Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
+
+### Static fields and initialization
+
+Static fields of the eight primitive types work, `volatile` ones as others because there is one thread. A field of a reference type is refused (`UnsupportedField`).
+
+- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
+- `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
+- A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero.
+
+A class is initialized when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
+
+The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
+
+An exception in an initializer ends the program, because no compiled code can catch it. It prints what `java -jar` prints without the stack traces:
+
+```text
+Exception in thread "main" java.lang.ExceptionInInitializerError
+Caused by: java.lang.ArithmeticException: / by zero
+```
+
+The tests are [the static fixtures](../fixtures/statics/) and two of the [failing programs](../fixtures/throws/).
 
 ### Division
 
@@ -245,7 +267,7 @@ zjar refuses every method with an exception handler (`UnsupportedExceptionHandle
 Exception in thread "main" java.lang.ArithmeticException: / by zero
 ```
 
-`java -jar` prints the stack trace after that line; zjar does not. The tests compare the first stderr line and the exit status with the JVM, and require the native program to print only that line. Nothing after the failing instruction runs, in any frame.
+`java -jar` prints the stack trace after that line; zjar does not. The tests remove the stack trace from what the JVM prints on stderr and require the rest and the exit status to be the same. An exception in a static initializer [prints another line](#static-fields-and-initialization). Nothing after the failing instruction runs, in any frame.
 
 The LLVM instructions `sdiv` and `srem` have undefined behavior for a zero divisor and for `MIN_VALUE / -1`, so zjar never gives them either case. It checks for zero first, then divides by 1 when the divisor is -1 and takes the wrapping negation of the dividend (for division) or 0 (for remainder). Both optimization modes run the same checks.
 

@@ -1,0 +1,2 @@
+Main.early:(I)I arg=0 iconst_0
+Main.main:([Ljava/lang/String;)V getstatic putstatic invokestatic

@@ -53,7 +53,7 @@ pub fn compile(
 
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const ir = try lower.lower(arena.allocator(), loaded.methods);
+    const ir = try lower.lower(arena.allocator(), &loaded);
     var text: Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
