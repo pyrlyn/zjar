@@ -27,6 +27,11 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
   floating-point and division semantics, error kinds and CLI exit codes. A unit test and the
   fixture scripts read its instruction tables.
 
+## Decisions
+
+- [[arc-weak-policy|Policy: weak fields and cycles under ARC]]: how the AOT path will treat weak
+  fields and reference cycles. Adopted, not implemented.
+
 ## Research
 
 - [[jit-next|Next slice: JIT]]: notes on the separate JIT variant. Nothing in it is implemented.

@@ -58,14 +58,15 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
   and further targets. The next step it names for section 3.2 is `float`.
 - Once objects exist, the AOT path manages them with reference counting and weak references,
-  without a garbage collector.
+  without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
+  cycles.
 - A separate JIT variant is planned. [[jit-next]] describes its first slice.
 - The provisional CLI in the plan includes `zjar build --emit-llvm`. The current command does
   not accept that option.
 
-The open questions of the plan (section 13) belong to the repository owner. Questions 8, 13
-and 15 are open, questions 12 and 14 are partly resolved, and the rest are resolved or
-resolved for milestone 1.
+The open questions of the plan (section 13) belong to the repository owner. Questions 8 and
+15 are open, questions 12 and 14 are partly resolved, and the rest are resolved or resolved for
+milestone 1.
 
 ## Relation to other pyrlyn projects
 
