@@ -1,6 +1,6 @@
 # Policy: weak fields and cycles under ARC
 
-Status: **adopted.** The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off. No object support exists yet, so nothing here is implemented. This document answers [plan.md open question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15. The owner decides; until then nothing here is binding, and no object support depends on it yet.
+Status: **adopted, not implemented.** The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3, which does not exist yet. Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
