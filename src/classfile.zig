@@ -200,11 +200,19 @@ pub fn findMain(cf: *const ClassFile) MainError!*const Method {
     return m;
 }
 
-/// Maps a binary class name as written in `Main-Class` or `--main-class`
-/// (`com.example.Main`) to its JAR entry (`com/example/Main.class`).
+/// Whether the launcher looks for `main` in the superclass of `cf`. It finds
+/// the method with `Class.getMethod`, which sees only public methods.
+pub fn inheritsMain(cf: *const ClassFile) bool {
+    const m = cf.findMethod(main_name, main_descriptor) orelse return true;
+    return m.access_flags & acc.public == 0;
+}
+
+/// Maps a class name as written in `Main-Class` or `--main-class` to its JAR
+/// entry (`com/example/Main.class`). The packages are separated by `.` or, as
+/// the Java launcher allows, by `/`.
 pub fn entryForBinaryName(gpa: Allocator, binary_name: []const u8) error{ BadMainClassName, OutOfMemory }![]u8 {
     if (binary_name.len == 0) return error.BadMainClassName;
-    var it = std.mem.splitScalar(u8, binary_name, '.');
+    var it = std.mem.splitAny(u8, binary_name, "./");
     while (it.next()) |seg| {
         if (!isUnqualifiedName(seg)) return error.BadMainClassName;
     }
@@ -1847,10 +1855,12 @@ test "main method selection" {
 }
 
 test "main class name to entry" {
-    const p = try entryForBinaryName(t.allocator, "com.example.Main");
-    defer t.allocator.free(p);
-    try t.expectEqualStrings("com/example/Main.class", p);
-    for ([_][]const u8{ "", "a..b", ".a", "a.", "a/b", "a;b", "a[" }) |bad|
+    for ([_][]const u8{ "com.example.Main", "com/example/Main", "com/example.Main" }) |name| {
+        const p = try entryForBinaryName(t.allocator, name);
+        defer t.allocator.free(p);
+        try t.expectEqualStrings("com/example/Main.class", p);
+    }
+    for ([_][]const u8{ "", "a..b", ".a", "a.", "/a", "a/", "a./b", "a;b", "a[" }) |bad|
         try t.expectError(error.BadMainClassName, entryForBinaryName(t.allocator, bad));
 }
 

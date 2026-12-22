@@ -238,7 +238,7 @@ fn parseEntry(
 }
 
 /// Reports the entry point for class `name` (from `source`): the class must
-/// exist and declare `public static void main(String[])`.
+/// exist and declare or inherit `public static void main(String[])`.
 fn entryPoint(
     gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
@@ -265,18 +265,29 @@ fn entryPoint(
         try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} has no entry {f}", .{ source, safe(name), safe(path) }));
         return;
     };
-    const cf = try parseEntry(gpa, arena, archive, e, diag);
-    diag.entry = null;
-    if (classfile.findMain(&cf)) |main| {
-        try out.print("entry-point: {f}.{s}{s}\n", .{ safe(cf.thisName()), main.name, main.descriptor });
-    } else |err| {
-        try out.writeAll("entry-point: none\n");
-        const why = switch (err) {
-            error.MainMethodNotFound => "declares no main([Ljava/lang/String;)V",
-            error.MainMethodNotPublicStatic => "declares main([Ljava/lang/String;)V, but not public static",
-        };
-        try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} {s}", .{ source, safe(name), why }));
+    var cf = try parseEntry(gpa, arena, archive, e, diag);
+    var result: classfile.MainError = error.MainMethodNotFound;
+    // Superclasses form a chain unless the JAR is forged.
+    for (0..archive.entries.len) |_| {
+        if (classfile.findMain(&cf)) |main| {
+            diag.entry = null;
+            return out.print("entry-point: {f}.{s}{s}\n", .{ safe(cf.thisName()), main.name, main.descriptor });
+        } else |err| if (result == error.MainMethodNotFound) {
+            result = err;
+        }
+        if (!classfile.inheritsMain(&cf)) break;
+        const super = cf.superName() orelse break;
+        const above = archive.find(try std.mem.concat(arena, u8, &.{ super, ".class" })) orelse break;
+        cf = try parseEntry(gpa, arena, archive, above, diag);
+        if (!std.mem.eql(u8, cf.thisName(), super)) break;
     }
+    diag.entry = null;
+    try out.writeAll("entry-point: none\n");
+    const why = switch (result) {
+        error.MainMethodNotFound => "has no main([Ljava/lang/String;)V",
+        error.MainMethodNotPublicStatic => "has main([Ljava/lang/String;)V, but not public static",
+    };
+    try notes.append(gpa, try std.fmt.allocPrint(gpa, "{s} {f} {s}", .{ source, safe(name), why }));
 }
 
 const t = std.testing;
@@ -292,10 +303,14 @@ fn inspectToString(bytes: []const u8, opts: Options, diag: *Diagnostic) ![]u8 {
 /// A minimal class `name`; with `main_flags`, it declares
 /// `main(String[])` with those access flags and a `return` body.
 fn testClass(comptime name: []const u8, major: u16, minor: u16, main_flags: ?u16) ![]u8 {
+    return testSubclass(name, "java/lang/Object", major, minor, main_flags);
+}
+
+fn testSubclass(comptime name: []const u8, comptime super: []const u8, major: u16, minor: u16, main_flags: ?u16) ![]u8 {
     const cp = [_][]const u8{
         CT.utf8(name), // 1
         CT.class(1), // 2
-        CT.utf8("java/lang/Object"), // 3
+        CT.utf8(super), // 3
         CT.class(3), // 4
         CT.utf8("main"), // 5
         CT.utf8(classfile.main_descriptor), // 6
@@ -365,7 +380,7 @@ test "--main-class overrides the manifest" {
     try t.expect(std.mem.indexOf(u8, report, "main-class: com.example.Other (from --main-class)\n") != null);
     try t.expect(std.mem.indexOf(u8, report, "entry-point: com/example/Other.main([Ljava/lang/String;)V\n") != null);
 
-    try t.expectError(error.BadMainClassName, inspectToString(bytes, .{ .main_class = "com/example/Other" }, &diag));
+    try t.expectError(error.BadMainClassName, inspectToString(bytes, .{ .main_class = "com..example.Other" }, &diag));
 }
 
 test "whitespace around the manifest's Main-Class is ignored" {
@@ -384,6 +399,51 @@ test "whitespace around the manifest's Main-Class is ignored" {
     try t.expect(std.mem.indexOf(u8, report, "notes:\n  none\n") != null);
 }
 
+test "main is looked up as Class.getMethod does" {
+    const pub_static = classfile.acc.public | classfile.acc.static;
+    const Case = struct { flags: ?u16, base: ?u16, line: []const u8 };
+    for ([_]Case{
+        .{ .flags = null, .base = pub_static, .line = "entry-point: a/Base.main([Ljava/lang/String;)V\n" },
+        // A method that is not public does not hide the inherited one.
+        .{ .flags = classfile.acc.static, .base = pub_static, .line = "entry-point: a/Base.main([Ljava/lang/String;)V\n" },
+        .{ .flags = classfile.acc.public, .base = pub_static, .line = "entry-point: none\n" },
+        .{ .flags = pub_static, .base = null, .line = "entry-point: a/Main.main([Ljava/lang/String;)V\n" },
+        .{ .flags = null, .base = classfile.acc.static, .line = "entry-point: none\n" },
+    }) |c| {
+        const main = try testSubclass("a/Main", "a/Base", 61, 0, c.flags);
+        defer t.allocator.free(main);
+        const base = try testClass("a/Base", 61, 0, c.base);
+        defer t.allocator.free(base);
+        const bytes = try zip.testing.build(t.allocator, &.{
+            .{ .name = "a/Main.class", .data = main },
+            .{ .name = "a/Base.class", .data = base },
+        }, "");
+        defer t.allocator.free(bytes);
+        var diag: Diagnostic = .{};
+        const report = try inspectToString(bytes, .{ .main_class = "a.Main" }, &diag);
+        defer t.allocator.free(report);
+        try t.expect(std.mem.indexOf(u8, report, c.line) != null);
+        // `build` starts from the same method.
+        var pdiag: program.Diag = .{};
+        defer pdiag.deinit(t.allocator);
+        if (program.load(t.allocator, bytes, "a.Main", .{}, &pdiag)) |loaded| {
+            var prog = loaded;
+            defer prog.deinit();
+            try t.expect(std.mem.indexOf(u8, c.line, prog.methods[0].class_name) != null);
+        } else |_| try t.expectEqualStrings("entry-point: none\n", c.line);
+    }
+
+    // A class that is its own superclass ends the search.
+    const loop = try testSubclass("a/Main", "a/Main", 61, 0, null);
+    defer t.allocator.free(loop);
+    const bytes = try zip.testing.build(t.allocator, &.{.{ .name = "a/Main.class", .data = loop }}, "");
+    defer t.allocator.free(bytes);
+    var diag: Diagnostic = .{};
+    const report = try inspectToString(bytes, .{ .main_class = "a.Main" }, &diag);
+    defer t.allocator.free(report);
+    try t.expect(std.mem.indexOf(u8, report, "entry-point: none\n") != null);
+}
+
 test "entry-point problems are reported as notes" {
     const not_static = try testClass("a/NotStatic", 61, 0, classfile.acc.public);
     defer t.allocator.free(not_static);
@@ -396,8 +456,8 @@ test "entry-point problems are reported as notes" {
     defer t.allocator.free(bytes);
     const Case = struct { main: []const u8, note: []const u8 };
     const cases = [_]Case{
-        .{ .main = "a.NotStatic", .note = "--main-class a.NotStatic declares main([Ljava/lang/String;)V, but not public static" },
-        .{ .main = "a.NoMain", .note = "--main-class a.NoMain declares no main([Ljava/lang/String;)V" },
+        .{ .main = "a.NotStatic", .note = "--main-class a.NotStatic has main([Ljava/lang/String;)V, but not public static" },
+        .{ .main = "a.NoMain", .note = "--main-class a.NoMain has no main([Ljava/lang/String;)V" },
         .{ .main = "a.Gone", .note = "--main-class a.Gone has no entry a/Gone.class" },
     };
     for (cases) |c| {

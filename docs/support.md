@@ -35,12 +35,14 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | --- | --- | --- |
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
 | Archive | One JAR; stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
-| Manifest | `Main-Class`, or `--main-class` | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
+| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
-| Entry point | `public static void main(String[])` that does not use its array | Anything else |
+| Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
 | Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
+
+The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
@@ -286,4 +288,4 @@ These codes apply to the `zjar` command. The generated executable has its own ex
 | `5` | Unsupported target | `build` on a host other than macOS arm64 |
 | `6` | Internal failure | Invalid compiler IR or memory allocation failure |
 
-For example, `--main-class com/example/Main` is a command-line error (`1`). The same invalid name in the manifest is an input error for `build` (`2`). A syntactically valid override naming a missing class also gives `2` on build. A successful `inspect` report about a missing class still gives `0`.
+For example, `--main-class com..example.Main` is a command-line error (`1`). The same invalid name in the manifest is an input error for `build` (`2`). A syntactically valid override naming a missing class also gives `2` on build. A successful `inspect` report about a missing class still gives `0`.

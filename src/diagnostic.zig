@@ -84,6 +84,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.InvalidHeader,
         error.InvalidHeaderName,
         error.ContinuationWithoutHeader,
+        error.UnterminatedContinuation,
         error.DuplicateHeader,
         error.InvalidUtf8,
         // Class file (classfile.zig)
