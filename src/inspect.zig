@@ -23,8 +23,15 @@ pub const Diagnostic = struct {
     entry: ?[]const u8 = null,
     /// 1-based manifest line, if the error concerns the manifest.
     line: ?usize = null,
-    /// Where in the class file, if the error concerns a class file.
+    /// Where in the class file, if the error concerns a class file. The
+    /// member's name and descriptor are owned; the caller calls `deinit`.
     class: classfile.Diagnostic = .{},
+
+    pub fn deinit(d: *Diagnostic, gpa: std.mem.Allocator) void {
+        if (d.class.member_name) |s| gpa.free(s);
+        if (d.class.member_descriptor) |s| gpa.free(s);
+        d.* = .{};
+    }
 
     pub fn location(d: *const Diagnostic) diagnostic.Location {
         return .{
@@ -216,7 +223,18 @@ fn parseEntry(
     const data = try archive.read(gpa, e);
     defer gpa.free(data);
     const owned = try arena.dupe(u8, data);
-    return classfile.parse(arena, owned, &diag.class);
+    var class: classfile.Diagnostic = .{};
+    return classfile.parse(arena, owned, &class) catch |err| {
+        // The names point into `arena`, which does not outlive `run`.
+        const name = class.member_name;
+        const descriptor = class.member_descriptor;
+        class.member_name = null;
+        class.member_descriptor = null;
+        diag.class = class;
+        if (name) |s| diag.class.member_name = try gpa.dupe(u8, s);
+        if (descriptor) |s| diag.class.member_descriptor = try gpa.dupe(u8, s);
+        return err;
+    };
 }
 
 /// Reports the entry point for class `name` (from `source`): the class must
@@ -465,6 +483,17 @@ test "errors name the offending entry, class-file offset and manifest line" {
     try t.expectError(error.InvalidHeader, inspectToString(bad_mf, .{}, &diag));
     try t.expectEqualStrings("META-INF/MANIFEST.MF", diag.entry.?);
     try t.expectEqual(@as(?usize, 2), diag.line);
+
+    // The member's name outlives the class it was read from.
+    diag = .{};
+    defer diag.deinit(t.allocator);
+    const bad_flags = try testClass("x/Flags", 61, 0, classfile.acc.public | classfile.acc.private);
+    defer t.allocator.free(bad_flags);
+    const bad_member = try zip.testing.build(t.allocator, &.{.{ .name = "x/Flags.class", .data = bad_flags }}, "");
+    defer t.allocator.free(bad_member);
+    try t.expectError(error.BadAccessFlags, inspectToString(bad_member, .{}, &diag));
+    try t.expectEqualStrings("main", diag.class.member_name.?);
+    try t.expectEqualStrings(classfile.main_descriptor, diag.class.member_descriptor.?);
 }
 
 // Coverage-guided fuzzing of the whole inspect path (ZIP, deflate, manifest,
@@ -489,6 +518,7 @@ fn fuzzInspect(_: void, smith: *std.testing.Smith) !void {
     var w: std.Io.Writer.Allocating = .init(t.allocator);
     defer w.deinit();
     var diag: Diagnostic = .{};
+    defer diag.deinit(t.allocator);
     run(t.allocator, "fuzz.jar", input, .{}, &w.writer, &diag) catch |err| switch (err) {
         error.OutOfMemory, error.WriteFailed => return err,
         else => {},
