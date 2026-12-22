@@ -301,9 +301,15 @@ pub fn isModifiedUtf8(s: []const u8) bool {
             i += 1;
         } else if (b & 0xe0 == 0xc0) {
             if (i + 1 >= s.len or s[i + 1] & 0xc0 != 0x80) return false;
+            // Two-byte form is only U+0000 (C0 80) and U+0080..U+07FF (JVMS 4.4.7).
+            const cp: u16 = (@as(u16, b & 0x1f) << 6) | (s[i + 1] & 0x3f);
+            if (cp != 0 and cp < 0x80) return false;
             i += 2;
         } else if (b & 0xf0 == 0xe0) {
             if (i + 2 >= s.len or s[i + 1] & 0xc0 != 0x80 or s[i + 2] & 0xc0 != 0x80) return false;
+            // Three-byte form is only U+0800..U+FFFF, including surrogate pairs.
+            const cp: u16 = (@as(u16, b & 0x0f) << 12) | (@as(u16, s[i + 1] & 0x3f) << 6) | (s[i + 2] & 0x3f);
+            if (cp < 0x800) return false;
             i += 3;
         } else return false;
     }
@@ -716,8 +722,13 @@ const Parser = struct {
         const slots = methodDescriptorSlots(descriptor) orelse return error.BadMethodDescriptor;
         const is_clinit = std.mem.eql(u8, name, "<clinit>");
         if (std.mem.eql(u8, name, "<init>") and !returnsVoid(descriptor)) return error.BadMethodDescriptor;
-        if (is_clinit and p.major >= 51 and flags & acc.static != 0 and !std.mem.eql(u8, descriptor, "()V"))
-            return error.BadMethodDescriptor;
+        if (is_clinit and p.major >= 51) {
+            // JVMS 4.6: from 51.0, <clinit> must be static and ()V. The static
+            // bit is not optional; without it the method is not a class
+            // initializer and the class file is malformed.
+            if (flags & acc.static == 0) return error.BadAccessFlags;
+            if (!std.mem.eql(u8, descriptor, "()V")) return error.BadMethodDescriptor;
+        }
         // For <clinit> only ACC_STATIC and ACC_STRICT count (JVMS 4.6).
         if (!is_clinit) try p.checkMethodFlags(flags, name);
         const arg_slots = slots + @intFromBool(flags & acc.static == 0);
@@ -781,17 +792,23 @@ const Parser = struct {
         try p.checkClassFlags();
         const this_name = try p.classAt(this_class);
         if (this_name.len > 0 and this_name[0] == '[') return error.BadClassName;
+        if (p.access_flags & acc.module != 0 and !std.mem.eql(u8, this_name, "module-info"))
+            return error.BadClassName;
         if (super_class == 0) {
             const root = std.mem.eql(u8, this_name, "java/lang/Object") or p.access_flags & acc.module != 0;
             if (!root) return error.BadConstantIndex;
+            if (p.access_flags & acc.interface != 0) return error.BadConstantIndex;
         } else {
             if (p.access_flags & acc.module != 0) return error.BadConstantIndex;
             const super_name = try p.classAt(super_class);
             if (super_name.len > 0 and super_name[0] == '[') return error.BadClassName;
+            if (p.access_flags & acc.interface != 0 and !std.mem.eql(u8, super_name, "java/lang/Object"))
+                return error.BadClassName;
         }
 
         p.mark(r.pos);
         const n_interfaces = try r.int(u16);
+        if (p.access_flags & acc.module != 0 and n_interfaces != 0) return error.BadAccessFlags;
         try r.needItems(n_interfaces, 2);
         const interfaces = try p.arena.alloc(u16, n_interfaces);
         for (interfaces) |*iface| {
@@ -803,6 +820,7 @@ const Parser = struct {
 
         p.mark(r.pos);
         const n_fields = try r.int(u16);
+        if (p.access_flags & acc.module != 0 and n_fields != 0) return error.BadAccessFlags;
         try r.needItems(n_fields, 8);
         const fields = try p.arena.alloc(Field, n_fields);
         var seen: MemberSet = .empty;
@@ -814,6 +832,7 @@ const Parser = struct {
 
         p.mark(r.pos);
         const n_methods = try r.int(u16);
+        if (p.access_flags & acc.module != 0 and n_methods != 0) return error.BadAccessFlags;
         try r.needItems(n_methods, 8);
         const methods = try p.arena.alloc(Method, n_methods);
         seen = .empty;
@@ -1268,6 +1287,7 @@ test "constant pool indices and kinds" {
 test "modified UTF-8" {
     try t.expect(isModifiedUtf8("plain"));
     try t.expect(isModifiedUtf8("\xc0\x80")); // encoded NUL
+    try t.expect(isModifiedUtf8("\xc2\x80")); // U+0080, shortest two-byte non-NUL
     try t.expect(isModifiedUtf8("\xd0\xb6")); // two-byte
     try t.expect(isModifiedUtf8("\xed\xa0\x80\xed\xb0\x80")); // surrogate pair
     try t.expect(!isModifiedUtf8("a\x00b"));
@@ -1276,6 +1296,8 @@ test "modified UTF-8" {
     try t.expect(!isModifiedUtf8("\xc3"));
     try t.expect(!isModifiedUtf8("\xe2\x82"));
     try t.expect(!isModifiedUtf8("\xe2\x28\xa1"));
+    try t.expect(!isModifiedUtf8("\xc1\x81")); // overlong two-byte 'A'
+    try t.expect(!isModifiedUtf8("\xe0\x81\x81")); // overlong three-byte 'A'
 
     const f = try Fixture.create();
     defer f.destroy();
@@ -1283,6 +1305,8 @@ test "modified UTF-8" {
     cp[19] = "\x01\x00\x02a\x00";
     var s = f.spec();
     s.constants = &cp;
+    try expectSpecError(error.BadModifiedUtf8, s);
+    cp[19] = "\x01\x00\x02\xc1\x81"; // overlong two-byte 'A'
     try expectSpecError(error.BadModifiedUtf8, s);
 }
 
@@ -1520,6 +1544,66 @@ test "an interface entry must name a class, not an array" {
     s.constants = &cp;
     s.interfaces = &.{23};
     try expectSpecError(error.BadClassName, s);
+}
+
+test "v51+ <clinit> must be static void" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    const cp = base_cp ++ [_][]const u8{T.utf8("<clinit>")}; // 22
+    var s = f.spec();
+    s.constants = &cp;
+    var clinit = f.methods[0];
+    clinit.name = 22;
+    clinit.access = 0;
+    const with_clinit = f.methods ++ [_]T.MemberSpec{clinit};
+    s.methods = &with_clinit;
+    try expectSpecError(error.BadAccessFlags, s);
+
+    clinit.access = acc.static;
+    clinit.descriptor = cp_helper_desc;
+    const with_bad_desc = f.methods ++ [_]T.MemberSpec{clinit};
+    s.methods = &with_bad_desc;
+    try expectSpecError(error.BadMethodDescriptor, s);
+}
+
+test "an interface must have Object as its superclass" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    s.access = acc.public | acc.interface | acc.abstract;
+    s.fields = &.{};
+    s.methods = &.{};
+    s.super_class = cp_this;
+    try expectSpecError(error.BadClassName, s);
+
+    s.super_class = cp_object;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+}
+
+test "a module class must be named module-info and have no members" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    s.access = acc.module;
+    s.super_class = 0;
+    try expectSpecError(error.BadClassName, s);
+
+    const cp = base_cp ++ [_][]const u8{ T.utf8("module-info"), T.class(22) };
+    s.constants = &cp;
+    s.this_class = 23;
+    try expectSpecError(error.BadAccessFlags, s);
+
+    s.fields = &.{};
+    s.methods = &.{};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    const cf = try parseSpec(&arena, s, &diag);
+    try t.expectEqualStrings("module-info", cf.thisName());
+    try t.expect(cf.superName() == null);
 }
 
 test "too many argument slots" {
