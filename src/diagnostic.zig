@@ -133,6 +133,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadMethodRef,
         error.BadFieldRef,
         error.BadSuperclass,
+        error.AbstractClass,
         => .malformed,
 
         error.BadMainClassName,
@@ -169,6 +170,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnresolvedField,
         error.MissingCode,
         error.UnsupportedSuperclass,
+        error.PossibleCycle,
         => .unsupported,
 
         error.WrongHost => .host,

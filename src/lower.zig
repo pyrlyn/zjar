@@ -92,6 +92,12 @@ pub const Effect = union(enum) {
     /// what it held before, with its count.
     array_store: struct { elem: bytecode.Elem, array: Value, index: Value, arg: Value, message: usize, old: ?Value = null },
     array_length: struct { dst: Value, array: Value, message: usize },
+    /// `class` is an index into `Ir.classes`. The new object has a count of
+    /// one, and its fields are 0.
+    new_object: struct { dst: Value, class: usize },
+    /// As for arrays, but at `offset` bytes in an object.
+    field_load: struct { dst: Value, elem: bytecode.Elem, object: Value, offset: u32, message: usize },
+    field_store: struct { elem: bytecode.Elem, object: Value, offset: u32, arg: Value, message: usize, old: ?Value = null },
 };
 
 /// A local or a stack slot.
@@ -156,6 +162,7 @@ pub const Ir = struct {
     main_func: usize,
     /// `clinit` in `inits` is an index into `funcs`.
     fields: []const program.StaticField = &.{},
+    classes: []const program.Class = &.{},
     inits: []const program.ClassInit = &.{},
     /// Runs before `main_func`.
     main_init: ?usize = null,
@@ -173,6 +180,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .funcs = funcs,
         .main_func = main_func orelse return error.BadIr,
         .fields = loaded.fields,
+        .classes = loaded.classes,
         .inits = loaded.inits,
         .main_init = loaded.main_init,
     };
@@ -258,8 +266,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
         for ([_][]const bytecode.Ty{ entry.locals, entry.stack }, [_][]Slot{ local_phi[bi], stack_phi[bi] }) |types, slots| {
             for (types, slots) |ty, *slot| {
                 const prim = valueTy(ty) orelse {
-                    const is_out = ty == .object and std.mem.eql(u8, ty.object, "java/io/PrintStream");
-                    if (ty == .object) slot.v = try addVal(&vals, arena, .{ .stand_in = if (is_out) .out else .args });
+                    const is_out = ty == .foreign and std.mem.eql(u8, ty.foreign, "java/io/PrintStream");
+                    if (ty == .foreign) slot.v = try addVal(&vals, arena, .{ .stand_in = if (is_out) .out else .args });
                     continue;
                 };
                 const dst = try addVal(&vals, arena, .inst);
@@ -318,28 +326,43 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .class_name = new.class_name, .sizes = sizes } });
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
+                .new_object => |new| {
+                    if (new.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .new_object = .{ .dst = dst, .class = new.index } });
+                    try stack.append(arena, .{ .v = dst, .count = .own });
+                },
+                .get_field => |field| {
+                    const elem = field.elem();
+                    const object = try popSlot(&stack);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .field_load = .{ .dst = dst, .elem = elem, .object = object.v.?, .offset = field.offset, .message = messages.items.len } });
+                    try messages.append(arena, field.message);
+                    try counts.pushLoaded(elem, dst);
+                    try counts.drop(object);
+                },
+                .put_field => |field| {
+                    const elem = field.elem();
+                    const arg = try counts.popStored(&vals, elem);
+                    const old: ?Value = if (elem == .ref) try addVal(&vals, arena, .inst) else null;
+                    const object = try popSlot(&stack);
+                    try effects[bi].append(arena, .{ .field_store = .{ .elem = elem, .object = object.v.?, .offset = field.offset, .arg = arg, .message = messages.items.len, .old = old } });
+                    try messages.append(arena, field.message);
+                    if (old) |v| try effects[bi].append(arena, .{ .release = v });
+                    try counts.drop(object);
+                },
                 .array_load => |access| {
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .array_load = .{ .dst = dst, .elem = access.elem, .array = array.v.?, .index = index, .message = messages.items.len } });
                     try messages.append(arena, access.message);
-                    if (access.elem == .ref) {
-                        // Before the array may be freed with what it holds.
-                        try effects[bi].append(arena, .{ .retain = dst });
-                        try stack.append(arena, .{ .v = dst, .count = .own });
-                    } else try pushPrim(&stack, arena, access.elem.prim(), dst);
+                    try counts.pushLoaded(access.elem, dst);
                     try counts.drop(array);
                 },
                 .array_store => |access| {
-                    var arg: Value = undefined;
-                    if (access.elem == .ref) {
-                        var slot = try popSlot(&stack);
-                        arg = try counts.own(&slot);
-                    } else arg = try popPrim(&stack, access.elem.prim());
+                    const arg = try counts.popStored(&vals, access.elem);
                     const old: ?Value = if (access.elem == .ref) try addVal(&vals, arena, .inst) else null;
-                    // The other narrow types lose their high bits in the store.
-                    if (access.elem == .boolean) arg = try narrow(&vals, &effects[bi], arena, arg, .boolean);
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
                     try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
@@ -448,7 +471,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .println = .{ .ty = ty, .arg = v } });
                 },
                 .call => |c| {
-                    const types = try bytecode.params(arena, c.descriptor);
+                    const types = try paramsOf(arena, c.receiver, c.descriptor);
                     const args = try arena.alloc(Value, types.len);
                     var n = types.len;
                     while (n > 0) {
@@ -573,7 +596,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
 
     // Parameters are in consecutive locals. `main` has none: its array
     // is not a value here, and the verifier refuses a load of it.
-    const params: []const Prim = if (isMain(method)) &.{} else try bytecode.params(arena, method.descriptor);
+    const params: []const Prim = if (isMain(method)) &.{} else try paramsOf(arena, method.receiver, method.descriptor);
     const entry_locals = try arena.alloc(Slot, nlocals);
     @memset(entry_locals, .{});
     if (isMain(method)) entry_locals[0].v = try addVal(&vals, arena, .{ .stand_in = .args });
@@ -657,6 +680,25 @@ const Counts = struct {
         if (slot.count == .own) try c.effects.append(c.arena, .{ .release = slot.v.? });
     }
 
+    /// Pushes what was read from an array or an object. Called before that may
+    /// be freed with what it holds.
+    fn pushLoaded(c: Counts, elem: bytecode.Elem, v: Value) LowerError!void {
+        if (elem != .ref) return pushPrim(c.stack, c.arena, elem.prim(), v);
+        try c.effects.append(c.arena, .{ .retain = v });
+        try c.stack.append(c.arena, .{ .v = v, .count = .own });
+    }
+
+    /// Pops what an array or an object will hold. It takes over the count.
+    fn popStored(c: Counts, vals: *std.ArrayList(Val), elem: bytecode.Elem) LowerError!Value {
+        if (elem == .ref) {
+            var slot = try popSlot(c.stack);
+            return c.own(&slot);
+        }
+        const v = try popPrim(c.stack, elem.prim());
+        // The other narrow types lose their high bits in the store.
+        return if (elem == .boolean) narrow(vals, c.effects, c.arena, v, .boolean) else v;
+    }
+
     /// A local is about to change. What borrows from it does so no longer.
     fn overwrite(c: Counts, local: usize) LowerError!void {
         const old = c.locals[local];
@@ -708,8 +750,8 @@ fn valueTy(ty: bytecode.Ty) ?Prim {
         .long => .long,
         .double => .double,
         .float => .float,
-        .null, .object => if (ty.isReference()) .ref else null,
-        .top, .long2, .double2, .unsupported => null,
+        .null, .object, .uninit_this, .uninit => .ref,
+        .top, .long2, .double2, .foreign => null,
     };
 }
 
@@ -737,6 +779,12 @@ fn blockStarting(insts: []const bytecode.Inst, starts: []const usize, at: u16) L
         if (insts[starts[mid]].at < at) low = mid + 1 else high = mid;
     }
     return if (low < starts.len and insts[starts[low]].at == at) low else error.BadIr;
+}
+
+/// The parameters of the compiled function, which start with `this`.
+fn paramsOf(arena: Allocator, receiver: bool, descriptor: []const u8) LowerError![]const Prim {
+    const declared = try bytecode.params(arena, descriptor);
+    return if (receiver) std.mem.concat(arena, Prim, &.{ &.{.ref}, declared }) else declared;
 }
 
 fn funcIndex(methods: []const program.VerifiedMethod, call: bytecode.Call) LowerError!usize {

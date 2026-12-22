@@ -38,15 +38,15 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
-| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. Static fields of primitive types and arrays of them, and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are of the eight primitive types or [arrays](#arrays) of one of them, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
+| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught exception prints only the first line of the JVM's report, without the stack trace ([Division](#division), [Arrays](#arrays)). The memory for arrays has no limit of its own, such as `-Xmx`.
+Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught exception prints only the first line of the JVM's report, without the stack trace ([Division](#division), [Arrays](#arrays), [Objects](#objects)). The memory for objects has no limit of its own, such as `-Xmx`.
 
 ## Instructions
 
@@ -104,7 +104,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [fields of primitive types and arrays](#static-fields-and-initialization) |
+| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [other fields](#static-fields-and-initialization) |
 | `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
@@ -213,6 +213,10 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x96` | `fcmpg` | 1 if an operand is NaN |
 | `0xae` | `freturn` | |
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
+| `0xb4` | `getfield` | see [Objects](#objects) |
+| `0xb5` | `putfield` | see [Objects](#objects) |
+| `0xb7` | `invokespecial` | see [Objects](#objects); only for constructors |
+| `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
 | `0x01` | `aconst_null` | |
 | `0x19` | `aload` | not of the argument of `main` |
 | `0x2a` | `aload_0` | |
@@ -254,7 +258,7 @@ The stack instructions work on `int`, `long`, `float`, `double` and references i
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Static fields and arrays can hold both. Instance fields are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Fields and arrays can hold both.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -270,13 +274,13 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types and of [arrays](#arrays) of them work, `volatile` ones as others because there is one thread. A field of another reference type is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [arrays](#arrays) of them and of [classes in the JAR](#objects) work, `volatile` ones as others because there is one thread. A field of another type, as `String`, is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
 - A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero or null.
 
-A class is initialized when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
+A class is initialized when `new` first makes an object of it, when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
 
 The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
 
@@ -307,11 +311,40 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself, which is why it waits for the rest of that policy. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself. It is refused, like every array of objects. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
 The tests are [the array fixtures](../fixtures/arrays/), the array programs among the [failing ones](../fixtures/throws/) and [the control of the leak report](../fixtures/runtime/leaks.c).
+
+### Objects
+
+`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the [arrays](#arrays) of them and the classes in the JAR.
+
+- The verifier follows an object from `new` to the end of its constructor (JVMS 4.10.1.4, 4.10.1.9). Before that it cannot be read, stored or passed. A constructor must call another one of its class or its superclass on every path that returns. Before that call it can only set fields that its own class declares.
+- An instance field is resolved and its access checked like a [static](#static-fields-and-initialization) one (JVMS 5.4.3.2, 5.4.4), with the rule for `protected` members of another package (JVMS 4.10.1.8). Only a constructor of its own class can set a `final` field. A constructor must be declared in the class that the instruction names (JVMS 6.5).
+- Fields start as zero or null. `putfield` narrows a value for a `byte`, `char`, `short` or `boolean` field.
+- `getfield` and `putfield` of null throw a `NullPointerException` with the message of Java 17, `Cannot read field "left" because "<local1>.top" is null`. Nothing catches it, [as with an array](#arrays).
+- An interface or an abstract class cannot be made. Java throws `InstantiationError` when it runs such a `new`, which `javac` never writes; here it is malformed input (`AbstractClass`).
+
+These are refused:
+
+- `invokevirtual` and `invokeinterface` (`UnsupportedInvoke`), and with them `toString`, `equals` and `hashCode`, and calls of private and superclass methods with `invokespecial`. An object can be passed to a static method.
+- `checkcast` and `instanceof` (`UnsupportedOpcode`), and objects of JDK classes. `javac` writes a call of `Objects.requireNonNull` for `outer.new Inner()` and for a constant instance field, so these are refused too (`UnresolvedMethod`).
+- A value that is not known to implement an interface, where one is needed. The JVM's verifier accepts any object there and checks it later or not at all; here it is `UnsupportedType`.
+- A reachable class whose objects could form a cycle, see below.
+
+An object has a header of 16 bytes, its type and its count. The fields of the superclass follow, then those of the class in the order of the class file, each aligned to its size.
+
+Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. If such a chain of fields returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
+
+```text
+unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
+```
+
+This refuses lists and trees, whether or not they ever form a cycle, and most uses of an instance field of type `Object`. The answers that the policy allows, a weak field or the statement that there is no cycle, cannot be given yet.
+
+The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
 ### Division
 

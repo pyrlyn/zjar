@@ -1,28 +1,45 @@
 // Checks the report that rule 5 of docs/arc-weak-policy.md asks for. Compiled
-// code frees every array, so a program cannot test it: this file does what a
+// code frees every object, so a program cannot test it: this file does what a
 // miscounted one would do. Built together with src/runtime.c.
 #include <stdint.h>
 #include <stddef.h>
 
 struct array;
+struct object;
 // As llvm_emit.zig writes them.
 struct type {
     const char *name;
     size_t size;
     const struct type *component;
+    const struct type *super;
+    int64_t reference_count;
+    const int32_t *references;
 };
 struct array *zjar_new_array(const struct type *type, int32_t length);
 struct array *zjar_new_arrays(const struct type *type, int32_t count, ...);
-void zjar_free(struct array *array);
+struct object *zjar_new_object(const struct type *type);
+void zjar_free(void *object);
 
 static const struct type booleans = {"boolean[]", 1, NULL}, chars = {"char[]", 2, NULL},
                          floats = {"float[]", 4, NULL}, ints = {"int[]", 4, NULL}, longs = {"long[]", 8, NULL},
                          rows = {"short[][]", 8, &(const struct type){"short[]", 2, NULL}},
                          bytes = {"byte[][]", 8, &(const struct type){"byte[]", 1, NULL}};
 
-static struct array *field, *table, *empty;
-struct array **const zjar_roots[] = {&field, &table, &empty};
-const int64_t zjar_root_count = 3;
+// A Sub has a reference of its own at offset 32, and one from Base at 16.
+static const struct type object = {"java/lang/Object", 16},
+                         base = {"Base", 24, NULL, &object, 1, (const int32_t[]){16}},
+                         sub = {"Sub", 40, NULL, &base, 1, (const int32_t[]){32}};
+
+static void *field, *table, *empty, *kept;
+void **const zjar_roots[] = {&field, &table, &empty, &kept};
+const int64_t zjar_root_count = 4;
+
+static struct object *new_sub(void *inherited, void *own) {
+    struct object *made = zjar_new_object(&sub);
+    ((void **)made)[2] = inherited;
+    ((void **)made)[4] = own;
+    return made;
+}
 
 void zjar_entry(void) {
     zjar_free(zjar_new_array(&ints, 1));
@@ -34,4 +51,8 @@ void zjar_entry(void) {
     zjar_free(zjar_new_arrays(&rows, 2, 2, 3));
     table = zjar_new_arrays(&rows, 2, 2, 3);
     zjar_new_arrays(&bytes, 2, 1, 3);
+    // So does what the fields of an object hold.
+    zjar_free(new_sub(zjar_new_object(&object), zjar_new_array(&floats, 1)));
+    kept = new_sub(zjar_new_object(&base), zjar_new_object(&object));
+    new_sub(zjar_new_object(&object), NULL);
 }
