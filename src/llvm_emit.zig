@@ -28,7 +28,7 @@ pub const zig_target = "aarch64-macos.15.0";
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n");
+    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\n");
     try w.writeAll("declare void @zjar_uncaught_div_by_zero() noreturn nounwind cold\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");

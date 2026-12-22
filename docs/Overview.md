@@ -35,7 +35,7 @@ since.
 - The subset covers `int`, `long`, `float` and `double` locals, arguments and results; integer
   and floating-point arithmetic; integer division and remainder with JVM semantics; shifts, bitwise
   operations, conversions, comparisons, branches, switches and loops; static calls inside the
-  same JAR; and `System.out.println(int)` and `println(long)`. The full list is in
+  same JAR; and `System.out.println` of an `int`, `long`, `float` or `double`. The full list is in
   [[support#Instructions]].
 - Input outside the subset is refused with a diagnostic that names the JAR entry, class, method
   and bytecode offset. A failed build creates no output file and leaves an existing one
@@ -45,10 +45,9 @@ since.
 
 ## What is not there
 
-These are refused today: heap objects, arrays, fields, strings,
-`println(double)`, `println(float)`, exception handlers, instance and interface calls, `invokedynamic`, library
-calls other than the `println` pattern, JNI, reflection and threads. The executable ignores its
-command-line arguments. [[support#Input]] lists the refusals precisely.
+These are refused today: heap objects, arrays, fields, strings, exception handlers, instance and
+interface calls, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
+and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
 
 ## Planned
 
@@ -56,8 +55,7 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
 
 - Section 3 of the plan lists the stages toward wider support: inputs and packaging, the rest of
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
-  and further targets. The next step it names for section 3.2 is printing
-  `double` and `float`.
+  and further targets. The arithmetic of section 3.2 is complete; its other parts need objects.
 - Once objects exist, the AOT path manages them with reference counting and weak references,
   without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
   cycles.

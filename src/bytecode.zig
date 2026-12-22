@@ -824,6 +824,10 @@ fn exec(
                 .int
             else if (std.mem.eql(u8, m.descriptor, "(J)V"))
                 .long
+            else if (std.mem.eql(u8, m.descriptor, "(F)V"))
+                .float
+            else if (std.mem.eql(u8, m.descriptor, "(D)V"))
+                .double
             else
                 return mark(spot, code, in, error.UnsupportedInvoke);
             try w.popPrim(ty);

@@ -9,6 +9,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.out.println(half(5.0));
+        System.out.print(half(5.0));
     }
 }
