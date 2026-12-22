@@ -164,6 +164,7 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Op
     var report: Io.Writer.Allocating = .init(gpa);
     defer report.deinit();
     var diag: inspect.Diagnostic = .{};
+    defer diag.deinit(gpa);
     inspect.run(gpa, path, bytes, opts, &report.writer, &diag) catch |err| {
         // The report is still in memory. Only allocation can fail here on write.
         if (err == error.WriteFailed) return reportError(stderr, path, diag.location(), error.OutOfMemory, null);
