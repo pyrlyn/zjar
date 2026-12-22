@@ -1,0 +1,100 @@
+---
+title: Architecture
+tags:
+  - zjar
+  - architecture
+---
+
+# Architecture
+
+Zjar is one executable built from `src/main.zig`. Its two commands share a front end: `inspect`
+stops after verification and prints a report, and `build` continues to LLVM IR and the linker.
+[[Modules]] describes each file.
+
+## Pipeline
+
+```mermaid
+flowchart TD
+    jar[JAR bytes in memory] --> zip[zip.zig: bounded ZIP reader]
+    zip --> manifest[manifest.zig: main section]
+    zip --> classfile[classfile.zig: class-file parser]
+    manifest --> program[program.zig: reachable methods from main]
+    classfile --> program
+    program --> bytecode[bytecode.zig: decoder and verifier]
+    opcode[opcode.zig: opcode table] --> bytecode
+    bytecode --> program
+    program --> inspect[inspect.zig: report on stdout]
+    program --> lower[lower.zig: SSA IR]
+    lower --> emit[llvm_emit.zig: textual LLVM IR]
+    emit --> link[link.zig: zig clang, zig cc]
+    link --> exe[arm64 Mach-O]
+```
+
+`build` (`src/compile.zig`) runs these steps in order:
+
+1. Check the host. Anything other than macOS arm64 fails with `WrongHost` before any other work.
+2. Open the archive and resolve the main class from `--main-class` or the manifest's
+   `Main-Class`. A `Multi-Release: true` or `Class-Path` header is refused.
+3. `program.load` parses the classes, finds `main` and verifies every method reachable from it
+   through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
+4. `lower.lower` turns the verified instructions into a small SSA IR.
+5. `llvm_emit.emit` writes that IR as textual LLVM IR.
+6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` and links with
+   `zig cc`, then moves the result to the output path.
+
+`inspect` (`src/inspect.zig`) uses the same archive reader, manifest parser, class-file parser
+and `program.load`, without the Java 17 policy, and buffers its report so that nothing reaches
+stdout when inspection fails.
+
+## Design decisions
+
+- **The front end does not know about LLVM.** The class-file parser checks the format only. The
+  verifier produces typed instructions. Only `llvm_emit.zig` and `link.zig` know the target.
+- **Input is untrusted.** The archive is held in memory as an immutable slice, nothing is
+  extracted to disk and nothing from it is executed. The ZIP reader enforces limits on the
+  archive size, the entry count and the unpacked sizes. The verifier bounds the type states it
+  keeps per method, so a forged `max_locals` or frame list cannot exhaust memory. Names taken
+  from the archive are escaped before printing (`src/text.zig`).
+- **Malformed and unsupported are different errors.** The decoder knows the length of every JVM
+  opcode, so a truncated instruction is not confused with an unsupported one. A byte that is not
+  an opcode is malformed input. A real opcode outside the subset is unsupported input.
+- **Only reachable code has to be in the subset.** Verification walks the code reachable from
+  the method entry. Unreachable instructions must still decode, but an unsupported opcode there
+  is not a refusal.
+- **Stack map frames are checked, not synthesized.** At each reachable branch target the
+  inferred locals and stack must be assignable to the `StackMapTable` frame. A missing or
+  inconsistent frame is an error.
+- **Java semantics are defined before LLVM sees the code.** Arithmetic wraps and is emitted
+  without `nsw` or `nuw`. Shift counts are masked with 31 or 63 in the IR. Floating-point
+  instructions carry no fast-math flags. `sdiv` and `srem` never receive a zero divisor or
+  `MIN_VALUE / -1`: a zero divisor branches to a block that ends the program as an uncaught
+  `ArithmeticException` would, and a divisor of -1 is handled without dividing. The details are
+  in [[support#Division]] and [[support#Floating point]].
+- **Method parameters enter through a block of their own.** Bytecode may branch back to offset
+  0, and an LLVM entry block must not have predecessors.
+- **The toolchain is the Zig that built zjar.** `build.zig` records the path of the Zig
+  executable in the binary. `link.zig` runs `zig clang` and `zig cc` from it, without a shell,
+  in a new scratch directory next to the output, each with a 60 second limit. No separate LLVM
+  installation is needed.
+- **A failed build leaves no artifact.** The linked file replaces the output path by a rename,
+  and only after it has been checked to be a 64-bit arm64 Mach-O executable. The scratch
+  directory is removed either way.
+- **Builds are repeatable.** The runtime and object are linked with `-g0`, which keeps paths and
+  timestamps of the build machine out of the executable.
+- **No silent fallback.** Nothing selects a JVM, a JIT or another mode because compilation
+  failed.
+
+## Runtime of a compiled program
+
+There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
+into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
+print functions behind `println`, with the digits of Java 17 for `float` and `double`, and the
+function that reports a zero divisor and exits with status 1. The fixture tests check that the executable links only `libSystem`.
+
+## Diagnostics
+
+`src/diagnostic.zig` maps every error of the compiler to one kind (malformed input, invalid
+entry point, incompatible class-file version, unsupported input, unsupported host, toolchain
+failure, I/O error, internal error) and each kind to an exit code. `inspect` and `build` print a
+problem with the same text: the JAR entry, the manifest line, the class and method, the offset,
+then the kind. The tables are in [[support#Errors]] and [[support#CLI exit codes]].

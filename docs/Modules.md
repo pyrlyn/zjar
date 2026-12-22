@@ -1,0 +1,143 @@
+---
+title: Modules
+tags:
+  - zjar
+  - module
+---
+
+# Modules
+
+The compiler is a single Zig module rooted at `src/main.zig`, with no package dependencies. Each
+file below is one stage of the pipeline in [[Architecture]]. Unit tests live in the same files
+and run through `zig build test`.
+
+## Compiler sources
+
+### main.zig
+
+[src/main.zig](../src/main.zig) is the command-line entry point. It parses the arguments of
+`inspect` and `build`, reads the JAR into memory, prints errors on stderr and turns them into
+exit codes. It depends on `inspect.zig`, `compile.zig`, `link.zig`, `zip.zig` and
+`diagnostic.zig`, and on the `build_options` module that carries the path of the Zig executable.
+
+### zip.zig
+
+[src/zip.zig](../src/zip.zig) is the bounded, read-only ZIP reader. `open` reads the central
+directory and cross-checks every local header against it. `Archive.find` and `Archive.read`
+return entries, inflating and CRC-checking them. `Limits` holds the size and count limits. It
+accepts single-disk archives with stored and deflated entries and data descriptors, and refuses
+ZIP64, encryption, duplicate or overlapping entries and unsafe entry names. It depends only on
+the standard library.
+
+### manifest.zig
+
+[src/manifest.zig](../src/manifest.zig) parses the main section of `META-INF/MANIFEST.MF`:
+CRLF, LF or CR line ends, continuation lines, case-insensitive header names. Duplicate headers
+are refused. The entry points are `parse` and `Manifest.get`.
+
+### classfile.zig
+
+[src/classfile.zig](../src/classfile.zig) is the class-file reader. `parse` checks the format:
+bounded reads, constant-pool references checked for range and kind, modified UTF-8, names,
+descriptors, access flags and attribute lengths. It does not decode instructions. `findMain`
+selects `public static void main(String[])`, and `entryForBinaryName` maps a main class name to
+its JAR entry. The file also holds a class builder used by tests.
+
+### opcode.zig
+
+[src/opcode.zig](../src/opcode.zig) classifies every opcode byte: name, form, length and whether
+`build` may compile it. `describe` returns that record. A unit test in this file compares the
+supported set with the tables in [[support#Instructions]].
+
+### bytecode.zig
+
+[src/bytecode.zig](../src/bytecode.zig) decodes and verifies one method. `verify` checks
+instruction bounds, branch targets, local indexes and the operand stack, compares the inferred
+state with the `StackMapTable` frames, and returns typed instructions (`Inst`). `acceptsDescriptor`
+decides which method signatures are in the subset. It depends on `classfile.zig` and
+`opcode.zig`.
+
+### program.zig
+
+[src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
+`main`. `load` returns a `Program` with the verified methods. It resolves `invokestatic` targets
+in the same JAR, checks access and superclasses, and records the location of a failure in its
+`Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
+`zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
+
+### lower.zig
+
+[src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
+blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
+explicit here. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
+
+### llvm_emit.zig
+
+[src/llvm_emit.zig](../src/llvm_emit.zig) writes the IR as textual LLVM IR. `emit` is the entry
+point. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
+depends on `lower.zig`, `bytecode.zig` and `text.zig`.
+
+### link.zig
+
+[src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
+[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
+optimization level (`none` is `-O0`, `speed` is `-O2`).
+
+### compile.zig
+
+[src/compile.zig](../src/compile.zig) is `zjar build`. `compile` runs the whole pipeline and
+collects the location of a failure and the toolchain's stderr in its `Diag`.
+
+### inspect.zig
+
+[src/inspect.zig](../src/inspect.zig) is `zjar inspect`. `run` writes the report: entries, main
+class, entry point, reachable methods, method and bytecode counts, class-file versions and
+notes. A method the subset cannot compile is a note here, not an error.
+
+### diagnostic.zig
+
+[src/diagnostic.zig](../src/diagnostic.zig) defines the error kinds (`Kind`), the exit codes
+(`ExitCode`), `kindOf`, which assigns every error to a kind, and `write`, which prints a
+location and an error in the form both commands use.
+
+### text.zig
+
+[src/text.zig](../src/text.zig) escapes names taken from the archive before they are printed.
+
+## Build and CI files
+
+| Path | Role |
+| --- | --- |
+| [build.zig](../build.zig) | Builds the `zjar` executable and the unit tests; embeds `docs/support.md` for the opcode test |
+| [build.zig.zon](../build.zig.zon) | Package manifest: no dependencies, minimum Zig 0.17.1 |
+| [mise.toml](../mise.toml) | Pinned tools and the tasks in [[Build]] |
+| [ci/ci.cue](../ci/ci.cue) | Source of the CI workflow |
+| [scripts/ci-gen.sh](../scripts/ci-gen.sh) | Generates `.github/workflows/ci.yml` from the CUE source, or checks it with `--check` |
+
+## Test scripts
+
+| Path | Role |
+| --- | --- |
+| [scripts/fixtures.sh](../scripts/fixtures.sh) | Builds the fixture JARs from source, records the JVM run, checks `zjar inspect`, builds and runs the native binaries and the negative cases |
+| [scripts/Trace.java](../scripts/Trace.java) | Uses the Java Debug Interface to check which bytecode offsets a fixture executes against its `coverage.txt` |
+| [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
+| [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
+| [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+
+## Fixtures
+
+Fixture JARs are never checked in. They are built from the Java sources under
+[fixtures/](../fixtures/) at test time.
+
+| Path | Contents |
+| --- | --- |
+| `fixtures/m1/` | Milestone 1 programs: loops, branches, static calls, integer edge cases |
+| `fixtures/ints/` | Stack instructions, narrowing, wide locals, switches, `long`, division |
+| `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons, conversions and printing |
+| `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
+| `fixtures/throws/` | Programs that end in an uncaught `ArithmeticException` from a zero divisor |
+| `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
+| `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
+| `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

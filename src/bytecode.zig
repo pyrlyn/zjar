@@ -15,7 +15,7 @@
 //!
 //! Locals and the stack are kept slot by slot, as the JVM numbers them: a
 //! long is `long` followed by `long2`, a double is `double` followed by
-//! `double2`, and no instruction may separate them.
+//! `double2`, and no instruction may separate them. A float takes one slot.
 //!
 //! Type states are kept only where a block starts, and their total size per
 //! method is limited, so a forged `max_locals` or frame list cannot exhaust
@@ -70,8 +70,9 @@ pub const Ty = union(enum) {
     double,
     /// The second one. It always follows `double`.
     double2,
+    float,
     object: []const u8,
-    /// Float, null or an uninitialized reference. The frame
+    /// Null or an uninitialized reference. The frame
     /// parser records it so later frames stay aligned; reaching one is unsupported.
     unsupported,
 
@@ -95,10 +96,11 @@ pub const Prim = enum {
     int,
     long,
     double,
+    float,
 
     pub fn slots(p: Prim) u2 {
         return switch (p) {
-            .int => 1,
+            .int, .float => 1,
             .long, .double => 2,
         };
     }
@@ -109,6 +111,7 @@ pub const Prim = enum {
             .int => .int,
             .long => .long,
             .double => .double,
+            .float => .float,
         };
     }
 
@@ -117,6 +120,7 @@ pub const Prim = enum {
             'B', 'C', 'I', 'S', 'Z' => .int,
             'J' => .long,
             'D' => .double,
+            'F' => .float,
             else => null,
         };
     }
@@ -155,11 +159,13 @@ pub const Bin = enum {
     shr,
     ushr,
     /// Of integers: signed, rounding toward zero. A zero divisor throws
-    /// `ArithmeticException`; `MIN_VALUE / -1` is `MIN_VALUE`. Of doubles it
-    /// cannot throw.
+    /// `ArithmeticException`; `MIN_VALUE / -1` is `MIN_VALUE`. Of floats and
+    /// doubles it cannot throw.
     div,
-    /// Only of integers. Has the sign of the dividend. A zero divisor throws
-    /// `ArithmeticException`; `MIN_VALUE % -1` is 0.
+    /// Has the sign of the dividend. Of integers: a zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE % -1` is 0. Of floats and doubles:
+    /// exact, from a quotient rounded toward zero (C `fmod`, not the IEEE 754
+    /// remainder), and it cannot throw.
     rem,
 
     pub fn isShift(op: Bin) bool {
@@ -176,20 +182,31 @@ pub const Conv = enum {
     /// NaN gives 0 and a value out of range the nearest limit (JVMS 6.5 d2i).
     d2i,
     d2l,
+    i2f,
+    l2f,
+    /// As `d2i` and `d2l`.
+    f2i,
+    f2l,
+    /// Exact: every float is a double.
+    f2d,
+    /// Rounds to the nearest float, ties to even (JVMS 6.5 d2f).
+    d2f,
 
     pub fn from(c: Conv) Prim {
         return switch (c) {
-            .i2l, .i2d => .int,
-            .l2i, .l2d => .long,
-            .d2i, .d2l => .double,
+            .i2l, .i2d, .i2f => .int,
+            .l2i, .l2d, .l2f => .long,
+            .d2i, .d2l, .d2f => .double,
+            .f2i, .f2l, .f2d => .float,
         };
     }
 
     pub fn to(c: Conv) Prim {
         return switch (c) {
-            .l2i, .d2i => .int,
-            .i2l, .d2l => .long,
-            .i2d, .l2d => .double,
+            .l2i, .d2i, .f2i => .int,
+            .i2l, .d2l, .f2l => .long,
+            .i2d, .l2d, .f2d => .double,
+            .i2f, .l2f, .d2f => .float,
         };
     }
 };
@@ -200,9 +217,15 @@ pub const Cmp = enum {
     dcmpl,
     /// 1 if an operand is NaN.
     dcmpg,
+    fcmpl,
+    fcmpg,
 
     pub fn operand(c: Cmp) Prim {
-        return if (c == .lcmp) .long else .double;
+        return switch (c) {
+            .lcmp => .long,
+            .dcmpl, .dcmpg => .double,
+            .fcmpl, .fcmpg => .float,
+        };
     }
 };
 
@@ -288,6 +311,8 @@ pub const InstOp = union(enum) {
     lconst: i64,
     /// The bits, so that the sign of a zero and a NaN survive.
     dconst: u64,
+    /// The bits, as for a double.
+    fconst: u32,
     load: Var,
     store: Var,
     iinc: struct { local: u16, by: i16 },
@@ -318,7 +343,7 @@ pub const Inst = struct {
     stack: []const Ty = &.{},
 };
 
-/// Arguments of type double, long, int or narrower, and such a result or void.
+/// Arguments of type double, float, long, int or narrower, and such a result or void.
 /// `main(String[])` is not in this set; the loader admits it separately.
 pub fn acceptsDescriptor(desc: []const u8) bool {
     if (desc.len < 3 or desc[0] != '(') return false;
@@ -579,7 +604,12 @@ fn exec(
             return .{ .iconst = in.imm };
         },
         0x12, 0x13 => {
-            const v = try intConstant(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), spot, code, in);
+            const index = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            if (index != 0 and index < cf.constants.len and cf.constants[index] == .float) {
+                try w.pushPrim(.float);
+                return .{ .fconst = cf.constants[index].float };
+            }
+            const v = try intConstant(cf, index, spot, code, in);
             try w.push(.int);
             return .{ .iconst = v };
         },
@@ -607,10 +637,15 @@ fn exec(
             try w.pushPrim(.double);
             return .{ .dconst = @bitCast(@as(f64, if (in.op == 0x0e) 0 else 1)) };
         },
-        0x15, 0x1a...0x1d, 0x16, 0x1e...0x21, 0x18, 0x26...0x29 => {
+        0x0b, 0x0c, 0x0d => {
+            try w.pushPrim(.float);
+            return .{ .fconst = @bitCast(@as(f32, @floatFromInt(in.op - 0x0b))) };
+        },
+        0x15...0x18, 0x1a...0x29 => {
             const ty: Prim = switch (in.op) {
                 0x15, 0x1a...0x1d => .int,
                 0x16, 0x1e...0x21 => .long,
+                0x17, 0x22...0x25 => .float,
                 else => .double,
             };
             const slot = try w.localSlot(ty);
@@ -619,10 +654,11 @@ fn exec(
             try w.pushPrim(ty);
             return .{ .load = .{ .slot = slot, .ty = ty } };
         },
-        0x36, 0x3b...0x3e, 0x37, 0x3f...0x42, 0x39, 0x47...0x4a => {
+        0x36...0x39, 0x3b...0x4a => {
             const ty: Prim = switch (in.op) {
                 0x36, 0x3b...0x3e => .int,
                 0x37, 0x3f...0x42 => .long,
+                0x38, 0x43...0x46 => .float,
                 else => .double,
             };
             try w.popPrim(ty);
@@ -662,43 +698,56 @@ fn exec(
             try w.pushPrim(ty);
             return .{ .bin = .{ .op = op, .ty = ty } };
         },
-        0x63, 0x67, 0x6b, 0x6f => {
-            try w.popPrim(.double);
-            try w.popPrim(.double);
-            try w.pushPrim(.double);
-            return .{ .bin = .{ .op = switch (in.op) {
-                0x63 => .add,
-                0x67 => .sub,
-                0x6b => .mul,
-                else => .div,
-            }, .ty = .double } };
+        0x62, 0x63, 0x66, 0x67, 0x6a, 0x6b, 0x6e, 0x6f, 0x72, 0x73 => {
+            // Each pair is the float form and then the double form.
+            const ty: Prim = if (in.op & 1 == 0) .float else .double;
+            try w.popPrim(ty);
+            try w.popPrim(ty);
+            try w.pushPrim(ty);
+            return .{ .bin = .{ .op = switch (in.op & ~@as(u8, 1)) {
+                0x62 => .add,
+                0x66 => .sub,
+                0x6a => .mul,
+                0x6e => .div,
+                0x72 => .rem,
+                else => unreachable,
+            }, .ty = ty } };
         },
-        0x74, 0x75, 0x77 => {
+        0x74...0x77 => {
             const ty: Prim = switch (in.op) {
                 0x74 => .int,
                 0x75 => .long,
+                0x76 => .float,
                 else => .double,
             };
             try w.popPrim(ty);
             try w.pushPrim(ty);
             return .{ .neg = ty };
         },
-        0x85, 0x87, 0x88, 0x8a, 0x8e, 0x8f => {
+        0x85...0x90 => {
             const conv: Conv = switch (in.op) {
                 0x85 => .i2l,
+                0x86 => .i2f,
                 0x87 => .i2d,
                 0x88 => .l2i,
+                0x89 => .l2f,
                 0x8a => .l2d,
+                0x8b => .f2i,
+                0x8c => .f2l,
+                0x8d => .f2d,
                 0x8e => .d2i,
-                else => .d2l,
+                0x8f => .d2l,
+                else => .d2f,
             };
             try w.popPrim(conv.from());
             try w.pushPrim(conv.to());
             return .{ .conv = conv };
         },
-        0x94, 0x97, 0x98 => {
+        0x94...0x98 => {
             const cmp: Cmp = switch (in.op) {
                 0x94 => .lcmp,
+                0x95 => .fcmpl,
+                0x96 => .fcmpg,
                 0x97 => .dcmpl,
                 else => .dcmpg,
             };
@@ -741,10 +790,11 @@ fn exec(
             try w.popInt();
             return .{ .@"switch" = in.@"switch" orelse return mark(spot, code, in, error.BadSwitch) };
         },
-        0xac, 0xad, 0xaf => {
+        0xac...0xaf => {
             const ty: Prim = switch (in.op) {
                 0xac => .int,
                 0xad => .long,
+                0xae => .float,
                 else => .double,
             };
             // Anything left below the result is discarded (JVMS 6.5 ireturn).
@@ -774,6 +824,10 @@ fn exec(
                 .int
             else if (std.mem.eql(u8, m.descriptor, "(J)V"))
                 .long
+            else if (std.mem.eql(u8, m.descriptor, "(F)V"))
+                .float
+            else if (std.mem.eql(u8, m.descriptor, "(D)V"))
+                .double
             else
                 return mark(spot, code, in, error.UnsupportedInvoke);
             try w.popPrim(ty);
@@ -836,9 +890,11 @@ const Work = struct {
     }
 
     fn popPrim(w: Work, ty: Prim) VerifyError!void {
-        const second = ty.first().second() orelse return w.popInt();
-        if (!oneAssignable(try w.pop(), second)) return mark(w.spot, w.code, w.in, error.BadStack);
-        _ = try w.pop(); // the first slot, as the stack is kept
+        // The top slot. Below the second slot of a long or a double is its
+        // first one, as the stack is kept.
+        const top = ty.first().second() orelse ty.first();
+        if (!oneAssignable(try w.pop(), top)) return mark(w.spot, w.code, w.in, error.BadStack);
+        if (ty.slots() == 2) _ = try w.pop();
     }
 
     /// The local this instruction names, when the whole value fits.
@@ -923,7 +979,7 @@ fn intConstant(
     if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
     return switch (cf.constants[index]) {
         .integer => |v| v,
-        .float, .string, .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
+        .string, .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
         else => mark(spot, code, in, error.BadConstant),
     };
 }
@@ -983,6 +1039,7 @@ fn oneAssignable(have: Ty, want: Ty) bool {
         .long2 => have == .long2,
         .double => have == .double,
         .double2 => have == .double2,
+        .float => have == .float,
         .object => |want_name| switch (have) {
             .object => |have_name| std.mem.eql(u8, have_name, want_name) or std.mem.eql(u8, want_name, "java/lang/Object"),
             else => false,
@@ -1051,13 +1108,7 @@ fn argumentPrefix(
             spot.class_file_offset = code_offset;
             return error.BadStack;
         };
-        const ty = desc[i..end];
-        if (ty.len == 1 and ty[0] == 'F') {
-            spot.bytecode_offset = 0;
-            spot.class_file_offset = code_offset;
-            return error.UnsupportedType;
-        }
-        try list.append(arena, tyOf(ty));
+        try list.append(arena, tyOf(desc[i..end]));
         i = end;
     }
     return list.toOwnedSlice(arena);
@@ -1068,6 +1119,7 @@ fn tyOf(ty: []const u8) Ty {
         'B', 'C', 'I', 'S', 'Z' => .int,
         'J' => .long,
         'D' => .double,
+        'F' => .float,
         else => .unsupported,
     };
     if (ty[0] == 'L' and ty[ty.len - 1] == ';') return .{ .object = ty[1 .. ty.len - 1] };
@@ -1211,9 +1263,10 @@ const Cur = struct {
         switch (tag) {
             0 => return .top,
             1 => return .int,
+            2 => return .float,
             3 => return .double,
             4 => return .long,
-            2, 5, 6 => return .unsupported,
+            5, 6 => return .unsupported,
             7 => {
                 const idx = try c.half(spot, code);
                 const name = classNameAt(cf, idx) orelse return badMap(spot, code, -1);
@@ -1596,6 +1649,39 @@ test "a long and a double never stand for each other" {
     try expectFail(error.InconsistentStackMap, "(D)V", "\xa7\x00\x03\xb1", 0, 2, "\x00\x01\xff\x00\x03\x00\x01\x04\x00\x00", 3);
 }
 
+test "a float and an int never stand for each other" {
+    // fconst_0; istore_0; and iconst_0; fstore_0
+    try expectFail(error.BadStack, "()V", "\x0b\x3b\xb1", 1, 1, null, 1);
+    try expectFail(error.BadStack, "()V", "\x03\x43\xb1", 1, 1, null, 1);
+    // fconst_0; fstore_0; iload_0; and iconst_0; istore_0; fload_0
+    try expectFail(error.BadStack, "()V", "\x0b\x43\x1a\xb1", 1, 1, null, 2);
+    try expectFail(error.BadStack, "()V", "\x03\x3b\x22\xb1", 1, 1, null, 2);
+    // fconst_0; iconst_0; fadd; and iadd; and fconst_0; ifeq
+    try expectFail(error.BadStack, "()V", "\x0b\x03\x62\xb1", 2, 0, null, 2);
+    try expectFail(error.BadStack, "()V", "\x0b\x03\x60\xb1", 2, 0, null, 2);
+    try expectFail(error.BadStack, "()V", "\x0b\x99\x00\x03\xb1", 1, 0, null, 1);
+    // fconst_0; fconst_0; dcmpl; and fconst_0; f2d under a double
+    try expectFail(error.BadStack, "()V", "\x0b\x0b\x97\xb1", 2, 0, null, 2);
+    try expectFail(error.BadStack, "()V", "\x0e\x8d\xb1", 2, 0, null, 1);
+    // A result of the other type.
+    try expectFail(error.BadReturn, "()I", "\x0b\xae", 1, 0, null, 1);
+    try expectFail(error.BadStack, "()F", "\x03\xae", 1, 0, null, 1);
+    // goto +3; return, with a frame that types the float in local 0 as an int.
+    try expectFail(error.InconsistentStackMap, "(F)V", "\xa7\x00\x03\xb1", 0, 1, "\x00\x01\xff\x00\x03\x00\x01\x01\x00\x00", 3);
+}
+
+test "a frame counts a float as one entry and one slot" {
+    // static float m(float a, int b): L0: iinc 1 -1; iload_1; ifgt L0; fload_0; fconst_2; fdiv; freturn
+    const code = "\x84\x01\xff\x1b\x9d\xff\xfc\x22\x0d\x6e\xae";
+    const got = try run("(FI)F", code, 2, 2, "\x00\x01\xff\x00\x00\x00\x02\x02\x01\x00\x00");
+    defer got.arena.deinit();
+    const locals = got.insts[0].locals;
+    try t.expectEqual(@as(usize, 2), locals.len);
+    try t.expect(locals[0] == .float and locals[1] == .int);
+    try t.expect(got.insts[4].op.fconst == @as(u32, @bitCast(@as(f32, 2.0))));
+    try t.expect(got.insts[5].op.bin.op == .div and got.insts[5].op.bin.ty == .float);
+}
+
 test "a store into half of a double ends it" {
     // dconst_0; dstore_0; iconst_0; istore_1 or istore_0; dload_0
     try expectFail(error.BadStack, "()V", "\x0e\x47\x03\x3c\x26\xb1", 2, 2, null, 4);
@@ -1648,8 +1734,8 @@ test "wide instructions use a two-byte index and increment" {
     try t.expectEqual(@as(i16, -300), got.insts[2].op.iinc.by);
     try t.expectEqual(@as(u16, 256), got.insts[3].op.load.slot);
     try expectFail(error.BadLocalIndex, "()V", "\xc4\x15\x01\x00\xb1", 1, 256, null, 0);
-    // wide fload is a real instruction; wide iadd is not.
-    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x17\x00\x00\xb1", 2, 2, null, 0);
+    // wide aload is a real instruction; wide iadd is not.
+    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x19\x00\x00\xb1", 2, 2, null, 0);
     try expectFail(error.BadWide, "()V", "\xc4\x60\x00\x00\xb1", 2, 2, null, 0);
 }
 
@@ -1709,9 +1795,24 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "fdiv is a real instruction this stage refuses" {
-    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x6e\xac", 2, 0, null, 2);
-    try t.expectEqualStrings("fdiv", opcode.describe(0x6e).name);
+test "newarray is a real instruction this stage refuses" {
+    // iconst_1 iconst_2 newarray int; pop; ireturn
+    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\xbc\x0a\x57\xac", 2, 0, null, 2);
+    try t.expectEqualStrings("newarray", opcode.describe(0xbc).name);
+}
+
+test "float and double remainder take two values of their type" {
+    // fload_0 fload_1 frem freturn
+    const floats = try run("(FF)F", "\x22\x23\x72\xae", 2, 2, null);
+    defer floats.arena.deinit();
+    try t.expect(floats.insts[2].op.bin.op == .rem and floats.insts[2].op.bin.ty == .float);
+    // dload_0 dload_2 drem dreturn
+    const doubles = try run("(DD)D", "\x26\x28\x73\xaf", 4, 4, null);
+    defer doubles.arena.deinit();
+    try t.expect(doubles.insts[2].op.bin.op == .rem and doubles.insts[2].op.bin.ty == .double);
+    // Operands of another type are malformed, also when they fill as many slots.
+    try expectFail(error.BadStack, "(FI)F", "\x22\x1b\x72\xae", 2, 2, null, 2);
+    try expectFail(error.BadStack, "(JD)D", "\x1e\x28\x73\xaf", 4, 4, null, 2);
 }
 
 test "integer division and remainder take two values of their width" {
@@ -1729,8 +1830,8 @@ test "integer division and remainder take two values of their width" {
     try expectFail(error.BadStack, "(JI)J", "\x1e\x1c\x6d\xad", 3, 3, null, 2);
 }
 
-test "unreachable fdiv is not compiled and is not a refusal" {
-    const got = try run("()V", "\xb1\x6e", 1, 0, null);
+test "unreachable newarray is not compiled and is not a refusal" {
+    const got = try run("()V", "\xb1\xbc\x0a", 1, 0, null);
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 1), got.insts.len);
     try t.expect(got.insts[0].op == .ret);

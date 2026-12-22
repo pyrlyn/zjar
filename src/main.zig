@@ -199,4 +199,5 @@ test {
     _ = @import("text.zig");
     _ = @import("diagnostic.zig");
     _ = @import("link.zig");
+    _ = @import("compile.zig");
 }

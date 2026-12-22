@@ -1,3 +1,10 @@
+---
+title: What zjar compiles and what it refuses
+tags:
+  - zjar
+  - reference
+---
+
 # What zjar compiles and what it refuses
 
 This is the support table for milestone 1 of [plan.md](../plan.md) and for the parts of its section 3 that are done. "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
@@ -32,8 +39,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])` that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
-| Static calls | Methods in the JAR whose parameters are `double`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println(int)` and `println(long)` | Every other method of `System.out`, also `println(double)`, `println(char)`, `println(boolean)` and `println(String)` |
+| Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
@@ -57,8 +64,8 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x08` | `iconst_5` | |
 | `0x10` | `bipush` | |
 | `0x11` | `sipush` | |
-| `0x12` | `ldc` | `int` constants only |
-| `0x13` | `ldc_w` | `int` constants only |
+| `0x12` | `ldc` | `int` and `float` constants only |
+| `0x13` | `ldc_w` | `int` and `float` constants only |
 | `0x15` | `iload` | |
 | `0x1a` | `iload_0` | |
 | `0x1b` | `iload_1` | |
@@ -96,7 +103,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
 | `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println` |
-| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V` or `(J)V` |
+| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -118,7 +125,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
-| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `dload`, `dstore` and `iinc` |
+| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `fload`, `fstore`, `dload`, `dstore` and `iinc` |
 | `0x6c` | `idiv` | rounds toward zero; see [Division](#division) |
 | `0x70` | `irem` | sign of the dividend; see [Division](#division) |
 | `0x09` | `lconst_0` | |
@@ -166,6 +173,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x67` | `dsub` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6b` | `dmul` | IEEE 754, see [Floating point](#floating-point) |
 | `0x6f` | `ddiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x73` | `drem` | exact, sign of the dividend; see [Floating point](#floating-point) |
 | `0x77` | `dneg` | flips the sign, also of a zero |
 | `0x87` | `i2d` | exact |
 | `0x8a` | `l2d` | rounds to nearest, ties to even |
@@ -174,18 +182,50 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0x97` | `dcmpl` | -1 if an operand is NaN |
 | `0x98` | `dcmpg` | 1 if an operand is NaN |
 | `0xaf` | `dreturn` | |
+| `0x0b` | `fconst_0` | |
+| `0x0c` | `fconst_1` | |
+| `0x0d` | `fconst_2` | |
+| `0x17` | `fload` | |
+| `0x22` | `fload_0` | |
+| `0x23` | `fload_1` | |
+| `0x24` | `fload_2` | |
+| `0x25` | `fload_3` | |
+| `0x38` | `fstore` | |
+| `0x43` | `fstore_0` | |
+| `0x44` | `fstore_1` | |
+| `0x45` | `fstore_2` | |
+| `0x46` | `fstore_3` | |
+| `0x62` | `fadd` | IEEE 754, see [Floating point](#floating-point) |
+| `0x66` | `fsub` | IEEE 754, see [Floating point](#floating-point) |
+| `0x6a` | `fmul` | IEEE 754, see [Floating point](#floating-point) |
+| `0x6e` | `fdiv` | IEEE 754, see [Floating point](#floating-point) |
+| `0x72` | `frem` | exact, sign of the dividend; see [Floating point](#floating-point) |
+| `0x76` | `fneg` | flips the sign, also of a zero |
+| `0x86` | `i2f` | rounds to nearest, ties to even |
+| `0x89` | `l2f` | rounds to nearest, ties to even, once |
+| `0x8b` | `f2i` | NaN gives 0, out of range gives the nearest limit |
+| `0x8c` | `f2l` | NaN gives 0, out of range gives the nearest limit |
+| `0x8d` | `f2d` | exact |
+| `0x90` | `d2f` | rounds to nearest, ties to even |
+| `0x95` | `fcmpl` | -1 if an operand is NaN |
+| `0x96` | `fcmpg` | 1 if an operand is NaN |
+| `0xae` | `freturn` | |
 
-The stack instructions work on `int`, `long` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+The stack instructions work on `int`, `long`, `float` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
 
 ### Floating point
 
-`double` works in locals, arguments, results and constants, with addition, subtraction, multiplication, division, negation, all six comparisons and the conversions from and to `int` and `long`. `drem`, arrays and fields of `double`, `println(double)` and everything about `float` are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Arrays and fields of either type are refused.
 
-`ddiv` never throws in Java. Dividing by zero gives an infinity or NaN, so it does not depend on the exception support that [integer division](#division) waits for. The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes.
+`ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
-A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
+`drem` and `frem` follow JVMS 6.5: the quotient is rounded toward zero, the result is exact and it has the sign of the dividend, also when it is zero. This is C `fmod`, not the IEEE 754 remainder of `Math.IEEEremainder`. An infinite dividend, a zero divisor or a NaN operand gives NaN, never an exception; an infinite divisor returns a finite dividend unchanged. They become LLVM `frem`: a call of `fmod` or `fmodf`, from Zig's runtime at `--opt none` and libSystem at `--opt speed`, or at `--opt speed` inline code when LLVM knows that the divisor is a power of two. The tests are [the double](../fixtures/doubles/remainder/src/com/example/Main.java) and [the float](../fixtures/floats/remainder/src/com/example/Main.java) fixture.
 
-`d2i` and `d2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range.
+A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, as do `fcmpl` and `fcmpg`, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
+
+`d2i`, `d2l`, `f2i` and `f2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range. `l2f` is one LLVM `sitofp`, so the `long` is rounded once and not through a `double`. `d2f` is `fptrunc` and `f2d` is `fpext`. A `float` constant reaches LLVM as its 32 bits.
+
+`println(double)` and `println(float)` print what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
 
 Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
 
@@ -214,7 +254,7 @@ The tests are [the division fixture](../fixtures/ints/division/src/com/example/M
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 0: unsupported input: UnsupportedOpcode fconst_1
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode newarray
 ```
 
 | Text | Meaning |

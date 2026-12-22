@@ -63,7 +63,7 @@ const supported = blk: {
         0x00, // nop
         0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // iconst
         0x10, 0x11, // bipush sipush
-        0x12, 0x13, // ldc ldc_w (integer constants only; the verifier checks the kind)
+        0x12, 0x13, // ldc ldc_w (int and float constants only; the verifier checks the kind)
         0x15, 0x1a, 0x1b, 0x1c, 0x1d, // iload
         0x09, 0x0a, 0x14, // lconst ldc2_w (not a dynamic constant)
         0x16, 0x1e, 0x1f, 0x20, 0x21, // lload
@@ -75,9 +75,15 @@ const supported = blk: {
         0x0e, 0x0f, // dconst
         0x18, 0x26, 0x27, 0x28, 0x29, // dload
         0x39, 0x47, 0x48, 0x49, 0x4a, // dstore
-        0x63, 0x67, 0x6b, 0x6f, 0x77, // dadd dsub dmul ddiv dneg
+        0x63, 0x67, 0x6b, 0x6f, 0x73, 0x77, // dadd dsub dmul ddiv drem dneg
         0x87, 0x8a, 0x8e, 0x8f, // i2d l2d d2i d2l
         0x97, 0x98, // dcmpl dcmpg
+        0x0b, 0x0c, 0x0d, // fconst
+        0x17, 0x22, 0x23, 0x24, 0x25, // fload
+        0x38, 0x43, 0x44, 0x45, 0x46, // fstore
+        0x62, 0x66, 0x6a, 0x6e, 0x72, 0x76, // fadd fsub fmul fdiv frem fneg
+        0x86, 0x89, 0x8b, 0x8c, 0x8d, 0x90, // i2f l2f f2i f2l f2d d2f
+        0x95, 0x96, // fcmpl fcmpg
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
         0xc4, // wide, of the supported instructions it can modify
@@ -90,9 +96,9 @@ const supported = blk: {
         0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, // if_icmp*
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
-        0xac, 0xad, 0xaf, 0xb1, // ireturn lreturn dreturn return
+        0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
         0xb2, // getstatic, only java/lang/System.out
-        0xb6, // invokevirtual, only PrintStream.println of int or long
+        0xb6, // invokevirtual, only PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
     };
     for (ops) |op| table[op] = true;
@@ -353,9 +359,11 @@ test "opcode table classifies every byte" {
     try t.expectEqual(@as(usize, 0xca), valid);
     try t.expect(describe(0x60).supported); // iadd
     for ([_]u8{ 0x6c, 0x6d, 0x70, 0x71 }) |op| try t.expect(describe(op).supported); // idiv ldiv irem lrem
-    try t.expect(!describe(0x6e).supported); // fdiv
     try t.expect(describe(0x6f).supported); // ddiv
-    try t.expect(!describe(0x73).supported); // drem
+    try t.expect(describe(0x73).supported); // drem
+    try t.expect(describe(0x6e).supported); // fdiv
+    try t.expect(describe(0x72).supported); // frem
+    try t.expect(!describe(0xbc).supported); // newarray
     try t.expectEqualStrings("idiv", describe(0x6c).name);
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }

@@ -1,0 +1,33 @@
+Main.show:(F)V * fdiv fmul fsub f2l l2f
+Main.add:(FF)F * fload_0 fload_1 fadd freturn
+Main.subtract:(FF)F * fload_0 fload_1 fsub freturn
+Main.multiply:(FF)F * fload_0 fload_1 fmul freturn
+Main.divide:(FF)F * fdiv fstore_2 fload_2 freturn
+Main.negate:(F)F * fload_0 fneg freturn
+Main.ofInt:(I)F arg=0 arg=-1 arg=16777217 arg=16777219 arg=-2147483648 arg=2147483647 i2f
+Main.ofLong:(J)F * l2f
+Main.ofDouble:(D)F * d2f
+Main.toInt:(F)I * f2i
+Main.toLong:(F)J * f2l
+Main.toDouble:(F)D * f2d
+Main.convert:(F)V * i2b i2c
+Main.compare:(FF)I * fcmpg fcmpl
+Main.multiplyAdd:(FFF)F * fmul fadd
+Main.multiplySubtract:(FFF)F * fmul fsub
+Main.residue:(I)F arg=1000 *
+Main.there:(FF)F * fadd fsub
+Main.squareRoot:(F)F *
+Main.grow:(I)I arg=20 *
+Main.halvings:(F)I * fconst_0 fconst_2 fstore_0
+Main.select:(IFJF)F arg=1 fload_1 freturn
+Main.select:(IFJF)F arg=0 fload freturn
+Main.slots:(IF)F arg=6 *
+Main.low:(FF)F * fstore_0 fstore_1
+Main.high:(IIFF)F arg=1 fstore_2 fstore_3 fload_2 freturn
+Main.high:(IIFF)F arg=0 fload_3 freturn
+Main.far:(IIIIF)F * fload:4 fstore:5 fload:5 fconst_2
+Main.wide:(F)F * fstore:253 fload:253 fstore_w:256 fload_w:256
+Main.stack:(F)V * dup pop
+Main.main:([Ljava/lang/String;)V * fconst_0 fconst_1 fconst_2 ldc
+Ops.rawFcmpl:(FF)I * fcmpl ireturn
+Ops.rawFcmpg:(FF)I * fcmpg ireturn

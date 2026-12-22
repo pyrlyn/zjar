@@ -242,14 +242,14 @@ fn expectText(expected: []const u8, at: Location, err: anyerror) !void {
 }
 
 test "diagnostic text" {
-    try expectText("a/B.class: a/B.f(I)I: bytecode offset 2: unsupported input: UnsupportedOpcode fdiv", .{
+    try expectText("a/B.class: a/B.f(I)I: bytecode offset 2: unsupported input: UnsupportedOpcode newarray", .{
         .entry = "a/B.class",
         .class_name = "a/B",
         .member_name = "f",
         .member_descriptor = "(I)I",
         .bytecode_offset = 2,
         .class_file_offset = 99,
-        .detail = "fdiv",
+        .detail = "newarray",
     }, error.UnsupportedOpcode);
     try expectText("META-INF/MANIFEST.MF:3: malformed input: InvalidHeader", .{ .entry = "META-INF/MANIFEST.MF", .line = 3 }, error.InvalidHeader);
     try expectText("invalid entry point: MainClassMissing", .{}, error.MainClassMissing);

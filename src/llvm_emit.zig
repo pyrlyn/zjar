@@ -28,9 +28,10 @@ pub const zig_target = "aarch64-macos.15.0";
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\n");
+    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\n");
     try w.writeAll("declare void @zjar_uncaught_div_by_zero() noreturn nounwind cold\n");
-    try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n\n");
+    try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
+    try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
     // `main` has no parameters here and returns void.
     try w.print("define void @zjar_entry() {{\nentry:\n  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
@@ -41,7 +42,12 @@ fn tyName(ty: ?bytecode.Prim) []const u8 {
         .int => "i32",
         .long => "i64",
         .double => "double",
+        .float => "float",
     };
+}
+
+fn isFloating(ty: bytecode.Prim) bool {
+    return ty == .float or ty == .double;
 }
 
 fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func) std.Io.Writer.Error!void {
@@ -83,9 +89,9 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
             },
             .neg => |n| {
                 // `0 - x` would give 0.0 for 0.0, where Java gives -0.0.
-                const inst: []const u8 = if (n.ty == .double) "fneg double " else "sub ";
-                try w.print("  %v{d} = {s}", .{ n.dst, inst });
-                if (n.ty != .double) try w.print("{s} 0, ", .{tyName(n.ty)});
+                const inst: []const u8 = if (isFloating(n.ty)) "fneg" else "sub";
+                try w.print("  %v{d} = {s} {s} ", .{ n.dst, inst, tyName(n.ty) });
+                if (!isFloating(n.ty)) try w.writeAll("0, ");
                 try writeVal(w, f, n.arg);
                 try w.writeAll("\n");
             },
@@ -95,11 +101,15 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 const inst: []const u8 = switch (c.op) {
                     .i2l => "sext",
                     .l2i => "trunc",
-                    .i2d, .l2d => "sitofp",
+                    .i2d, .l2d, .i2f, .l2f => "sitofp",
+                    .f2d => "fpext",
+                    // Rounds to nearest, ties to even, as Java does.
+                    .d2f => "fptrunc",
                     // `fptosi` is undefined for NaN and out of range; the
                     // saturating intrinsic gives what JVMS 6.5 asks for.
-                    .d2i, .d2l => {
-                        try w.print("  %v{d} = call {s} @llvm.fptosi.sat.{s}.f64(double ", .{ c.dst, to, to });
+                    .d2i, .d2l, .f2i, .f2l => {
+                        const bits: []const u8 = if (c.op.from() == .float) "f32" else "f64";
+                        try w.print("  %v{d} = call {s} @llvm.fptosi.sat.{s}.{s}({s} ", .{ c.dst, to, to, bits, from });
                         try writeVal(w, f, c.arg);
                         try w.writeAll(")\n");
                         continue;
@@ -115,12 +125,12 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try w.writeAll(" to i64\n");
             },
             .cmp => |c| {
-                // greater - less. Of the two conditions on doubles, the
+                // greater - less. Of the two floating-point conditions, the
                 // unordered one (`u`) is the one a NaN makes true.
                 const greater: []const u8, const less: []const u8 = switch (c.op) {
                     .lcmp => .{ "icmp sgt", "icmp slt" },
-                    .dcmpl => .{ "fcmp ogt", "fcmp ult" },
-                    .dcmpg => .{ "fcmp ugt", "fcmp olt" },
+                    .dcmpl, .fcmpl => .{ "fcmp ogt", "fcmp ult" },
+                    .dcmpg, .fcmpg => .{ "fcmp ugt", "fcmp olt" },
                 };
                 for ([_][]const u8{ "gt", "lt" }, [_][]const u8{ greater, less }) |cond, inst| {
                     try w.print("  %v{d}.{s} = {s} {s} ", .{ c.dst, cond, inst, tyName(c.op.operand()) });
@@ -202,9 +212,10 @@ fn emitDivision(w: *std.Io.Writer, f: lower.Func, dst: lower.Value, rem: bool, t
     }
 }
 
-/// An integer division or remainder. `ddiv` is one `fdiv`: it never traps.
+/// An integer division or remainder. Those of floats and doubles are one
+/// instruction, `fdiv` or `frem`: they never trap.
 fn isDivision(e: lower.Effect) bool {
-    return e == .bin and e.bin.ty != .double and (e.bin.op == .div or e.bin.op == .rem);
+    return e == .bin and !isFloating(e.bin.ty) and (e.bin.op == .div or e.bin.op == .rem);
 }
 
 fn hasDivision(f: lower.Func) bool {
@@ -230,20 +241,24 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
         // LLVM reads 16 hex digits as the bits of a double. Decimal text must
         // be exact and has no spelling for NaN.
         .dconst => |bits| try w.print("0x{X:0>16}", .{bits}),
+        // LLVM spells a float constant as a double, which has no room for
+        // every NaN of a float. The bits themselves are exact.
+        .fconst => |bits| try w.print("bitcast (i32 {d} to float)", .{bits}),
         .inst => try w.print("%v{d}", .{id}),
     }
 }
 
 fn binName(op: bytecode.Bin, ty: bytecode.Prim) []const u8 {
-    const double = ty == .double;
+    const floating = isFloating(ty);
     return switch (op) {
-        .add => if (double) "fadd" else "add",
-        .sub => if (double) "fsub" else "sub",
-        .mul => if (double) "fmul" else "mul",
+        .add => if (floating) "fadd" else "add",
+        .sub => if (floating) "fsub" else "sub",
+        .mul => if (floating) "fmul" else "mul",
         // Integer `div` and `rem` are written by emitDivision, never as one
-        // instruction. `drem` is refused by the opcode table.
-        .div => if (double) "fdiv" else unreachable,
-        .rem => unreachable,
+        // instruction. LLVM `frem` is C `fmod`, as Java's `%` is; it becomes a
+        // call of `fmod` or `fmodf`, from Zig's runtime or libSystem.
+        .div => if (floating) "fdiv" else unreachable,
+        .rem => if (floating) "frem" else unreachable,
         .@"and" => "and",
         .@"or" => "or",
         .xor => "xor",

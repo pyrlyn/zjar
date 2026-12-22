@@ -141,7 +141,10 @@ fn loadInner(
     var classes: std.ArrayList(Loaded) = .empty;
     for (archive.entries) |*e| {
         if (e.isDirectory() or !std.mem.endsWith(u8, e.name, ".class")) continue;
-        const data = try archive.read(gpa, e);
+        const data = archive.read(gpa, e) catch |err| {
+            try publish(gpa, diag, .{ .entry = e.name });
+            return err;
+        };
         defer gpa.free(data);
         const owned = try arena.dupe(u8, data);
         var cdiag: classfile.Diagnostic = .{};
@@ -454,14 +457,14 @@ fn publish(gpa: Allocator, diag: *Diag, loc: Loc) !void {
 const t = std.testing;
 const CT = classfile.testing;
 
-test "fdiv in main names the method and the bytecode offset" {
-    const bytes = try jarWithMain(t.allocator, "\x04\x05\x6e\xb1", 2, 1, null);
+test "newarray in main names the method and the bytecode offset" {
+    const bytes = try jarWithMain(t.allocator, "\x04\x05\xbc\x0a\xb1", 2, 1, null);
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
     try t.expectError(error.UnsupportedOpcode, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
     try t.expectEqual(@as(?u16, 2), diag.bytecode_offset);
-    try t.expectEqualStrings("fdiv", diag.opcode_name.?);
+    try t.expectEqualStrings("newarray", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
 }
@@ -536,4 +539,15 @@ fn jarWithMain(
     return zip.testing.build(gpa, &.{
         .{ .name = "com/example/Main.class", .data = class_bytes },
     }, "");
+}
+
+test "an entry that cannot be read is named" {
+    const bytes = try zip.testing.build(t.allocator, &.{
+        .{ .name = "com/example/Main.class", .data = "\xca\xfe\xba\xbe", .crc_override = 1 },
+    }, "");
+    defer t.allocator.free(bytes);
+    var diag: Diag = .{};
+    defer diag.deinit(t.allocator);
+    try t.expectError(error.CrcMismatch, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
+    try t.expectEqualStrings("com/example/Main.class", diag.entry.?);
 }
