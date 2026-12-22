@@ -2,10 +2,10 @@
 //!
 //! Decoding covers every JVM opcode length, including instructions this
 //! stage will not compile, so a truncated instruction is not confused with
-//! an unsupported one. Verification walks only the code reachable from the
-//! method entry. Unreachable instructions must still form a valid instruction
-//! stream, but an unsupported opcode there is not a refusal: dead code is
-//! not compiled.
+//! an unsupported one. Verification walks the code reachable from the method
+//! entry, then the rest from its frames, because the JVM verifies dead code
+//! too. An unsupported instruction there is not a refusal, since dead code is
+//! not compiled, but it ends the check of its block.
 //!
 //! At each reachable branch target the inferred locals and operand stack
 //! must be assignable to the corresponding StackMapTable frame. A live
@@ -470,50 +470,16 @@ pub fn verify(
     };
     try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{} }, .fall);
 
-    const work_locals = try arena.alloc(Ty, code.max_locals);
-    const work_stack = try arena.alloc(Ty, code.max_stack);
-    var qh: usize = 0;
-    while (qh < flow.queue.items.len) : (qh += 1) {
-        var idx: usize = flow.queue.items[qh];
-        const start = entry[idx].?;
-        @memcpy(work_locals, start.locals);
-        // Frames deeper than max_stack are refused when they are parsed.
-        @memcpy(work_stack[0..start.stack.len], start.stack);
-        var depth: usize = start.stack.len;
-        while (true) {
-            const in = raw[idx];
-            const op = try exec(cf, method, code, in, work_locals, work_stack, &depth, spot);
-            ops[idx] = op;
-            const now: State = .{ .locals = work_locals, .stack = work_stack[0..depth] };
-            switch (op) {
-                .ret, .ret_value => break,
-                .goto => |target| {
-                    try flow.enter(target, now, .jump);
-                    break;
-                },
-                .@"switch" => |s| {
-                    try flow.enter(s.default, now, .jump);
-                    for (s.targets) |target| try flow.enter(target, now, .jump);
-                    break;
-                },
-                else => {},
-            }
-            idx += 1;
-            if (idx == raw.len) return mark(spot, code, in, error.FallOffCode);
-            const next = raw[idx].at;
-            switch (op) {
-                .branch => |b| {
-                    try flow.enter(b.target, now, .jump);
-                    try flow.enter(next, now, .fall);
-                    break;
-                },
-                else => if (frame_at[next] != null) {
-                    try flow.enter(next, now, .fall);
-                    break;
-                },
-            }
-        }
-    }
+    const walk: Walk = .{
+        .cf = cf,
+        .method = method,
+        .raw = raw,
+        .locals = try arena.alloc(Ty, code.max_locals),
+        .stack = try arena.alloc(Ty, code.max_stack),
+    };
+    var done: usize = 0;
+    while (done < flow.queue.items.len) : (done += 1) try walk.block(&flow, flow.queue.items[done], ops);
+    try checkDeadCode(&flow, walk);
 
     var out: std.ArrayList(Inst) = .empty;
     for (raw, ops, entry) |in, maybe_op, state| {
@@ -527,6 +493,98 @@ pub fn verify(
         });
     }
     return out.toOwnedSlice(arena);
+}
+
+const Walk = struct {
+    cf: *const classfile.ClassFile,
+    method: *const classfile.Method,
+    raw: []const Raw,
+    /// Scratch space for the types while a block is checked.
+    locals: []Ty,
+    stack: []Ty,
+
+    /// Checks the block that starts at instruction `first` and enters the
+    /// blocks after it. Without `ops` the block is dead code.
+    fn block(w: Walk, flow: *Flow, first: u32, ops: ?[]?InstOp) VerifyError!void {
+        const start = flow.entry[first].?;
+        @memcpy(w.locals, start.locals);
+        // Frames deeper than max_stack are refused when they are parsed.
+        @memcpy(w.stack[0..start.stack.len], start.stack);
+        var depth: usize = start.stack.len;
+        var idx: usize = first;
+        while (true) {
+            const in = w.raw[idx];
+            const op = try exec(w.cf, w.method, flow.code, in, w.locals, w.stack, &depth, flow.spot);
+            if (ops) |list| list[idx] = op;
+            const now: State = .{ .locals = w.locals, .stack = w.stack[0..depth] };
+            switch (op) {
+                .ret, .ret_value => return,
+                .goto => |target| return flow.enter(target, now, .jump),
+                .@"switch" => |s| {
+                    try flow.enter(s.default, now, .jump);
+                    for (s.targets) |target| try flow.enter(target, now, .jump);
+                    return;
+                },
+                else => {},
+            }
+            idx += 1;
+            if (idx == w.raw.len) return mark(flow.spot, flow.code, in, error.FallOffCode);
+            const next = w.raw[idx].at;
+            switch (op) {
+                .branch => |b| {
+                    try flow.enter(b.target, now, .jump);
+                    return flow.enter(next, now, .fall);
+                },
+                else => if (flow.frame_at[next] != null) return flow.enter(next, now, .fall),
+            }
+        }
+    }
+};
+
+/// The rules of JVMS 4.10.1 for the whole code array, called when all live
+/// blocks have been checked. Control cannot run off the end, and after an
+/// instruction that never falls through there is a frame, also when nothing
+/// jumps there. The code that only such a frame describes is then checked
+/// like the rest.
+fn checkDeadCode(flow: *Flow, walk: Walk) VerifyError!void {
+    for (walk.raw, 0..) |in, i| {
+        const last = i + 1 == walk.raw.len;
+        if (!neverFallsThrough(in.op)) {
+            if (last) return mark(flow.spot, flow.code, in, error.FallOffCode);
+        } else if (!last and flow.frame_at[walk.raw[i + 1].at] == null) {
+            return flow.fail(walk.raw[i + 1].at, error.MissingStackMap);
+        }
+    }
+    var done = flow.queue.items.len;
+    for (flow.frames) |frame| {
+        const idx = flow.insn_at[frame.at].?;
+        if (flow.entry[idx] != null or frameUnsupported(frame)) continue;
+        const locals = try padLocals(flow.arena, frame.locals, flow.code.max_locals);
+        flow.budget.charge(locals.len + frame.stack.len) catch |err| return flow.fail(frame.at, err);
+        flow.entry[idx] = .{ .locals = locals, .stack = frame.stack };
+        try flow.queue.append(flow.arena, idx);
+        while (done < flow.queue.items.len) : (done += 1) {
+            walk.block(flow, flow.queue.items[done], null) catch |err| switch (err) {
+                // Nothing is known about the types after such an instruction.
+                error.UnsupportedOpcode,
+                error.UnsupportedConstant,
+                error.UnsupportedField,
+                error.UnsupportedInvoke,
+                error.UnsupportedSignature,
+                error.UnsupportedType,
+                => {},
+                else => return err,
+            };
+        }
+    }
+}
+
+fn neverFallsThrough(op: u8) bool {
+    return switch (op) {
+        // goto, tableswitch, lookupswitch, the returns, athrow and goto_w
+        0xa7, 0xaa, 0xab, 0xac...0xb1, 0xbf, 0xc8 => true,
+        else => false,
+    };
 }
 
 const Flow = struct {
@@ -552,7 +610,8 @@ const Flow = struct {
                 if (frameUnsupported(frame)) return f.fail(target, error.UnsupportedType);
                 break :blk .{ .locals = try padLocals(f.arena, frame.locals, f.code.max_locals), .stack = frame.stack };
             };
-            if (!assignable(now.locals, now.stack, want.locals, want.stack)) return f.fail(target, error.InconsistentStackMap);
+            if (!assignable(now.locals, now.stack, want.locals, want.stack))
+                return f.fail(target, if (onlyClassesDiffer(now, want)) error.UnsupportedType else error.InconsistentStackMap);
             if (f.entry[idx] != null) return;
             f.entry[idx] = want;
         } else {
@@ -1054,6 +1113,18 @@ fn assignable(have_l: []const Ty, have_s: []const Ty, want_l: []const Ty, want_s
     return true;
 }
 
+/// For types that are not assignable: whether they could be if one class is a
+/// superclass or an interface of another, which is not looked up here.
+fn onlyClassesDiffer(have: State, want: State) bool {
+    if (have.locals.len != want.locals.len or have.stack.len != want.stack.len) return false;
+    for ([_][2][]const Ty{ .{ have.locals, want.locals }, .{ have.stack, want.stack } }) |pair| {
+        for (pair[0], pair[1]) |h, w| {
+            if (!oneAssignable(h, w) and !(h == .object and w == .object)) return false;
+        }
+    }
+    return true;
+}
+
 /// Types as a frame or a descriptor lists them, one for each value, to slots.
 fn slotsOf(arena: Allocator, values: []const Ty) VerifyError![]const Ty {
     var wide: usize = 0;
@@ -1319,6 +1390,14 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
                 item.@"switch", at = try parseLookup(arena, code, code_offset, spot, start);
                 item.len = @intCast(at - start);
             },
+        }
+        // JVMS 4.9.1: jsr, ret and jsr_w are not in a class file of version
+        // 51.0 or later.
+        if (item.op == 0xa8 or item.op == 0xa9 or item.op == 0xc9) {
+            spot.bytecode_offset = @intCast(start);
+            spot.class_file_offset = code_offset + start;
+            spot.opcode_name = opcode.describe(item.op).name;
+            return error.BadOpcode;
         }
         try raw.append(arena, item);
     }
@@ -1831,10 +1910,45 @@ test "integer division and remainder take two values of their width" {
 }
 
 test "unreachable newarray is not compiled and is not a refusal" {
-    const got = try run("()V", "\xb1\xbc\x0a", 1, 0, null);
+    // return; newarray int; pop; return, with a frame that puts an int on the stack
+    const got = try run("()V", "\xb1\xbc\x0a\x57\xb1", 1, 0, "\x00\x01\x41\x01");
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 1), got.insts.len);
     try t.expect(got.insts[0].op == .ret);
+}
+
+test "dead code needs a frame and an end" {
+    // return; newarray int; return, and the same without the last return
+    try expectFail(error.MissingStackMap, "()V", "\xb1\xbc\x0a\xb1", 1, 0, null, 1);
+    try expectFail(error.FallOffCode, "()V", "\xb1\xbc\x0a", 1, 0, "\x00\x01\x41\x01", 1);
+    // return; nop; return, and return; athrow; return
+    try expectFail(error.MissingStackMap, "()V", "\xb1\x00\xb1", 0, 0, null, 1);
+    try expectFail(error.MissingStackMap, "()V", "\xb1\xbf\xb1", 1, 0, "\x00\x01\x41\x07\x00\x04", 2);
+}
+
+test "dead code is checked from its frame" {
+    // return; iload_0; pop; return, with local 0 as an int, then as a float
+    const code = "\xb1\x1a\x57\xb1";
+    const got = try run("()V", code, 1, 1, "\x00\x01\xfc\x00\x01\x01");
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 1), got.insts.len);
+    try expectFail(error.BadStack, "()V", code, 1, 1, "\x00\x01\xfc\x00\x01\x02", 1);
+    // return; iconst_0; goto +3; return: the jump leaves an int on the stack
+    try expectFail(error.InconsistentStackMap, "()V", "\xb1\x03\xa7\x00\x03\xb1", 1, 0, "\x00\x02\x01\x03", 5);
+}
+
+test "dead code that needs a class hierarchy is left alone" {
+    // return; goto +3; return: local 0 is an Object, then a com/example/T
+    const got = try run("()V", "\xb1\xa7\x00\x03\xb1", 0, 1, "\x00\x02\xfc\x00\x01\x07\x00\x04\xff\x00\x02\x00\x01\x07\x00\x02\x00\x00");
+    defer got.arena.deinit();
+    try t.expectEqual(@as(usize, 1), got.insts.len);
+}
+
+test "jsr and ret are not in Java 17 bytecode" {
+    try expectFail(error.BadOpcode, "()V", "\xa8\x00\x03\xb1", 1, 0, null, 0);
+    try expectFail(error.BadOpcode, "()V", "\xa9\x00", 0, 1, null, 0);
+    try expectFail(error.BadOpcode, "()V", "\xc4\xa9\x00\x00", 0, 1, null, 0);
+    try expectFail(error.BadOpcode, "()V", "\xb1\xc9\x00\x00\x00\x05\xb1", 1, 0, null, 1);
 }
 
 test "a loop head at offset 0 needs its frame too" {
