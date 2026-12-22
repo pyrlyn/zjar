@@ -135,8 +135,8 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | --- | --- |
 | `fixtures/m1/` | Milestone 1 programs: loops, branches, static calls, integer edge cases |
 | `fixtures/ints/` | Stack instructions, narrowing, wide locals, switches, `long`, division |
-| `fixtures/doubles/` | `double` arithmetic, division, comparisons and conversions |
-| `fixtures/floats/` | `float` arithmetic, comparisons and conversions |
+| `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons and conversions |
+| `fixtures/floats/` | `float` arithmetic, remainder, comparisons and conversions |
 | `fixtures/throws/` | Programs that end in an uncaught `ArithmeticException` from a zero divisor |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
