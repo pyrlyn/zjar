@@ -23,6 +23,8 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
 
 ## Reference
 
+- [[matrix|Support matrix]]: every instruction, attribute, feature, packaging mode and target with its
+  level.
 - [[support|What zjar compiles and what it refuses]]: the supported input, the instruction table,
   floating-point and division semantics, error kinds and CLI exit codes. A unit test and the
   fixture scripts read its instruction tables.

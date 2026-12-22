@@ -50,7 +50,7 @@ Differences from the JVM: program arguments are ignored, and recursion that over
 
 ## Instructions
 
-A unit test compares these lists with the table in `src/opcode.zig`.
+A unit test compares these lists with the table in `src/opcode.zig`. The instructions that are missing here are in [the support matrix](matrix.md#instructions).
 
 ### Milestone 1
 
