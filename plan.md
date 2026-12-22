@@ -88,7 +88,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - [Integer division and remainder](docs/support.md#division) are done for both widths (`fixtures/ints/division`, `fixtures/throws`, and the `div` and `rem` probes of the generated programs). A zero divisor ends the program as an uncaught `ArithmeticException`. Exception handlers are still refused, so nothing can catch it (open question 1).
 - `double` locals, arguments, results, constants, `ddiv` and comparisons are done (`fixtures/doubles/divide-compare`), including NaN, signed zeros and subnormals. `ddiv` was the first operation because it creates all three and never throws.
 - `dadd`, `dsub`, `dmul`, `dneg` and the conversions between `double` and `int`/`long` are done (`fixtures/doubles/arithmetic`).
-- `float` is done with the same checks, with `f2d` and `d2f` (`fixtures/floats/arithmetic`). A `float` operation is rounded once, in single precision. `drem`, `frem`, `println(double)` and `println(float)` come later: printing needs the Java 17 `Double.toString` and `Float.toString` algorithms.
+- `float` is done with the same checks, with `f2d` and `d2f` (`fixtures/floats/arithmetic`). A `float` operation is rounded once, in single precision. `drem` and `frem` are done for both types (`fixtures/doubles/remainder`, `fixtures/floats/remainder`). `println(double)` and `println(float)` come later: they need the Java 17 `Double.toString` and `Float.toString` algorithms.
 
 ### 3.3 Objects, initialization and runtime
 

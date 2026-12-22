@@ -95,6 +95,9 @@ public final class Main {
             double b = scaled(state >> 11, (int) (state >>> 7 & 0x7ff) - 1070);
             show(remainder(a, b));
             show(remainder(b, a));
+            if ((i & 7) == 0) {
+                powers(a, i >> 3);
+            }
         }
     }
 
@@ -139,6 +142,6 @@ public final class Main {
         show(wrap(-725.5));
         System.out.println(compound(9));
         System.out.println(compound(-9));
-        random(200);
+        random(256);
     }
 }

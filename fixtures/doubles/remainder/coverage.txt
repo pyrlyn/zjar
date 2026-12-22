@@ -2,4 +2,4 @@ Main.remainder:(DD)D * drem
 Main.powers:(DI)V * drem i2d
 Main.wrap:(D)D * drem
 Main.compound:(I)I arg=9 arg=-9 drem
-Main.random:(I)V arg=200 *
+Main.random:(I)V arg=256 *

@@ -256,7 +256,7 @@ fn binName(op: bytecode.Bin, ty: bytecode.Prim) []const u8 {
         .mul => if (floating) "fmul" else "mul",
         // Integer `div` and `rem` are written by emitDivision, never as one
         // instruction. LLVM `frem` is C `fmod`, as Java's `%` is; it becomes a
-        // call of `fmod` or `fmodf` in libSystem.
+        // call of `fmod` or `fmodf`, from Zig's runtime or libSystem.
         .div => if (floating) "fdiv" else unreachable,
         .rem => if (floating) "frem" else unreachable,
         .@"and" => "and",
