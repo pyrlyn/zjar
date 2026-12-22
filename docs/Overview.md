@@ -32,8 +32,8 @@ since.
   anything `build` would refuse.
 - `zjar build` compiles the supported subset to an arm64 Mach-O at `--opt none` (the default) or
   `--opt speed`.
-- The subset covers `int`, `long` and `double` locals, arguments and results; integer and
-  `double` arithmetic; integer division and remainder with JVM semantics; shifts, bitwise
+- The subset covers `int`, `long`, `float` and `double` locals, arguments and results; integer
+  and floating-point arithmetic; integer division and remainder with JVM semantics; shifts, bitwise
   operations, conversions, comparisons, branches, switches and loops; static calls inside the
   same JAR; and `System.out.println(int)` and `println(long)`. The full list is in
   [[support#Instructions]].
@@ -45,8 +45,8 @@ since.
 
 ## What is not there
 
-These are refused today: heap objects, arrays, fields, strings, `float`, `drem`,
-`println(double)`, exception handlers, instance and interface calls, `invokedynamic`, library
+These are refused today: heap objects, arrays, fields, strings, `drem`, `frem`,
+`println(double)`, `println(float)`, exception handlers, instance and interface calls, `invokedynamic`, library
 calls other than the `println` pattern, JNI, reflection and threads. The executable ignores its
 command-line arguments. [[support#Input]] lists the refusals precisely.
 
@@ -56,7 +56,8 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
 
 - Section 3 of the plan lists the stages toward wider support: inputs and packaging, the rest of
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
-  and further targets. The next step it names for section 3.2 is `float`.
+  and further targets. The next steps it names for section 3.2 are `drem`,
+  `frem` and printing `double` and `float`.
 - Once objects exist, the AOT path manages them with reference counting and weak references,
   without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
   cycles.

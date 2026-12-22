@@ -19,11 +19,12 @@ BEGIN {
 
 NR == FNR {
     # Arithmetic through integer comparisons, including the conversions.
-    # The programs have no double; fixtures/doubles covers i2d and l2d.
+    # The programs have no double or float; fixtures/doubles and
+    # fixtures/floats cover the conversions to them.
     split($0, col, "`")
     op = col[4]
     if ($0 ~ /^\| `0x/ && col[2] >= "0x60" && col[2] <= "0xa4" &&
-        substr(op, 1, 1) == (wide ? "l" : "i") && op !~ /2d$/) {
+        substr(op, 1, 1) == (wide ? "l" : "i") && op !~ /2[df]$/) {
         result = (op == "i2l" || (wide && op != "l2i" && op != "lcmp")) ? "J" : "I"
         required["op_" op ":" params result] = op
     }

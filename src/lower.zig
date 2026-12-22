@@ -31,6 +31,8 @@ pub const Val = union(enum) {
     lconst: i64,
     /// The bits of the double.
     dconst: u64,
+    /// The bits of the float.
+    fconst: u32,
     /// Defined by a phi or a body instruction. Printed as `%vN`.
     inst,
 };
@@ -210,6 +212,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                 .iconst => |v| try push(&stack, arena, try addVal(&vals, arena, .{ .iconst = v })),
                 .lconst => |v| try pushPrim(&stack, arena, .long, try addVal(&vals, arena, .{ .lconst = v })),
                 .dconst => |bits| try pushPrim(&stack, arena, .double, try addVal(&vals, arena, .{ .dconst = bits })),
+                .fconst => |bits| try push(&stack, arena, try addVal(&vals, arena, .{ .fconst = bits })),
                 .load => |local| try pushPrim(&stack, arena, local.ty, locals[local.slot] orelse return error.BadIr),
                 .store => |local| {
                     locals[local.slot] = try popPrim(&stack, local.ty);
@@ -410,6 +413,7 @@ fn valueTy(ty: bytecode.Ty) ?Prim {
         .int => .int,
         .long => .long,
         .double => .double,
+        .float => .float,
         .top, .long2, .double2, .object, .unsupported => null,
     };
 }
@@ -535,6 +539,55 @@ test "double arithmetic and conversions use the LLVM operations with Java result
         defer w.deinit();
         try @import("llvm_emit.zig").emit(&ir, &w.writer);
         try t.expect(std.mem.indexOf(u8, w.written(), case[1]) != null);
+    }
+}
+
+test "float operations stay in single precision with Java results" {
+    const float1 = [_]bytecode.Ty{.float};
+    const load: bytecode.InstOp = .{ .load = .{ .slot = 0, .ty = .float } };
+    // 1.0f, and a NaN that the double spelling of a float constant cannot hold.
+    const one: bytecode.InstOp = .{ .fconst = 0x3f800000 };
+    const nan: bytecode.InstOp = .{ .fconst = 0x7fa00001 };
+    for ([_]struct { []const bytecode.InstOp, []const u8 }{
+        .{ &.{ load, .{ .neg = .float } }, "= fneg float %v" },
+        .{ &.{ load, one, .{ .bin = .{ .op = .add, .ty = .float } } }, ", bitcast (i32 1065353216 to float)\n" },
+        .{ &.{ load, nan, .{ .bin = .{ .op = .sub, .ty = .float } } }, ", bitcast (i32 2141192193 to float)\n" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .mul, .ty = .float } } }, "= fmul float %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .div, .ty = .float } } }, "= fdiv float %v" },
+        .{ &.{ load, .{ .conv = .f2i }, .{ .conv = .i2f } }, "= call i32 @llvm.fptosi.sat.i32.f32(float %v" },
+        .{ &.{ load, .{ .conv = .f2i }, .{ .conv = .i2f } }, "= sitofp i32 %v" },
+        .{ &.{ load, .{ .conv = .f2l }, .{ .conv = .l2f } }, "= call i64 @llvm.fptosi.sat.i64.f32(float %v" },
+        // One rounding, not through a double.
+        .{ &.{ load, .{ .conv = .f2l }, .{ .conv = .l2f } }, " to float\n" },
+        .{ &.{ load, .{ .conv = .f2d }, .{ .conv = .d2f } }, "= fpext float %v" },
+        .{ &.{ load, .{ .conv = .f2d }, .{ .conv = .d2f } }, "= fptrunc double %v" },
+        // An unordered pair makes the second comparison true: 0 - 1.
+        .{ &.{ load, load, .{ .cmp = .fcmpl }, .{ .conv = .i2f } }, "= fcmp ult float %v" },
+        .{ &.{ load, load, .{ .cmp = .fcmpl }, .{ .conv = .i2f } }, "= fcmp ogt float %v" },
+        // Here the first one: 1 - 0.
+        .{ &.{ load, load, .{ .cmp = .fcmpg }, .{ .conv = .i2f } }, "= fcmp ugt float %v" },
+        .{ &.{ load, load, .{ .cmp = .fcmpg }, .{ .conv = .i2f } }, "= fcmp olt float %v" },
+    }) |case| {
+        var insts: std.ArrayList(bytecode.Inst) = .empty;
+        defer insts.deinit(t.allocator);
+        for (case[0], 0..) |op, i| try insts.append(t.allocator, .{ .at = @intCast(i), .op = op, .leader = i == 0, .locals = if (i == 0) &float1 else &.{} });
+        try insts.append(t.allocator, .{ .at = @intCast(case[0].len), .op = .{ .ret_value = .float }, .leader = false });
+        const methods = [_]program.VerifiedMethod{.{
+            .entry_name = "T.class",
+            .class_name = "T",
+            .method_name = "m",
+            .descriptor = "(F)F",
+            .insts = insts.items,
+        }};
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
+        var w: std.Io.Writer.Allocating = .init(t.allocator);
+        defer w.deinit();
+        try @import("llvm_emit.zig").emit(&ir, &w.writer);
+        try t.expect(std.mem.indexOf(u8, w.written(), case[1]) != null);
+        try t.expect(std.mem.indexOf(u8, w.written(), "define float @zjar_f0(float %a0)") != null);
     }
 }
 
