@@ -1,0 +1,110 @@
+---
+title: Usage
+tags:
+  - zjar
+  - guide
+---
+
+# Usage
+
+There is no release and no installer. Build zjar from source as described in [[Build]]; the
+executable is `zig-out/bin/zjar`. It runs on macOS on Apple Silicon.
+
+## Commands
+
+```text
+usage: zjar inspect <app.jar> [--main-class <name>]
+       zjar build <app.jar> -o <output> [--main-class <name>] [--opt none|speed]
+       zjar --version
+       zjar --help
+```
+
+`-h` is accepted in place of `--help`. There is no configuration file and no environment
+variable that zjar reads.
+
+### inspect
+
+`zjar inspect` reports what a JAR contains. It does not execute bytecode, run a linker or write
+a file. The report goes to stdout. Nothing is written to stdout when inspection fails.
+
+```text
+$ zjar inspect build/fixtures/m1/loop-branch-call/loop-branch-call.jar
+archive: build/fixtures/m1/loop-branch-call/loop-branch-call.jar
+entries: 6 (classes 2, directories 3, other 1)
+main-class: com.example.Main
+entry-point: com/example/Main.main([Ljava/lang/String;)V
+reachable:
+  com/example/Main.main([Ljava/lang/String;)V
+  com/example/Util.isEven(I)Z
+  com/example/Util.square(I)I
+  com/example/Util.factorial(I)I
+methods: 6 (bytecode 100 bytes)
+class-file versions:
+  61.0: 2 class(es)
+notes:
+  none
+```
+
+A successful inspection may carry notes about things `build` would refuse. It still exits with
+status 0 and does not guarantee a successful build.
+
+### build
+
+`zjar build` compiles the JAR to an arm64 Mach-O executable.
+
+| Option | Meaning |
+| --- | --- |
+| `-o <output>` | Path of the executable. Required. |
+| `--main-class <name>` | Entry class, overriding the manifest's `Main-Class`. |
+| `--opt none` | No optimization. This is the default. |
+| `--opt speed` | Optimize with `-O2`. |
+
+```bash
+zjar build app.jar -o app
+```
+
+```bash
+zjar build app.jar -o app --opt speed
+```
+
+A failed build prints one error on stderr, creates no output file and leaves an existing one
+unchanged. The same JAR, zjar and toolchain give byte-identical executables.
+
+## From a JAR to a running program
+
+After `mise run test` has built the fixtures:
+
+```bash
+zig-out/bin/zjar build build/fixtures/m1/loop-branch-call/loop-branch-call.jar -o loop
+```
+
+```bash
+./loop
+```
+
+It prints `95` and `3628800`, the same as `java -jar` on that JAR.
+
+## What a JAR must look like
+
+The JAR must have a `Main-Class` (or be given `--main-class`), contain only Java 17 class files
+(version 61.0), and keep all code reachable from `public static void main(String[])` inside the
+supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
+
+The compiled program differs from the JVM in three documented ways: it ignores its command-line
+arguments, a stack overflow does not raise `StackOverflowError`, and an uncaught
+`ArithmeticException` prints only the first line of the JVM's report.
+
+## Exit codes
+
+| Code | Failure |
+| --- | --- |
+| `0` | Success, including an `inspect` report with notes |
+| `1` | Invalid command line or I/O error |
+| `2` | Malformed input or invalid entry point |
+| `3` | Unsupported input or incompatible class-file version |
+| `4` | Compiler toolchain or linker failure |
+| `5` | Unsupported target or host |
+| `6` | Internal error |
+
+These codes apply to `zjar` itself. A compiled program has its own exit status.
+[[support#CLI exit codes]] has examples, and [[support#Errors]] lists the error texts.

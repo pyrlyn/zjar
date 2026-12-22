@@ -1,3 +1,10 @@
+---
+title: What zjar compiles and what it refuses
+tags:
+  - zjar
+  - reference
+---
+
 # What zjar compiles and what it refuses
 
 This is the support table for milestone 1 of [plan.md](../plan.md) and for the parts of its section 3 that are done. "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
