@@ -1119,6 +1119,8 @@ class path:
   old.jar
 main-class: app.Main
 EOF
+bounded "$zjar" inspect "$mods/cases/no-main/app.jar" --module-path "$mods/cases/no-main/app.jar" >inspect.txt || fail "modules: inspect failed"
+grep -qFx 'main-class: none (the module does not name it; pass --main-class)' inspect.txt || fail "inspect: $(cat inspect.txt)"
 refuse_build 3 module-file "$mods/app.jar" 'old/old/Old.class: unsupported input: UnsupportedModule' --module-path "$mods/old/old/Old.class"
 refuse_build 3 no-module-name "$mods/app.jar" 'unsupported input: ClassPathUnsupported (an empty name)' --module-path "$mods/jars:"
 cd "$root"

@@ -504,7 +504,7 @@ pub fn resolve(arena: Allocator, own: []const Module, why: *?[]const u8) !Graph 
 const testing = std.testing;
 
 test "names of modules and packages" {
-    for ([_][]const u8{ "a", "a.b1.$c", "é", "java.base", "record", "a.b_" }) |name| try testing.expect(isName(name, '.'));
+    for ([_][]const u8{ "a", "a.b1.$c", "é", "À", "java.base", "record", "a.b_" }) |name| try testing.expect(isName(name, '.'));
     for ([_][]const u8{ "", ".", "a.", ".a", "a..b", "1a", "a.1", "a-b", "a b", "class", "a.true.b", "_", "a/b", "a\x00" }) |name| try testing.expect(!isName(name, '.'));
 }
 
@@ -526,6 +526,8 @@ test "names and versions of JARs without a descriptor" {
         .{ "foo-1.0-+5", "foo", "1.0-+5" },
         .{ "foo-1.0-a+b+", "foo", "1.0-a+b+" },
         .{ ".hid", "hid", null },
+        .{ "foo-", "foo", null },
+        .{ "foo-.x", "foo.x", null },
         .{ "a b_", "a.b", null },
         .{ "foo-1x", null, null },
         .{ "foo-2-3", null, null },
@@ -625,6 +627,34 @@ test "a descriptor with any one byte changed" {
     try testing.expect(m.exports.len == 2 and m.exports[0].to == null and m.exports[1].to.?.len == 2 and m.opens.len == 1);
     try testing.expectEqualStrings("java/lang/Runnable", m.uses[0]);
     try testing.expectEqualStrings("java/lang/Runnable", m.provides[0]);
+
+    var other_file = cf;
+    other_file.major = 52;
+    try testing.expectError(error.BadModule, read(arena, &other_file, &contents));
+    other_file.major = 62;
+    try testing.expectError(error.UnsupportedClassVersion, read(arena, &other_file, &contents));
+    other_file = cf;
+    other_file.access_flags = 0;
+    try testing.expectError(error.BadModule, read(arena, &other_file, &contents));
+    // Only Java 9 allows flags for `java.base`.
+    const attribute = for (cf.attributes) |a| {
+        if (std.mem.eql(u8, a.name, "Module")) break a;
+    } else return error.TestUnexpectedResult;
+    const data = try arena.dupe(u8, attribute.data);
+    other_file = cf;
+    other_file.attributes = &.{.{ .name = "Module", .data = data, .offset = 0 }};
+    for ([_]u8{ 0, transitive_flag, static_flag }) |flag| {
+        data[11] = flag;
+        for ([_]u16{ 53, 54, 61 }) |major| {
+            other_file.major = major;
+            if (major == 53 or flag == 0) {
+                _ = try read(arena, &other_file, &contents);
+            } else try testing.expectError(error.BadModule, read(arena, &other_file, &contents));
+        }
+    }
+    data[11] = 0;
+    std.mem.writeInt(u16, data[0..2], @intCast(cf.constants.len), .big);
+    try testing.expectError(error.BadModule, read(arena, &other_file, &contents));
 
     var refused: usize = 0;
     for (0..bytes.len) |at| for ([_]u8{ 1, 0x20, 0xff }) |bits| {

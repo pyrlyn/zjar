@@ -8,6 +8,7 @@
 #   has=       packages, if not one with the name of the module
 #   main=      the main class of its descriptor
 #   calls=     packages whose class Named the class Main of `app` calls
+#   passes=    the package whose class Named answers for this module
 #   extends=   the package of the superclass of that class
 #   requires=  modules, each after its flags, as static:transitive:name
 #   exports= opens=   packages, as package or package:module+module
@@ -53,6 +54,7 @@ cycle|mods|app main=app.Main requires=m calls=app; m requires=n; n requires=m||2
 cycle-with-app|mods|app main=app.Main requires=m calls=app; m requires=app||2 malformed input: ModuleCycle
 split|mods|app main=app.Main requires=m,n calls=app; m has=m,p exports=p; n has=n,p||2 malformed input: SplitPackage p
 split-with-app|mods|app main=app.Main has=app,p requires=m calls=app; m has=m,p||2 malformed input: SplitPackage p
+split-file|mods|app main=app.Main requires=m,n calls=app; m file=p/text; n file=p/text||2 SplitPackage p
 split-unused|mods|app main=app.Main requires=m calls=app; m has=m,p; n has=n,p||java
 twice|mods|app main=app.Main requires=m calls=m; m@1 exports=m; m@2 exports=m||2 mods: malformed input: DuplicateModule m
 first|late:mods|app main=app.Main requires=m calls=m; m@1 has=m,n exports=m; late:m@2 exports=m||java
@@ -60,11 +62,13 @@ name-of-java|mods|app main=app.Main requires=java.xml calls=app; java.xml export
 package-of-java|mods|app main=app.Main requires=m calls=app; m has=org.w3c.dom||3 unsupported input: PlatformPackage org/w3c/dom in m
 package-of-java-unused|mods|app main=app.Main requires=m calls=app; m has=sun.misc||only 3 unsupported input: PlatformPackage sun/misc in m
 java-modules|mods|app main=app.Main requires=java.sql,jdk.unsupported,static:java.se calls=app; m||java
+java-modules-passed-on|mods|app main=app.Main requires=java.sql uses=java.util.logging.Filter calls=app; m||java
 java-modules-gone|mods|app main=app.Main requires=java.gone calls=app; m||2 malformed input: ModuleNotFound java.gone
 no-element|mods:gone|app main=app.Main calls=app; m||only 1 gone: I/O error
 
 # Services bring modules.
 service|mods|app main=app.Main uses=app.Named exports=app calls=app; m requires=app provides=app.Named:m.Named; n||java
+service-unused|mods|app main=app.Main calls=app; m requires=gone provides=app.Named:m.Named||java
 service-of-java|mods|app main=app.Main calls=app; m requires=n provides=java.util.spi.ToolProvider:m.Named; n||java
 service-unread|mods|app main=app.Main uses=java.sql.Driver calls=app; m||2 malformed input: ModuleNotFound one that exports java/sql to app
 service-hidden|mods|app main=app.Main requires=m uses=m.in.Named calls=app; m has=m,m.in exports=m||2 malformed input: ModuleNotFound one that exports m/in to app
@@ -74,6 +78,10 @@ service-outside|mods|app main=app.Main requires=m calls=app; m provides=java.lan
 automatic|mods|app main=app.Main requires=m calls=m,m.in; auto:m@1.5 has=m,m.in||java
 automatic-brings-all|mods|app main=app.Main requires=m calls=n; auto:m; auto:n; o||java
 automatic-reads-all|mods|app main=app.Main requires=m,n calls=m; auto:m; n||java
+automatic-calls|mods|app main=app.Main requires=m,n calls=m; auto:m passes=n; n exports=n||java
+automatic-calls-app|mods|app main=app.Main has=app,p requires=m exports=p calls=m; auto:m passes=p||java
+automatic-passed-on|mods|app main=app.Main requires=m,n calls=o; m requires=o; n requires=transitive:p; auto:o; auto:p||java
+automatic-split-file|mods|app main=app.Main requires=m calls=m; auto:m file=p/text; auto:n file=p/text||java
 automatic-app|mods|auto:app manifest=Main-Class=app.Main calls=app,m; auto:m; n||java
 automatic-app-alone|mods|auto:app manifest=Main-Class=app.Main calls=m; m exports=m||3 unsupported input: UnresolvedMethod
 automatic-app-no-main||auto:app calls=app||2 invalid entry point: MainClassMissing
@@ -120,4 +128,5 @@ java-8|mods|app main=app.Main calls=app; m major=52||2 malformed input
 java-18|mods|app main=app.Main calls=app; m major=62||3 incompatible class-file version: UnsupportedClassVersion
 top-class|mods|app main=app.Main calls=app; m file=Top.class||2 malformed input: BadModule
 signed|mods|app main=app.Main requires=m calls=m; m exports=m file=META-INF/T.SF||only 3 unsupported input: SignedArchive
+signed-app|mods|app main=app.Main requires=m calls=m file=META-INF/T.SF; m exports=m||only 3 error: app.jar!/META-INF/T.SF: unsupported input: SignedArchive
 signed-unused|mods|app main=app.Main calls=app; m exports=m file=META-INF/T.SF||java

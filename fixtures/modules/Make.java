@@ -142,7 +142,8 @@ public final class Make implements Opcodes {
         constructor(writer, "java/lang/Object");
         MethodVisitor method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "name", "()Ljava/lang/String;", null, null);
         method.visitCode();
-        method.visitLdcInsn(owner + " in " + name);
+        if (has.containsKey("passes")) method.visitMethodInsn(INVOKESTATIC, path(all("passes").get(0)) + "Named", "name", "()Ljava/lang/String;", false);
+        else method.visitLdcInsn(owner + " in " + name);
         method.visitInsn(ARETURN);
         method.visitMaxs(1, 0);
         method.visitEnd();
