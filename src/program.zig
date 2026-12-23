@@ -10,6 +10,7 @@ const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
 const zip = @import("zip.zig");
 const classpath = @import("classpath.zig");
+const modules = @import("modules.zig");
 const bytecode = @import("bytecode.zig");
 const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
@@ -116,6 +117,13 @@ pub const Class = struct {
     object: ?usize = null,
 };
 
+/// A package of a module of the program.
+pub const Package = struct {
+    name: []const u8,
+    /// As Java names it: `app@1.0`.
+    module: []const u8,
+};
+
 /// An object of `java/lang/Class`. Its first fields are those that library.zig
 /// declares.
 pub const ClassObject = struct {
@@ -129,7 +137,8 @@ pub const ClassObject = struct {
     /// Indices into `Program.class_objects`.
     super: ?usize,
     component: ?usize,
-    /// A bit for each of `library.class_questions`, and `library.program_bit`.
+    /// A bit for each of `library.class_questions`, and from
+    /// `library.module_shift` on `Classes.moduleNumber`.
     flags: u32,
     /// Index into `Program.tests`, if the program can ask for its instances
     /// and it is not primitive.
@@ -213,6 +222,8 @@ pub const Program = struct {
     /// The string constants, in modified UTF-8. No two are the same.
     strings: []const []const u8 = &.{},
     class_objects: []const ClassObject = &.{},
+    /// The packages of the modules.
+    packages: []const Package = &.{},
     /// What the runtime makes for `main`.
     args: ?Args = null,
     /// The weak fields that code reads or writes, as the ownership file names
@@ -298,9 +309,23 @@ pub const Classes = struct {
     by_name: std.StringHashMapUnmanaged(usize) = .empty,
     /// Names of the types of arrays that the ownership file calls acyclic.
     acyclic_arrays: std.ArrayList([]const u8) = .empty,
+    /// The modules of the program, if it has some.
+    graph: ?*const modules.Graph = null,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
+    }
+
+    /// The module of a class of the program. Null is the unnamed one.
+    fn moduleOf(c: *const Classes, index: usize) ?usize {
+        return if (c.graph) |g| g.ofElement(c.list[index].element) else null;
+    }
+
+    /// The number that `Class` keeps in its flags: 0 for a class of Java, 1
+    /// for the unnamed module, and then the modules.
+    fn moduleNumber(c: *const Classes, index: usize) u32 {
+        if (comesWithZjar(c, index)) return 0;
+        return if (c.moduleOf(index)) |module| @intCast(module + 2) else 1;
     }
 
     /// Whether the program can have objects of a type other than an array.
@@ -728,6 +753,7 @@ pub fn load(
             .tests = result.tests,
             .strings = result.strings,
             .class_objects = result.class_objects,
+            .packages = result.packages,
             .args = result.args,
             .weak = result.weak,
             .inits = result.inits,
@@ -773,7 +799,7 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             const name = names.keys()[next_name];
             if (isPlatform(name)) continue;
             const file = try std.mem.concat(arena, u8, &.{ name, ".class" });
-            if (path.elements[0].files.contains(file)) continue; // added already
+            if (path.isInJar(file) and path.elements[0].files.contains(file)) continue; // added already
             var pdiag: classpath.Diag = .{};
             const found = path.read(file, &pdiag) catch |err| {
                 try publishFile(gpa, diag, pdiag.at, file);
@@ -810,11 +836,7 @@ fn addNames(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), tex
 
 /// Whether the JVM looks for the class only in its own modules.
 fn isPlatform(name: []const u8) bool {
-    if (std.mem.startsWith(u8, name, "java/")) return true;
-    const package = name[0 .. std.mem.lastIndexOfScalar(u8, name, '/') orelse return false];
-    var it = std.mem.tokenizeScalar(u8, @embedFile("platform_packages.txt"), '\n');
-    while (it.next()) |known| if (std.mem.eql(u8, known, package)) return true;
-    return false;
+    return modules.isPlatformPackage(modules.packageOf(name));
 }
 
 /// A sealed package may have classes in one file only.
@@ -845,6 +867,8 @@ const Inner = struct {
     tests: []const Test = &.{},
     strings: []const []const u8 = &.{},
     class_objects: []const ClassObject = &.{},
+    /// The packages of the modules.
+    packages: []const Package = &.{},
     args: ?Args = null,
     weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
@@ -869,6 +893,7 @@ fn loadInner(
     for (archive.entries) |*e| {
         if (e.isDirectory() or !std.mem.endsWith(u8, e.name, ".class")) continue;
         const file = path.elements[0].nameOf(e) orelse continue;
+        if (!path.isInJar(file)) continue;
         const data = archive.read(gpa, e) catch |err| {
             try publish(gpa, diag, .{ .entry = e.name });
             return err;
@@ -889,7 +914,7 @@ fn loadInner(
         try classes.append(arena, class);
     };
     const loaded = classes.items;
-    var world: Classes = .{ .arena = arena, .list = loaded };
+    var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
     for (loaded, 0..) |*c, i| {
         const name = c.cf.thisName();
         if (i >= in_path) {
@@ -916,7 +941,8 @@ fn loadInner(
     }
 
     const entry_index: usize = find: {
-        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.file, main_path)) break :find i;
+        // The main class of a module is in it.
+        if (path.isInJar(main_path)) for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.file, main_path)) break :find i;
         try publish(gpa, diag, .{ .entry = main_path, .class_name = main_binary_name });
         return error.EntryNotFound;
     };
@@ -1081,6 +1107,7 @@ fn loadInner(
         .tests = try plan.typeTests(&world),
         .strings = plan.string_at.keys(),
         .class_objects = plan.class_objects.values(),
+        .packages = if (world.graph) |g| try packagesOf(arena, g) else &.{},
         .args = args,
         .weak = plan.weak.items,
         .fields = plan.fields.items,
@@ -1132,7 +1159,7 @@ const Target = struct { class_index: usize, member_index: usize = 0 };
 /// The class of the JAR that an instruction names, also as what an array holds.
 fn namedClass(world: *const Classes, user: Job, name: []const u8) !?Target {
     const index = world.find(bytecode.leafClass(name) orelse return null) orelse return null;
-    if (!classAccessible(&world.list[user.class_index].cf, &world.list[index].cf)) return error.IllegalAccess;
+    if (!classAccessible(world, user.class_index, index)) return error.IllegalAccess;
     return .{ .class_index = index };
 }
 
@@ -1143,6 +1170,9 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
     switch (op.*) {
         .call => |*call| {
             const found = try resolve(world, user.class_index, call.*);
+            // What it finds depends on who asks.
+            if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.eql(u8, call.method_name, "getResourceAsStream"))
+                call.caller = world.moduleNumber(user.class_index);
             const flags = world.list[found.class_index].cf.methods[found.method_index].access_flags;
             const ran = switch (call.how) {
                 .static, .constructor => found,
@@ -1194,7 +1224,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .new_object => |new| {
             const index = world.find(new.class_name).?; // the verifier found it
             const cf = &world.list[index].cf;
-            if (!comesWithZjar(world, user.class_index) and !classAccessible(&world.list[user.class_index].cf, cf)) return error.IllegalAccess;
+            if (!comesWithZjar(world, user.class_index) and !classAccessible(world, user.class_index, index)) return error.IllegalAccess;
             if (cf.access_flags & (classfile.acc.abstract | classfile.acc.interface) != 0) return error.AbstractClass;
             return .{ .class_index = index };
         },
@@ -1230,12 +1260,12 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         try checkVersion(gpa, diag, class);
         for (class.cf.interfaces) |iface| {
             try checkInterfaces(gpa, diag, world, class, class.cf.className(iface));
-            if (!classAccessible(&class.cf, &world.list[world.find(class.cf.className(iface)).?].cf)) return refuseClass(gpa, diag, class, error.BadSuperclass);
+            if (!classAccessible(world, i, world.find(class.cf.className(iface)).?)) return refuseClass(gpa, diag, class, error.BadSuperclass);
         }
         const super = class.cf.superName() orelse break;
         at = world.find(super) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass);
         const above = &world.list[at.?].cf;
-        if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(&class.cf, above))
+        if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(world, i, at.?))
             return refuseClass(gpa, diag, class, error.BadSuperclass);
     }
     // The classes above are known not to return to their start.
@@ -1683,7 +1713,7 @@ fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: 
     const cf = &world.list[user.class_index].cf;
     const named = world.find(class_name) orelse return error.UnresolvedField;
     const trusted = comesWithZjar(world, user.class_index);
-    if (!trusted and !classAccessible(cf, &world.list[named].cf)) return error.IllegalAccess;
+    if (!trusted and !classAccessible(world, user.class_index, named)) return error.IllegalAccess;
     // Java has more of them than library.zig.
     const found = (try findField(world, named, name, descriptor)) orelse return if (world.list[named].library) error.UnsupportedField else error.UnresolvedField;
     const owner = &world.list[found.class_index].cf;
@@ -1846,7 +1876,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;
     const trusted = comesWithZjar(world, caller_index);
-    if (!trusted and !classAccessible(caller, named)) return error.IllegalAccess;
+    if (!trusted and !classAccessible(world, caller_index, class_index)) return error.IllegalAccess;
     if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
     const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
         // Java has more of them than library.zig, which has all that an
@@ -1900,8 +1930,14 @@ fn findField(world: *const Classes, start: usize, name: []const u8, descriptor: 
     return null;
 }
 
-fn classAccessible(from: *const classfile.ClassFile, to: *const classfile.ClassFile) bool {
-    return to.access_flags & classfile.acc.public != 0 or samePackage(from.thisName(), to.thisName());
+/// JVMS 5.4.4. All classes of Java that are there are in packages that it exports.
+fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
+    const cf = &world.list[to].cf;
+    if (samePackage(world.list[from].cf.thisName(), cf.thisName())) return true;
+    if (cf.access_flags & classfile.acc.public == 0) return false;
+    const g = world.graph orelse return true;
+    if (comesWithZjar(world, from) or comesWithZjar(world, to)) return true;
+    return g.exported(world.moduleOf(from), world.moduleOf(to), modules.packageOf(cf.thisName()));
 }
 
 fn memberAccessible(world: *const Classes, from: *const classfile.ClassFile, to: *const classfile.ClassFile, flags: u16) bool {
@@ -1956,6 +1992,15 @@ pub fn resources(gpa: Allocator, path: *const classpath.ClassPath, diag: *Diag) 
     };
 }
 
+fn packagesOf(arena: Allocator, g: *const modules.Graph) error{OutOfMemory}![]const Package {
+    var list: std.ArrayList(Package) = .empty;
+    for (g.modules) |*m| {
+        const text = try std.mem.concat(arena, u8, &.{ m.name, if (m.version != null) "@" else "", m.version orelse "" });
+        for (m.packages.keys()) |name| try list.append(arena, .{ .name = try arena.dupe(u8, name), .module = text });
+    }
+    return list.items;
+}
+
 /// What `java/lang/Class` says about a class, an array or a primitive type.
 fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
     const arena = world.arena;
@@ -1971,7 +2016,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
             text.* = try std.mem.concat(arena, u8, &.{ it, "[]" });
         };
         texts[0] = full;
-        return .{ .texts = texts, .flags = library.array_flag | held.flags & 1 << library.program_bit };
+        return .{ .texts = texts, .flags = library.array_flag | (held.flags >> library.module_shift << library.module_shift) };
     }
     const class = &world.list[world.find(name).?];
     const cf = &class.cf;
@@ -1991,8 +2036,8 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         local and inner.name != null,
         local and inner.name == null,
         access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and cf.attribute(.Record) != null,
-        !class.library,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
+    flags |= world.moduleNumber(world.find(name).?) << library.module_shift;
     return .{ .texts = .{ full, try simpleName(arena, cf, class.library), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
 }
 

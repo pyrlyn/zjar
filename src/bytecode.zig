@@ -448,6 +448,8 @@ pub const Call = struct {
     message: []const u8 = "",
     /// Only for a constructor of `String`.
     made: ?Made = null,
+    /// The number of the module that calls, if the method depends on it.
+    caller: ?u32 = null,
 
     /// A string cannot change, and its size depends on the arguments. So `new`
     /// pushes null, and a static method of library.zig makes the string for

@@ -993,6 +993,137 @@ if grep -q 'next to the class' "$paths/case-two/native-none"; then fail "a progr
 grep -q 'next to the class' "$files/directory-none" || fail "a program with resources does not have them"
 echo "fixtures: ok: resources from JARs and directories"
 
+# Modules. First the small ones of cases.txt, for which Make.java writes the
+# descriptors. The list of modules is what Java's launcher shows.
+sources="$root/fixtures/modules"
+mods="$out/modules"
+mkdir -p "$mods"
+java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$sources/Make.java" "$sources/cases.txt" "$mods/cases"
+check_module() {
+    name=${1##*/}
+    IFS='|' read -r _ module_path _ class_path expected <<EOF
+$(grep "^$name|" "$sources/cases.txt")
+EOF
+    cd "$1"
+    set -- --module-path "${module_path:-app.jar}" ${class_path:+--class-path "$class_path"}
+    code=0
+    bounded java -Xint -XX:-UsePerfData --show-module-resolution --module-path "app.jar${module_path:+:$module_path}" ${class_path:+-cp "$class_path"} -m app >oracle.txt 2>oracle.stderr || code=$?
+    if [ "$expected" = java ]; then
+        [ "$code" = 0 ] || fail "modules/$name: Java exited $code: $(cat oracle.stderr)"
+        grep ' in ' oracle.txt >java.txt || fail "modules/$name: Java printed nothing"
+        # Lines as "root app file:///..." and "app requires m file:///... automatic".
+        sed -n 's/^\(.* \)*\([^ ]*\) file:.*$/\2/p' oracle.txt | sort -u >java-modules.txt
+        for opt in none speed; do
+            bounded "$zjar" build app.jar -o "native-$opt" --opt "$opt" "$@" || fail "modules/$name: build failed (--opt $opt)"
+            check_binary "native-$opt" "modules/$name"
+            sandboxed "$PWD/native-$opt" >"native-$opt.txt" 2>&1 || fail "modules/$name: native exit $? (--opt $opt)"
+            cmp java.txt "native-$opt.txt" || fail "modules/$name: output differs from the JVM (--opt $opt)"
+        done
+        bounded "$zjar" inspect app.jar "$@" >inspect.txt || fail "modules/$name: inspect failed"
+        sed -n '/^modules:$/,/^[^ ]/s/^  \([^ @]*\)[ @].*$/\1/p' inspect.txt | sort >native-modules.txt
+        cmp java-modules.txt native-modules.txt || fail "modules/$name: other modules than Java's"
+        return
+    fi
+    if [ "${expected#only }" = "$expected" ]; then
+        [ "$code" != 0 ] || fail "modules/$name: Java runs it"
+    else
+        [ "$code" = 0 ] || fail "modules/$name: Java exited $code: $(cat oracle.stderr)"
+        expected=${expected#only }
+    fi
+    code=0
+    bounded "$zjar" build app.jar -o native "$@" >stdout 2>stderr || code=$?
+    [ "$code" = "${expected%% *}" ] || fail "modules/$name: build exited $code: $(cat stderr)"
+    grep -qF -- "${expected#* }" stderr || fail "modules/$name: another message: $(cat stderr)"
+    [ ! -e native ] && [ -z "$(find . -name 'native.zjar-*')" ] || fail "modules/$name: build left output"
+}
+set -- "$mods"/cases/*
+side_by_side check_module "$@"
+echo "fixtures: ok: $count module graphs"
+
+# A program of three modules, a JAR without a descriptor and a class path,
+# which says what its classes are and what resources each finds.
+cd "$mods"
+mkdir -p jars old plain
+javac --release 17 -d old "$sources/old/old/Old.java"
+javac --release 17 -cp old -d plain "$sources/plain/plain/Bridge.java"
+# `with_text <directory>...` has a file in each.
+with_text() {
+    for dir do
+        mkdir -p "$dir"
+        echo "$dir" >"$dir/text"
+    done
+}
+with_text plain/plain
+jar --create --file jars/plain-1.5.jar --date "$jar_date" -C plain .
+jar --create --file old.jar --date "$jar_date" -C old .
+javac --release 17 --module-source-path "$sources" --module-path jars -d open -m app,lib,base
+with_text open/app open/app/app open/base/base open/lib open/lib/META-INF open/lib/lib/api open/lib/lib/inner open/lib/lib/hidden open/lib/lib/open \
+    open/lib/lib/no-package open/lib/lib/files
+jar --create --file app.jar --module-version 1.2 --main-class app.Main --date "$jar_date" -C open/app .
+jar --create --no-compress --file jars/lib.jar --module-version 2.0-rc+1 --date "$jar_date" -C open/lib .
+jar --create --file jars/base.jar --date "$jar_date" -C open/base .
+run_modules() {
+    label=$1
+    file=$2
+    module=$3
+    module_path=$4
+    class_path=$5
+    shift 5
+    bounded java -Xint --module-path "$file:$module_path" ${class_path:+-cp "$class_path"} -m "$module" "$@" >"$label.java" 2>"$label.error" || fail "modules/$label: Java exited $?: $(cat "$label.error")"
+    [ ! -s "$label.error" ] || fail "modules/$label: Java says $(cat "$label.error")"
+    main=
+    case $module in */*) main=${module#*/} ;; esac
+    for level in none speed; do
+        bounded "$zjar" build "$file" -o "$label-$level" --opt "$level" --module-path "$module_path" ${class_path:+--class-path "$class_path"} ${main:+--main-class "$main"} ||
+            fail "modules/$label: build failed"
+        check_binary "$label-$level" "modules/$label"
+        sandboxed "$PWD/$label-$level" "$@" >"$label.stdout" 2>"$label.stderr" || fail "modules/$label: exit $?: $(cat "$label.stderr")"
+        cmp "$label.java" "$label.stdout" && [ ! -s "$label.stderr" ] || fail "modules/$label: output differs from the JVM at --opt $level"
+    done
+}
+names='text /text /app/text /META-INF/text /base/text /lib/api/text /lib/inner/text /lib/hidden/text /lib/open/text /lib/no-package/text /lib/files/text /plain/text /old/Old /gone /lib /lib/hidden /lib/hidden/ /META-INF/MANIFEST.MF'
+set -f
+# shellcheck disable=SC2086
+{
+    run_modules files app.jar app jars/lib.jar:jars/base.jar:jars/plain-1.5.jar old.jar $names
+    run_modules directory app.jar app jars old $names
+}
+run_modules exploded app.jar app/app.Main open:jars/plain-1.5.jar old
+# The program that reads resources, as a module. Its streams have other classes.
+mkdir -p res
+cp -R "$files/classes/." res/
+echo 'module res { }' >module-info.java
+javac --release 17 -d res --patch-module "res=$files/classes" module-info.java
+names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt nothing /nothing /top/ //top TEXT.TXT null sub sub/ /com / ./text.txt sub//text.txt sub/../text.txt'
+cp -R "$files"/app/. res/
+jar --create --file res.jar --date "$jar_date" -C res .
+jar --create --no-compress --file res-stored.jar --date "$jar_date" -C res .
+# shellcheck disable=SC2086
+{
+    run_modules res-deflated res.jar res/com.example.Main jars '' $names
+    run_modules res-stored res-stored.jar res/com.example.Main jars '' $names
+}
+set +f
+stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'
+stop_resource 'file of a module in a directory' exploded-none text 'lib/api/text'
+bounded "$zjar" inspect app.jar --module-path jars --class-path old:old.jar >inspect.txt || fail "modules: inspect failed"
+sed -n '/^modules:$/,/^main-class/p' inspect.txt >listing
+cat <<EOF | cmp - listing || fail "inspect lists other modules: $(cat listing)"
+modules:
+  app@1.2 app.jar
+  lib@2.0-rc+1 jars/lib.jar
+  plain@1.5 (automatic) jars/plain-1.5.jar
+  base jars/base.jar
+class path:
+  old/
+  old.jar
+main-class: app.Main
+EOF
+refuse_build 3 module-file "$mods/app.jar" 'old/old/Old.class: unsupported input: UnsupportedModule' --module-path "$mods/old/old/Old.class"
+refuse_build 3 no-module-name "$mods/app.jar" 'unsupported input: ClassPathUnsupported (an empty name)' --module-path "$mods/jars:"
+cd "$root"
+echo "fixtures: ok: modules, their resources and names"
+
 # Publishing the output fails after linking. This is a filesystem error.
 mkdir -p "$neg/occupied/inside"
 expect_failure 1 build "$first_jar" -o "$neg/occupied"

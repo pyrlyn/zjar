@@ -79,6 +79,44 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 
 `inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
 
+### Modules
+
+`zjar build app.jar --module-path <list>` compiles a module and those that it needs, as `java --module-path app.jar:<list> --module <the module of app.jar>` runs them. The list has JARs, directories with JARs or with a directory for each module, and directories that are a module, with `:` between them. The main class is that of `--main-class` or else the one that the module names. Without `--module-path`, zjar ignores `module-info.class`, as `java -jar` does.
+
+The modules of the program are found as in Java 17 (`java.lang.module`, JVMS 4.7.25):
+
+- `requires` brings a module, and `requires static` does not. The modules of the JDK are known by name with what they require, export and use (`src/platform_modules.txt`).
+- A module that provides a service which another one uses comes too, although `ServiceLoader` is refused.
+- A JAR without a descriptor is an automatic module. It gets its name from `Automatic-Module-Name` or the file, exports all its packages, reads all other modules and brings the other automatic ones.
+- In one directory no module may be there twice. Among the parts of the list the first one with a name wins.
+- `Multi-Release` holds for the descriptor too.
+
+A class can use the public classes of a package that its module reads and that is exported or opened to it (JVMS 5.4.4). Java throws an `IllegalAccessError` when it reaches any other use. zjar refuses the program (`IllegalAccess`).
+
+`--class-path` can be combined with `--module-path`. Its classes belong to no module, and only automatic modules can use them. `Class-Path` and `Sealed` in the manifest of a module have no meaning, as in Java.
+
+These are errors in the modules. Java does not start the program either, but for the one case that the table names:
+
+| Error | Meaning |
+| --- | --- |
+| `BadModule` | A descriptor that contradicts itself or the files: a package that is not there, a name twice, no `java.base`, a class outside of a package, no valid name for an automatic module. Java accepts one class twice for the same service |
+| `ModuleNotFound` | A module that another one requires, or one that exports a service to the module that uses it |
+| `DuplicateModule`, `ModuleCycle`, `SplitPackage` | Two modules with one name in a directory, modules that require each other, one package in two modules of the program |
+
+And these are refused, most of which Java can run:
+
+- a module with a package of any module of the JDK, also one that the program does not have (`PlatformPackage`)
+- the JAR of the program with the name of a module of the JDK, names that the Java language does not allow, descriptors with the attributes `ModuleHashes`, `ModuleTarget` or `ModuleResolution`, and a file on the module path that is no JAR (`UnsupportedModule`)
+- a file on the module path that is not there, and signed JARs that the program needs (`SignedArchive`)
+
+The message of a `ClassCastException` names the modules, as `class lib.Text is in module lib@2.0 of loader 'app'`. `inspect --module-path` lists the modules of the program in the order in which they were found.
+
+[Resources](#resources) in a module are found by the classes of this module only, and by others if the package is open to them or if the directory is no package. A class outside of the modules, in a program that has some, stops the program when it looks for a resource. So does a class that finds a file in a module that is a directory.
+
+Not supported: `Class.getModule`, `ModuleLayer`, `ServiceLoader`, and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
+
+The tests are in `fixtures/modules`: `cases.txt` has small modules for each of these rules, for which the output and the list of modules are the same as Java's, and there is a program with its own modules, an automatic one and a class path.
+
 ### Multi-release JARs
 
 With `Multi-Release: true` in the main section of its manifest, a JAR can have classes for certain versions of Java in `META-INF/versions/<N>/`. zjar takes those that Java 17 takes: for each class the one with the highest `N` from 8 to 17, or else the one outside these directories. As in Java, `N` is written without zeros in front, `true` in any case and without a space after it. This holds for the program's own JAR and for each JAR on the [class path](#class-path).
@@ -97,6 +135,7 @@ Where Java finds something that zjar does not have, the program stops with exit 
 
 - names that end in `.class`, since Java also finds the class files of its own library
 - a directory on the class path or in one, for which Java gives the list of its files
+- a file of a module that is a directory, and any file for a class outside of the [modules](#modules)
 - names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
 
 With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
@@ -628,7 +667,7 @@ The tests are the fixtures [`library/arrays`](../fixtures/library/arrays/src/com
 `checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String`, another class of the JDK that zjar has or an [array](#arrays) that zjar supports.
 
 - Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
-- An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
+- An object that does not pass ends the program with the message of Java 17. It names both classes and their [modules](#modules). Without a module path these are those of `java -jar`:
 
 ```text
 Exception in thread "main" java.lang.ClassCastException: class com.example.Base cannot be cast to class com.example.Derived (com.example.Base and com.example.Derived are in unnamed module of loader 'app')

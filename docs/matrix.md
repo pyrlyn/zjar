@@ -59,9 +59,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `AnnotationDefault` | ignored | Read only by reflection |
 | `BootstrapMethods` | checked | The constants that use it are unsupported in reachable code |
 | `MethodParameters` | checked | Only the length. The entries are read only by reflection |
-| `Module` | ignored | Modules are not resolved, plan.md section 3.1 |
-| `ModulePackages` | ignored | As `Module` |
-| `ModuleMainClass` | ignored | As `Module` |
+| `Module` | tested | [[support#Modules]]. Ignored without `--module-path`, as in Java |
+| `ModulePackages` | tested | As `Module` |
+| `ModuleMainClass` | tested | As `Module` |
 | `NestHost` | used | Decides whether a private method of another class can be called |
 | `NestMembers` | used | As `NestHost` |
 | `Record` | tested | [[support#Records]]. `isRecord` looks whether it is there |
@@ -134,7 +134,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| Module path | unsupported | plan.md section 3.1 |
+| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No `ServiceLoader`, no reflection on modules, none of the `--add-*` options |
 
 ## Targets
 

@@ -16,9 +16,10 @@ pub const version = "0.0.0-dev";
 
 const usage =
     \\usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
-    \\                    [--class-path <file>:...]
+    \\                    [--class-path <file>:...] [--module-path <file>:...]
     \\       zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
-    \\                  [--class-path <file>:...] [--opt none|speed]
+    \\                  [--class-path <file>:...] [--module-path <file>:...]
+    \\                  [--opt none|speed]
     \\       zjar --version
     \\       zjar --help
     \\
@@ -70,6 +71,7 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
         var opts: inspect.Options = .{};
         var ownership: ?[]const u8 = null;
         var class_path: ?[]const u8 = null;
+        var module_path: ?[]const u8 = null;
         var rest = args[3..];
         while (rest.len >= 2) : (rest = rest[2..]) {
             if (opts.main_class == null and std.mem.eql(u8, rest[0], "--main-class")) {
@@ -78,13 +80,15 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
                 ownership = rest[1];
             } else if (class_path == null and std.mem.eql(u8, rest[0], "--class-path")) {
                 class_path = rest[1];
+            } else if (module_path == null and std.mem.eql(u8, rest[0], "--module-path")) {
+                module_path = rest[1];
             } else break;
         }
         if (rest.len != 0) {
             try stderr.writeAll(usage);
             return .usage_or_io;
         }
-        return inspectCmd(gpa, io, args[2], opts, ownership, class_path, stdout, stderr);
+        return inspectCmd(gpa, io, args[2], opts, ownership, class_path, module_path, stdout, stderr);
     }
     try stderr.writeAll(usage);
     return .usage_or_io;
@@ -96,6 +100,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var main_class: ?[]const u8 = null;
     var ownership: ?[]const u8 = null;
     var class_path: ?[]const u8 = null;
+    var module_path: ?[]const u8 = null;
     var level: link.Level = .none;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
@@ -111,6 +116,9 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         } else if (std.mem.eql(u8, args[i], "--class-path") and i + 1 < args.len) {
             i += 1;
             class_path = args[i];
+        } else if (std.mem.eql(u8, args[i], "--module-path") and i + 1 < args.len) {
+            i += 1;
+            module_path = args[i];
         } else if (std.mem.eql(u8, args[i], "--opt") and i + 1 < args.len) {
             i += 1;
             if (std.mem.eql(u8, args[i], "none")) {
@@ -148,7 +156,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
-    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
+    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
@@ -193,7 +201,7 @@ fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location
     return diagnostic.kindOf(err).exitCode();
 }
 
-fn inspectCmd(gpa: std.mem.Allocator, io: Io, jar_path: []const u8, options: inspect.Options, ownership: ?[]const u8, class_path: ?[]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
+fn inspectCmd(gpa: std.mem.Allocator, io: Io, jar_path: []const u8, options: inspect.Options, ownership: ?[]const u8, class_path: ?[]const u8, module_path: ?[]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
     var opts = options;
     const text = if (ownership) |file| readOwnership(gpa, io, file) catch |err| return reportOwnershipError(stderr, file, err) else null;
     defer if (text) |t| gpa.free(t);
@@ -207,7 +215,7 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, jar_path: []const u8, options: ins
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
-    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, &pdiag) catch |err| path: {
+    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| path: {
         if (diagnostic.kindOf(err) != .unsupported) return reportError(stderr, jar_path, pdiag.at, err, null);
         var why: Io.Writer.Allocating = .init(arena.allocator());
         diagnostic.write(&why.writer, pdiag.at, err) catch return error.OutOfMemory;
@@ -260,4 +268,5 @@ test {
     _ = @import("link.zig");
     _ = @import("compile.zig");
     _ = @import("classpath.zig");
+    _ = @import("modules.zig");
 }

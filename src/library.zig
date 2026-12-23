@@ -158,8 +158,9 @@ pub const class_questions = [_][]const u8{ "isInterface", "isArray", "isPrimitiv
 pub const array_flag = 1 << 1;
 pub const primitive_flag = 1 << 2;
 pub const enum_flag = 1 << 3;
-/// The class, or that of the elements, does not come with Java.
-pub const program_bit = class_questions.len;
+/// The number of the module of the class, or of that of the elements, comes
+/// after the answers. It is 0 for a class that comes with Java.
+pub const module_shift = class_questions.len;
 
 const class_texts = [_][]const u8{ "getName", "getSimpleName", "getTypeName", "getCanonicalName", "getPackageName" };
 const class_fields = fields: {
@@ -208,9 +209,8 @@ const class_methods = methods: {
             .{ .byte = '.' },   bipush,                                                                                .{ .byte = '/' },                                                                 virtualOf(string, "replace", "(CC)Ljava/lang/String;"),
             .{ .string = "/" }, concat,                                                                                aload_1,                                                                          concat,
             astore_1,           branch(goto, 1),                                                                       target(1),                                                                        aload_1,
-            aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = program_bit },
-            iushr,              iconst_1,                                                                              iand,                                                                             streams.open_resource,
-            areturn,
+            aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = module_shift },
+            iushr,              streams.open_resource,                                                                 areturn,
         } } },
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },

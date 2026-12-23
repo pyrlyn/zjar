@@ -41,8 +41,7 @@ pub fn compile(
 ) !void {
     // Before any work: on another host nothing below can succeed.
     if (!link.hostSupported(builtin.cpu.arch, builtin.os.tag)) return error.WrongHost;
-    const from_manifest = if (path.elements[0].manifest) |mf| mf.mainClass() else null;
-    const main_name = main_override orelse from_manifest orelse return error.MainClassMissing;
+    const main_name = main_override orelse path.mainClass() orelse return error.MainClassMissing;
     var loaded = program.load(gpa, path, main_name, .{ .check_versions = true, .ownership = ownership }, &diag.program) catch |err| return err;
     defer loaded.deinit();
     if (loaded.skipped) return error.UnsupportedClassVersion;
