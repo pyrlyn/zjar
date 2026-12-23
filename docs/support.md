@@ -39,7 +39,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -215,7 +215,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
 | `0xb4` | `getfield` | see [Objects](#objects) |
 | `0xb5` | `putfield` | see [Objects](#objects) |
-| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private and superclass methods](#method-calls) |
+| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
+| `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
 | `0x01` | `aconst_null` | |
 | `0x19` | `aload` | not of the argument of `main` |
@@ -346,24 +347,26 @@ This refuses lists and trees, whether or not they ever form a cycle, and most us
 
 ### Method calls
 
-`invokevirtual` calls the methods of the classes in the JAR, and `invokespecial` their private methods and those of a superclass.
+`invokevirtual` and `invokeinterface` call the methods of the classes and interfaces in the JAR, and `invokespecial` their private methods and those of a superclass or an interface.
 
-- The method is looked up in the named class and its superclasses, and its access is checked (JVMS 5.4.3.3, 5.4.4). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
+- The method is looked up in the named class and its superclasses, then in their interfaces, and its access is checked (JVMS 5.4.3.3, 5.4.3.4, 5.4.4). An instruction that names an interface where the constant says class, or the other way round, is malformed input (`BadMethodRef`). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
 - `invokevirtual` runs the method that the class of the object selects (JVMS 5.4.6). A private method is never overridden. A method without `public` or `protected` is overridden only in its own package, or by a method that overrides one which does (JVMS 5.4.5).
-- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5).
+- A method of an interface is selected in the class of the object and its superclasses first. If none of them has it, the default method of the most specific interface runs.
+- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5). `Interface.super.method()` can name only an interface that the class itself lists (JVMS 4.10.1.9).
+- A static method of an interface is called with `invokestatic` and initializes the interface.
 - The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`. Nothing catches it, [as with an array](#arrays).
 
 All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
 
 These are refused:
 
-- `invokeinterface` (`UnsupportedOpcode`), and a method that only an interface declares, by either instruction (`UnsupportedInvoke`).
-- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`).
-- A call that could select an `abstract` or `native` method (`MissingCode`). Java throws `AbstractMethodError` or `UnsatisfiedLinkError` when it runs one.
+- An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
+- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`, or `MissingCode` when an interface in the JAR declares it too).
+- A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
 A `synchronized` method runs like any other: there is one thread.
 
-The tests are [the object fixtures](../fixtures/objects/) `calls` and `special-calls`, and [the failing programs](../fixtures/throws/) `null-call*`.
+The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 

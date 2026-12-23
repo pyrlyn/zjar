@@ -1,0 +1,6 @@
+Main.name:(Lcom/example/Top;)I * invokeinterface
+Main.size:(Lcom/example/Top;)I * invokeinterface
+Ops.above:(Lcom/example/Ops;)I * invokespecial
+Ops.direct:(Lcom/example/Ops;)I * invokespecial
+Ops.inherited:(Lcom/example/Ops;)I * invokespecial
+Ops.own:(Lcom/example/Ops;)I * invokespecial

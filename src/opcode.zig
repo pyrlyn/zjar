@@ -106,10 +106,11 @@ const supported = blk: {
         0xaa, 0xab, // tableswitch lookupswitch
         0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
         0xb2, 0xb3, 0xb4, 0xb5, // getstatic putstatic getfield putfield
-        0xb7, // invokespecial, not of an interface method
+        0xb7, // invokespecial
         0xbb, // new, of a class in this JAR or Object
         0xb6, // invokevirtual in this JAR, or PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
+        0xb9, // invokeinterface in this JAR
     };
     for (ops) |op| table[op] = true;
     break :blk table;

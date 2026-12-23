@@ -236,6 +236,15 @@ pub const Classes = struct {
         return isForeignProtected(cf, owner, owner.methods[at].access_flags);
     }
 
+    /// Whether this is the name of `cf` or of an interface in its own list.
+    pub fn directInterface(c: *const Classes, cf: *const classfile.ClassFile, name: []const u8) bool {
+        if (std.mem.eql(u8, name, cf.thisName())) return true;
+        for (cf.interfaces) |iface| {
+            if (std.mem.eql(u8, name, cf.className(iface))) return c.has(name);
+        }
+        return false;
+    }
+
     /// The class with this name, if it is `cf` or a superclass.
     pub fn superclass(c: *const Classes, cf: *const classfile.ClassFile, name: []const u8) ?usize {
         const named = c.find(name) orelse return null;
@@ -250,14 +259,17 @@ fn isForeignProtected(cf: *const classfile.ClassFile, owner: *const classfile.Cl
 const Job = struct { class_index: usize, method_index: usize };
 const FieldAt = struct { class_index: usize, field_index: usize };
 
-/// A method that is called for objects of its class and of the subclasses.
+/// A method that is called for objects of some classes.
 const Called = struct {
-    method: Job,
+    /// What the instruction names. Its objects can be assigned to the class.
+    const Key = struct { method: Job, class: usize };
+
+    key: Key,
     /// The first call.
     from: Job,
     at: u16,
     /// What objects of exactly this class run, for each class that the program
-    /// makes objects of. `func` is null for a method without code.
+    /// makes objects of. `func` is null when there is no code to run.
     versions: std.ArrayList(struct { class: usize, func: ?usize }) = .empty,
 };
 
@@ -274,7 +286,7 @@ const Plan = struct {
     /// Indices into `Classes.list` of the classes with objects.
     instantiated: std.ArrayList(usize) = .empty,
     called: std.ArrayList(Called) = .empty,
-    called_at: std.AutoHashMapUnmanaged(Job, usize) = .empty,
+    called_at: std.AutoHashMapUnmanaged(Called.Key, usize) = .empty,
     walks: usize = 0,
 
     /// Adds the version of each method that the program calls for objects of
@@ -288,11 +300,11 @@ const Plan = struct {
 
     /// Adds a method that is called for an object, with its versions in the
     /// classes that have objects.
-    fn addCalled(p: *Plan, world: *const Classes, method: Job, from: Job, at: u16) !usize {
-        const known = try p.called_at.getOrPut(p.arena, method);
+    fn addCalled(p: *Plan, world: *const Classes, key: Called.Key, from: Job, at: u16) !usize {
+        const known = try p.called_at.getOrPut(p.arena, key);
         if (!known.found_existing) {
             known.value_ptr.* = p.called.items.len;
-            try p.called.append(p.arena, .{ .method = method, .from = from, .at = at });
+            try p.called.append(p.arena, .{ .key = key, .from = from, .at = at });
             const called = &p.called.items[known.value_ptr.*];
             for (p.instantiated.items) |index| try p.addVersion(world, called, index);
         }
@@ -300,10 +312,9 @@ const Plan = struct {
     }
 
     fn addVersion(p: *Plan, world: *const Classes, called: *Called, index: usize) !void {
-        if (!isSubclass(world, index, called.method.class_index)) return;
-        const found = try select(world, index, called.method);
-        const code = world.list[found.class_index].cf.methods[found.method_index].code;
-        try called.versions.append(p.arena, .{ .class = index, .func = if (code != null) try p.addMethod(found) else null });
+        if (!(try world.supersOf(index)).set.isSet(called.key.class)) return;
+        const found = try select(world, index, called.key.method);
+        try called.versions.append(p.arena, .{ .class = index, .func = if (found) |job| try p.addMethod(job) else null });
     }
 
     /// Decides where each call finds its method, when all are known.
@@ -673,7 +684,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
                 .static, .constructor => found,
                 .special => try selectSpecial(world, user.class_index, call.*),
                 .virtual => if (flags & classfile.acc.private != 0) found else {
-                    call.target = .{ .selector = try plan.addCalled(world, found, user, in.at) };
+                    call.target = .{ .selector = try plan.addCalled(world, .{ .method = found, .class = world.find(call.class_name).? }, user, in.at) };
                     return .{ .class_index = found.class_index };
                 },
             };
@@ -730,6 +741,7 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         try checkVersion(gpa, diag, class);
         for (class.cf.interfaces) |iface| {
             try checkInterfaces(gpa, diag, world, class, class.cf.className(iface));
+            if (!classAccessible(&class.cf, &world.list[world.find(class.cf.className(iface)).?].cf)) return refuseClass(gpa, diag, class, error.BadSuperclass);
         }
         const super = class.cf.superName() orelse break;
         if (std.mem.eql(u8, super, object_name)) break;
@@ -1009,11 +1021,34 @@ fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: 
     return found;
 }
 
-/// The version of a method that objects of exactly class `index`, a subclass
-/// of its class, have (JVMS 5.4.6). It is not private.
-fn select(world: *const Classes, index: usize, method: Job) !Job {
+/// The version of a method that objects of exactly class `index` run (JVMS
+/// 5.4.6). The method is not private. Null when Java throws an error instead,
+/// and for a method of `Object`.
+fn select(world: *const Classes, index: usize, method: Job) !?Job {
+    const owner = &world.list[method.class_index].cf;
+    const wanted = &owner.methods[method.method_index];
+    if (owner.access_flags & classfile.acc.interface == 0) return withCode(world, try selectInClass(world, index, method, wanted));
+    // The methods of an interface that are not private are public, so each
+    // instance method overrides them that is not private itself.
+    var at = index;
+    while (findMethod(world, at, wanted.name, wanted.descriptor)) |found| {
+        const cf = &world.list[found.class_index].cf;
+        const flags = cf.methods[found.method_index].access_flags;
+        if (flags & classfile.acc.public != 0 and flags & classfile.acc.static == 0) return withCode(world, found);
+        if (flags & (classfile.acc.private | classfile.acc.static) == 0) return null; // not accessible
+        at = world.find(cf.superName().?) orelse break;
+    }
+    if (isObjectMethod(wanted.name, wanted.descriptor)) return null;
+    return (try findInInterfaces(world, index, wanted.name, wanted.descriptor)).only;
+}
+
+fn withCode(world: *const Classes, job: Job) ?Job {
+    return if (world.list[job.class_index].cf.methods[job.method_index].code != null) job else null;
+}
+
+/// The same for a method of a class.
+fn selectInClass(world: *const Classes, index: usize, method: Job, wanted: *const classfile.Method) !Job {
     const arena = world.arena;
-    const wanted = &world.list[method.class_index].cf.methods[method.method_index];
     var chain: std.ArrayList(usize) = .empty;
     defer chain.deinit(arena);
     var at = index;
@@ -1039,16 +1074,69 @@ fn select(world: *const Classes, index: usize, method: Job) !Job {
 
 /// What `invokespecial` runs for a method (JVMS 6.5): the one in the named
 /// class or the next above it, but for a superclass from the direct one up.
+/// After that the interfaces are searched.
 fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
     const caller = &world.list[caller_index].cf;
-    const start = if (std.mem.eql(u8, call.class_name, caller.thisName())) caller_index else world.find(caller.superName().?).?;
+    const start = if (call.interface or std.mem.eql(u8, call.class_name, caller.thisName()))
+        world.find(call.class_name).?
+    else
+        world.find(caller.superName().?).?;
     var at = start;
     while (findMethod(world, at, call.method_name, call.descriptor)) |found| {
         const cf = &world.list[found.class_index].cf;
         if (cf.methods[found.method_index].access_flags & classfile.acc.static == 0) return found;
         at = world.find(cf.superName().?) orelse break;
     }
-    return error.UnresolvedMethod;
+    if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+    return (try findInInterfaces(world, start, call.method_name, call.descriptor)).only orelse error.MissingCode;
+}
+
+/// The instance methods of `java.lang.Object`. They come before those of the
+/// interfaces, and nothing compiles them.
+fn isObjectMethod(name: []const u8, descriptor: []const u8) bool {
+    const methods = [_]struct { []const u8, []const u8 }{
+        .{ "clone", "()Ljava/lang/Object;" },
+        .{ "equals", "(Ljava/lang/Object;)Z" },
+        .{ "finalize", "()V" },
+        .{ "getClass", "()Ljava/lang/Class;" },
+        .{ "hashCode", "()I" },
+        .{ "notify", "()V" },
+        .{ "notifyAll", "()V" },
+        .{ "toString", "()Ljava/lang/String;" },
+        .{ "wait", "()V" },
+        .{ "wait", "(J)V" },
+        .{ "wait", "(JI)V" },
+    };
+    for (methods) |method| if (std.mem.eql(u8, name, method[0]) and std.mem.eql(u8, descriptor, method[1])) return true;
+    return false;
+}
+
+/// The maximally-specific methods in the interfaces of a class (JVMS
+/// 5.4.3.3): `only` is the one that is not abstract, if there is exactly one,
+/// and `any` is one of them.
+fn findInInterfaces(world: *const Classes, index: usize, name: []const u8, descriptor: []const u8) !struct { only: ?Job = null, any: ?Job = null } {
+    const arena = world.arena;
+    var candidates: std.ArrayList(Job) = .empty;
+    defer candidates.deinit(arena);
+    var supers = (try world.supersOf(index)).set.iterator(.{});
+    while (supers.next()) |i| {
+        const cf = &world.list[i].cf;
+        if (cf.access_flags & classfile.acc.interface == 0) continue;
+        const method_index = methodIndex(cf, name, descriptor) orelse continue;
+        if (cf.methods[method_index].access_flags & (classfile.acc.private | classfile.acc.static) != 0) continue;
+        try candidates.append(arena, .{ .class_index = i, .method_index = method_index });
+    }
+    var only: ?Job = null;
+    var count: usize = 0;
+    for (candidates.items) |job| {
+        for (candidates.items) |other| {
+            if (other.class_index != job.class_index and (try world.supersOf(other.class_index)).set.isSet(job.class_index)) break;
+        } else if (withCode(world, job) != null) {
+            only = job;
+            count += 1;
+        }
+    }
+    return .{ .only = if (count == 1) only else null, .any = if (candidates.items.len != 0) candidates.items[0] else null };
 }
 
 /// Looks for a method in a class and its superclasses.
@@ -1062,28 +1150,26 @@ fn findMethod(world: *const Classes, start: usize, name: []const u8, descriptor:
     return null;
 }
 
-/// Resolves a call (JVMS 5.4.3.3): the method may be declared in a superclass
-/// of the named class, unless it is a constructor, and both must be accessible
-/// to the caller.
+/// Resolves a call (JVMS 5.4.3.3, 5.4.3.4): the method may be declared in a
+/// superclass or an interface of the named class, unless it is a constructor,
+/// and both must be accessible to the caller.
 fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
     const caller = &world.list[caller_index].cf;
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;
     if (!classAccessible(caller, named)) return error.IllegalAccess;
-    if (named.access_flags & classfile.acc.interface != 0) return error.BadMethodRef;
-    const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse {
-        // One of an interface that the class does not declare itself.
-        if (call.throws()) {
-            var supers = (try world.supersOf(class_index)).set.iterator(.{});
-            while (supers.next()) |i| if (methodIndex(&world.list[i].cf, call.method_name, call.descriptor) != null) return error.UnsupportedInvoke;
-        }
-        return error.UnresolvedMethod;
+    if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
+    const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
+        if (call.how == .constructor) return error.UnresolvedMethod;
+        if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+        const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
+        break :found above.only orelse above.any orelse return error.UnresolvedMethod;
     };
     if (call.how == .constructor and found.class_index != class_index) return error.UnresolvedMethod;
     const cf = &world.list[found.class_index].cf;
     const flags = cf.methods[found.method_index].access_flags;
-    if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
+    if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     return found;
 }
 
