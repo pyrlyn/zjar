@@ -681,7 +681,7 @@ refuse_build 2 no-line-end "$neg/no-line-end.jar" 'invalid entry point: MainClas
 echo "fixtures: ok: Main-Class as java -jar reads it"
 
 # The manifest is checked even when --main-class names the entry class.
-for header in 'Class-Path: http://127.0.0.1/lib.jar' 'Multi-Release: true' \
+for header in 'Class-Path: http://127.0.0.1/lib.jar' \
     'Launcher-Agent-Class: com.example.Main' 'JavaFX-Application-Class: com.example.Main'; do
     printf '%s\n' "$header" >"$neg/manifest.txt"
     jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
@@ -723,6 +723,26 @@ cp "$jars/first.jar" "$jars/é.jar"
 cp "$jars/first.jar" "$jars/first"
 library_jar chain.jar "$paths/nothing" 'Class-Path: second.jar'
 library_jar circle.jar "$paths/nothing" 'Class-Path: circle.jar ../jars/circle.jar first.jar'
+# Each class for another set of versions. Java 17 takes the newest up to 17 and
+# never reads those that are damaged here.
+cp -R "$paths/second" "$paths/multi"
+version() {
+    mkdir -p "$paths/multi/META-INF/versions/$1/lib"
+    perl -0777 -pe "$3" "$paths/first/lib/$2.class" >"$paths/multi/META-INF/versions/$1/lib/$2.class"
+}
+version 8 More 's/\x04more/\x04mor8/'
+version 8 Named 's/hello/hi  8/'
+version 9 Named 's/hello/hi  9/'
+version 9 Holder 's/Holder starts/Holder in 9  /'
+version 10 Holder 's/Holder starts/Holder in 10 /'
+version 16 Answer 's/first/in 16/g'
+version 17 Answer 's/first/in 17/g'
+for other in 7 18 09 017 x; do version $other Answer '$_ = ""'; done
+library_jar single.jar "$paths/multi" 'Multi-Release: true '
+echo damaged >"$paths/multi/lib/Holder.class"
+library_jar multi.jar "$paths/multi" 'multi-release: TRUE'
+echo damaged >"$paths/multi/META-INF/versions/17/lib/Answer.class"
+library_jar bad-multi.jar "$paths/multi" 'Multi-Release: true'
 library_jar unsealed.jar "$paths/first" 'Sealed: false' 'Launcher-Agent-Class: lib.Gone'
 library_jar sealed-lib.jar "$paths/first" 'Sealed: true'
 library_jar sealed-part.jar "$paths/part" '' 'Name: lib/' 'Sealed: true'
@@ -766,6 +786,7 @@ EOF
     printf 'Manifest-Version: 1.0\nMain-Class: com.example.Main\n' >manifest.txt
     [ -z "$header" ] || printf 'Class-Path: %s\n' "$header" >>manifest.txt
     jar --create --file app.jar --date "$jar_date" --manifest manifest.txt -C "$paths/app" .
+    [ "$name" != multi-app ] || cp "$jars/multi.jar" app.jar
     if [ "$name" = symlink ]; then
         mv app.jar "$paths/deep/down/app.jar"
         ln -s ../deep/down/app.jar app.jar
@@ -825,6 +846,10 @@ EOF
 refuse_build 2 platform "$jars/platform.jar" 'org/w3c/dom/Answer.class: org/w3c/dom/Answer: invalid entry point: WrongClassName' \
     --main-class org.w3c.dom.Answer
 if java -cp "$jars/sealed-app.jar:$jars/first.jar" com.example.Main >/dev/null 2>&1; then fail "Java took the package of a sealed app"; fi
+grep -qx 'for other versions of Java: 12 class(es)' "$paths/case-multi-app/inspect.txt" ||
+    fail "multi-app: inspect does not count the other versions"
+# Without the header the versions are classes under wrong names.
+refuse_build 2 single "$jars/single.jar" 'META-INF/versions/' --main-class lib.Holder
 refuse_build 3 sealed-app "$jars/sealed-app.jar" 'unsupported input: SealedPackage' --class-path "$jars/first.jar"
 # The program's own JAR may not have one, even if no code uses it.
 refuse_build 3 old-own "$jars/old-named.jar" 'lib/OnlyMethod.class: lib/OnlyMethod: class-file offset 6: incompatible class-file version' \

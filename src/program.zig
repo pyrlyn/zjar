@@ -245,6 +245,8 @@ pub const Thrown = [std.enums.values(library.Thrown).len]?usize;
 
 const Loaded = struct {
     entry_name: []const u8,
+    /// The name under which the JVM finds it, with `.class`.
+    file: []const u8 = "",
     /// Where on the class path it was, unless in the JAR of the program.
     container: ?[]const u8 = null,
     directory: bool = false,
@@ -768,16 +770,16 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             const name = names.keys()[next_name];
             if (isPlatform(name)) continue;
             const file = try std.mem.concat(arena, u8, &.{ name, ".class" });
-            if (path.elements[0].archive.?.find(file) != null) continue; // added already
+            if (path.elements[0].files.contains(file)) continue; // added already
             var pdiag: classpath.Diag = .{};
             const found = path.read(file, &pdiag) catch |err| {
-                try publish(gpa, diag, .{ .entry = file });
+                try publish(gpa, diag, .{ .entry = pdiag.at.entry orelse file });
                 if (pdiag.at.container) |c| diag.container = try gpa.dupe(u8, c);
                 diag.directory = pdiag.at.directory;
                 return err;
             } orelse continue;
-            const at = path.location(found.element, file);
-            try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
+            const at = path.location(found.element, found.name);
+            try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
         if (next_class == classes.items.len) return;
         const cf = &classes.items[next_class].cf;
@@ -865,12 +867,13 @@ fn loadInner(
     var classes: std.ArrayList(Loaded) = .empty;
     for (archive.entries) |*e| {
         if (e.isDirectory() or !std.mem.endsWith(u8, e.name, ".class")) continue;
+        const file = path.elements[0].nameOf(e) orelse continue;
         const data = archive.read(gpa, e) catch |err| {
             try publish(gpa, diag, .{ .entry = e.name });
             return err;
         };
         defer gpa.free(data);
-        try classes.append(arena, try parseClass(gpa, arena, data, .{ .entry_name = try arena.dupe(u8, e.name), .cf = undefined }, diag));
+        try classes.append(arena, try parseClass(gpa, arena, data, .{ .entry_name = try arena.dupe(u8, e.name), .file = try arena.dupe(u8, file), .cf = undefined }, diag));
     }
     const main_path = classfile.entryForBinaryName(arena, main_binary_name) catch |err| return err;
     try addReferenced(gpa, arena, path, &classes, main_path, diag);
@@ -891,7 +894,7 @@ fn loadInner(
             continue;
         }
         if (isPlatform(name)) continue;
-        if (std.mem.eql(u8, c.entry_name[0 .. c.entry_name.len - ".class".len], name)) try world.by_name.put(arena, name, i);
+        if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
 
     if (policy.require_java_17) {
@@ -910,7 +913,7 @@ fn loadInner(
     }
 
     const entry_index: usize = find: {
-        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.entry_name, main_path)) break :find i;
+        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.file, main_path)) break :find i;
         try publish(gpa, diag, .{ .entry = main_path, .class_name = main_binary_name });
         return error.EntryNotFound;
     };

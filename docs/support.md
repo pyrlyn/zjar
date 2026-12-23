@@ -35,7 +35,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | --- | --- | --- |
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
 | Archive | One JAR and its [class path](#class-path); stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
-| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Multi-Release: true`, also with `--main-class` and in a library; `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
+| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages; [`Multi-Release`](#multi-release-jars) | `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
 | Class files | Version 61.0 (Java 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
@@ -65,6 +65,12 @@ zjar reads from the other files the classes that the program can name: those in 
 The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, come from there only (`src/platform_packages.txt`). As in Java, a class of such a package in a file is never loaded.
 
 `inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
+
+### Multi-release JARs
+
+With `Multi-Release: true` in the main section of its manifest, a JAR can have classes for certain versions of Java in `META-INF/versions/<N>/`. zjar takes those that Java 17 takes: for each class the one with the highest `N` from 8 to 17, or else the one outside these directories. As in Java, `N` is written without zeros in front, `true` in any case and without a space after it. This holds for the program's own JAR and for each JAR on the [class path](#class-path).
+
+`build` does not read the classes that Java 17 does not take, so they may be damaged or of another version. `inspect` counts them as `for other versions of Java`. Without the header, `META-INF/versions/9/a/B.class` is a class file stored under a wrong name.
 
 ## Instructions
 

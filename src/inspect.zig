@@ -74,6 +74,8 @@ pub fn run(
     var n_class: usize = 0;
     var n_dir: usize = 0;
     var n_other: usize = 0;
+    // Classes that Java 17 does not take from a multi-release JAR.
+    var n_hidden: usize = 0;
     var n_methods: usize = 0;
     var n_code_bytes: usize = 0;
     // Class-file versions seen, keyed by (major << 16 | minor).
@@ -85,6 +87,10 @@ pub fn run(
             n_dir += 1;
         } else if (std.mem.endsWith(u8, e.name, ".class")) {
             n_class += 1;
+            const file = path.elements[0].nameOf(e) orelse {
+                n_hidden += 1;
+                continue;
+            };
             _ = arena_state.reset(.retain_capacity);
             diag.at = .{ .entry = e.name };
             const data = try archive.read(gpa, e);
@@ -97,9 +103,7 @@ pub fn run(
             for (cf.methods) |meth| {
                 if (meth.code) |c| n_code_bytes += c.code.len;
             }
-            // Versioned entries of multi-release JARs are reported separately.
-            const expected = e.name[0 .. e.name.len - ".class".len];
-            if (!std.mem.startsWith(u8, e.name, "META-INF/versions/") and !std.mem.eql(u8, cf.thisName(), expected))
+            if (!std.mem.eql(u8, cf.thisName(), file[0 .. file.len - ".class".len]))
                 try notes.append(gpa, try std.fmt.allocPrint(gpa, "{f} declares class {f}; it cannot be loaded under this name", .{ safe(e.name), safe(cf.thisName()) }));
         } else {
             n_other += 1;
@@ -109,6 +113,8 @@ pub fn run(
 
     try out.print("archive: {s}\n", .{label});
     try out.print("entries: {d} (classes {d}, directories {d}, other {d})\n", .{ archive.entries.len, n_class, n_dir, n_other });
+
+    if (n_hidden != 0) try out.print("for other versions of Java: {d} class(es)\n", .{n_hidden});
 
     if (path.elements.len + path.missing.len > 1) {
         try out.writeAll("class path:\n");
@@ -222,7 +228,7 @@ fn read(path: *const classpath.ClassPath, name: []const u8, diag: *Diagnostic) !
         diag.at = pdiag.at;
         return err;
     } orelse return null;
-    diag.at = path.location(found.element, try path.arena.dupe(u8, name));
+    diag.at = path.location(found.element, found.name);
     return found;
 }
 

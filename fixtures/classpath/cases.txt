@@ -36,6 +36,7 @@ broken|../jars/broken.jar ../jars/first.jar||2 /jars/broken.jar: malformed input
 broken-manifest||../jars/bad-manifest.jar|2 ../jars/bad-manifest.jar!/META-INF/MANIFEST.MF:2: malformed input: InvalidHeader
 broken-class||../jars/bad-class.jar|2 ../jars/bad-class.jar!/lib/Answer.class: class-file offset 
 broken-crc||../jars/bad-crc.jar|2 ../jars/bad-crc.jar!/lib/Answer.class: malformed input: CrcMismatch
+broken-multi||../jars/bad-multi.jar|2 ../jars/bad-multi.jar!/META-INF/versions/17/lib/Answer.class: class-file offset 0
 broken-in-directory||../bad-classes|2 ../bad-classes/lib/Answer.class: class-file offset 
 wrong-name||../jars/wrong-name.jar|3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
 option-missing||../jars/gone.jar:../jars/first.jar|1 zjar: error: ../jars/gone.jar: I/O error: FileNotFound
@@ -43,6 +44,10 @@ option-empty||../jars/first.jar:|3 app.jar: unsupported input: ClassPathUnsuppor
 signed||../jars/signed.jar|3 ../jars/signed.jar!/META-INF/T.SF: unsupported input: SignedArchive
 sealed||../jars/sealed-lib.jar|3 ../jars/sealed-lib.jar!/lib/Answer.class: lib/Answer: unsupported input: SealedPackage
 sealed-first||../jars/sealed-part.jar:../jars/first.jar|3 unsupported input: SealedPackage
+multi||../jars/multi.jar|java
+multi-later||../jars/first.jar:../jars/multi.jar|java
+multi-off||../jars/single.jar|java
+multi-app|||java|lib.Holder
 old-named||../jars/old-named.jar|java
 sealed-own||../jars/first.jar:../jars/sealed-own.jar|java|own.Start
 old-used||../jars/old.jar|3 ../jars/old.jar!/lib/Answer.class: lib/Answer: class-file offset 6: incompatible class-file version: ClassVersionNotBaseline

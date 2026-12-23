@@ -164,7 +164,6 @@ pub fn kindOf(err: anyerror) Kind {
         error.Zip64Unsupported,
         error.EncryptedEntry,
         error.UnsupportedCompression,
-        error.MultiReleaseUnsupported,
         error.ClassPathUnsupported,
         error.ClassPathTooLong,
         error.UnsupportedHeader,

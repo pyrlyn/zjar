@@ -13,7 +13,6 @@ const diagnostic = @import("diagnostic.zig");
 pub const Error = error{
     ClassPathUnsupported,
     ClassPathTooLong,
-    MultiReleaseUnsupported,
     UnsupportedHeader,
     SignedArchive,
 };
@@ -29,7 +28,27 @@ pub const Element = struct {
     /// None for a directory.
     archive: ?zip.Archive,
     manifest: ?manifest.Manifest = null,
+    /// The class files by the name under which Java 17 finds them.
+    files: std.StringHashMapUnmanaged(*const zip.Entry) = .empty,
+    multi_release: bool = false,
+
+    /// The name under which Java 17 finds this entry, if it does.
+    pub fn nameOf(e: *const Element, entry: *const zip.Entry) ?[]const u8 {
+        const name = if (e.multi_release) (split(entry.name) orelse return null).name else entry.name;
+        return if (e.files.get(name) == entry) name else null;
+    }
 };
+
+/// Takes `META-INF/versions/9/` from a name. The version is 0 if there is none.
+fn split(name: []const u8) ?struct { version: u8, name: []const u8 } {
+    const versions = "META-INF/versions/";
+    if (!std.mem.startsWith(u8, name, versions)) return .{ .version = 0, .name = name };
+    const slash = std.mem.indexOfScalarPos(u8, name, versions.len, '/') orelse return null;
+    // Java takes 8 too, and neither 09 nor +9.
+    for ([_][]const u8{ "8", "9", "10", "11", "12", "13", "14", "15", "16", "17" }, 8..) |text, version|
+        if (std.mem.eql(u8, name[versions.len..slash], text)) return .{ .version = @intCast(version), .name = name[slash + 1 ..] };
+    return null;
+}
 
 const max_elements = 1000;
 const max_bytes = 1 << 30;
@@ -42,15 +61,20 @@ pub const ClassPath = struct {
     /// Files that a manifest names and that are not there. Java ignores them.
     missing: []const []const u8 = &.{},
 
-    pub const Found = struct { element: usize, data: []const u8 };
+    pub const Found = struct {
+        element: usize,
+        /// Where it was in the file.
+        name: []const u8,
+        data: []const u8,
+    };
 
     /// The bytes of the first file `name`, as `com/example/Main.class`.
     pub fn read(p: *const ClassPath, name: []const u8, diag: *Diag) !?Found {
         for (p.elements, 0..) |*element, i| {
             if (element.archive) |*archive| {
-                const entry = archive.find(name) orelse continue;
-                errdefer diag.at = p.location(i, name);
-                return .{ .element = i, .data = try archive.read(p.arena, entry) };
+                const entry = element.files.get(name) orelse continue;
+                errdefer diag.at = p.location(i, entry.name);
+                return .{ .element = i, .name = entry.name, .data = try archive.read(p.arena, entry) };
             }
             const path = try std.fmt.allocPrint(p.arena, "{s}/{s}", .{ element.label, name });
             errdefer diag.at = p.location(i, name);
@@ -60,7 +84,7 @@ pub const ClassPath = struct {
                 error.StreamTooLong => return error.EntryTooLarge,
                 else => return err,
             };
-            return .{ .element = i, .data = data };
+            return .{ .element = i, .name = name, .data = data };
         }
         return null;
     }
@@ -133,6 +157,19 @@ const Builder = struct {
         try b.elements.append(b.arena, element);
     }
 
+    fn indexFiles(b: *Builder, at: usize) !void {
+        const e = &b.elements.items[at];
+        for (e.archive.?.entries) |*entry| {
+            if (!e.multi_release) {
+                try e.files.put(b.arena, entry.name, entry);
+                continue;
+            }
+            const file = split(entry.name) orelse continue;
+            const kept = try e.files.getOrPut(b.arena, file.name);
+            if (!kept.found_existing or split(kept.value_ptr.*.name).?.version < file.version) kept.value_ptr.* = entry;
+        }
+    }
+
     fn readJar(b: *Builder, path: []const u8) ![]u8 {
         const limits: zip.Limits = .{};
         const data = Io.Dir.cwd().readFileAlloc(b.io, path, b.arena, .limited(limits.max_archive_bytes)) catch |err| switch (err) {
@@ -159,7 +196,7 @@ const Builder = struct {
         };
         const at = b.elements.items.len;
         try b.add(.{ .label = label orelse "", .archive = archive });
-        const entry = archive.find(manifest_name) orelse return;
+        const entry = archive.find(manifest_name) orelse return b.indexFiles(at);
         b.diag.at = .{ .entry = manifest_name, .container = label };
         const data = try archive.read(b.arena, entry);
         var line: usize = 0;
@@ -168,8 +205,9 @@ const Builder = struct {
             return err;
         };
         b.elements.items[at].manifest = mf;
+        if (mf.get("Multi-Release")) |v| b.elements.items[at].multi_release = std.ascii.eqlIgnoreCase(v, "true");
+        try b.indexFiles(at);
         const dir = directory orelse return;
-        if (mf.get("Multi-Release")) |v| if (std.ascii.eqlIgnoreCase(v, "true")) return error.MultiReleaseUnsupported;
         // `java -jar` starts something else before the main class, or instead.
         if (label == null) for ([_][]const u8{ "Launcher-Agent-Class", "JavaFX-Application-Class" }) |name| if (mf.get(name) != null) {
             b.diag.at.detail = name;
@@ -283,6 +321,24 @@ test "URLs in Class-Path" {
     }) |case| try t.expectEqualStrings(case[1], try resolve(arena, "/x/y%20", case[0]));
     for ([_][]const u8{ "http://h/a.jar", "file:a.jar", "//h/a.jar", "a//../b.jar", "a.jar?x", "a.jar#x", "%", "%4", "%zz", "%+1", "%00", "%E9" }) |url|
         try t.expectError(error.ClassPathUnsupported, resolve(arena, "/x", url));
+}
+
+test "names in a multi-release JAR" {
+    for ([_]struct { []const u8, u8, []const u8 }{
+        .{ "a/B.class", 0, "a/B.class" },
+        .{ "META-INF/versions/8/a/B.class", 8, "a/B.class" },
+        .{ "META-INF/versions/17/a/B.class", 17, "a/B.class" },
+        .{ "META-INF/version/17/a", 0, "META-INF/version/17/a" },
+    }) |case| {
+        const got = split(case[0]).?;
+        try t.expectEqual(case[1], got.version);
+        try t.expectEqualStrings(case[2], got.name);
+    }
+    for ([_][]const u8{ "7", "18", "09", "017", "+9", "x", "", "170" }) |version| {
+        var buffer: [64]u8 = undefined;
+        try t.expect(split(try std.fmt.bufPrint(&buffer, "META-INF/versions/{s}/a/B.class", .{version})) == null);
+    }
+    try t.expect(split("META-INF/versions/9") == null);
 }
 
 test "signatures" {
