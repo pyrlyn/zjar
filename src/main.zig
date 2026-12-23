@@ -264,6 +264,7 @@ test {
     _ = @import("library.zig");
     _ = @import("dynamic.zig");
     _ = @import("construction.zig");
+    _ = @import("flow.zig");
     _ = @import("lower.zig");
     _ = @import("text.zig");
     _ = @import("diagnostic.zig");

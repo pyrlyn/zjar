@@ -17,9 +17,11 @@ const Inst = bytecode.Inst;
 pub const Changing = struct {
     /// The fields of objects that are written late.
     fields: std.AutoHashMapUnmanaged(bytecode.FieldAt, void) = .empty,
-    /// The types of the elements of arrays in which references are stored late,
-    /// as the code knows them. An array can be of a subclass.
-    arrays: std.StringHashMapUnmanaged(void) = .empty,
+    /// The instructions that store references in arrays late.
+    stores: std.AutoHashMapUnmanaged(Store, void) = .empty,
+
+    /// Indices into the methods and the instructions of the method.
+    pub const Store = struct { method: usize, inst: usize };
 };
 
 /// `called` is for calls in which the class of the object decides.
@@ -148,10 +150,10 @@ const Following = struct {
         };
         const depth = locals.count();
         if (m.insts.len * depth > max_work) {
-            for (m.insts) |in| switch (in.op) {
+            for (m.insts, 0..) |in, i| switch (in.op) {
                 .put_field => |field| try f.lateField(field),
-                .array_store => |access| try f.lateArray(access.holds),
-                .call => |call| if (library.copiesArray(call.class_name, call.method_name)) try f.lateArray(anything),
+                .array_store => |access| if (access.elem == .ref) try f.lateStore(.{ .method = method, .inst = i }),
+                .call => |call| if (library.copiesArray(call.class_name, call.method_name)) try f.lateStore(.{ .method = method, .inst = i }),
                 else => {},
             };
             return true;
@@ -174,7 +176,7 @@ const Following = struct {
                     break;
                 }
                 const taken = try npe.pops(arena, in.op);
-                try f.step(in.op, &state, taken, m);
+                try f.step(.{ .method = method, .inst = i }, &state, taken);
                 var pushed: Value = other;
                 switch (in.op) {
                     .load => |v| if (v.ty == .ref) {
@@ -223,7 +225,9 @@ const Following = struct {
 
     /// Tells of the objects that the instruction lets others know, and notes what
     /// it writes late. It takes `taken` slots from the stack.
-    fn step(f: *Following, op: bytecode.InstOp, state: *State, taken: usize, method: *const program.VerifiedMethod) error{OutOfMemory}!void {
+    fn step(f: *Following, at: Changing.Store, state: *State, taken: usize) error{OutOfMemory}!void {
+        const method = &f.methods[at.method];
+        const op = method.insts[at.inst].op;
         const used = state.slots.items[state.slots.items.len - taken ..];
         const constructs = std.mem.eql(u8, method.method_name, "<init>");
         const moves = library.movesElements(method.class_name, method.method_name);
@@ -233,12 +237,12 @@ const Following = struct {
             .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value, .store, .array_load, .array_length => return,
             .put_field => |field| if (used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
             .array_store => |access| if (access.elem == .ref) {
-                if (!moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateArray(access.holds);
+                if (!moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateStore(at);
             },
             .call => |call| if (library.copiesArray(call.class_name, call.method_name)) {
                 // It keeps neither of them, and others know what is in the first. If
                 // both are the same one, elements only move.
-                if (isLate(used[2].?, &.{}, false)) try f.lateArray(anything);
+                if (isLate(used[2].?, &.{}, false)) try f.lateStore(at);
                 return;
             } else if (call.receiver() and objectOf(used[0].?) != null) {
                 const object = used[0].?;
@@ -266,13 +270,10 @@ const Following = struct {
         try f.found.fields.put(f.arena, field.declared, {});
     }
 
-    fn lateArray(f: *Following, name: []const u8) !void {
-        try f.found.arrays.put(f.arena, name, {});
+    fn lateStore(f: *Following, at: Changing.Store) !void {
+        try f.found.stores.put(f.arena, at, {});
     }
 };
-
-/// What any array holds.
-const anything = library.object;
 
 /// Whether others may know the object that these values are written to, or
 /// whether it may be one of them.
@@ -344,7 +345,7 @@ const TestCase = struct {
 
     const Late = struct { field: bool, array: bool };
 
-    /// The same for the field and for arrays of `A`.
+    /// The same for the field and for arrays.
     fn lateIn(name: []const u8, ops: []const bytecode.InstOp, leaders: []const usize, handler: ?u16) !Late {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
         defer arena.deinit();
@@ -373,7 +374,7 @@ const TestCase = struct {
         var called: program.Called = .{ .key = undefined, .from = undefined, .at = 0 };
         try called.versions.appendSlice(a, &.{ .{ .class = 1, .func = 4 }, .{ .class = 2, .func = 5 } });
         const found = try changing(a, &methods, &.{called});
-        return .{ .field = found.fields.contains(.{ .class_index = 1, .field_index = 2 }), .array = found.arrays.contains("A") };
+        return .{ .field = found.fields.contains(.{ .class_index = 1, .field_index = 2 }), .array = found.stores.count() != 0 };
     }
 };
 
@@ -434,7 +435,7 @@ test "objects and arrays that only the running method knows" {
     const dup: bytecode.InstOp = .{ .shuffle = .dup };
     const new: bytecode.InstOp = .{ .new_object = .{ .class_name = "A" } };
     const array: bytecode.InstOp = .{ .new_array = .{ .class_name = "[LA;" } };
-    const into: bytecode.InstOp = .{ .array_store = .{ .elem = .ref, .holds = "A" } };
+    const into: bytecode.InstOp = .{ .array_store = .{ .elem = .ref } };
     const zero: bytecode.InstOp = .{ .iconst = 0 };
     const back: bytecode.InstOp = .{ .ret_value = .ref };
     const Set = struct {
