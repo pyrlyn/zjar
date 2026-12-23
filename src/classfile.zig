@@ -1991,6 +1991,30 @@ test "attribute contents" {
     _ = try parseSpec(&arena, s, &diag);
 }
 
+test "docs/matrix.md lists the attributes with a check as such" {
+    const all = @embedFile("matrix.md");
+    var listed: std.EnumSet(Parser.Known) = .empty;
+    var count: usize = 0;
+    var lines = std.mem.splitScalar(u8, all[std.mem.indexOf(u8, all, "## Attributes").?..std.mem.indexOf(u8, all, "## Features").?], '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "| `")) continue;
+        count += 1;
+        var parts = std.mem.splitScalar(u8, line, '`');
+        _ = parts.next();
+        const name = parts.next().?;
+        const state = parts.next().?;
+        // These have a parser of their own instead of an entry in Known.
+        const parsed = for ([_][]const u8{ "Code", "StackMapTable", "BootstrapMethods" }) |own| {
+            if (std.mem.eql(u8, own, name)) break true;
+        } else false;
+        const known = std.meta.stringToEnum(Parser.Known, name);
+        if (known) |k| listed.insert(k);
+        try t.expectEqual(!(parsed or known != null), std.mem.startsWith(u8, state, " | ignored |"));
+    }
+    try t.expectEqual(@as(usize, 30), count); // JVMS 17, table 4.7-A
+    try t.expect(listed.eql(.full));
+}
+
 fn utf8Entry(a: Allocator, s: []const u8) ![]const u8 {
     return std.mem.concat(a, u8, &.{ &.{ 1, 0, @intCast(s.len) }, s });
 }
