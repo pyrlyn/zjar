@@ -1,0 +1,1 @@
+Main.raise:(Ljava/lang/RuntimeException;)I aload_0 athrow astore_1 iconst_1 ireturn

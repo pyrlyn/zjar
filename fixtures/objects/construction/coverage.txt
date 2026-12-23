@@ -1,0 +1,1 @@
+Main.nested:(ZI)Lcom/example/Main$Lazy; * new dup invokespecial

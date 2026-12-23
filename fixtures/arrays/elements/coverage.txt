@@ -1,0 +1,14 @@
+Ops.storeZ:(I)I arg=70001 newarray bastore baload
+Ops.storeZ:(I)I arg=-2 newarray bastore baload
+Ops.storeB:(I)I arg=70000 newarray bastore baload
+Ops.storeB:(I)I arg=-129 newarray bastore baload
+Ops.storeC:(I)I arg=-2 newarray castore caload
+Ops.storeS:(I)I arg=70000 newarray sastore saload
+Ops.wideLocals:(I)I arg=0 astore_w aload_w
+Ops.wideLocals:(I)I arg=7 astore_w aload_w
+Ops.compareOut:()I astore_0 aload_0 if_acmpne ifnull
+Main.wide:(I)V * lastore laload dastore daload
+Main.single:(I)V * iastore iaload fastore faload
+Main.slots:(I)I aconst_null astore_1 astore_2 astore_3 astore aload_1 aload_2 aload_3 aload if_acmpeq if_acmpne ifnull ifnonnull arraylength
+Main.literal:()[B * areturn
+Main.flags:(I)[Z * bastore areturn

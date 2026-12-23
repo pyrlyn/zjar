@@ -1,0 +1,4 @@
+Main.constant:()Ljava/lang/String; ldc areturn
+Main.last:([Ljava/lang/String;)Ljava/lang/String; * ldc aaload
+Main.cast:(Ljava/lang/Object;)Ljava/lang/String; * checkcast ldc
+Main.kind:(Ljava/lang/Object;)I * instanceof

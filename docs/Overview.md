@@ -35,7 +35,8 @@ since.
 - The subset covers `int`, `long`, `float` and `double` locals, arguments and results; integer
   and floating-point arithmetic; integer division and remainder with JVM semantics; shifts, bitwise
   operations, conversions, comparisons, branches, switches and loops; static calls inside the
-  same JAR; and `System.out.println` of an `int`, `long`, `float` or `double`. The full list is in
+  same JAR; strings with `+`; and `print` and `println` of these
+  to `System.out` and `System.err`. The full list is in
   [[support#Instructions]].
 - Input outside the subset is refused with a diagnostic that names the JAR entry, class, method
   and bytecode offset. A failed build creates no output file and leaves an existing one
@@ -45,9 +46,9 @@ since.
 
 ## What is not there
 
-These are refused today: heap objects, arrays, instance fields, strings, exception handlers, instance and
-interface calls, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
-and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
+These are refused today: objects that could
+form a cycle that no ownership file answers, most methods of strings, stack traces, most library calls, JNI, reflection
+and threads. [[support#Input]] lists the refusals precisely.
 
 ## Planned
 
@@ -56,9 +57,10 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
 - Section 3 of the plan lists the stages toward wider support: inputs and packaging, the rest of
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
   and further targets. The arithmetic of section 3.2 is complete; its other parts need objects.
-- Once objects exist, the AOT path manages them with reference counting and weak references,
-  without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
-  cycles.
+- The AOT path manages memory with reference counting and weak references, without a garbage
+  collector. Arrays and objects are counted today ([[support#Objects]]), and programs whose objects
+  could form a cycle are refused unless the user answers for them. [[arc-weak-policy]] is the adopted policy for weak fields and
+  cycles; an [[support#Ownership file]] declares them.
 - A separate JIT variant is planned. [[jit-next]] describes its first slice.
 - The provisional CLI in the plan includes `zjar build --emit-llvm`. The current command does
   not accept that option.

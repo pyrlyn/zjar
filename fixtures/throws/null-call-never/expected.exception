@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "com.example.Main$Never.next(char, float[][])" because the return value of "com.example.Main.none(int)" is null

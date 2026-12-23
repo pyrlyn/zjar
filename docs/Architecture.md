@@ -33,16 +33,17 @@ flowchart TD
 `build` (`src/compile.zig`) runs these steps in order:
 
 1. Check the host. Anything other than macOS arm64 fails with `WrongHost` before any other work.
-2. Open the archive and resolve the main class from `--main-class` or the manifest's
-   `Main-Class`. A `Multi-Release: true` or `Class-Path` header is refused.
-3. `program.load` parses the classes, finds `main` and verifies every method reachable from it
-   through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
+2. `classpath.open` opens the archive, the files that `Class-Path` names and those of
+   `--class-path` ([[support#Class path]]). The main class is that of `--main-class` or the
+   manifest's `Main-Class`. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
+3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
+   through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 51 to 61.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
-6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` and links with
+6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with
    `zig cc`, then moves the result to the output path.
 
-`inspect` (`src/inspect.zig`) uses the same archive reader, manifest parser, class-file parser
+`inspect` (`src/inspect.zig`) uses the same class path, manifest parser, class-file parser
 and `program.load`, without the Java 17 policy, and buffers its report so that nothing reaches
 stdout when inspection fails.
 
@@ -67,9 +68,12 @@ stdout when inspection fails.
 - **Java semantics are defined before LLVM sees the code.** Arithmetic wraps and is emitted
   without `nsw` or `nuw`. Shift counts are masked with 31 or 63 in the IR. Floating-point
   instructions carry no fast-math flags. `sdiv` and `srem` never receive a zero divisor or
-  `MIN_VALUE / -1`: a zero divisor branches to a block that ends the program as an uncaught
-  `ArithmeticException` would, and a divisor of -1 is handled without dividing. The details are
-  in [[support#Division]] and [[support#Floating point]].
+  `MIN_VALUE / -1`: a zero divisor throws, and a divisor of -1 is handled without dividing. The
+  details are in [[support#Division]] and [[support#Floating point]].
+- **An exception is a value.** Each check that fails jumps to a block that releases what the
+  frame holds and goes to a handler or returns the exception to the caller, next to the result.
+  There are no landing pads and no unwind tables. A program without a handler has none of this:
+  its first exception ends it ([[support#Exceptions]]).
 - **Method parameters enter through a block of their own.** Bytecode may branch back to offset
   0, and an LLVM entry block must not have predecessors.
 - **The toolchain is the Zig that built zjar.** `build.zig` records the path of the Zig
@@ -88,8 +92,16 @@ stdout when inspection fails.
 
 There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
 into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
-print functions behind `println`, with the digits of Java 17 for `float` and `double`, and the
-function that reports a zero divisor and exits with status 1. The fixture tests check that the executable links only `libSystem`.
+functions that write a value as text for `println` and `+`, with the digits of Java 17 for `float` and `double`, and the
+functions that make and free objects and arrays, that make the exceptions of failed checks, and
+that report an uncaught exception and exit with status 1.
+[src/fdlibm.c](../src/fdlibm.c) has `sin`, `exp`, `pow` and the like, for the programs that use them
+([[support#Math and Objects]]).
+[src/characters.c](../src/characters.c) has the classes and cases of characters, with the tables in
+[src/character_tables.h](../src/character_tables.h), for the programs that ask for them
+([[support#Characters]]).
+Counting references and checking an array access are small functions in the emitted LLVM IR, so
+that LLVM can inline them. The fixture tests check that the executable links only `libSystem`.
 
 ## Diagnostics
 

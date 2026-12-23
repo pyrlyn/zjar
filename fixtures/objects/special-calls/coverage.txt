@@ -1,0 +1,5 @@
+Ops.own:(Lcom/example/Ops;)I * invokespecial
+Ops.exact:(Lcom/example/Ops;)I * invokespecial
+Ops.above:(Lcom/example/Ops;)I * invokespecial
+Ops.inherited:(Lcom/example/Ops;)I * invokespecial
+Ops.ownInherited:(Lcom/example/Ops;)I * invokespecial

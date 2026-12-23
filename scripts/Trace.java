@@ -102,7 +102,7 @@ public final class Trace {
 
     private void readOffsets(Path listing, Map<String, List<Row>> required) throws IOException {
         Pattern owner = Pattern.compile(".* class com[.]example[.](\\w+) .*");
-        Pattern header = Pattern.compile("  .*?static \\w+ (\\w+)\\(.*");
+        Pattern header = Pattern.compile("  .*?static [\\w.$]+(?:\\[\\])* (\\w+)\\(.*");
         Pattern instruction = Pattern.compile("\\s+(\\d+): ([a-z][a-z0-9_]*)(.*)");
         String type = "", method = "";
         for (String line : Files.readAllLines(listing)) {

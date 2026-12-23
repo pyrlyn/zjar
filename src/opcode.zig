@@ -9,10 +9,10 @@
 //! refuses exception handlers: a zero divisor always ends the program with
 //! an uncaught `ArithmeticException` (plan.md section 12).
 //!
-//! `getstatic` and `putstatic` are supported for fields of primitive types.
-//! The other `getstatic` and every `invokevirtual` in the subset belong to
-//! `System.out.println`. Any other use is refused by the verifier, not by
-//! this table.
+//! The instructions for fields are supported for fields of primitive types,
+//! arrays of them, `Object` and classes of the JAR. The other `getstatic` and
+//! every `invokedynamic` belong to printing and to `+` with a string. Any
+//! other use is refused by the verifier, not by this table.
 
 const Form = enum {
     /// Not an instruction. Includes the reserved debugger and implementation-defined bytes.
@@ -85,6 +85,14 @@ const supported = blk: {
         0x62, 0x66, 0x6a, 0x6e, 0x72, 0x76, // fadd fsub fmul fdiv frem fneg
         0x86, 0x89, 0x8b, 0x8c, 0x8d, 0x90, // i2f l2f f2i f2l f2d d2f
         0x95, 0x96, // fcmpl fcmpg
+        0x01, 0x19, 0x2a, 0x2b, 0x2c, 0x2d, // aconst_null, aload
+        0x3a, 0x4b, 0x4c, 0x4d, 0x4e, // astore
+        0x2e, 0x2f, 0x30, 0x31, 0x33, 0x34, 0x35, // array loads, not aaload
+        0x4f, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, // array stores, not aastore
+        0xa5, 0xa6, 0xb0, 0xc6, 0xc7, // references: if_acmp, areturn, ifnull
+        0xbc, 0xbd, 0xc5, 0xbe, 0xbf, // newarray anewarray multianewarray arraylength athrow
+        0xc2, 0xc3, // monitorenter monitorexit
+        0x32, 0x53, // aaload aastore
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
         0xc4, // wide, of the supported instructions it can modify
@@ -98,9 +106,14 @@ const supported = blk: {
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
         0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
-        0xb2, 0xb3, // getstatic, putstatic
-        0xb6, // invokevirtual, only PrintStream.println of int, long, float or double
+        0xb2, 0xb3, 0xb4, 0xb5, // getstatic putstatic getfield putfield
+        0xb7, // invokespecial
+        0xbb, // new, of a class in this JAR or Object
+        0xb6, // invokevirtual
         0xb8, // invokestatic of a subset descriptor in this JAR
+        0xb9, // invokeinterface in this JAR
+        0xba, // invokedynamic for `+` with a string
+        0xc0, 0xc1, // checkcast instanceof
     };
     for (ops) |op| table[op] = true;
     break :blk table;
@@ -364,7 +377,8 @@ test "opcode table classifies every byte" {
     try t.expect(describe(0x73).supported); // drem
     try t.expect(describe(0x6e).supported); // fdiv
     try t.expect(describe(0x72).supported); // frem
-    try t.expect(!describe(0xbc).supported); // newarray
+    try t.expect(describe(0xbb).supported); // new
+    try t.expect(describe(0xbf).supported); // athrow
     try t.expectEqualStrings("idiv", describe(0x6c).name);
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }

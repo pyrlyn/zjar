@@ -5,7 +5,7 @@
 //! reference is checked for range and kind, names and descriptors are
 //! validated, and attribute lengths must match their contents. It does not
 //! decode instructions; the verifier does that from `Code.code`. The caller
-//! enforces the M1 build requirement of version 61.0. The parser checks
+//! enforces the versions that `build` accepts. The parser checks
 //! that it can read the format and that the declared version allows the
 //! constants used, so `inspect` can report other readable versions.
 //!
@@ -145,6 +145,12 @@ pub const Method = struct {
 
 pub const BootstrapMethod = struct { method_ref: u16, arguments: []const u16 };
 
+/// The class that dynamic.zig wrote for a `CONSTANT_InvokeDynamic` entry. Java
+/// refuses the entry unless the first type of each pair is a subtype of the
+/// second one. They are descriptors. It also loads the classes that the
+/// descriptors of methods in `types` name.
+pub const WrittenCall = struct { constant: u16, class_name: []const u8, fits: []const [2][]const u8 = &.{}, types: []const []const u8 = &.{} };
+
 pub const ClassFile = struct {
     minor: u16,
     major: u16,
@@ -158,6 +164,10 @@ pub const ClassFile = struct {
     methods: []const Method,
     attributes: []const Attribute,
     bootstrap_methods: []const BootstrapMethod,
+    calls: []const WrittenCall = &.{},
+    /// For a class that dynamic.zig wrote: the one with the instruction, whose
+    /// private members it can use.
+    host: ?[]const u8 = null,
 
     /// Internal name of a validated `CONSTANT_Class` entry.
     pub fn className(cf: *const ClassFile, index: u16) []const u8 {
@@ -174,6 +184,14 @@ pub const ClassFile = struct {
 
     pub fn superName(cf: *const ClassFile) ?[]const u8 {
         return if (cf.super_class == 0) null else cf.className(cf.super_class);
+    }
+
+    /// The contents of an attribute of the class. One that is later than the
+    /// version of the class file means nothing.
+    pub fn attribute(cf: *const ClassFile, known: Parser.Known) ?[]const u8 {
+        if (!known.applies(.class, cf.major)) return null;
+        for (cf.attributes) |a| if (std.mem.eql(u8, a.name, @tagName(known))) return a.data;
+        return null;
     }
 
     pub fn findMethod(cf: *const ClassFile, name: []const u8, descriptor: []const u8) ?*const Method {
@@ -256,7 +274,7 @@ pub fn isClassRefName(s: []const u8) bool {
 }
 
 /// Index just past one field type starting at `start`, or null.
-fn fieldTypeEnd(s: []const u8, start: usize) ?usize {
+pub fn fieldTypeEnd(s: []const u8, start: usize) ?usize {
     var i = start;
     while (i < s.len and s[i] == '[') i += 1;
     if (i - start > 255) return null;
@@ -323,6 +341,21 @@ pub fn isModifiedUtf8(s: []const u8) bool {
         } else return false;
     }
     return true;
+}
+
+/// The UTF-16 code unit at `i.*` in modified UTF-8, which has a surrogate pair
+/// as two of three bytes. Moves `i.*` past it.
+pub fn nextUnit(s: []const u8, i: *usize) u16 {
+    const b = s[i.*];
+    const len: usize = if (b < 0x80) 1 else if (b < 0xe0) 2 else 3;
+    var unit: u16 = switch (len) {
+        1 => b,
+        2 => b & 0x1f,
+        else => b & 0x0f,
+    };
+    for (s[i.* + 1 ..][0 .. len - 1]) |more| unit = unit << 6 | (more & 0x3f);
+    i.* += len;
+    return unit;
 }
 
 // ---------------------------------------------------------------------------
@@ -1317,6 +1350,18 @@ fn expectSpecError(expected: anyerror, spec: T.Spec) !void {
     try t.expect(diag.offset != null);
 }
 
+test "an attribute counts from its version on" {
+    const attributes = [_]Attribute{ .{ .name = "NestHost", .data = "ab", .offset = 0 }, .{ .name = "Record", .data = "", .offset = 0 } };
+    var cf: ClassFile = undefined;
+    cf.attributes = &attributes;
+    for ([_]u16{ 54, 55, 59, 60 }, [_]bool{ false, true, true, true }, [_]bool{ false, false, false, true }) |major, nest, record| {
+        cf.major = major;
+        try t.expectEqual(nest, cf.attribute(.NestHost) != null);
+        try t.expectEqual(record, cf.attribute(.Record) != null);
+        try t.expect(cf.attribute(.InnerClasses) == null);
+    }
+}
+
 test "baseline class parses" {
     const f = try Fixture.create();
     defer f.destroy();
@@ -1711,6 +1756,25 @@ test "flags the format ignores do not reject a class" {
     methods[0].access |= 0x2000;
     s.methods = &methods;
     _ = try parseSpec(&arena, s, &diag);
+}
+
+test "strictfp does not go with abstract below version 61" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+    s.access |= acc.abstract;
+    methods[2].access = acc.public | acc.abstract | acc.strict;
+    methods[2].attributes = &.{};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+    for ([_]u16{ 51, 60 }) |major| {
+        s.major = major;
+        try expectSpecError(error.BadAccessFlags, s);
+    }
 }
 
 test "an interface entry must name a class, not an array" {

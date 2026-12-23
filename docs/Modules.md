@@ -16,8 +16,8 @@ and run through `zig build test`.
 ### main.zig
 
 [src/main.zig](../src/main.zig) is the command-line entry point. It parses the arguments of
-`inspect` and `build`, reads the JAR into memory, prints errors on stderr and turns them into
-exit codes. It depends on `inspect.zig`, `compile.zig`, `link.zig`, `zip.zig` and
+`inspect` and `build`, reads the JAR into memory, opens the class path, prints errors on stderr and turns them into
+exit codes. It depends on `inspect.zig`, `compile.zig`, `classpath.zig`, `link.zig`, `zip.zig` and
 `diagnostic.zig`, and on the `build_options` module that carries the path of the Zig executable.
 
 ### zip.zig
@@ -33,7 +33,15 @@ the standard library.
 
 [src/manifest.zig](../src/manifest.zig) parses the main section of `META-INF/MANIFEST.MF`:
 CRLF, LF or CR line ends, continuation lines, case-insensitive header names. Duplicate headers
-are refused. The entry points are `parse` and `Manifest.get`.
+are refused. `Manifest.sealed` also looks at the sections after it. The entry points are `parse` and `Manifest.get`.
+
+### classpath.zig
+
+[src/classpath.zig](../src/classpath.zig) finds classes by name ([[support#Class path]]). `open` reads the JAR of
+the program, follows `Class-Path` and adds the files of `--class-path`; `ClassPath.read` gives the first class file
+with a name, and `ClassPath.location` says where it was. `ClassPath.resources` writes the table of all other files for
+the runtime ([[support#Resources]]). `ofJar` opens a JAR alone. It depends on `zip.zig`,
+`manifest.zig` and `diagnostic.zig`.
 
 ### classfile.zig
 
@@ -54,23 +62,80 @@ supported set with the tables in [[support#Instructions]].
 [src/bytecode.zig](../src/bytecode.zig) decodes and verifies one method. `verify` checks
 instruction bounds, branch targets, local indexes and the operand stack, compares the inferred
 state with the `StackMapTable` frames, and returns typed instructions (`Inst`). `acceptsDescriptor`
-decides which method signatures are in the subset. It depends on `classfile.zig` and
+decides which method signatures are in the subset. It depends on `classfile.zig`, `npe.zig` and
 `opcode.zig`.
+
+### npe.zig
+
+[src/npe.zig](../src/npe.zig) finds the message of each possible `NullPointerException`.
+`addMessages` follows which instruction pushed each stack slot of a verified method and names what
+it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
+
+### library.zig
+
+[src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
+their fields and methods, and makes a class file for each: `Object`, `String` and its
+interfaces, `StringBuilder`, `StringBuffer`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
+`Record`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
+`src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
+machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
+
+### functions.zig
+
+[src/functions.zig](../src/functions.zig) has the entries of `library.zig` for the interfaces that lambdas use: those of
+`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
+`classfile.zig` and `library.zig`.
+
+### arrays.zig
+
+[src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
+([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
+
+### streams.zig
+
+[src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
+to an array, `System.in` ([[support#Streams of bytes]]), readers ([[support#Readers]]) and the streams of resources ([[support#Resources]]). It depends on
+`classfile.zig`, `library.zig` and `arrays.zig`, whose names for instructions it uses.
+
+### writers.zig
+
+[src/writers.zig](../src/writers.zig) has the entries of `library.zig` for the writers, `PrintStream` and the streams of bytes
+with a buffer or a filter that write ([[support#Writers and print streams]]). `System.out` and `System.err` are print
+streams whose hidden target is a pair of functions of `src/runtime.c`; every other one has a writer. It depends on
+`classfile.zig`, `library.zig` and `streams.zig`.
+
+### dynamic.zig
+
+[src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
+a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. `classes` returns them
+and notes in the class with the instruction which one belongs to which constant. `bytecode.zig` then
+decodes the instruction as a static call. It depends on `bytecode.zig`, `classfile.zig`, `library.zig` and `program.zig`.
+
+### construction.zig
+
+[src/construction.zig](../src/construction.zig) finds the fields and arrays that can be written once others know the object
+([[support#Fields that are set once]]). `changing` follows `this` through the constructors, and each object that a method
+makes through that method and the methods it calls on it. `program.zig` needs no answer for a cycle of others. It depends on `bytecode.zig`, `library.zig`, `npe.zig` and
+`program.zig`.
 
 ### program.zig
 
-[src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
+[src/program.zig](../src/program.zig) loads the classes of a class path that the program can name and verifies the methods reachable from
 `main`. `load` returns a `Program` with the verified methods, the static fields they use and what
-initializing each class runs (`ClassInit`). It resolves `invokestatic`, `getstatic` and `putstatic`
-in the same JAR, checks access and superclasses, and records the location of a failure in its
+initializing each class runs (`ClassInit`), the layout and the method
+tables of the classes it makes objects of (`Class`), and where a virtual call finds its method
+(`Selector`, [[support#Method calls]]). It resolves methods and fields
+in them, checks access and superclasses, reads the ownership file, refuses classes whose objects could form a cycle that it does not answer ([[arc-weak-policy]]), and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
-`zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
+`classpath.zig`, `zip.zig`, `classfile.zig`, `bytecode.zig`, `library.zig` and `diagnostic.zig`. The packages that only the JDK
+has are in [src/platform_packages.txt](../src/platform_packages.txt).
 
 ### lower.zig
 
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
-explicit here. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a load borrows the
+reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]). Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
@@ -82,9 +147,12 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 ### link.zig
 
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
-[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
+[src/fdlibm.c](../src/fdlibm.c) and
+[src/characters.c](../src/characters.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
-optimization level (`none` is `-O0`, `speed` is `-O2`).
+optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
+leaked objects.
 
 ### compile.zig
 
@@ -126,6 +194,8 @@ location and an error in the form both commands use.
 | [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+| [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
+| [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 
 ## Fixtures
 
@@ -138,7 +208,18 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/ints/` | Stack instructions, narrowing, wide locals, switches, `long`, division |
 | `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons, conversions and printing |
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
-| `fixtures/throws/` | Programs that end in an uncaught `ArithmeticException` from a zero divisor |
+| `fixtures/statics/` | Static fields and the order in which classes are initialized |
+| `fixtures/boxes/` | `Integer` and the other wrapper classes, and what their methods read and write |
+| `fixtures/library/` | `Math`, `StrictMath` and `Objects`, and what `Character` says about each character |
+| `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
+| `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
+| `fixtures/lambdas/` | Lambdas and method references, the interfaces of `java/util/function` and comparators |
+| `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
+| `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
+| `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
+| `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
+| `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
+| `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

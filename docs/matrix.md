@@ -9,7 +9,7 @@ tags:
 
 The matrix that [plan.md](../plan.md) section 4 asks for. [[support]] has the exact rules for what compiles. This note lists the rest too, so that nothing in the Java 17 class-file format is missing without a word.
 
-It describes class-file version 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
+It describes class-file versions 51.0 to 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
 
 ## Levels
 
@@ -22,59 +22,12 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 152 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 50. All of them are decoded, so code that is not reachable may use them.
+The 198 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 4. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
-| `0x01` | `aconst_null` | unsupported | references, plan.md section 3.3 |
-| `0x19` | `aload` | unsupported | references, plan.md section 3.3 |
-| `0x2a` | `aload_0` | unsupported | references, plan.md section 3.3 |
-| `0x2b` | `aload_1` | unsupported | references, plan.md section 3.3 |
-| `0x2c` | `aload_2` | unsupported | references, plan.md section 3.3 |
-| `0x2d` | `aload_3` | unsupported | references, plan.md section 3.3 |
-| `0x2e` | `iaload` | unsupported | arrays, plan.md section 3.3 |
-| `0x2f` | `laload` | unsupported | arrays, plan.md section 3.3 |
-| `0x30` | `faload` | unsupported | arrays, plan.md section 3.3 |
-| `0x31` | `daload` | unsupported | arrays, plan.md section 3.3 |
-| `0x32` | `aaload` | unsupported | arrays, plan.md section 3.3 |
-| `0x33` | `baload` | unsupported | arrays, plan.md section 3.3 |
-| `0x34` | `caload` | unsupported | arrays, plan.md section 3.3 |
-| `0x35` | `saload` | unsupported | arrays, plan.md section 3.3 |
-| `0x3a` | `astore` | unsupported | references, plan.md section 3.3 |
-| `0x4b` | `astore_0` | unsupported | references, plan.md section 3.3 |
-| `0x4c` | `astore_1` | unsupported | references, plan.md section 3.3 |
-| `0x4d` | `astore_2` | unsupported | references, plan.md section 3.3 |
-| `0x4e` | `astore_3` | unsupported | references, plan.md section 3.3 |
-| `0x4f` | `iastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x50` | `lastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x51` | `fastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x52` | `dastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x53` | `aastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x54` | `bastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x55` | `castore` | unsupported | arrays, plan.md section 3.3 |
-| `0x56` | `sastore` | unsupported | arrays, plan.md section 3.3 |
-| `0xa5` | `if_acmpeq` | unsupported | references, plan.md section 3.3 |
-| `0xa6` | `if_acmpne` | unsupported | references, plan.md section 3.3 |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xb0` | `areturn` | unsupported | references, plan.md section 3.3 |
-| `0xb4` | `getfield` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xb5` | `putfield` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xb7` | `invokespecial` | unsupported | dispatch, plan.md section 3.2 |
-| `0xb9` | `invokeinterface` | unsupported | dispatch, plan.md section 3.2 |
-| `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
-| `0xbb` | `new` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xbc` | `newarray` | unsupported | arrays, plan.md section 3.3 |
-| `0xbd` | `anewarray` | unsupported | arrays, plan.md section 3.3 |
-| `0xbe` | `arraylength` | unsupported | arrays, plan.md section 3.3 |
-| `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
-| `0xc0` | `checkcast` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xc1` | `instanceof` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
-| `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
-| `0xc5` | `multianewarray` | unsupported | arrays, plan.md section 3.3 |
-| `0xc6` | `ifnull` | unsupported | references, plan.md section 3.3 |
-| `0xc7` | `ifnonnull` | unsupported | references, plan.md section 3.3 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 
 ## Attributes
@@ -84,11 +37,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Attribute | State | Note |
 | --- | --- | --- |
 | `ConstantValue` | used | The first value of a static field of a primitive type |
-| `Code` | used | A method with an exception table is refused when it is reachable |
+| `Code` | used | With the [[support#Exceptions|exception table]] |
 | `StackMapTable` | used | Drives the verifier in reachable methods. In others it is not read |
 | `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
-| `InnerClasses` | checked | Read only by reflection |
-| `EnclosingMethod` | checked | Read only by reflection |
+| `InnerClasses` | checked | Read for the names of [[support#Class objects|class objects]] |
+| `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `Synthetic` | checked | No effect at run time |
 | `Signature` | checked | The constant index is checked, the signature syntax is not. Read only by reflection |
 | `SourceFile` | checked | Would name the file in a stack trace. zjar prints none |
@@ -111,28 +64,63 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ModuleMainClass` | ignored | As `Module` |
 | `NestHost` | used | Decides whether a private method of another class can be called |
 | `NestMembers` | used | As `NestHost` |
-| `Record` | checked | Read only by reflection |
+| `Record` | tested | [[support#Records]]. `isRecord` looks whether it is there |
 | `PermittedSubclasses` | checked | That a subclass is in the list is not checked |
 
 ## Features
 
 | Feature | Level | Note |
 | --- | --- | --- |
-| Class files of version 61.0 | tested | [[support#Input]] |
+| Class files of versions 51.0 to 61.0 | tested | [[support#Class-file versions]] |
+| Class files of versions 45 to 50, preview features | recognized | Refused with exit code 3 |
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
-| Static calls | tested | Overloads, inheritance, nestmates and access checks. Interface methods are unsupported |
-| `ArithmeticException` that nothing catches | tested | First line of the message and exit code 1. No stack trace |
-| Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
+| Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
+| Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
+| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 28 of `java.base`]] |
+| Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
+| Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
+| Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
+| Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static fields of primitive types | tested | Reference types are unsupported |
-| Objects, instance fields, arrays, strings | unsupported | plan.md section 3.3 |
-| Reference counting | unsupported | The policy is adopted: [[arc-weak-policy]] |
-| Virtual, interface and dynamic calls | unsupported | Only `println` of `System.out` |
-| `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |
+| Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
+| Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
+| Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
+| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String`, wrapper classes and arrays of them and of primitive types |
+| String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
+| Methods of `String` that search, cut, join and replace, `switch` on a string | tested | [[support#Strings]] lists them |
+| `CharSequence` and `Comparable` | tested | [[support#Strings]]. Without `chars` and `codePoints` |
+| `+` with a string | tested | [[support#Text of values]]. Of primitive types, `String` and other objects |
+| `StringBuilder`, `StringBuffer` | tested | [[support#StringBuilder]] |
+| `String.intern` | tested | [[support#Strings]] |
+| Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
+| `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
+| Charsets by name, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
+| Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
+| `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
+| `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |
+| `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
+| `assert` | tested | [[support#Class objects]]. Always off |
+| Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
+| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `asList`, `stream` or `parallelPrefix` |
+| `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
+| Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
+| Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]]. Without the streams of `chars` and `codePoints` |
+| `clone` of an array | tested | [[support#Arrays]] |
+| `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
+| Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
+| Records | tested | [[support#Records]] |
+| Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
+| Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties or environment |
+| `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
+| `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
+| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets, no `BufferedReader.lines` |
+| `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut` | tested | [[support#Writers and print streams]]. No `printf`, no `setErr` |
 | Any other JDK method | unsupported | |
-| Program arguments | unsupported | `main` may not use its array |
-| Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
+| Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
+| `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |
+| Threads, `wait` and `notify`, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
 
 ## Packaging
 
@@ -140,9 +128,12 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | --- | --- | --- |
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
-| `Class-Path`, multi-release JARs | recognized | Refused with exit code 3 |
+| `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
+| Resources: `Class.getResourceAsStream` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource`, no `ClassLoader` |
+| Multi-release JARs | tested | [[support#Multi-release JARs]] |
+| Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| Class directories, class path, module path | unsupported | plan.md section 3.1 |
+| Module path | unsupported | plan.md section 3.1 |
 
 ## Targets
 
