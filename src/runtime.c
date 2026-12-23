@@ -310,7 +310,7 @@ struct type {
     const char *name;
     // Of an element of an array, or of the whole object.
     size_t size;
-    // Of the arrays in an array of arrays, else null.
+    // Of the arrays in an array, if one instruction makes both.
     const struct type *component;
     // Of the superclass. Null for an array and for java.lang.Object.
     const struct type *super;
@@ -318,12 +318,16 @@ struct type {
     // the start of the object.
     int64_t reference_count;
     const int32_t *references;
-    // For casts. The number and the methods of a class, which follow, are
-    // only read by the compiled code.
+    // For casts, among those of all types. The compiled code reads it, and
+    // the methods of a class, which follow.
     int64_t number;
+    // Of an array with references: a bit for each type, by number, whose
+    // objects it can hold.
+    const uint8_t *holds;
 };
-_Static_assert(sizeof(struct type) == 56, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 64, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
+_Static_assert(offsetof(struct type, holds) == 56, "llvm_emit.zig");
 
 struct object {
     const struct type *type;
@@ -348,7 +352,9 @@ static void put_name(const char *name) {
 
 // Whether the class comes with Java and not from the JAR.
 static bool is_builtin(const char *name) {
-    return name[0] == '[' || strcmp(name, "java/lang/Object") == 0;
+    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0;
+    while (*name == '[') name++;
+    return *name != 'L' || strcmp(name, "Ljava/lang/Object;") == 0;
 }
 
 static const char builtin[] = "module java.base of loader 'bootstrap'";
@@ -375,12 +381,20 @@ __attribute__((noreturn, cold)) void zjar_uncaught_cast(const struct object *obj
     exit(1);
 }
 
+__attribute__((noreturn, cold)) void zjar_uncaught_store(const struct object *object) {
+    start_uncaught(false);
+    fputs("java.lang.ArrayStoreException: ", stderr);
+    put_name(object->type->name);
+    fputc('\n', stderr);
+    exit(1);
+}
+
 // Calls `with` for everything that the object holds, also for null. How deep
 // this can go is known when the program is compiled: an array has at most 255
 // dimensions, and an object never leads to one of its own class, since a
 // program where that is possible is refused.
 static void each_reference(struct object *object, void (*with)(struct object *)) {
-    if (object->type->component != NULL) {
+    if (object->type->holds != NULL) {
         struct array *array = (struct array *)object;
         for (int32_t i = 0; i < array->length; i++) with(((struct object **)array->elements)[i]);
     }

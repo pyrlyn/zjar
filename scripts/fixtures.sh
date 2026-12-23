@@ -408,7 +408,7 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits "$out"/objects/object-arrays/hits || fail "incomplete instruction coverage"
 
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.

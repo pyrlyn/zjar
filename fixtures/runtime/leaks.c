@@ -14,16 +14,20 @@ struct type {
     const struct type *super;
     int64_t reference_count;
     const int32_t *references;
+    int64_t number;
+    const uint8_t *holds;
 };
 struct array *zjar_new_array(const struct type *type, int32_t length);
 struct array *zjar_new_arrays(const struct type *type, int32_t count, ...);
 struct object *zjar_new_object(const struct type *type);
 void zjar_free(void *object);
 
+// Only compiled code reads what an array can hold.
+static const uint8_t any[] = {255};
 static const struct type booleans = {"boolean[]", 1, NULL}, chars = {"char[]", 2, NULL},
                          floats = {"float[]", 4, NULL}, ints = {"int[]", 4, NULL}, longs = {"long[]", 8, NULL},
-                         rows = {"short[][]", 8, &(const struct type){"short[]", 2, NULL}},
-                         bytes = {"byte[][]", 8, &(const struct type){"byte[]", 1, NULL}};
+                         rows = {"short[][]", 8, &(const struct type){"short[]", 2, NULL}, .holds = any},
+                         bytes = {"byte[][]", 8, &(const struct type){"byte[]", 1, NULL}, .holds = any};
 
 // A Sub has a reference of its own at offset 32, and one from Base at 16.
 static const struct type object = {"java/lang/Object", 16},

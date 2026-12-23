@@ -298,12 +298,13 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types work, with up to 255 dimensions: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of objects is refused (`UnsupportedType`), as `new Object[1]` and `new String[1][2]`, and so are the methods of an array, as `clone()`.
+Arrays of the eight primitive types, of the classes and interfaces in the JAR and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new String[1][2]`, and so are the methods of an array, as `clone()`.
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
 - A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
-- A store of an array into an array of arrays needs a value that has the type of the elements when it is compiled. Java checks the others when they run and may throw `ArrayStoreException`; here they are refused (`UnsupportedType aastore`). `javac` writes a cast in such places, so only other compilers reach this.
+- A `Square[]` is a `Shape[]` and an `Object[]` too, but holds only objects of `Square` and its subclasses. A store of another object throws `ArrayStoreException` with its class. The check comes after the one of the index, and null always passes.
+- `anewarray` and `multianewarray` do not initialize the class. A class that is not accessible is malformed input (`IllegalAccess`).
 - Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
 
 No compiled code can catch these exceptions, as [with a division](#division): the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
@@ -314,15 +315,15 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself. It is refused, like every array of objects. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that makes one is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
-The tests are [the array fixtures](../fixtures/arrays/), the array programs among the [failing ones](../fixtures/throws/) and [the control of the leak report](../fixtures/runtime/leaks.c).
+The tests are [the array fixtures](../fixtures/arrays/), [the object fixture](../fixtures/objects/) `object-arrays`, the array programs among the [failing ones](../fixtures/throws/) and [the control of the leak report](../fixtures/runtime/leaks.c).
 
 ### Objects
 
-`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the [arrays](#arrays) of them and the classes in the JAR.
+`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the classes and interfaces in the JAR, `Object` and [arrays](#arrays) of them.
 
 - The verifier follows an object from `new` to the end of its constructor (JVMS 4.10.1.4, 4.10.1.9). Before that it cannot be read, stored or passed. A constructor must call another one of its class or its superclass on every path that returns. Before that call it can only set fields that its own class declares.
 - An instance field is resolved and its access checked like a [static](#static-fields-and-initialization) one (JVMS 5.4.3.2, 5.4.4), with the rule for `protected` members of another package (JVMS 4.10.1.8). Only a constructor of its own class can set a `final` field. A constructor must be declared in the class that the instruction names (JVMS 6.5).
@@ -339,13 +340,13 @@ These are refused:
 
 An object has a header of 16 bytes, its type and its count. The fields of the superclass follow, then those of the class in the order of the class file, each aligned to its size.
 
-Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. If such a chain of fields returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
+Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. An array holds what its elements can. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
 
 ```text
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This refuses lists and trees, whether or not they ever form a cycle, and most uses of an instance field of type `Object`. The answers that the policy allows, a weak field or the statement that there is no cycle, cannot be given yet.
+This refuses lists and trees, whether or not they ever form a cycle, most uses of an instance field of type `Object`, and every `new Object[n]`. The answers that the policy allows, a weak field or the statement that there is no cycle, cannot be given yet.
 
 ### Method calls
 
@@ -374,9 +375,9 @@ The tests are [the object fixtures](../fixtures/objects/), the `null-field` prog
 
 ### Casts and instanceof
 
-`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object` or an array of primitive types.
+`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object` or an [array](#arrays) that zjar supports.
 
-- Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array has only its own type and `Object`.
+- Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
 - An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
 
 ```text
@@ -384,9 +385,9 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to a class that is not in the JAR, as `String` or `Cloneable`, or to an array of objects is refused (`UnsupportedType`).
+- A cast to a class that is not in the JAR, as `String`, `String[]` or `Cloneable`, is refused (`UnsupportedType`).
 
-All classes are known when zjar compiles, so each check has a set with one bit for each class. The type of an object holds the number of its bit.
+All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
 

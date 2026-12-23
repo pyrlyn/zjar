@@ -192,13 +192,14 @@ pub const Elem = enum {
         };
     }
 
-    /// Null for what is not an array, and for one of objects, which this stage
-    /// does not have. `name` is a class name or a descriptor; they are the same
-    /// for an array.
+    /// Null for what is not an array. `name` is a class name or a descriptor;
+    /// they are the same for an array.
     pub fn ofArray(name: []const u8) ?Elem {
         const last = std.mem.trimStart(u8, name, "[");
         const dimensions = name.len - last.len;
-        if (dimensions == 0 or last.len != 1 or Prim.of(last[0]) == null) return null;
+        if (dimensions == 0 or last.len == 0) return null;
+        if (last.len > 2 and last[0] == 'L') return .ref;
+        if (last.len != 1 or Prim.of(last[0]) == null) return null;
         if (dimensions > 1) return .ref;
         return for (std.enums.values(Elem)) |e| {
             if (std.mem.eql(u8, name, e.arrayName())) break e;
@@ -491,6 +492,8 @@ pub const Var = struct { slot: u16, ty: Prim };
 /// An instruction that throws a `NullPointerException` without an array.
 pub const Access = struct {
     elem: Elem,
+    /// Whether a store asks the array if it can hold the object.
+    check: bool = false,
     /// The message of that exception. Filled when the method is verified.
     message: []const u8 = "",
 };
@@ -518,7 +521,8 @@ pub const InstOp = union(enum) {
     instance_of: TypeTest,
     /// `sizes` is how many lengths are on the stack: `multianewarray` makes the
     /// arrays in the array too.
-    new_array: struct { class_name: []const u8, sizes: u8 = 1 },
+    /// `index` is into `Program.arrays`, set when the array is resolved.
+    new_array: struct { class_name: []const u8, sizes: u8 = 1, index: usize = 0 },
     array_load: Access,
     array_store: Access,
     /// The type of the elements does not matter.
@@ -1040,10 +1044,10 @@ fn exec(
         },
         0xbd => {
             const component = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
-            if (Elem.ofArray(component) == null) return mark(spot, code, in, error.UnsupportedType);
             // At most 255 dimensions (JVMS 4.9.1).
-            if (component.len > 255) return mark(spot, code, in, error.BadArrayType);
-            const name = try std.mem.concat(arena, u8, &.{ "[", component });
+            if (std.mem.startsWith(u8, component, &@as([255]u8, @splat('[')))) return mark(spot, code, in, error.BadArrayType);
+            const name = try std.mem.concat(arena, u8, if (component[0] == '[') &.{ "[", component } else &.{ "[L", component, ";" });
+            if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
             try w.popInt();
             try w.push(.{ .object = name });
             return .{ .new_array = .{ .class_name = name } };
@@ -1052,7 +1056,7 @@ fn exec(
             const name = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
             const dimensions = name.len - std.mem.trimStart(u8, name, "[").len;
             if (in.imm == 0 or in.imm > dimensions) return mark(spot, code, in, error.BadArrayType);
-            if (Elem.ofArray(name) == null) return mark(spot, code, in, error.UnsupportedType);
+            if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
             for (0..@intCast(in.imm)) |_| try w.popInt();
             try w.push(.{ .object = name });
             return .{ .new_array = .{ .class_name = name, .sizes = @intCast(in.imm) } };
@@ -1066,11 +1070,12 @@ fn exec(
             const have = try w.popObject();
             try w.popInt();
             const want = try w.popOuterArray();
-            // The verifier accepts any reference and Java checks it when the
-            // program runs. There is no such check here yet; the compiler
-            // of a Java program needs a cast for that, which is refused too.
-            if (want != .null and try fits(world, have, want) != .yes) return mark(spot, code, in, error.UnsupportedType);
-            return .{ .array_store = .{ .elem = .ref } };
+            if (have == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            // The verifier accepts any reference, and the array may hold less
+            // than its type here says: `Object[] a = new Main[1]`. An array of
+            // arrays of a primitive type always is what it says.
+            const exact = want == .object and want.object[0] == '[' and want.object[want.object.len - 1] != ';';
+            return .{ .array_store = .{ .elem = .ref, .check = have != .null and (!exact or try fits(world, have, want) != .yes) } };
         },
         0xbe => {
             const elem: Elem = switch (try w.pop()) {
@@ -1535,7 +1540,7 @@ const Work = struct {
         const ty = try w.pop();
         if (ty == .null) return .null;
         if (ty == .foreign and ty.foreign[0] == '[') return mark(w.spot, w.code, w.in, error.UnsupportedType);
-        if (ty == .object) if (Elem.ofArray(ty.object) == .ref) return .{ .object = ty.object[1..] };
+        if (ty == .object) if (Elem.ofArray(ty.object) == .ref) return .{ .object = componentOf(ty.object) };
         return mark(w.spot, w.code, w.in, error.BadStack);
     }
 
@@ -1696,7 +1701,7 @@ fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyErro
 /// interface, on what the program does.
 pub const Fit = enum { yes, no, unknown };
 
-fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory}!Fit {
+pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory}!Fit {
     const want_name = switch (want) {
         .top => return .yes,
         .object, .foreign => |name| name,
@@ -1826,8 +1831,21 @@ fn tyOf(world: *const program.Classes, desc: []const u8) Ty {
 
 /// Of an object of this class or array.
 fn classTy(world: *const program.Classes, name: []const u8) Ty {
-    const known = if (name[0] == '[') Elem.ofArray(name) != null else world.has(name);
+    const known = if (leafClass(name)) |leaf| world.has(leaf) else Elem.ofArray(name) != null;
     return if (known) .{ .object = name } else .{ .foreign = name };
+}
+
+/// The class that an array holds objects of in its last dimension, or the
+/// class itself. Null for an array of a primitive type.
+pub fn leafClass(name: []const u8) ?[]const u8 {
+    if (name[0] != '[') return name;
+    const last = std.mem.trimStart(u8, name, "[");
+    return if (last.len > 2 and last[0] == 'L') last[1 .. last.len - 1] else null;
+}
+
+/// The class name of what an array of objects or arrays holds.
+pub fn componentOf(name: []const u8) []const u8 {
+    return if (name[1] == '[') name[1..] else name[2 .. name.len - 1];
 }
 
 fn fieldEnd(s: []const u8, start: usize) ?usize {
@@ -2530,10 +2548,11 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "an array of objects is refused as one" {
+test "anewarray makes an array of objects" {
     // iconst_1 iconst_2 anewarray Object; pop; ireturn
-    try expectFail(error.UnsupportedType, "()I", "\x04\x05\xbd\x00\x04\x57\xac", 2, 0, null, 2);
-    try t.expectEqualStrings("anewarray", opcode.describe(0xbd).name);
+    const got = try run("()I", "\x04\x05\xbd\x00\x04\x57\xac", 2, 0, null);
+    defer got.arena.deinit();
+    try t.expectEqualStrings("[Ljava/lang/Object;", got.insts[2].op.new_array.class_name);
 }
 
 test "newarray makes an array of its element type" {
@@ -2590,9 +2609,17 @@ test "aaload and aastore take an array of arrays" {
     const same = try run("([[I[I)V", store, 3, 2, null);
     defer same.arena.deinit();
     try t.expectEqual(Elem.ref, same.insts[3].op.array_store.elem);
-    // Java throws an ArrayStoreException for these.
-    try expectFail(error.UnsupportedType, "([[I[J)V", store, 3, 2, null, 3);
-    try expectFail(error.UnsupportedType, "([[I[[I)V", store, 3, 2, null, 3);
+    try t.expect(!same.insts[3].op.array_store.check);
+    // The array decides when these run.
+    inline for ([_][]const u8{ "([[I[J)V", "([[I[[I)V", "([Ljava/lang/Object;[I)V", "([[Ljava/lang/Object;[[I)V" }) |desc| {
+        const checked = try run(desc, store, 3, 2, null);
+        defer checked.arena.deinit();
+        try t.expect(checked.insts[3].op.array_store.check);
+    }
+    // aload_0 iconst_0 aaload areturn
+    const objects = try run("([Ljava/lang/Object;)Ljava/lang/Object;", "\x2a\x03\x32\xb0", 2, 1, null);
+    defer objects.arena.deinit();
+    try expectFail(error.UnsupportedType, "([Ljava/lang/Object;Ljava/lang/String;)V", store, 3, 2, null, 2);
     try expectFail(error.BadStack, "([[II)V", "\x2a\x03\x1b\x53\xb1", 3, 2, null, 3);
     try expectFail(error.BadStack, "([I[I)V", store, 3, 2, null, 3);
 }
@@ -2645,7 +2672,7 @@ test "the messages of a method have a limit" {
 test "names of arrays" {
     for ([_]struct { []const u8, ?Elem }{
         .{ "[I", .int },   .{ "[[Z", .ref }, .{ "[[[[J", .ref },           .{ "I", null },
-        .{ "[", null },    .{ "[[", null },  .{ "[[Ljava/lang/T;", null }, .{ "[V", null },
+        .{ "[", null },    .{ "[[", null },  .{ "[[Ljava/lang/T;", .ref }, .{ "[V", null },
         .{ "[[II", null }, .{ "", null },    .{ "T", null },
     }) |case| try t.expectEqual(case[1], Elem.ofArray(case[0]));
 }

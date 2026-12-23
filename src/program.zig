@@ -85,10 +85,20 @@ pub const Class = struct {
 pub const Test = struct {
     /// Of a class or an array.
     name: []const u8,
-    /// Indices into `Program.classes`: the classes of the objects that pass.
-    /// The program makes no objects of others that would. Null for an array,
-    /// which only has its own type, and for `java/lang/Object`.
-    classes: ?[]const usize,
+    /// The types of the objects that pass. The program makes no others that
+    /// would. In ascending order; an index into `Program.classes` or, after
+    /// those, one into `Program.arrays`.
+    types: []const usize,
+};
+
+/// The type of an array that the program makes.
+pub const Array = struct {
+    name: []const u8,
+    /// Index into `Program.arrays` of the type of the arrays in it, if one
+    /// instruction makes both.
+    component: ?usize,
+    /// Index into `Program.tests`: what it can hold. Null for a primitive type.
+    holds: ?usize,
 };
 
 /// A method that objects of different classes may have different versions of.
@@ -130,6 +140,7 @@ pub const Program = struct {
     /// The first one is `java/lang/Object`.
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
+    arrays: []const Array = &.{},
     tests: []const Test = &.{},
     inits: []const ClassInit = &.{},
     /// Runs before `main`. Index into `inits`.
@@ -299,6 +310,10 @@ const Plan = struct {
     called: std.ArrayList(Called) = .empty,
     called_at: std.AutoHashMapUnmanaged(Called.Key, usize) = .empty,
     test_at: std.StringArrayHashMapUnmanaged(void) = .empty,
+    arrays: std.ArrayList(Array) = .empty,
+    /// The first instruction that makes each one, or an array around it.
+    array_users: std.ArrayList(Job) = .empty,
+    array_at: std.StringHashMapUnmanaged(usize) = .empty,
     walks: usize = 0,
 
     /// Adds the version of each method that the program calls for objects of
@@ -359,16 +374,37 @@ const Plan = struct {
     fn typeTests(p: *Plan, world: *const Classes) ![]const Test {
         const out = try p.arena.alloc(Test, p.test_at.count());
         for (p.test_at.keys(), out) |name, *check| {
-            check.* = .{ .name = name, .classes = null };
-            if (name[0] == '[' or std.mem.eql(u8, name, object_name)) continue;
-            const wanted = world.find(name).?;
+            const wanted: bytecode.Ty = .{ .object = name };
             var passing: std.ArrayList(usize) = .empty;
+            // `new Object()`, which is not in the list.
+            if (std.mem.eql(u8, name, object_name)) try passing.append(p.arena, 0);
             for (p.instantiated.items) |index| {
-                if ((try world.supersOf(index)).set.isSet(wanted)) try passing.append(p.arena, world.list[index].class.?);
+                const have: bytecode.Ty = .{ .object = world.list[index].cf.thisName() };
+                if (try bytecode.fits(world, have, wanted) == .yes) try passing.append(p.arena, world.list[index].class.?);
             }
-            check.classes = passing.items;
+            for (p.arrays.items, p.classes.items.len..) |array, number| {
+                if (try bytecode.fits(world, .{ .object = array.name }, wanted) == .yes) try passing.append(p.arena, number);
+            }
+            std.mem.sortUnstable(usize, passing.items, {}, std.sort.asc(usize));
+            check.* = .{ .name = name, .types = passing.items };
         }
         return out;
+    }
+
+    /// Adds the type of an array, and those of the arrays in it that the same
+    /// instruction makes.
+    fn addArray(p: *Plan, name: []const u8, sizes: usize, user: Job) !usize {
+        const component = if (sizes > 1) try p.addArray(name[1..], sizes - 1, user) else null;
+        const known = try p.array_at.getOrPut(p.arena, name);
+        if (!known.found_existing) {
+            known.value_ptr.* = p.arrays.items.len;
+            const holds = if (bytecode.Elem.ofArray(name) == .ref) try p.addTest(bytecode.componentOf(name)) else null;
+            try p.arrays.append(p.arena, .{ .name = name, .component = null, .holds = holds });
+            try p.array_users.append(p.arena, user);
+        }
+        const array = &p.arrays.items[known.value_ptr.*];
+        if (component != null) array.component = component;
+        return known.value_ptr.*;
     }
 
     fn addMethod(p: *Plan, job: Job) !usize {
@@ -454,6 +490,7 @@ pub fn load(
             .fields = result.fields,
             .classes = result.classes,
             .selectors = result.selectors,
+            .arrays = result.arrays,
             .tests = result.tests,
             .inits = result.inits,
             .main_init = result.main_init,
@@ -470,6 +507,7 @@ const Inner = struct {
     fields: []const StaticField = &.{},
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
+    arrays: []const Array = &.{},
     tests: []const Test = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
@@ -626,7 +664,12 @@ fn loadInner(
             }
             // There is an object of the class, so it was initialized, or the
             // instruction does not need that.
-            if (in.op == .check_cast or in.op == .instance_of or in.op == .call and in.op.call.throws()) {
+            const uninitialized = switch (in.op) {
+                .check_cast, .instance_of, .new_array => true,
+                .call => |call| call.throws(),
+                else => false,
+            };
+            if (uninitialized) {
                 try link(gpa, diag, &world, &plan, target.class_index);
                 continue;
             }
@@ -653,7 +696,7 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
-    if (try possibleCycle(&world)) |cycle| {
+    if (try possibleCycle(&world, &plan)) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
@@ -662,6 +705,7 @@ fn loadInner(
     return .{
         .methods = methods.items,
         .selectors = selectors,
+        .arrays = plan.arrays.items,
         .tests = try plan.typeTests(&world),
         .fields = plan.fields.items,
         .classes = plan.classes.items,
@@ -707,6 +751,13 @@ fn findMain(world: *const Classes, index: usize) classfile.MainError!Job {
 
 const Target = struct { class_index: usize, member_index: usize = 0 };
 
+/// The class of the JAR that an instruction names, also as what an array holds.
+fn namedClass(world: *const Classes, user: Job, name: []const u8) !?Target {
+    const index = world.find(bytecode.leafClass(name) orelse return null) orelse return null;
+    if (!classAccessible(&world.list[user.class_index].cf, &world.list[index].cf)) return error.IllegalAccess;
+    return .{ .class_index = index };
+}
+
 /// Finds what an instruction names, and adds a method or a static field to the
 /// plan. Null for an instruction that needs no class of the JAR.
 fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst) !?Target {
@@ -738,9 +789,11 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         },
         .check_cast, .instance_of => |*cast| {
             cast.index = try plan.addTest(cast.class_name);
-            const index = world.find(cast.class_name) orelse return null;
-            if (!classAccessible(&world.list[user.class_index].cf, &world.list[index].cf)) return error.IllegalAccess;
-            return .{ .class_index = index };
+            return namedClass(world, user, cast.class_name);
+        },
+        .new_array => |*new| {
+            new.index = try plan.addArray(new.class_name, new.sizes, user);
+            return namedClass(world, user, new.class_name);
         },
         .new_object => |new| {
             // The verifier found the class in the JAR, unless it is `Object`.
@@ -903,30 +956,96 @@ const Cycle = struct { class: *const Loaded, fields: []const u8 };
 /// never freed. Nothing says yet which field should not count, so a program
 /// in which that could happen is refused (docs/arc-weak-policy.md, rule 3).
 ///
-/// The graph has a node for each class that the program makes objects of,
-/// which leads to the types of its fields, and a node for each type, which
-/// leads to the classes whose objects a field of that type can hold. A
-/// strongly connected component is a possible cycle. The result names the
-/// fields in the first one.
-fn possibleCycle(world: *const Classes) !?Cycle {
+/// The graph has a node for each class and array that the program makes
+/// objects of, which leads to the types of its fields or elements, and a node
+/// for each type, which leads to the objects that a field of that type can
+/// hold. A strongly connected component is a possible cycle. The result names
+/// the fields in the first one.
+const Graph = struct {
+    world: *const Classes,
+    /// The nodes from 0 are the classes with objects, and those from
+    /// `world.list.len` the types of these classes. One for `Object` and those
+    /// of the arrays with objects follow, and then the types of arrays.
+    edges: std.ArrayList(std.ArrayList(usize)) = .empty,
+    types: std.AutoArrayHashMapUnmanaged(ArrayOf, usize) = .empty,
+
+    /// The type of an array. `class` is `world.list.len` for `Object`.
+    const ArrayOf = struct { class: usize, dimensions: usize };
+
+    fn any(g: Graph) usize {
+        return 2 * g.world.list.len;
+    }
+
+    fn arrayOf(g: Graph, name: []const u8) ?ArrayOf {
+        const leaf = bytecode.leafClass(name) orelse return null;
+        const class = if (std.mem.eql(u8, leaf, object_name)) g.world.list.len else g.world.find(leaf) orelse return null;
+        return .{ .class = class, .dimensions = name.len - std.mem.trimStart(u8, name, "[").len };
+    }
+
+    /// The node of a type, for a class name. Null if no object of it leads to
+    /// others.
+    fn typeNode(g: *Graph, name: []const u8) !?usize {
+        const ty = g.arrayOf(name) orelse return null;
+        if (ty.dimensions == 0) return g.world.list.len + ty.class;
+        const known = try g.types.getOrPut(g.world.arena, ty);
+        if (!known.found_existing) {
+            known.value_ptr.* = g.edges.items.len;
+            try g.edges.append(g.world.arena, .empty);
+        }
+        return known.value_ptr.*;
+    }
+
+    /// The same for the type of a field.
+    fn heldNode(g: *Graph, field: *const classfile.Field) !?usize {
+        const desc = field.descriptor;
+        if (field.access_flags & classfile.acc.static != 0) return null;
+        return switch (desc[0]) {
+            'L' => g.typeNode(desc[1 .. desc.len - 1]),
+            '[' => g.typeNode(desc),
+            else => null,
+        };
+    }
+
+    fn connect(g: *Graph, from: usize, to: usize) !void {
+        try g.edges.items[from].append(g.world.arena, to);
+    }
+};
+
+fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     const arena = world.arena;
     const n = world.list.len;
-    const any = 2 * n; // the type `Object`
-    const edges = try arena.alloc(std.ArrayList(usize), any + 1);
-    @memset(edges, .empty);
+    var graph: Graph = .{ .world = world };
+    try graph.edges.appendNTimes(arena, .empty, 2 * n + 1 + plan.arrays.items.len);
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
-        try edges[any].append(arena, i);
+        try graph.connect(graph.any(), i);
         var types = (try world.supersOf(i)).set.iterator(.{});
         while (types.next()) |ty| {
-            try edges[n + ty].append(arena, i);
+            try graph.connect(n + ty, i);
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
             for (world.list[ty].cf.fields) |*field| {
-                if (heldType(world, field)) |held| try edges[i].append(arena, held);
+                if (try graph.heldNode(field)) |held| try graph.connect(i, held);
             }
         }
     }
-    const component = try components(arena, edges);
+    for (plan.arrays.items, graph.any() + 1..) |array, node| {
+        if (graph.arrayOf(array.name) == null) continue;
+        try graph.connect(node, (try graph.typeNode(bytecode.componentOf(array.name))).?);
+    }
+    // All types of arrays are known now.
+    for (plan.arrays.items, graph.any() + 1..) |array, node| {
+        const is = graph.arrayOf(array.name) orelse continue;
+        try graph.connect(graph.any(), node);
+        for (1..is.dimensions + 1) |dimensions| {
+            if (graph.types.get(.{ .class = n, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+        }
+        if (is.class == n) continue;
+        var supers = (try world.supersOf(is.class)).set.iterator(.{});
+        while (supers.next()) |super| {
+            if (graph.types.get(.{ .class = super, .dimensions = is.dimensions })) |ty| try graph.connect(ty, node);
+        }
+    }
+    const component = try components(arena, graph.edges.items);
     var found: ?usize = null;
     var first: ?*const Loaded = null;
     var named: usize = 0;
@@ -934,9 +1053,11 @@ fn possibleCycle(world: *const Classes) !?Cycle {
     // A field is in a component when an object of a class that has it is.
     for (world.list, 0..) |*class, declared| {
         for (class.cf.fields) |*field| {
-            const held = heldType(world, field) orelse continue;
+            const held = try graph.heldNode(field) orelse continue;
+            // Of a class without objects.
+            if (held >= component.len) continue;
             if (found) |at| if (component[held] != at) continue;
-            for (edges[n + declared].items) |i| {
+            for (graph.edges.items[n + declared].items) |i| {
                 if (component[i] == component[held]) break;
             } else continue;
             found = component[held];
@@ -949,21 +1070,20 @@ fn possibleCycle(world: *const Classes) !?Cycle {
         }
     }
     if (named > max_named) text.writer.print(" and {d} more", .{named - max_named}) catch return error.OutOfMemory;
-    return .{ .class = first orelse return null, .fields = text.written() };
+    if (first) |class| return .{ .class = class, .fields = text.written() };
+    // An array of `Object` can hold itself without any field.
+    for (plan.arrays.items, plan.array_users.items, graph.any() + 1..) |array, user, node| {
+        for (graph.edges.items[node].items) |held| {
+            if (component[held] != component[node]) continue;
+            text.writer.print("through the elements of {f}", .{safe(array.name)}) catch return error.OutOfMemory;
+            return .{ .class = &world.list[user.class_index], .fields = text.written() };
+        }
+    }
+    return null;
 }
 
 /// How many fields of a possible cycle the message lists.
 const max_named = 8;
-
-/// The node of the type of an instance field, if it can hold an object that
-/// has fields itself.
-fn heldType(world: *const Classes, field: *const classfile.Field) ?usize {
-    const desc = field.descriptor;
-    if (field.access_flags & classfile.acc.static != 0 or desc[0] != 'L') return null;
-    const name = desc[1 .. desc.len - 1];
-    if (std.mem.eql(u8, name, object_name)) return 2 * world.list.len;
-    return world.list.len + (world.find(name) orelse return null);
-}
 
 /// The strongly connected component of each node (Tarjan's algorithm, with
 /// the calls on a stack of its own).
@@ -1319,15 +1439,35 @@ const t = std.testing;
 const CT = classfile.testing;
 
 test "a refusal in main names the method and the bytecode offset" {
-    const bytes = try jarWithMain(t.allocator, "\x04\x05\xbd\x00\x02\xb1", 2, 1, null);
+    const bytes = try jarWithMain(t.allocator, "\x04\x05\xc2\xb1", 2, 1, null);
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
-    try t.expectError(error.UnsupportedType, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
+    try t.expectError(error.UnsupportedOpcode, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
     try t.expectEqual(@as(?u16, 2), diag.bytecode_offset);
-    try t.expectEqualStrings("anewarray", diag.opcode_name.?);
+    try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
+}
+
+test "an array that can hold itself is refused" {
+    // iconst_1 anewarray Object; pop; return, and the same for Main
+    for ([_]struct { []const u8, bool }{ .{ "\x04\xbd\x00\x04\x57\xb1", true }, .{ "\x04\xbd\x00\x02\x57\xb1", false } }) |case| {
+        const bytes = try jarWithMain(t.allocator, case[0], 1, 1, null);
+        defer t.allocator.free(bytes);
+        var diag: Diag = .{};
+        defer diag.deinit(t.allocator);
+        if (load(t.allocator, bytes, "com.example.Main", .{}, &diag)) |program| {
+            var p = program;
+            defer p.deinit();
+            try t.expect(!case[1]);
+            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[0].name);
+        } else |err| {
+            try t.expect(case[1]);
+            try t.expectEqual(error.PossibleCycle, err);
+            try t.expectEqualStrings("through the elements of [Ljava/lang/Object;", diag.fields.?);
+        }
+    }
 }
 
 test "a JAR damaged anywhere is refused with a known error" {

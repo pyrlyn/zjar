@@ -86,13 +86,15 @@ pub const Effect = union(enum) {
     same: struct { dst: Value, lhs: Value, rhs: ?Value },
     /// The new array has a count of one. More than one size makes the arrays
     /// in it too.
-    new_array: struct { dst: Value, class_name: []const u8, sizes: []const Value },
+    /// `type` is an index into `Ir.arrays`.
+    new_array: struct { dst: Value, type: usize, sizes: []const Value },
     /// `message` is an index into `Func.messages`.
     /// A reference in `dst` has no count yet.
     array_load: struct { dst: Value, elem: bytecode.Elem, array: Value, index: Value, message: usize },
     /// The array takes over the count of a reference in `arg`, and `old` gets
-    /// what it held before, with its count.
-    array_store: struct { elem: bytecode.Elem, array: Value, index: Value, arg: Value, message: usize, old: ?Value = null },
+    /// what it held before, with its count. With `check` the program ends if
+    /// the array cannot hold the object.
+    array_store: struct { elem: bytecode.Elem, check: bool = false, array: Value, index: Value, arg: Value, message: usize, old: ?Value = null },
     array_length: struct { dst: Value, array: Value, message: usize },
     /// `class` is an index into `Ir.classes`. The new object has a count of
     /// one, and its fields are 0.
@@ -177,6 +179,7 @@ pub const Ir = struct {
     /// `clinit` in `inits` is an index into `funcs`.
     fields: []const program.StaticField = &.{},
     classes: []const program.Class = &.{},
+    arrays: []const program.Array = &.{},
     tests: []const program.Test = &.{},
     inits: []const program.ClassInit = &.{},
     /// Runs before `main_func`.
@@ -196,6 +199,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .main_func = main_func orelse return error.BadIr,
         .fields = loaded.fields,
         .classes = loaded.classes,
+        .arrays = loaded.arrays,
         .tests = loaded.tests,
         .inits = loaded.inits,
         .main_init = loaded.main_init,
@@ -339,7 +343,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                         sizes[n] = try pop(&stack);
                     }
                     const dst = try addVal(&vals, arena, .inst);
-                    try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .class_name = new.class_name, .sizes = sizes } });
+                    try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .type = new.index, .sizes = sizes } });
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .new_object => |new| {
@@ -381,7 +385,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const old: ?Value = if (access.elem == .ref) try addVal(&vals, arena, .inst) else null;
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
-                    try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
+                    try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .check = access.check, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
                     try messages.append(arena, access.message);
                     if (old) |v| try effects[bi].append(arena, .{ .release = v });
                     try counts.drop(array);

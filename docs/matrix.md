@@ -82,11 +82,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Exceptions of instructions that nothing catches | tested | First line of the message and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]] and [[support#Objects|of null objects]] |
 | Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static and instance fields | tested | Of primitive types, arrays of them and classes in the JAR. Other types are unsupported |
-| Arrays of primitive types | tested | [[support#Arrays]] |
+| Static and instance fields | tested | Of primitive types, classes in the JAR, `Object` and arrays of them. Other types are unsupported |
+| Arrays | tested | [[support#Arrays]]. Of primitive types and classes in the JAR. `Object[]` is refused: it could hold itself |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle |
-| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object` and arrays of primitive types |
-| Arrays of objects, strings | unsupported | plan.md section 3.3 |
+| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object` and arrays of them and of primitive types |
+| Strings | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. Programs whose objects could form a cycle are refused. Weak fields are unsupported: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Dynamic calls | unsupported | plan.md section 3.3 |
