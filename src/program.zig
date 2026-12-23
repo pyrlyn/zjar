@@ -161,6 +161,8 @@ pub const Program = struct {
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
+    /// Of each array, as `Class.table`.
+    array_table: []const ?usize = &.{},
     tests: []const Test = &.{},
     /// The string constants, in modified UTF-8. No two are the same.
     strings: []const []const u8 = &.{},
@@ -229,7 +231,7 @@ const Supers = struct {
     open: bool = false,
 };
 
-const object_name = "java/lang/Object";
+const object_name = library.object;
 
 /// The classes the JVM could load from the JAR, by internal name. An entry
 /// that declares another class is not loadable and is left out.
@@ -260,9 +262,9 @@ pub const Classes = struct {
             if (out.set.isSet(i)) continue;
             out.set.set(i);
             const cf = &c.list[i].cf;
-            if (cf.superName()) |name| if (!std.mem.eql(u8, name, object_name)) {
+            if (cf.superName()) |name| {
                 if (c.find(name)) |next| try pending.append(c.arena, next) else out.open = true;
-            };
+            }
             for (cf.interfaces) |iface| {
                 if (c.find(cf.className(iface))) |next| try pending.append(c.arena, next) else out.open = true;
             }
@@ -344,8 +346,9 @@ const Called = struct {
     from: Job,
     at: u16,
     /// What objects of exactly this class run, for each class that the program
-    /// makes objects of. `func` is null when there is no code to run.
-    versions: std.ArrayList(struct { class: usize, func: ?usize }) = .empty,
+    /// makes objects of. `class` is null for all arrays. `func` is null when
+    /// there is no code to run.
+    versions: std.ArrayList(struct { class: ?usize, func: ?usize }) = .empty,
 };
 
 /// What the reachable code needs, in the order in which it was found.
@@ -403,6 +406,10 @@ const Plan = struct {
             known.value_ptr.* = p.called.items.len;
             try p.called.append(p.arena, .{ .key = key, .from = from, .at = at });
             const called = &p.called.items[known.value_ptr.*];
+            // The array of the arguments of `main` is always there. No array
+            // has a method of its own.
+            if (std.mem.eql(u8, world.list[key.class].cf.thisName(), object_name))
+                try called.versions.append(p.arena, .{ .class = null, .func = try p.addMethod(key.method) });
             for (p.instantiated.items) |index| try p.addVersion(world, called, index);
         }
         return known.value_ptr.*;
@@ -415,9 +422,10 @@ const Plan = struct {
     }
 
     /// Decides where each call finds its method, when all are known.
-    fn selectors(p: *Plan, world: *const Classes) ![]const Selector {
+    fn selectors(p: *Plan, world: *const Classes, array_table: *[]const ?usize) ![]const Selector {
         const out = try p.arena.alloc(Selector, p.called.items.len);
-        const tables = try p.arena.alloc(std.ArrayList(?usize), p.classes.items.len);
+        // The last one is of the arrays.
+        const tables = try p.arena.alloc(std.ArrayList(?usize), p.classes.items.len + 1);
         @memset(tables, .empty);
         for (p.called.items, out) |called, *selector| {
             const versions = called.versions.items;
@@ -426,15 +434,20 @@ const Plan = struct {
             } else versions.len != 0;
             selector.target = if (same) .{ .func = versions[0].func.? } else .{ .slot = 0 };
             if (same) continue;
-            for (versions) |v| selector.target.slot = @max(selector.target.slot, tables[world.list[v.class].class.?].items.len);
+            for (versions) |v| selector.target.slot = @max(selector.target.slot, tables[p.tableOf(world, v.class)].items.len);
             for (versions) |v| {
-                const table = &tables[world.list[v.class].class.?];
+                const table = &tables[p.tableOf(world, v.class)];
                 try table.appendNTimes(p.arena, null, selector.target.slot - table.items.len);
                 try table.append(p.arena, v.func);
             }
         }
-        for (p.classes.items, tables) |*class, table| class.table = table.items;
+        for (p.classes.items, tables[0..p.classes.items.len]) |*class, table| class.table = table.items;
+        array_table.* = tables[p.classes.items.len].items;
         return out;
+    }
+
+    fn tableOf(p: *const Plan, world: *const Classes, class: ?usize) usize {
+        return if (class) |index| world.list[index].class.? else p.classes.items.len;
     }
 
     fn addString(p: *Plan, text: []const u8) !usize {
@@ -450,8 +463,6 @@ const Plan = struct {
         for (p.test_at.keys(), out) |name, *check| {
             const wanted: bytecode.Ty = .{ .object = name };
             var passing: std.ArrayList(usize) = .empty;
-            // `new Object()`, which is not in the list.
-            if (std.mem.eql(u8, name, object_name)) try passing.append(p.arena, 0);
             for (p.instantiated.items) |index| {
                 const have: bytecode.Ty = .{ .object = world.list[index].cf.thisName() };
                 if (try bytecode.fits(world, have, wanted) == .yes) try passing.append(p.arena, world.list[index].class.?);
@@ -533,7 +544,7 @@ const Plan = struct {
         while (chain.pop()) |i| {
             const class = &world.list[i];
             const cf = &class.cf;
-            const super = if (world.find(cf.superName().?)) |above| world.list[above].class.? else 0;
+            const super = world.list[world.find(cf.superName().?).?].class.?;
             var size = p.classes.items[super].size;
             var references: std.ArrayList(u32) = .empty;
             var weak: std.ArrayList(u32) = .empty;
@@ -580,6 +591,7 @@ pub fn load(
             .classes = result.classes,
             .selectors = result.selectors,
             .arrays = result.arrays,
+            .array_table = result.array_table,
             .tests = result.tests,
             .strings = result.strings,
             .args = result.args,
@@ -602,6 +614,8 @@ const Inner = struct {
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
+    /// Of each array, as `Class.table`.
+    array_table: []const ?usize = &.{},
     tests: []const Test = &.{},
     strings: []const []const u8 = &.{},
     args: ?Args = null,
@@ -731,6 +745,7 @@ fn loadInner(
     }
 
     var plan: Plan = .{ .arena = arena };
+    world.list[world.find(object_name).?].class = 0;
     try plan.classes.append(arena, .{ .name = object_name, .super = null, .size = header_size, .references = &.{} });
     _ = try plan.addMethod(main);
     // `main` gets an array of strings, and a constant is one too.
@@ -844,11 +859,13 @@ fn loadInner(
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
     }
-    const selectors = try plan.selectors(&world);
+    var array_table: []const ?usize = &.{};
+    const selectors = try plan.selectors(&world, &array_table);
     return .{
         .methods = methods.items,
         .selectors = selectors,
         .arrays = plan.arrays.items,
+        .array_table = array_table,
         .tests = try plan.typeTests(&world),
         .strings = plan.string_at.keys(),
         .args = args,
@@ -954,8 +971,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
             return namedClass(world, user, new.class_name);
         },
         .new_object => |new| {
-            // The verifier found the class in the JAR, unless it is `Object`.
-            const index = world.find(new.class_name) orelse return null;
+            const index = world.find(new.class_name).?; // the verifier found it
             const cf = &world.list[index].cf;
             if (!classAccessible(&world.list[user.class_index].cf, cf)) return error.IllegalAccess;
             if (cf.access_flags & (classfile.acc.abstract | classfile.acc.interface) != 0) return error.AbstractClass;
@@ -996,7 +1012,6 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
             if (!classAccessible(&class.cf, &world.list[world.find(class.cf.className(iface)).?].cf)) return refuseClass(gpa, diag, class, error.BadSuperclass);
         }
         const super = class.cf.superName() orelse break;
-        if (std.mem.eql(u8, super, object_name)) break;
         at = world.find(super) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass);
         const above = &world.list[at.?].cf;
         if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(&class.cf, above))
@@ -1157,6 +1172,8 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
             const leaf = bytecode.leafClass(name) orelse return error.PrimitiveField;
             if (!world.has(leaf)) return error.NoSuchClass;
             try world.acyclic_arrays.append(world.arena, try world.arena.dupe(u8, name));
+        } else if (std.mem.eql(u8, name, object_name)) {
+            return error.NoSuchClass; // would allow any cycle
         } else world.list[world.find(name) orelse return error.NoSuchClass].acyclic = true;
     }
 }
@@ -1164,21 +1181,26 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
 const Graph = struct {
     world: *const Classes,
     /// The nodes from 0 are the classes with objects, and those from
-    /// `world.list.len` the types of these classes. One for `Object` and those
-    /// of the arrays with objects follow, and then the types of arrays.
+    /// `world.list.len` the types of these classes. Those of the arrays with
+    /// objects follow, and then the types of arrays.
     edges: std.ArrayList(std.ArrayList(usize)) = .empty,
     types: std.AutoArrayHashMapUnmanaged(ArrayOf, usize) = .empty,
 
-    /// The type of an array. `class` is `world.list.len` for `Object`.
+    /// The type of an array.
     const ArrayOf = struct { class: usize, dimensions: usize };
 
+    /// The type `Object`.
     fn any(g: Graph) usize {
+        return g.world.list.len + g.world.find(object_name).?;
+    }
+
+    fn arrays(g: Graph) usize {
         return 2 * g.world.list.len;
     }
 
     fn arrayOf(g: Graph, name: []const u8) ?ArrayOf {
         const leaf = bytecode.leafClass(name) orelse return null;
-        const class = if (std.mem.eql(u8, leaf, object_name)) g.world.list.len else g.world.find(leaf) orelse return null;
+        const class = g.world.find(leaf) orelse return null;
         return .{ .class = class, .dimensions = name.len - std.mem.trimStart(u8, name, "[").len };
     }
 
@@ -1243,14 +1265,13 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     const arena = world.arena;
     const n = world.list.len;
     var graph: Graph = .{ .world = world };
-    try graph.edges.appendNTimes(arena, .empty, 2 * n + 1 + plan.arrays.items.len);
+    try graph.edges.appendNTimes(arena, .empty, graph.arrays() + plan.arrays.items.len);
     const throwable = world.find(library.throwable).?;
     const gives_cause = for (world.list[throwable].cf.methods, 0..) |*method, i| {
         if (library.setsCause(method.name, method.descriptor) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
     } else false;
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
-        try graph.connect(graph.any(), i);
         var types = (try world.supersOf(i)).set.iterator(.{});
         var acyclic = false;
         while (types.next()) |ty| {
@@ -1266,20 +1287,19 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
         // What cannot be in a cycle needs no edge to anything.
         if (acyclic) graph.edges.items[i] = .empty;
     }
-    for (plan.arrays.items, graph.any() + 1..) |array, node| {
+    for (plan.arrays.items, graph.arrays()..) |array, node| {
         if (graph.arrayOf(array.name) == null) continue;
         for (world.acyclic_arrays.items) |wide| {
             if (try bytecode.fits(world, .{ .object = array.name }, .{ .object = wide }) == .yes) break;
         } else try graph.connect(node, (try graph.typeNode(bytecode.componentOf(array.name))).?);
     }
     // All types of arrays are known now.
-    for (plan.arrays.items, graph.any() + 1..) |array, node| {
+    for (plan.arrays.items, graph.arrays()..) |array, node| {
         const is = graph.arrayOf(array.name) orelse continue;
         try graph.connect(graph.any(), node);
-        for (1..is.dimensions + 1) |dimensions| {
-            if (graph.types.get(.{ .class = n, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+        for (1..is.dimensions) |dimensions| {
+            if (graph.types.get(.{ .class = graph.any() - n, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
         }
-        if (is.class == n) continue;
         var supers = (try world.supersOf(is.class)).set.iterator(.{});
         while (supers.next()) |super| {
             if (graph.types.get(.{ .class = super, .dimensions = is.dimensions })) |ty| try graph.connect(ty, node);
@@ -1312,7 +1332,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     if (named > max_named) text.writer.print(" and {d} more", .{named - max_named}) catch return error.OutOfMemory;
     if (first) |class| return .{ .class = class, .fields = text.written() };
     // An array of `Object` can hold itself without any field.
-    for (plan.arrays.items, plan.array_users.items, graph.any() + 1..) |array, user, node| {
+    for (plan.arrays.items, plan.array_users.items, graph.arrays()..) |array, user, node| {
         for (graph.edges.items[node].items) |held| {
             if (component[held] != component[node]) continue;
             text.writer.print("through the elements of {f}", .{safe(array.name)}) catch return error.OutOfMemory;
@@ -1426,7 +1446,7 @@ fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: 
 
 /// The version of a method that objects of exactly class `index` run (JVMS
 /// 5.4.6). The method is not private. Null when Java throws an error instead,
-/// and for a method of `Object`.
+/// and for a method of `Object` that library.zig does not have.
 fn select(world: *const Classes, index: usize, method: Job) !?Job {
     const owner = &world.list[method.class_index].cf;
     const wanted = &owner.methods[method.method_index];
@@ -1439,7 +1459,7 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
         const flags = cf.methods[found.method_index].access_flags;
         if (flags & classfile.acc.public != 0 and flags & classfile.acc.static == 0) return withCode(world, found);
         if (flags & (classfile.acc.private | classfile.acc.static) == 0) return null; // not accessible
-        at = world.find(cf.superName().?) orelse break;
+        at = world.find(cf.superName() orelse break) orelse break;
     }
     if (isObjectMethod(wanted.name, wanted.descriptor)) return null;
     return (try findInInterfaces(world, index, wanted.name, wanted.descriptor)).only;
@@ -1494,24 +1514,21 @@ fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call
     while (findMethod(world, at, call.method_name, call.descriptor)) |found| {
         const cf = &world.list[found.class_index].cf;
         if (cf.methods[found.method_index].access_flags & classfile.acc.static == 0) return found;
-        at = world.find(cf.superName().?) orelse break;
+        at = world.find(cf.superName() orelse break) orelse break;
     }
     if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
     return (try findInInterfaces(world, start, call.method_name, call.descriptor)).only orelse error.MissingCode;
 }
 
-/// The instance methods of `java.lang.Object`. They come before those of the
-/// interfaces, and nothing compiles them.
+/// The instance methods of `java.lang.Object` that library.zig does not have.
+/// They come before those of the interfaces.
 fn isObjectMethod(name: []const u8, descriptor: []const u8) bool {
     const methods = [_]struct { []const u8, []const u8 }{
         .{ "clone", "()Ljava/lang/Object;" },
-        .{ "equals", "(Ljava/lang/Object;)Z" },
         .{ "finalize", "()V" },
         .{ "getClass", "()Ljava/lang/Class;" },
-        .{ "hashCode", "()I" },
         .{ "notify", "()V" },
         .{ "notifyAll", "()V" },
-        .{ "toString", "()Ljava/lang/String;" },
         .{ "wait", "()V" },
         .{ "wait", "(J)V" },
         .{ "wait", "(JI)V" },

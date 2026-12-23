@@ -717,6 +717,36 @@ static struct array *string_of(struct text *text) {
     return string;
 }
 
+int32_t zjar_same(const struct object *object, const struct object *other) {
+    return object == other;
+}
+
+// No object moves.
+int32_t zjar_identity_hash(const struct object *object) {
+    return (int32_t)((uintptr_t)object >> 4 & INT32_MAX);
+}
+
+// As `Object.toString`, for the result of `hashCode`.
+struct array *zjar_object_text(const struct object *object, int32_t hash) {
+    char digits[10];
+    struct text text = {0};
+    put_name(&text, object->type->name);
+    snprintf(digits, sizeof digits, "@%x", (unsigned)hash);
+    put_text(&text, digits);
+    return string_of(&text);
+}
+
+struct array *zjar_string_of_chars(const struct array *chars) {
+    struct array *string = new_string((size_t)chars->length);
+    memcpy(string->elements, chars->elements, (size_t)chars->length * sizeof(uint16_t));
+    return string;
+}
+
+struct array *zjar_there(struct array *string) {
+    string->object.count++;
+    return string;
+}
+
 // The same for an exception with this message.
 static struct throwable *made(enum thrown which, struct text *message) {
     struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
@@ -814,6 +844,21 @@ struct throwable *zjar_throw_char_at(const struct array *string, int32_t index) 
 struct throwable *zjar_throw_compare(const struct array *string, const struct array *other) {
     (void)string, (void)other;
     return zjar_throw_null("Cannot read field \"value\" because \"anotherString\" is null");
+}
+
+struct throwable *zjar_throw_no_value(const struct array *chars) {
+    (void)chars;
+    return zjar_throw_null("Cannot read the array length because \"value\" is null");
+}
+
+struct throwable *zjar_throw_no_buffer(const struct array *chars) {
+    (void)chars;
+    return zjar_throw_null("Cannot read the array length because \"cbuf\" is null");
+}
+
+struct throwable *zjar_throw_no_text(const struct array *string) {
+    (void)string;
+    return zjar_throw_null("Cannot invoke \"String.length()\" because \"str\" is null");
 }
 
 struct throwable *zjar_throw_concat(const struct array *string, const struct array *other) {

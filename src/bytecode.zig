@@ -1497,7 +1497,6 @@ fn exec(
             if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
             if (!std.mem.eql(u8, m.name, "<init>")) {
                 if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
-                if (std.mem.eql(u8, m.class_name, "java/lang/Object")) return mark(spot, code, in, error.UnsupportedInvoke);
                 const above = if (m.interface) world.directInterface(cf, m.class_name) else world.superclass(cf, m.class_name) != null;
                 if (!above) return mark(spot, code, in, error.BadStack);
                 return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
@@ -1535,8 +1534,7 @@ fn exec(
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
-            // The program can have an `Object`, but nothing compiles its methods.
-            if (!world.has(m.class_name) or std.mem.eql(u8, m.class_name, "java/lang/Object")) return mark(spot, code, in, error.UnsupportedInvoke);
+            if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
             const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
             return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
         },

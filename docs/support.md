@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type or a [`String`](#strings), `println()` and `flush()` | Every other method of `PrintStream`, also `println(Object)` and `println(char[])`. Streams that the program makes, and every other member of `System` |
+| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()` and `flush()` | Every other method of `PrintStream`, as `printf`. Streams that the program makes, and every other member of `System` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -300,7 +300,7 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`, and so are the methods of an array, as `clone()`.
+Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`, and so is `clone()` of an array. An array has the [methods of `Object`](#methods-of-object).
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
@@ -395,12 +395,22 @@ All classes are known when zjar compiles. It collects the classes that reachable
 These are refused:
 
 - An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
-- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`, or `MissingCode` when an interface in the JAR declares it too).
+- Methods of JDK classes that this page does not name, and [some of `java/lang/Object`](#methods-of-object) (`UnsupportedInvoke`).
 - A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
 A `synchronized` method runs like any other: there is one thread.
 
 The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
+
+#### Methods of Object
+
+`equals`, `hashCode` and `toString` of `java/lang/Object` are there. A class can override them and call them with `super`, and they can be called on every value: an object, an array, a string, an exception, or one whose type is an interface. An interface finds them after its own methods (JVMS 5.4.3.4), and an object runs the one of its class or `Object` even when an interface has a default method with the same name (JVMS 5.4.6).
+
+`hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
+
+`clone`, `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`), and so is `getClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. Nothing calls a `finalize` that a class declares. Java does not promise that either.
+
+The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
@@ -430,7 +440,7 @@ A program can use string constants and the arguments of `main` as values of type
 - A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
 - `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
 
-These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat`, `toString` and [`valueOf`](#text-of-values) of a primitive type. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat`, `toString` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
 
 Every other method and every constructor of `String` is refused (`UnsupportedInvoke`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
@@ -438,17 +448,17 @@ A constant is part of the program's data and is never freed. Its reference count
 
 #### Text of values
 
-`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands can be of the eight primitive types and `String`:
+`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands are of the eight primitive types and `String`. For any other object `javac` calls `String.valueOf(Object)` first, which calls its [`toString`](#methods-of-object):
 
 - Each has the text that `String.valueOf` gives in Java 17, and null is `null`.
 - The result is always a new string, as in Java, also for `"" + s`.
 - The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
 
-`+` with an array or an object of another class needs its `toString()` and is refused: `javac` calls `String.valueOf(Object)` for it (`UnsupportedInvoke`). Lambdas, method references and each other `invokedynamic` are refused too (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+Lambdas, method references and each other `invokedynamic` are refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type or a `String`, and `println` also nothing. `flush` does nothing, because no text waits in a buffer. `println(Object)`, `println(char[])` and the other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `flush` does nothing, because no text waits in a buffer. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
 
 A call on a null stream throws a `NullPointerException` with Java's message.
 
@@ -456,7 +466,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `println-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `stream-*`, `system-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 
@@ -467,7 +477,7 @@ A program can throw and catch its own subclasses and these classes of `java.base
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
 
-They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
+They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, and `AssertionError(Object)`. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
 The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
 
@@ -480,7 +490,7 @@ Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.Arithmetic
 
 These are refused:
 
-- Every other method and constructor of the exception classes, such as `printStackTrace()`, `initCause`, `addSuppressed`, `AssertionError(Object)` and `RuntimeException(String, Throwable, boolean, boolean)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
+- Every other method and constructor of the exception classes, such as `printStackTrace()`, `initCause`, `addSuppressed` and `RuntimeException(String, Throwable, boolean, boolean)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
 - A subclass that overrides a method that Java itself calls to make or report an exception: `fillInStackTrace`, `getCause`, `getLocalizedMessage`, `getMessage`, `printStackTrace(PrintStream)` and `toString` (`UnsupportedThrowableMethod`).
 - A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).

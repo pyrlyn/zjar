@@ -89,12 +89,14 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String` and arrays of them and of primitive types |
 | String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
 | `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo`, `concat`, `toString` and `valueOf` of `String`, `switch` on a string | tested | [[support#Strings]] |
-| `+` with a string | tested | [[support#Text of values]]. Of primitive types and `String`. Of other objects it is unsupported |
+| `+` with a string | tested | [[support#Text of values]]. Of primitive types, `String` and other objects |
 | Other methods and constructors of `String` | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
+| `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
+| `getClass`, `clone`, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
-| `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types and `String` |
+| `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
