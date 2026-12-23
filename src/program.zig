@@ -880,6 +880,8 @@ fn loadInner(
     for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
         var class = classes.items[i];
         class.cf = cf;
+        // Its name does not say that it is in another class.
+        class.library = false;
         try classes.append(arena, class);
     };
     const loaded = classes.items;
