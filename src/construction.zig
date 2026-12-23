@@ -471,6 +471,8 @@ test "objects and arrays that only the running method knows" {
     try expect(try fields(&.{ new, dup, TestCase.call(TestCase.me), tell, load(1), put, .ret }, &.{}));
     // Two rounds: local 2 has the object of the first one.
     try expect(try fields(&.{ zero, .{ .store = .{ .slot = 4, .ty = .int } }, new, load(2), load(1), put, set(2), .{ .goto = 2 } }, &.{2}));
+    // Each round makes one of two objects. Local 2 has either, so this must end.
+    try expect(try fields(&.{ load(1), .{ .branch = .{ .cond = .isnull, .target = 5 } }, new, set(2), .{ .goto = 7 }, new, set(2), load(2), load(1), put, .{ .goto = 0 } }, &.{ 2, 5, 7 }));
     // On one path the object is new, on the other one it is not.
     const if_null: bytecode.InstOp = .{ .branch = .{ .cond = .isnull, .target = 5 } };
     try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(1), set(2), load(2), load(1), put, .ret }, &.{ 4, 5, 7 }));
