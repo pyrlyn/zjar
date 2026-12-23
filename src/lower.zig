@@ -509,7 +509,6 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         ways.enter(bi, &effects[bi]);
         // No handler of the method covers this.
         if (bi == 0 and method.recursive) {
-            ways.handlers = &.{};
             try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.check_stack, .result = null, .types = &.{}, .args = &.{} } });
             try ways.exit(&.{});
         }

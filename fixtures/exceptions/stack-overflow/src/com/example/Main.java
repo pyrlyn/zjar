@@ -8,6 +8,7 @@ import java.util.function.IntUnaryOperator;
 public class Main {
     static int calls;
     static int ends;
+    static int entered;
 
     // Objects in each frame, which must be freed on the way out.
     static int objects(int n) { int[] kept = {n, n + 1}; int[][] both = {kept, {n}}; return objects(n + 1) + both[1][0]; }
@@ -37,7 +38,7 @@ public class Main {
     static int guarded(int n) { try { return guarded(n + 1); } finally { ends++; } }
 
     // A handler in the method that runs out of stack does not cover its start.
-    static int caught(int n) { try { return caught(n + 1); } catch (StackOverflowError e) { return n; } }
+    static int caught(int n) { try { entered++; return caught(n + 1); } catch (StackOverflowError e) { return n; } }
 
     static long sum(int n) { return n == 0 ? 0 : n + sum(n - 1); }
 
@@ -67,7 +68,9 @@ public class Main {
         System.out.println(calls > 1000);
         show("guarded", () -> guarded(0));
         System.out.println(ends > 1000);
-        System.out.println(caught(0) > 1000);
+        int last = caught(0);
+        System.out.println(last > 1000);
+        System.out.println(entered - last);
         show("initializer", () -> System.out.println(Fails.value));
         try {
             System.out.println(Fails.value);
