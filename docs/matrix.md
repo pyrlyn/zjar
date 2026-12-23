@@ -22,7 +22,7 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 193 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 9. All of them are decoded, so code that is not reachable may use them.
+The 195 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 7. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
@@ -30,8 +30,6 @@ The 193 instructions in [[support#Instructions]] are tested: `mise run test` fai
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
 | `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
-| `0xc0` | `checkcast` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xc1` | `instanceof` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
 | `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
@@ -87,7 +85,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Static and instance fields | tested | Of primitive types, arrays of them and classes in the JAR. Other types are unsupported |
 | Arrays of primitive types | tested | [[support#Arrays]] |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle |
-| Arrays of objects, casts, `instanceof`, strings | unsupported | plan.md section 3.3 |
+| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object` and arrays of primitive types |
+| Arrays of objects, strings | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. Programs whose objects could form a cycle are refused. Weak fields are unsupported: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Dynamic calls | unsupported | plan.md section 3.3 |

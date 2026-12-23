@@ -131,6 +131,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try emitRoots(ir, w);
     try w.writeAll(object_code);
     try emitTypes(ir, w);
+    try emitTests(ir, w);
     if (ir.inits.len != 0) try w.writeAll("@zjar_initializing = external global i32\n");
     for (ir.inits, 0..) |init, i| try emitInit(w, i, init);
     for (ir.funcs, 0..) |f, i| try emitFunc(w, i, f);
@@ -155,9 +156,9 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 }
 
 /// In a format string.
-const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr }}";
+const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr, i64 }}";
 /// Its size. The methods of a class follow (`program.Class.table`).
-const type_size = 48;
+const type_size = 56;
 
 /// The types of the objects that the program makes, as `struct type` in
 /// runtime.c, and those that they lead to.
@@ -169,7 +170,7 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         for (class.references, 0..) |offset, n| try w.print("{s}i32 {d}", .{ if (n == 0) "" else ", ", offset });
         try w.print("]\n@zjar_c{d} = internal constant {{ " ++ type_ty ++ ", [{d} x ptr] }} {{ " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, class.table.len, i, class.size });
         if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
-        try w.print(", i64 {d}, ptr @zjar_cr{d} }}, [{d} x ptr] [", .{ class.references.len, i, class.table.len });
+        try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d} }}, [{d} x ptr] [", .{ class.references.len, i, i, class.table.len });
         for (class.table, 0..) |func, n| {
             if (n != 0) try w.writeAll(", ");
             if (func) |at| try w.print("ptr @zjar_f{d}", .{at}) else try w.writeAll("ptr null");
@@ -185,19 +186,79 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
             const name = e.new_array.class_name;
             if (name[name.len - 1] == letter) most = @max(most, name.len - 1);
         };
+        for (ir.tests) |t| {
+            if (t.name[0] == '[' and t.name[t.name.len - 1] == letter) most = @max(most, t.name.len - 1);
+        }
         for (1..most + 1) |dimensions| {
-            try w.print("@zjar_n{c}{d} = private constant [{d} x i8] c\"{t}", .{ letter, dimensions, @tagName(elem).len + 2 * dimensions + 1, elem });
-            for (0..dimensions) |_| try w.writeAll("[]");
-            try w.print("\\00\"\n@zjar_t{c}{d} = internal constant " ++ type_ty ++ " {{ ptr @zjar_n{c}{d}, ", .{ letter, dimensions, letter, dimensions });
+            try w.print("@zjar_n{c}{d} = private constant [{d} x i8] c\"", .{ letter, dimensions, dimensions + 2 });
+            for (0..dimensions) |_| try w.writeByte('[');
+            try w.print("{c}\\00\"\n@zjar_t{c}{d} = internal constant " ++ type_ty ++ " {{ ptr @zjar_n{c}{d}, ", .{ letter, letter, dimensions, letter, dimensions });
             if (dimensions == 1) {
                 try w.print("i64 {d}, ptr null", .{elem.size()});
             } else {
                 try w.print("i64 {d}, ptr @zjar_t{c}{d}", .{ bytecode.Elem.size(.ref), letter, dimensions - 1 });
             }
-            try w.writeAll(", ptr null, i64 0, ptr null }\n");
+            try w.writeAll(", ptr null, i64 0, ptr null, i64 0 }\n");
         }
     }
     try w.writeAll("\n");
+}
+
+/// The checks of `checkcast` and `instanceof`. The number of a class is its
+/// bit in the set of those that pass. An array has the number of
+/// `java/lang/Object`, whose bit is never set.
+fn emitTests(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (ir.tests.len != 0) try w.writeAll("declare void @zjar_uncaught_cast(ptr, ptr) noreturn nounwind cold\n");
+    for (ir.tests, 0..) |t, i| {
+        try w.print("@zjar_xn{d} = private constant [{d} x i8] ", .{ i, t.name.len + 1 });
+        try writeText(w, t.name);
+        if (t.classes) |classes| {
+            try w.print("@zjar_xs{d} = private constant [{d} x i8] [", .{ i, ir.classes.len / 8 + 1 });
+            for (0..ir.classes.len / 8 + 1) |byte| {
+                var bits: u8 = 0;
+                for (classes) |class| {
+                    if (class / 8 == byte) bits |= @as(u8, 1) << @intCast(class % 8);
+                }
+                try w.print("{s}i8 {d}", .{ if (byte == 0) "" else ", ", bits });
+            }
+            try w.writeAll("]\n");
+        }
+        try w.print("define internal i1 @zjar_is{d}(ptr %object) {{\n  %null = icmp eq ptr %object, null\n  br i1 %null, label %no, label %some\nno:\n  ret i1 false\nsome:\n", .{i});
+        if (t.classes != null) {
+            try w.print(
+                \\  %type = load ptr, ptr %object
+                \\  %at = getelementptr i8, ptr %type, i64 48
+                \\  %number = load i64, ptr %at
+                \\  %byte = lshr i64 %number, 3
+                \\  %set = getelementptr i8, ptr @zjar_xs{d}, i64 %byte
+                \\  %bits = load i8, ptr %set
+                \\  %low = trunc i64 %number to i8
+                \\  %bit = and i8 %low, 7
+                \\  %moved = lshr i8 %bits, %bit
+                \\  %is = trunc i8 %moved to i1
+                \\  ret i1 %is
+                \\
+            , .{i});
+        } else if (t.name[0] == '[') {
+            try w.print("  %type = load ptr, ptr %object\n  %is = icmp eq ptr %type, @zjar_t{c}{d}\n  ret i1 %is\n", .{ t.name[t.name.len - 1], t.name.len - 1 });
+        } else try w.writeAll("  ret i1 true\n");
+        try w.print(
+            \\}}
+            \\define internal void @zjar_cast{d}(ptr %object) {{
+            \\  %null = icmp eq ptr %object, null
+            \\  %is = call i1 @zjar_is{d}(ptr %object)
+            \\  %passes = or i1 %null, %is
+            \\  br i1 %passes, label %done, label %throw
+            \\done:
+            \\  ret void
+            \\throw:
+            \\  call void @zjar_uncaught_cast(ptr %object, ptr @zjar_xn{d})
+            \\  unreachable
+            \\}}
+            \\
+            \\
+        , .{ i, i, i });
+    }
 }
 
 /// Initializes a class (JVMS 5.5). The mark is set first, so code that the
@@ -394,6 +455,16 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                 try w.print(", ptr @zjar_m{d}_{d})\n", .{ index, a.message });
             },
             .new_object => |n| try w.print("  %v{d} = call ptr @zjar_new_object(ptr @zjar_c{d})\n", .{ n.dst, n.class }),
+            .check_cast => |c| {
+                try w.print("  call void @zjar_cast{d}(ptr ", .{c.index});
+                try writeVal(w, f, c.object);
+                try w.writeAll(")\n");
+            },
+            .instance_of => |c| {
+                try w.print("  %v{d}.bit = call i1 @zjar_is{d}(ptr ", .{ c.dst, c.index });
+                try writeVal(w, f, c.object);
+                try w.print(")\n  %v{d} = zext i1 %v{d}.bit to i32\n", .{ c.dst, c.dst });
+            },
             .array_load => |a| {
                 try emitElement(w, f, index, a);
                 try emitLoad(w, a);

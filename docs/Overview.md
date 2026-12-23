@@ -45,7 +45,7 @@ since.
 
 ## What is not there
 
-These are refused today: casts, arrays of objects, objects that could
+These are refused today: arrays of objects, objects that could
 form a cycle, strings, exception handlers, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
 and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
 

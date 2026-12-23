@@ -1,0 +1,6 @@
+Main.classes:(Ljava/lang/Object;)I * instanceof
+Main.others:(Ljava/lang/Object;)I * instanceof
+Main.use:(Ljava/lang/Object;)I * instanceof checkcast
+Main.cast:(Ljava/lang/Object;)Lcom/example/Main$Base; * checkcast
+Main.ints:(Ljava/lang/Object;)[I * checkcast
+Main.narrow:(Lcom/example/Main$Named;)I * checkcast

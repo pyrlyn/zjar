@@ -111,6 +111,7 @@ const supported = blk: {
         0xb6, // invokevirtual in this JAR, or PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
         0xb9, // invokeinterface in this JAR
+        0xc0, 0xc1, // checkcast instanceof
     };
     for (ops) |op| table[op] = true;
     break :blk table;

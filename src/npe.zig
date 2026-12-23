@@ -178,7 +178,8 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
     var pops: usize = 0;
     var pushes: usize = 0;
     switch (op) {
-        .nop, .iinc, .goto, .ret => {},
+        // Java names what was cast.
+        .nop, .iinc, .goto, .ret, .check_cast => {},
         .iconst, .fconst, .null, .push_out, .new_object => pushes = 1,
         .lconst, .dconst => pushes = 2,
         .load => |v| pushes = v.ty.slots(),
@@ -203,7 +204,7 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
             pops = n.sizes;
             pushes = 1;
         },
-        .narrow, .array_length => {
+        .narrow, .array_length, .instance_of => {
             pops = 1;
             pushes = 1;
         },

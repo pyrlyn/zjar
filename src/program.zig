@@ -81,6 +81,16 @@ pub const Class = struct {
     table: []const ?usize = &.{},
 };
 
+/// What a cast or `instanceof` asks of an object that is not null.
+pub const Test = struct {
+    /// Of a class or an array.
+    name: []const u8,
+    /// Indices into `Program.classes`: the classes of the objects that pass.
+    /// The program makes no objects of others that would. Null for an array,
+    /// which only has its own type, and for `java/lang/Object`.
+    classes: ?[]const usize,
+};
+
 /// A method that objects of different classes may have different versions of.
 pub const Selector = struct {
     /// Where the call finds the one to run. The first slot, which is not read,
@@ -120,6 +130,7 @@ pub const Program = struct {
     /// The first one is `java/lang/Object`.
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
+    tests: []const Test = &.{},
     inits: []const ClassInit = &.{},
     /// Runs before `main`. Index into `inits`.
     main_init: ?usize = null,
@@ -287,6 +298,7 @@ const Plan = struct {
     instantiated: std.ArrayList(usize) = .empty,
     called: std.ArrayList(Called) = .empty,
     called_at: std.AutoHashMapUnmanaged(Called.Key, usize) = .empty,
+    test_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     walks: usize = 0,
 
     /// Adds the version of each method that the program calls for objects of
@@ -337,6 +349,25 @@ const Plan = struct {
             }
         }
         for (p.classes.items, tables) |*class, table| class.table = table.items;
+        return out;
+    }
+
+    fn addTest(p: *Plan, name: []const u8) !usize {
+        return (try p.test_at.getOrPut(p.arena, name)).index;
+    }
+
+    fn typeTests(p: *Plan, world: *const Classes) ![]const Test {
+        const out = try p.arena.alloc(Test, p.test_at.count());
+        for (p.test_at.keys(), out) |name, *check| {
+            check.* = .{ .name = name, .classes = null };
+            if (name[0] == '[' or std.mem.eql(u8, name, object_name)) continue;
+            const wanted = world.find(name).?;
+            var passing: std.ArrayList(usize) = .empty;
+            for (p.instantiated.items) |index| {
+                if ((try world.supersOf(index)).set.isSet(wanted)) try passing.append(p.arena, world.list[index].class.?);
+            }
+            check.classes = passing.items;
+        }
         return out;
     }
 
@@ -423,6 +454,7 @@ pub fn load(
             .fields = result.fields,
             .classes = result.classes,
             .selectors = result.selectors,
+            .tests = result.tests,
             .inits = result.inits,
             .main_init = result.main_init,
             .skipped = result.skipped,
@@ -438,6 +470,7 @@ const Inner = struct {
     fields: []const StaticField = &.{},
     classes: []const Class = &.{},
     selectors: []const Selector = &.{},
+    tests: []const Test = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
     skipped: bool = false,
@@ -591,8 +624,9 @@ fn loadInner(
                 },
                 else => {},
             }
-            if (in.op == .call and in.op.call.throws()) {
-                // There is an object of the class, so it was initialized.
+            // There is an object of the class, so it was initialized, or the
+            // instruction does not need that.
+            if (in.op == .check_cast or in.op == .instance_of or in.op == .call and in.op.call.throws()) {
                 try link(gpa, diag, &world, &plan, target.class_index);
                 continue;
             }
@@ -628,6 +662,7 @@ fn loadInner(
     return .{
         .methods = methods.items,
         .selectors = selectors,
+        .tests = try plan.typeTests(&world),
         .fields = plan.fields.items,
         .classes = plan.classes.items,
         .inits = plan.inits.items,
@@ -700,6 +735,12 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .get_field, .put_field => |field| {
             const found = try resolveField(world, user, field.class_name, field.name, field.descriptor, false, op.* == .put_field);
             return .{ .class_index = found.class_index, .member_index = found.field_index };
+        },
+        .check_cast, .instance_of => |*cast| {
+            cast.index = try plan.addTest(cast.class_name);
+            const index = world.find(cast.class_name) orelse return null;
+            if (!classAccessible(&world.list[user.class_index].cf, &world.list[index].cf)) return error.IllegalAccess;
+            return .{ .class_index = index };
         },
         .new_object => |new| {
             // The verifier found the class in the JAR, unless it is `Object`.

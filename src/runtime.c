@@ -306,6 +306,7 @@ __attribute__((noreturn, cold)) void zjar_uncaught_index(int32_t index, int32_t 
 // The type of an array or another object. llvm_emit.zig writes these, and
 // knows the layout of the objects too.
 struct type {
+    // As in a class file.
     const char *name;
     // Of an element of an array, or of the whole object.
     size_t size;
@@ -317,9 +318,12 @@ struct type {
     // the start of the object.
     int64_t reference_count;
     const int32_t *references;
-    // The methods of a class follow. Only the compiled code reads them.
+    // For casts. The number and the methods of a class, which follow, are
+    // only read by the compiled code.
+    int64_t number;
 };
-_Static_assert(sizeof(struct type) == 48, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 56, "llvm_emit.zig");
+_Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
 
 struct object {
     const struct type *type;
@@ -337,6 +341,39 @@ _Static_assert(sizeof(struct object) == 16, "program.zig");
 _Static_assert(offsetof(struct object, count) == 8, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, length) == 16, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, elements) == 24, "llvm_emit.zig");
+
+static void put_name(const char *name) {
+    for (; *name != 0; name++) putc(*name == '/' ? '.' : *name, stderr);
+}
+
+// Whether the class comes with Java and not from the JAR.
+static bool is_builtin(const char *name) {
+    return name[0] == '[' || strcmp(name, "java/lang/Object") == 0;
+}
+
+static const char builtin[] = "module java.base of loader 'bootstrap'";
+static const char from_jar[] = "unnamed module of loader 'app'";
+
+__attribute__((noreturn, cold)) void zjar_uncaught_cast(const struct object *object, const char *target) {
+    const char *name = object->type->name;
+    start_uncaught(false);
+    fputs("java.lang.ClassCastException: class ", stderr);
+    put_name(name);
+    fputs(" cannot be cast to class ", stderr);
+    put_name(target);
+    fputs(" (", stderr);
+    put_name(name);
+    if (is_builtin(name) == is_builtin(target)) {
+        fputs(" and ", stderr);
+        put_name(target);
+        fprintf(stderr, " are in %s)\n", is_builtin(name) ? builtin : from_jar);
+    } else {
+        fprintf(stderr, " is in %s; ", is_builtin(name) ? builtin : from_jar);
+        put_name(target);
+        fprintf(stderr, " is in %s)\n", is_builtin(target) ? builtin : from_jar);
+    }
+    exit(1);
+}
 
 // Calls `with` for everything that the object holds, also for null. How deep
 // this can go is known when the program is compiled: an array has at most 255

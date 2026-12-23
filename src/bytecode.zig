@@ -495,6 +495,13 @@ pub const Access = struct {
     message: []const u8 = "",
 };
 
+pub const TypeTest = struct {
+    /// Of a class in the JAR, `Object` or an array of primitive types.
+    class_name: []const u8,
+    /// Index into `Program.tests`, filled by the loader.
+    index: usize = 0,
+};
+
 pub const InstOp = union(enum) {
     nop,
     null,
@@ -507,6 +514,8 @@ pub const InstOp = union(enum) {
     },
     get_field: Field,
     put_field: Field,
+    check_cast: TypeTest,
+    instance_of: TypeTest,
     /// `sizes` is how many lengths are on the stack: `multianewarray` makes the
     /// arrays in the array too.
     new_array: struct { class_name: []const u8, sizes: u8 = 1 },
@@ -1284,6 +1293,17 @@ fn exec(
             }
             try w.push(made);
             return .{ .new_object = .{ .class_name = name } };
+        },
+        0xc0, 0xc1 => {
+            const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);
+            const ty = classTy(world, name);
+            if (try w.popObject() == .foreign or ty == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            if (in.op == 0xc1) {
+                try w.push(.int);
+                return .{ .instance_of = .{ .class_name = name } };
+            }
+            try w.push(ty);
+            return .{ .check_cast = .{ .class_name = name } };
         },
         0xb7 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
