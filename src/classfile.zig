@@ -5,7 +5,7 @@
 //! reference is checked for range and kind, names and descriptors are
 //! validated, and attribute lengths must match their contents. It does not
 //! decode instructions; the verifier does that from `Code.code`. The caller
-//! enforces the M1 build requirement of version 61.0. The parser checks
+//! enforces the versions that `build` accepts. The parser checks
 //! that it can read the format and that the declared version allows the
 //! constants used, so `inspect` can report other readable versions.
 //!
@@ -184,6 +184,14 @@ pub const ClassFile = struct {
 
     pub fn superName(cf: *const ClassFile) ?[]const u8 {
         return if (cf.super_class == 0) null else cf.className(cf.super_class);
+    }
+
+    /// The contents of an attribute of the class. One that is later than the
+    /// version of the class file means nothing.
+    pub fn attribute(cf: *const ClassFile, known: Parser.Known) ?[]const u8 {
+        if (!known.applies(.class, cf.major)) return null;
+        for (cf.attributes) |a| if (std.mem.eql(u8, a.name, @tagName(known))) return a.data;
+        return null;
     }
 
     pub fn findMethod(cf: *const ClassFile, name: []const u8, descriptor: []const u8) ?*const Method {
@@ -1340,6 +1348,18 @@ fn expectSpecError(expected: anyerror, spec: T.Spec) !void {
     var diag: Diagnostic = .{};
     try t.expectError(expected, parseSpec(&arena, spec, &diag));
     try t.expect(diag.offset != null);
+}
+
+test "an attribute counts from its version on" {
+    const attributes = [_]Attribute{ .{ .name = "NestHost", .data = "ab", .offset = 0 }, .{ .name = "Record", .data = "", .offset = 0 } };
+    var cf: ClassFile = undefined;
+    cf.attributes = &attributes;
+    for ([_]u16{ 54, 55, 59, 60 }, [_]bool{ false, true, true, true }, [_]bool{ false, false, false, true }) |major, nest, record| {
+        cf.major = major;
+        try t.expectEqual(nest, cf.attribute(.NestHost) != null);
+        try t.expectEqual(record, cf.attribute(.Record) != null);
+        try t.expect(cf.attribute(.InnerClasses) == null);
+    }
 }
 
 test "baseline class parses" {

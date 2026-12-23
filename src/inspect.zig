@@ -14,10 +14,6 @@ const program = @import("program.zig");
 const diagnostic = @import("diagnostic.zig");
 const safe = @import("text.zig").safe;
 
-/// M1 builds require version 61.0 (Java 17) for every class in the JAR.
-/// Inspection also reports other versions the parser can read.
-pub const baseline_major: u16 = program.java_17_major;
-
 pub const Diagnostic = struct {
     /// The file that the error concerns, if any.
     at: diagnostic.Location = .{},
@@ -190,8 +186,8 @@ pub fn run(
         else if (major >= 56 and minor != 0)
             // JVMS 4.1: from major 56 on, only 0 and 65535 are defined.
             try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} is not valid (minor must be 0 or 65535)", .{ major, minor }))
-        else if (major != baseline_major)
-            try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} (build accepts only {d}.0)", .{ major, minor, baseline_major }));
+        else if (major < program.min_major or major > program.max_major)
+            try notes.append(gpa, try std.fmt.allocPrint(gpa, "class-file version {d}.{d} (build accepts {d}.0 to {d}.0)", .{ major, minor, program.min_major, program.max_major }));
     }
 
     try out.writeAll("notes:\n");
@@ -488,7 +484,7 @@ test "entry-point problems are reported as notes" {
 }
 
 test "milestone 1 refusals are reported as notes" {
-    const old = try testClass("a/Old", 52, 0, null);
+    const old = try testClass("a/Old", 50, 0, null);
     defer t.allocator.free(old);
     const preview = try testClass("a/Preview", 61, 0xffff, null);
     defer t.allocator.free(preview);
@@ -505,7 +501,7 @@ test "milestone 1 refusals are reported as notes" {
     const report = try inspectToString(bytes, .{}, &diag);
     defer t.allocator.free(report);
     try t.expect(std.mem.indexOf(u8, report, "Main-Class a.Missing has no entry a/Missing.class") != null);
-    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 52.0 (build accepts only 61.0)\n") != null);
+    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 50.0 (build accepts 51.0 to 61.0)\n") != null);
     try t.expect(std.mem.indexOf(u8, report, "preview class files") != null);
     try t.expect(std.mem.indexOf(u8, report, "a/Misnamed.class declares class a/Other") != null);
 }

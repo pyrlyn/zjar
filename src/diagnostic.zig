@@ -153,7 +153,6 @@ pub fn kindOf(err: anyerror) Kind {
         => .entry_point,
 
         error.UnsupportedClassVersion,
-        error.ClassVersionNotBaseline,
         => .version,
 
         error.ArchiveTooLarge,
@@ -251,7 +250,7 @@ test "compiler errors have stable CLI exit codes" {
         .{ error.TruncatedClassFile, 2 },
         .{ error.MainMethodNotFound, 2 },
         .{ error.UnsupportedOpcode, 3 },
-        .{ error.ClassVersionNotBaseline, 3 },
+        .{ error.UnsupportedClassVersion, 3 },
         .{ error.ToolchainMissing, 4 },
         .{ error.ToolchainFailed, 4 },
         .{ error.BadMachO, 4 },

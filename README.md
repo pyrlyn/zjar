@@ -13,7 +13,7 @@ The documentation is an Obsidian vault that starts at [docs/Home.md](docs/Home.m
 - From `main`, `inspect` and `build` decode bytecode and verify the supported subset: instruction bounds, branch targets, local indexes, stack merges against `StackMapTable`, and `invokestatic` targets in the JAR and its class path. Missing or inconsistent frames at reachable branch targets are errors. The verifier does not synthesize frames. `inspect` lists the reachable methods. A malformed method and a valid but unsupported instruction are different errors.
 - The classes of a program can be in several files: JARs and directories that `Class-Path` or `--class-path` names, in the order in which Java searches them ([class path](docs/support.md#class-path)). From a multi-release JAR come the classes for Java 17.
 - `zjar build app.jar -o app` lowers that subset to LLVM IR and produces an arm64 Mach-O. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
-- The report lists entries, the entry point (`public static void main(String[])` of `Main-Class` or `--main-class`), methods, class-file versions and the things milestone 1 refuses (versions other than the Java 17 baseline, preview classes) or cannot load (a class stored under another name, a missing or non-static `main`).
+- The report lists entries, the entry point (`public static void main(String[])` of `Main-Class` or `--main-class`), methods, class-file versions and the things milestone 1 refuses (class files older than Java 7 or newer than Java 17, preview classes) or cannot load (a class stored under another name, a missing or non-static `main`).
 - `inspect` and `build` describe a problem with the same words: the JAR entry, the manifest line, the class and method, the bytecode or class-file offset, then the kind of error (damaged input, invalid entry point, incompatible class-file version, unsupported input, unsupported host, toolchain failure, I/O error). Nothing is written to stdout when inspection fails.
 - The fixtures are built from Java source at test time. Their native builds are compared with the reference JVM (stdout, stderr, exit status).
 
@@ -110,7 +110,7 @@ The supported instructions are the ones marked in `src/opcode.zig` and listed in
 
 The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply to current builds.
 
-- `build` requires Java 17 class-file version 61.0 for every class in the JAR. `inspect` can report other readable versions.
+- `build` accepts [class files of Java 7 to 17](docs/support.md#class-file-versions) (versions 51 to 61). `inspect` can report other readable versions.
 - The host and target are macOS arm64. There is no `--target` option.
 - [Strings](docs/support.md#strings) are constants and the arguments of `main`. They can be stored, passed, compared with `==`, cast, printed and put together with `+`. Many [methods of `String`](docs/support.md#strings) work, as `substring`, `indexOf`, `replace` and `join`, and so do `switch` and [`StringBuilder` and `StringBuffer`](docs/support.md#stringbuilder). So do the constructors of `String` that do not take a `byte[]`. Other methods are not supported yet.
 - An [`enum`](docs/support.md#enums) works, but not its `valueOf`.

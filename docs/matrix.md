@@ -9,7 +9,7 @@ tags:
 
 The matrix that [plan.md](../plan.md) section 4 asks for. [[support]] has the exact rules for what compiles. This note lists the rest too, so that nothing in the Java 17 class-file format is missing without a word.
 
-It describes class-file version 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
+It describes class-file versions 51.0 to 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
 
 ## Levels
 
@@ -71,7 +71,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 
 | Feature | Level | Note |
 | --- | --- | --- |
-| Class files of version 61.0 | tested | [[support#Input]] |
+| Class files of versions 51.0 to 61.0 | tested | [[support#Class-file versions]] |
+| Class files of versions 45 to 50, preview features | recognized | Refused with exit code 3 |
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |

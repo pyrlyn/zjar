@@ -36,7 +36,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
 | Archive | One JAR and its [class path](#class-path); stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages; [`Multi-Release`](#multi-release-jars) | `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
-| Class files | Version 61.0 (Java 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
+| Class files | [Versions 51 to 61](#class-file-versions) (Java 7 to 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
@@ -47,6 +47,18 @@ The entry point is the `main` that `java -jar` runs: the public `main(String[])`
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
 Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
+
+### Class-file versions
+
+`build` accepts the class files of Java 7 (51.0) to Java 17 (61.0), also in one program. Below version 56 the minor version has no meaning. From 56 on it must be 0 (JVMS 4.1), so classes with preview features are refused. The program behaves as in Java 17, whatever the versions are. These rules depend on the version of the class file:
+
+- A static, default or private method of an interface, and a call of a static one, need version 52 (JVMS 4.6, 4.9.1).
+- A nest counts from version 55 on and a record from version 60 on. In older classes these attributes mean nothing (JVMS 4.7).
+- `ACC_STRICT` is allowed below version 61 and changes nothing, because every calculation is strict in Java 17 (JVMS 2.8).
+
+Java 17 also runs older classes. Their code can lack the types that the verifier needs, and Java then infers them (JVMS 4.10.2). zjar does not, so it refuses these versions.
+
+Java 17 lets a class below version 53 set its own final fields in any of its methods. zjar refuses that in each version (`IllegalAccess`).
 
 ### Class path
 
@@ -60,7 +72,7 @@ A program can use the classes of other files: those that `Class-Path` in the man
 | Sealed packages | A package in one file | A package of a sealed JAR (`Sealed` in any section of its manifest) with classes of another file in the program. Java throws a `SecurityException` (`SealedPackage`) |
 | Size | 1000 files, 1 GiB in all | More (`ClassPathTooLong`) |
 
-zjar reads from the other files the classes that the program can name: those in the class constants, the fields and the methods of a class that it has read. The rest of such a file may be damaged or of another version. All classes of the program's own JAR must be well formed and of version 61.0, as without a class path.
+zjar reads from the other files the classes that the program can name: those in the class constants, the fields and the methods of a class that it has read. The rest of such a file may be damaged or of another version. All classes of the program's own JAR must be well formed and of a version from 51 to 61, as without a class path.
 
 The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, come from there only (`src/platform_packages.txt`). As in Java, a class of such a package in a file is never loaded.
 

@@ -76,14 +76,17 @@ check_binary() {
 
 # Compiles the fixture in $1 and packs $2/$3.jar. Gen.java, if there is one,
 # first writes classes with bytecode that javac does not produce. It uses the
-# copy of ASM inside the pinned JDK.
+# copy of ASM inside the pinned JDK. The file release has the version of Java
+# to compile for, if it is not 17.
 fixture_jar() {
+    release=17
+    [ ! -f "$1/release" ] || release=$(cat "$1/release")
     mkdir -p "$2/classes"
     if [ -f "$1/Gen.java" ]; then
         java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$1/Gen.java" "$2/classes"
     fi
     # shellcheck disable=SC2046
-    javac --release 17 -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    javac --release "$release" -Xlint:-options -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
     jar --create --file "$2/$3.jar" --date "$jar_date" \
         --main-class com.example.Main -C "$2/classes" .
 }
@@ -231,7 +234,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -306,8 +309,8 @@ check_fixture() {
                 || fail "$suite/$name: inspect did not reach $method"
         done
     fi
-    grep -Eqx '  61\.0: [0-9]+ class\(es\)' "$work/inspect.stdout" \
-        || fail "$suite/$name: inspect did not report class-file version 61.0"
+    grep -Eqx "  $((release + 44))\.0: [0-9]+ class\(es\)" "$work/inspect.stdout" \
+        || fail "$suite/$name: inspect did not report class-file version $((release + 44)).0"
     if grep -q '^  - ' "$work/inspect.stdout"; then
         fail "$suite/$name: unexpected inspect notes: $(grep '^  - ' "$work/inspect.stdout")"
     fi
@@ -585,16 +588,38 @@ refuse_build 2 no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
 damaged_jar ancient 'substr($_, 7, 1) = "\x2c"'
 expect_failure 3 inspect "$neg/ancient.jar"
 grep -qF 'UnsupportedClassVersion' "$neg/stderr" || fail "inspect did not report the unsupported version"
-# Minor version 65535 marks preview features; major 60 is Java 16.
+# Minor version 65535 marks preview features; major 50 is Java 6.
 damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
-refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
-damaged_jar java-16 'substr($_, 7, 1) = "\x3c"'
-bounded "$zjar" inspect "$neg/java-16.jar" >"$neg/stdout" 2>"$neg/stderr" \
-    || fail "inspect failed on Java 16: $(cat "$neg/stderr")"
-[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 16 note to stderr"
-grep -qxF '  - class-file version 60.0 (build accepts only 61.0)' "$neg/stdout" \
-    || fail "inspect did not explain the Java 16 version mismatch: $(cat "$neg/stdout")"
-refuse_build 3 java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar minor 'substr($_, 4, 4) = "\x00\x01\x00\x38"'
+refuse_build 3 minor "$neg/minor.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar java-18 'substr($_, 7, 1) = "\x3e"'
+refuse_build 3 java-18 "$neg/java-18.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar java-6 'substr($_, 7, 1) = "\x32"'
+bounded "$zjar" inspect "$neg/java-6.jar" >"$neg/stdout" 2>"$neg/stderr" \
+    || fail "inspect failed on Java 6: $(cat "$neg/stderr")"
+[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 6 note to stderr"
+grep -qxF '  - class-file version 50.0 (build accepts 51.0 to 61.0)' "$neg/stdout" \
+    || fail "inspect did not explain the version of Java 6: $(cat "$neg/stdout")"
+refuse_build 3 java-6 "$neg/java-6.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+
+# Changes the version of Main.class in the fixture versions/$1.
+older_jar() {
+    rm -rf "$neg/classes"
+    cp -R "$out/versions/$1/classes" "$neg/classes"
+    perl -0777 -pe "substr(\$_, 4, 4) = pack('n2', $3, $2)" "$out/versions/$1/classes/com/example/Main.class" \
+        >"$neg/classes/com/example/Main.class"
+    jar --create --file "$neg/$1-$2.jar" --date "$jar_date" --main-class com.example.Main -C "$neg/classes" .
+}
+# Before version 56 any minor version is good.
+older_jar java-8 52 3
+bounded "$zjar" build "$neg/java-8-52.jar" -o "$neg/java-8" 2>"$neg/stderr" || fail "version 52.3: $(cat "$neg/stderr")"
+bounded "$neg/java-8" | cmp -s - "$out/versions/java-8/oracle.stdout" || fail "version 52.3: other output"
+# Nests begin with version 55, static methods of interfaces with version 52.
+older_jar java-11 54 0
+refuse_build 2 no-nest "$neg/java-11-54.jar" 'IllegalAccess'
+older_jar java-8 51 0
+refuse_build 2 no-interface-static "$neg/java-8-51.jar" 'malformed input'
 
 # A manifest without Main-Class.
 printf 'Created-By: test\n' >"$neg/manifest.txt"
@@ -754,12 +779,12 @@ perl -0777 -pe 's/seen in first/seen in third/' "$jars/first.jar" >"$jars/bad-cr
 head -c 40 "$paths/first/lib/Answer.class" >"$paths/bad-classes/lib/Answer.class"
 library_jar bad-class.jar "$paths/bad-classes"
 cp -R "$paths/first" "$paths/old"
-perl -0777 -pe 'substr($_, 7, 1) = "\x3c"' "$paths/first/lib/Answer.class" >"$paths/old/lib/Answer.class"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/first/lib/Answer.class" >"$paths/old/lib/Answer.class"
 library_jar old.jar "$paths/old"
 library_jar sealed-own.jar "$paths/own" 'Sealed: true'
 library_jar sealed-app.jar "$paths/app" 'Main-Class: com.example.Main' 'Sealed: true'
 cp -R "$paths/first" "$paths/old-named"
-perl -0777 -pe 'substr($_, 7, 1) = "\x3c"' "$paths/first/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/first/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
 library_jar old-named.jar "$paths/old-named"
 cp -R "$paths/first" "$paths/wrong/lib"
 cp "$paths/first/lib/More.class" "$paths/wrong/lib/Answer.class"

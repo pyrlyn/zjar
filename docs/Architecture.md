@@ -37,7 +37,7 @@ flowchart TD
    `--class-path` ([[support#Class path]]). The main class is that of `--main-class` or the
    manifest's `Main-Class`. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
 3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
-   through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
+   through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 51 to 61.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
 6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with

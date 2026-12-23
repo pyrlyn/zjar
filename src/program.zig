@@ -19,12 +19,15 @@ const construction = @import("construction.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
-pub const java_17_major: u16 = 61;
+/// The class files of Java 7 to 17. Older ones may need a verifier that
+/// infers types (JVMS 4.10.2).
+pub const min_major: u16 = 51;
+pub const max_major: u16 = 61;
 
 pub const Policy = struct {
-    /// `build` refuses every class that is not Java 17 (major 61, minor 0).
-    /// `inspect` leaves this false and keeps reporting other versions as notes.
-    require_java_17: bool = false,
+    /// `build` refuses the versions that `versionSupported` does not have.
+    /// `inspect` leaves this false and reports them as notes.
+    check_versions: bool = false,
     ownership: ?Ownership = null,
 };
 
@@ -226,7 +229,7 @@ pub const Program = struct {
     /// Index into `methods` of what prints an exception that nothing caught,
     /// if that calls methods of the program.
     report: ?usize = null,
-    /// The entry class is not major 61.0, so the subset was not checked.
+    /// The entry class has a version that `build` refuses, so the subset was not checked.
     skipped: bool = false,
 
     pub fn deinit(p: *Program) void {
@@ -899,7 +902,7 @@ fn loadInner(
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
 
-    if (policy.require_java_17) {
+    if (policy.check_versions) {
         // The classes of the other files count when the program uses them.
         for (loaded) |*c| if (c.container == null) try checkVersion(gpa, diag, c);
     }
@@ -919,7 +922,7 @@ fn loadInner(
         try publish(gpa, diag, .{ .entry = main_path, .class_name = main_binary_name });
         return error.EntryNotFound;
     };
-    if (!isBaseline(&loaded[entry_index].cf)) {
+    if (!versionSupported(&loaded[entry_index].cf)) {
         return .{ .skipped = true };
     }
     if (world.find(loaded[entry_index].cf.thisName()) != entry_index) {
@@ -1644,12 +1647,12 @@ fn refuseClass(gpa: Allocator, diag: *Diag, class: *const Loaded, err: anyerror)
 }
 
 fn checkVersion(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
-    if (!isBaseline(&class.cf)) {
+    if (!versionSupported(&class.cf)) {
         try publish(gpa, diag, .{
             .class = class,
             .class_file_offset = 6,
         });
-        return error.ClassVersionNotBaseline;
+        return error.UnsupportedClassVersion;
     }
 }
 
@@ -1914,12 +1917,12 @@ fn memberAccessible(world: *const Classes, from: *const classfile.ClassFile, to:
 fn nestHost(world: *const Classes, cf: *const classfile.ClassFile) []const u8 {
     if (cf.host) |host| return nestHost(world, &world.list[world.find(host).?].cf);
     const own = cf.thisName();
-    const claim = attribute(cf, "NestHost") orelse return own;
+    const claim = cf.attribute(.NestHost) orelse return own;
     if (claim.len != 2) return own;
     const host = classConstant(cf, std.mem.readInt(u16, claim[0..2], .big)) orelse return own;
     if (!samePackage(own, host)) return own;
     const host_cf = &world.list[world.find(host) orelse return own].cf;
-    const members = attribute(host_cf, "NestMembers") orelse return own;
+    const members = host_cf.attribute(.NestMembers) orelse return own;
     if (members.len < 2 or members.len != 2 + 2 * @as(usize, std.mem.readInt(u16, members[0..2], .big))) return own;
     var i: usize = 2;
     while (i < members.len) : (i += 2) {
@@ -1951,7 +1954,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
     const class = &world.list[world.find(name).?];
     const cf = &class.cf;
     const inner = innerClass(cf, class.library);
-    const local = attribute(cf, "EnclosingMethod") != null;
+    const local = cf.attribute(.EnclosingMethod) != null;
     const package = try binaryName(arena, packageOf(name));
     const access = inner.flags orelse cf.access_flags;
     var flags: u32 = 0;
@@ -1965,7 +1968,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         !local and inner.outer != null,
         local and inner.name != null,
         local and inner.name == null,
-        access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and attribute(cf, "Record") != null,
+        access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and cf.attribute(.Record) != null,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
     return .{ .texts = .{ full, try simpleName(arena, cf, class.library), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
 }
@@ -1973,7 +1976,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
 /// Without the classes that it is in. Empty for an anonymous class.
 pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile, in_library: bool) error{OutOfMemory}![]const u8 {
     const inner = innerClass(cf, in_library);
-    if (inner.outer != null or attribute(cf, "EnclosingMethod") != null) return inner.name orelse "";
+    if (inner.outer != null or cf.attribute(.EnclosingMethod) != null) return inner.name orelse "";
     const name = cf.thisName();
     const package = packageOf(name);
     return binaryName(arena, name[if (package.len == 0) 0 else package.len + 1..]);
@@ -1987,7 +1990,7 @@ fn canonicalName(world: *const Classes, name: []const u8) error{OutOfMemory}!?[]
     var at = name;
     for (0..world.list.len) |_| {
         const class = &world.list[world.find(at) orelse break];
-        if (attribute(&class.cf, "EnclosingMethod") != null) return null;
+        if (class.cf.attribute(.EnclosingMethod) != null) return null;
         const inner = innerClass(&class.cf, class.library);
         at = inner.outer orelse break;
         try parts.append(world.arena, inner.name orelse "");
@@ -2013,7 +2016,7 @@ fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
         const at = std.mem.lastIndexOfScalar(u8, cf.thisName(), '$') orelse return .{};
         return .{ .outer = cf.thisName()[0..at], .name = cf.thisName()[at + 1 ..] };
     }
-    const data = attribute(cf, "InnerClasses") orelse return .{};
+    const data = cf.attribute(.InnerClasses) orelse return .{};
     var i: usize = 2;
     while (i + 8 <= data.len) : (i += 8) {
         const at = std.mem.readInt(u16, data[i..][0..2], .big);
@@ -2026,11 +2029,6 @@ fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
         };
     }
     return .{};
-}
-
-fn attribute(cf: *const classfile.ClassFile, name: []const u8) ?[]const u8 {
-    for (cf.attributes) |a| if (std.mem.eql(u8, a.name, name)) return a.data;
-    return null;
 }
 
 fn classConstant(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
@@ -2054,8 +2052,9 @@ fn methodIndex(cf: *const classfile.ClassFile, name: []const u8, descriptor: []c
     return null;
 }
 
-fn isBaseline(cf: *const classfile.ClassFile) bool {
-    return cf.major == java_17_major and cf.minor == 0;
+/// Before version 56 a minor version means nothing (JVMS 4.1).
+pub fn versionSupported(cf: *const classfile.ClassFile) bool {
+    return cf.major >= min_major and cf.major <= max_major and (cf.major < 56 or cf.minor == 0);
 }
 
 fn publish(gpa: Allocator, diag: *Diag, loc: Loc) !void {
@@ -2186,7 +2185,7 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
     defer diag.deinit(t.allocator);
     var declaration = "acyclic com/example/Main\r\nacyclic [Lcom/example/Main;".*;
     const ownership: Ownership = .{ .path = "ownership", .text = CT.mutate(smith, &declaration) };
-    if (loadJar(bytes, "com.example.Main", .{ .require_java_17 = true, .ownership = ownership }, &diag)) |program| {
+    if (loadJar(bytes, "com.example.Main", .{ .check_versions = true, .ownership = ownership }, &diag)) |program| {
         var p = program;
         defer p.deinit();
         var arena = std.heap.ArenaAllocator.init(t.allocator);

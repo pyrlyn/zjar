@@ -43,9 +43,9 @@ pub fn compile(
     if (!link.hostSupported(builtin.cpu.arch, builtin.os.tag)) return error.WrongHost;
     const from_manifest = if (path.elements[0].manifest) |mf| mf.mainClass() else null;
     const main_name = main_override orelse from_manifest orelse return error.MainClassMissing;
-    var loaded = program.load(gpa, path, main_name, .{ .require_java_17 = true, .ownership = ownership }, &diag.program) catch |err| return err;
+    var loaded = program.load(gpa, path, main_name, .{ .check_versions = true, .ownership = ownership }, &diag.program) catch |err| return err;
     defer loaded.deinit();
-    if (loaded.skipped) return error.ClassVersionNotBaseline;
+    if (loaded.skipped) return error.UnsupportedClassVersion;
 
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();

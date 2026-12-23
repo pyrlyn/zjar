@@ -94,8 +94,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR.
 
 ## What a JAR must look like
 
-The JAR must have a `Main-Class` (or be given `--main-class`), contain only Java 17 class files
-(version 61.0), have its libraries on the class path, and keep all code reachable from `public static void main(String[])` inside the
+The JAR must have a `Main-Class` (or be given `--main-class`), contain only class files of Java 7 to 17
+(versions 51 to 61), have its libraries on the class path, and keep all code reachable from `public static void main(String[])` inside the
 supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
 
 The compiled program differs from the JVM in three documented ways: it reads and writes
