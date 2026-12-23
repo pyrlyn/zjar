@@ -67,6 +67,10 @@ public final class Main {
         for (long v : LONGS) longs(v);
         for (double v : DOUBLES) doubles(v);
         digits();
+        double nan = Double.longBitsToDouble(0xFFF8000000000123L);
+        float other = Float.intBitsToFloat(0xFFC00123);
+        System.out.println(Double.doubleToLongBits(nan) + " " + Double.doubleToRawLongBits(nan) + " " + Double.compare(nan, Double.NaN) + " " + Double.doubleToRawLongBits(Double.max(nan, Double.NaN)));
+        System.out.println(Float.floatToIntBits(other) + " " + Float.floatToRawIntBits(other) + " " + Float.compare(other, Float.NaN) + " " + Float.floatToRawIntBits(Float.max(1, other)));
         System.out.println(Integer.rotateLeft(5, Integer.MIN_VALUE) + " " + Integer.rotateRight(5, Integer.MIN_VALUE + 1) + " " + Long.rotateLeft(5, Integer.MIN_VALUE + 1) + " " + Long.rotateRight(5, Integer.MIN_VALUE));
         System.out.println(Byte.toUnsignedInt((byte) -1) + " " + Byte.toUnsignedLong((byte) -128) + " " + Short.toUnsignedInt((short) -1) + " " + Short.toUnsignedLong((short) 5));
         System.out.println(Boolean.logicalAnd(true, false) + " " + Boolean.logicalOr(true, false) + " " + Boolean.logicalXor(true, true));

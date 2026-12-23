@@ -1393,7 +1393,7 @@ void zjar_fill(struct array *boxes, const struct object *box_like, int32_t first
 
 // The value goes to `value` if the string is one.
 static bool parse(const struct array *string, int32_t radix, int64_t *value) {
-    if (string == NULL || radix < 2 || radix > 36) return false;
+    if (string == NULL) return false;
     const uint16_t *units = units_of(string);
     bool negative = string->length != 0 && units[0] == '-';
     int32_t i = negative || (string->length != 0 && units[0] == '+');
@@ -1527,7 +1527,7 @@ BITS(long, int64_t, uint64_t, 64, ll)
     } \
     int32_t zjar_is_infinite_##name(name v) { return v == INFINITY || v == -INFINITY; } \
     int32_t zjar_is_finite_##name(name v) { return v - v == 0; } \
-    name zjar_max_##name(name a, name b) { return a != a ? a : b != b ? b : zjar_compare_##name(a, b) > 0 ? a : b; } \
+    name zjar_max_##name(name a, name b) { return zjar_compare_##name(a, b) >= 0 ? a : b; } \
     name zjar_min_##name(name a, name b) { return a != a ? a : b != b ? b : zjar_compare_##name(a, b) < 0 ? a : b; }
 FLOATING(double, int64_t, 0x7FF8000000000000)
 FLOATING(float, int32_t, 0x7FC00000)
