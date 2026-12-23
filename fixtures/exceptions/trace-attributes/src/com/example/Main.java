@@ -25,6 +25,7 @@ public class Main {
         show(Ops::zero);
         show(Ops::zeroLater);
         show(Ops::zeroTwice);
+        show(Ops::zeroAfter);
         show(Ops::again);
         show(Ops::againLater);
         show(Ops::againElsewhere);
