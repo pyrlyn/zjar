@@ -26,6 +26,7 @@ option-last|../jars/second.jar|../jars/first.jar|java
 main-in-library|../jars/first.jar||java|lib.Holder
 main-in-option||../jars/first.jar|java|lib.Holder
 unsealed||../jars/unsealed.jar|java
+java-8|../jars/java-8.jar||java
 old-unused||../jars/second.jar:../jars/old.jar|java
 none|||3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
 no-slash|../classes||3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
@@ -50,7 +51,7 @@ multi-off||../jars/single.jar|java
 multi-app|||java|lib.Holder
 old-named||../jars/old-named.jar|java
 sealed-own||../jars/first.jar:../jars/sealed-own.jar|java|own.Start
-old-used||../jars/old.jar|3 ../jars/old.jar!/lib/Answer.class: lib/Answer: class-file offset 6: incompatible class-file version: ClassVersionNotBaseline
+old-used||../jars/old.jar|3 ../jars/old.jar!/lib/Answer.class: lib/Answer: class-file offset 6: incompatible class-file version: UnsupportedClassVersion
 platform||../jars/platform.jar|2 org/w3c/dom/Answer.class: org.w3c.dom.Answer: invalid entry point: EntryNotFound|org.w3c.dom.Answer
 platform-broken||../jars/bad-platform.jar|2 org/w3c/dom/Answer.class: org.w3c.dom.Answer: invalid entry point: EntryNotFound|org.w3c.dom.Answer
 platform-java||../jars/platform.jar|2 java/dim/Answer.class: java.dim.Answer: invalid entry point: EntryNotFound|java.dim.Answer
