@@ -68,6 +68,9 @@ const object_code =
     \\declare ptr @zjar_throw_range(i32, i32, i32) nounwind cold
     \\declare ptr @zjar_throw_part(i32, i32, i32) nounwind cold
     \\declare ptr @zjar_throw_join(ptr, ptr) nounwind cold
+    \\declare ptr @zjar_throw_start(i32, i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_place(i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_index(ptr, i32) nounwind cold
     \\declare zeroext i1 @zjar_joins_null(ptr, ptr) nounwind
     \\
     \\define internal void @zjar_retain(ptr %object) {
@@ -163,6 +166,45 @@ const object_code =
     \\  %late = icmp ugt i32 %offset, %most
     \\  %no = or i1 %long, %late
     \\  ret i1 %no
+    \\}
+    \\
+    \\define internal i1 @zjar_is_negative(i32 %size) {
+    \\  %is = icmp slt i32 %size, 0
+    \\  ret i1 %is
+    \\}
+    \\
+    \\define internal i1 @zjar_is_no_place(i32 %offset, i32 %length) {
+    \\  %late = icmp ugt i32 %offset, %length
+    \\  ret i1 %late
+    \\}
+    \\
+    \\; `struct builder` of runtime.c.
+    \\define internal i32 @zjar_builder_length(ptr %builder) {
+    \\  %at = getelementptr i8, ptr %builder, i64 24
+    \\  %count = load i32, ptr %at, !range !{i32 0, i32 -2147483648}
+    \\  ret i32 %count
+    \\}
+    \\
+    \\define internal i1 @zjar_builder_has_no(ptr %builder, i32 %index) {
+    \\  %count = call i32 @zjar_builder_length(ptr %builder)
+    \\  %outside = icmp uge i32 %index, %count
+    \\  ret i1 %outside
+    \\}
+    \\
+    \\define internal i32 @zjar_builder_char_at(ptr %builder, i32 %index) {
+    \\  %at = getelementptr i8, ptr %builder, i64 16
+    \\  %units = load ptr, ptr %at
+    \\  %unit = call i32 @zjar_char_at(ptr %units, i32 %index)
+    \\  ret i32 %unit
+    \\}
+    \\
+    \\define internal void @zjar_builder_set(ptr %builder, i32 %index, i32 %character) {
+    \\  %from = getelementptr i8, ptr %builder, i64 16
+    \\  %units = load ptr, ptr %from
+    \\  %at = call ptr @zjar_element(ptr %units, i32 %index, i64 2)
+    \\  %unit = trunc i32 %character to i16
+    \\  store i16 %unit, ptr %at
+    \\  ret void
     \\}
     \\
     \\define internal i1 @zjar_is_not_there(ptr %this, ptr %argument) {

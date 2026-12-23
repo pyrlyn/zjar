@@ -455,6 +455,21 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split` and `format`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
+#### StringBuilder
+
+`java/lang/StringBuilder` has its constructors and these methods, with the results and exceptions of Java 17:
+
+- `append` and `insert` in every form except `append(StringBuffer)`, `appendCodePoint`
+- `delete`, `deleteCharAt`, `replace`, `reverse`, `setCharAt`, `setLength`
+- `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
+- `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
+
+It implements `CharSequence` and `Comparable`. The other methods, as `codePointAt` and `chars`, are refused (`UnsupportedInvoke`), and so is `java/lang/StringBuffer` (`UnsupportedType`).
+
+One thing differs. When a program's own `CharSequence` is appended or inserted, zjar calls `charAt` once for each character before it changes the builder. Java changes it while it reads, and can read a character above U+00FF twice. A program sees this only if `charAt` throws in the middle of an `insert`, changes the same builder or counts its calls.
+
+#### Memory of strings
+
 A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
 
 #### Text of values
@@ -477,7 +492,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `stream-*`, `system-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `stream-*`, `system-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 
