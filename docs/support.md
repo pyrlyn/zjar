@@ -537,9 +537,29 @@ The tests of the other methods are the fixtures [`library/characters`](../fixtur
 
 `Math` has the same results as `StrictMath`. Java allows `Math` an error of one or two units in the last place in the functions of the last point, and a JVM can use that: Temurin 17 on arm64 gives another last digit for `Math.sin` or `Math.cos` for about 7 in 100 numbers, never more than one unit away. The other functions gave the same results there. So a program that prints `Math.sin(x)` in full can print another last digit than on a JVM; `StrictMath.sin(x)` prints the same.
 
-`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals` is refused.
+`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals` compares arrays as [`Arrays.deepEquals`](#methods-for-arrays) does.
 
-The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusals `objects-deep-equals` and `objects-hash` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusal `objects-hash` in [fixtures/negative](../fixtures/negative/).
+
+### Methods for arrays
+
+`java/util/Arrays` has these methods. Where Java has a form for a part of the array, from an index to another, zjar has it too. The exceptions for wrong arguments have Java's messages and come in Java's order.
+
+- For arrays of each primitive type: `toString`, `hashCode`, `equals`, `mismatch`, `compare`, `fill`, `copyOf` and `copyOfRange`. For all but `boolean[]` also `sort`, `parallelSort` and `binarySearch`, for `byte[]`, `short[]`, `int[]` and `long[]` also `compareUnsigned`, and for `int[]`, `long[]` and `double[]` also `setAll` and `parallelSetAll`.
+- For arrays of objects: `toString`, `hashCode`, `equals`, `fill`, `copyOf`, `copyOfRange`, `sort`, `parallelSort` and `binarySearch` with and without a `Comparator`, `setAll`, `parallelSetAll`, `deepToString`, `deepHashCode` and `deepEquals`.
+
+The methods whose names begin with `parallel` do their work in one thread. Java allows that.
+
+Sorting objects is stable. Up to 31 elements, it compares the same elements in the same order as Java, so a comparator that prints or throws does so at the same time. With 32 or more, zjar sorts both halves and merges them, where Java looks for parts that are already sorted. The result is the same if the comparator keeps to its contract. These things can differ from Java then:
+
+- the order in which the comparator is called, and so which of several exceptions comes first and where the elements are after it. None is lost.
+- a comparator that contradicts itself gives some order. Java can throw an `IllegalArgumentException` with the message "Comparison method violates its general contract!", but does not promise to.
+
+These are refused: `asList`, `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
+
+`System.arraycopy` copies between any two arrays, also within one array. It throws what Java throws, with the same message, for null, for something that is no array, for types that do not fit and for places outside of the array. If an element does not fit the other array, those before it are copied (JLS 10.5 has the same check for one element). One message can differ: for arrays of two types where no object of the program has the one, zjar can say that an element does not fit where Java says that the types do not.
+
+The tests are the fixtures [`library/arrays`](../fixtures/library/arrays/src/com/example/Main.java), [`library/array-parts`](../fixtures/library/array-parts/src/com/example/Main.java), [`library/array-sorting`](../fixtures/library/array-sorting/src/com/example/Main.java) and [`library/array-errors`](../fixtures/library/array-errors/src/com/example/Main.java), and the refusals `arrays-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Casts and instanceof
 

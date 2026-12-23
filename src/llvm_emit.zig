@@ -73,6 +73,11 @@ const object_code =
     \\declare ptr @zjar_throw_at(i32, i32) nounwind cold
     \\declare ptr @zjar_throw_index(ptr, i32) nounwind cold
     \\declare ptr @zjar_throw_not_locked(ptr) nounwind cold
+    \\declare ptr @zjar_throw_slice(i32, i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_copy(ptr, i32, ptr, i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_copy_start(ptr, i32, i32) nounwind cold
+    \\declare zeroext i1 @zjar_cannot_copy(ptr, i32, ptr, i32, i32) nounwind
+    \\declare zeroext i1 @zjar_has_no_start(ptr, i32, i32) nounwind
     \\declare zeroext i1 @zjar_is_not_locked(ptr) nounwind
     \\declare void @zjar_lock(ptr) nounwind
     \\declare void @zjar_unlock(ptr) nounwind
@@ -479,9 +484,9 @@ fn emitConstants(ir: *const lower.Ir, w: *std.Io.Writer, index: usize) std.Io.Wr
 const constant_count = 1 << 62;
 
 /// The checks of `checkcast` and `instanceof`. The number of a class is its
-/// bit in the set of those that pass. An array has the number of
-/// `java/lang/Object`, whose bit is never set.
+/// bit in the set of those that pass. Those of the arrays follow.
 fn emitTests(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.print("@zjar_type_count = constant i64 {d}\n", .{ir.classes.len + ir.arrays.len});
     for (ir.tests, 0..) |t, i| {
         try w.print("@zjar_xn{d} = private constant [{d} x i8] ", .{ i, t.name.len + 1 });
         try writeText(w, t.name);

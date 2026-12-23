@@ -781,11 +781,10 @@ static void retain(struct object *object) {
     if (object != NULL) object->count++;
 }
 
+struct array *zjar_copy_range(const struct array *array, int32_t from, int32_t to);
+
 struct array *zjar_clone_array(const struct array *array) {
-    struct array *copy = zjar_new_array(array->object.type, array->length);
-    memcpy(copy->elements, array->elements, (size_t)array->length * array->object.type->size);
-    each_reference(&copy->object, retain);
-    return copy;
+    return zjar_copy_range(array, 0, array->length);
 }
 
 static const struct type *enum_of(const struct object *constant) {
@@ -2204,6 +2203,399 @@ struct array *zjar_arguments(const struct type *array_type) {
     }
     return all;
 }
+
+// What `java.util.Arrays` and `System.arraycopy` do without calling a method of
+// an element. The second letter of the name of an array's type tells what its
+// elements are.
+static char elements_of(const struct array *array) {
+    return array->object.type->name[1];
+}
+
+static bool holds_references(const struct array *array) {
+    return array->object.type->holds != NULL;
+}
+
+int32_t zjar_array_kind(const struct array *object) {
+    if (object == NULL || object->object.type->name[0] != '[') return 0;
+    return holds_references(object) ? 2 : 1;
+}
+
+// The first of these elements that the other array cannot hold, or `count`. The
+// arrays have the same type or both hold references.
+static int32_t first_misfit(const struct array *from, int32_t at, const struct array *to, int32_t count) {
+    const struct type *type = to->object.type;
+    if (from->object.type == type) return count;
+    for (int32_t i = 0; i < count; i++) {
+        const struct object *element = ((struct object *const *)from->elements)[at + i];
+        if (element == NULL) continue;
+        int64_t number = element->type->number;
+        if ((type->holds[number / 8] >> number % 8 & 1) == 0) return i;
+    }
+    return count;
+}
+
+bool zjar_cannot_copy(const struct array *from, int32_t at, const struct array *to, int32_t put, int32_t count) {
+    return zjar_array_kind(from) == 0 || zjar_array_kind(to) == 0 || at < 0 || put < 0 || count < 0 ||
+        (int64_t)at + count > from->length || (int64_t)put + count > to->length ||
+        (from->object.type != to->object.type && (!holds_references(from) || !holds_references(to))) ||
+        first_misfit(from, at, to, count) != count;
+}
+
+// The arrays can be the same.
+void zjar_array_copy(const struct array *from, int32_t at, struct array *to, int32_t put, int32_t count) {
+    size_t size = from->object.type->size;
+    if (holds_references(from)) {
+        struct object **read = (struct object **)from->elements + at;
+        struct object **write = (struct object **)to->elements + put;
+        for (int32_t i = 0; i < count; i++) retain(read[i]);
+        for (int32_t i = 0; i < count; i++) {
+            if (write[i] != NULL && --write[i]->count == 0) zjar_free(write[i]);
+        }
+    }
+    memmove(to->elements + (size_t)put * size, from->elements + (size_t)at * size, (size_t)count * size);
+}
+
+static const char *word_of(char kind) {
+    switch (kind) {
+        case 'Z': return "boolean";
+        case 'B': return "byte";
+        case 'C': return "char";
+        case 'S': return "short";
+        case 'I': return "int";
+        case 'J': return "long";
+        case 'F': return "float";
+        case 'D': return "double";
+        default: return "object array";
+    }
+}
+
+static struct throwable *no_copy(const char *what, int64_t index, const struct array *array) {
+    struct text text = {0};
+    put_text(&text, "arraycopy: ");
+    put_text(&text, what);
+    put_long(&text, index);
+    put_text(&text, " out of bounds for ");
+    put_text(&text, word_of(elements_of(array)));
+    put_text(&text, "[");
+    put_long(&text, array->length);
+    put_text(&text, "]");
+    return made(array_index, &text);
+}
+
+static struct throwable *negative_copy(int32_t count) {
+    struct text text = {0};
+    put_text(&text, "arraycopy: length ");
+    put_long(&text, count);
+    put_text(&text, " is negative");
+    return made(array_index, &text);
+}
+
+static struct throwable *not_an_array(const char *which, const struct array *object) {
+    struct text text = {0};
+    put_text(&text, "arraycopy: ");
+    put_text(&text, which);
+    put_text(&text, " type ");
+    put_name(&text, object->object.type->name);
+    put_text(&text, " is not an array");
+    return made(array_store, &text);
+}
+
+// As HotSpot names the type of the elements, which are references.
+static void put_element_type(struct text *text, const struct array *array) {
+    const char *name = array->object.type->name + 1;
+    put_name(text, name[0] == 'L' ? name + 1 : name);
+    if (name[0] == 'L') text->length--;
+}
+
+extern const int64_t zjar_type_count;
+
+// Whether the first one can hold each object of the program that the other can.
+static bool holds_all_of(const struct array *array, const struct array *other) {
+    for (int64_t i = 0; i < (zjar_type_count + 7) / 8; i++) {
+        if (other->object.type->holds[i] & ~array->object.type->holds[i]) return false;
+    }
+    return true;
+}
+
+// Copies what comes before the first element that does not fit, as Java does.
+struct throwable *zjar_throw_copy(const struct array *from, int32_t at, struct array *to, int32_t put, int32_t count) {
+    if (from == NULL || to == NULL) return made(null_pointer, NULL);
+    if (zjar_array_kind(from) == 0) return not_an_array("source", from);
+    if (zjar_array_kind(to) == 0) return not_an_array("destination", to);
+    struct text text = {0};
+    if (from->object.type != to->object.type && (!holds_references(from) || !holds_references(to))) {
+        put_text(&text, "arraycopy: type mismatch: can not copy ");
+        put_text(&text, word_of(elements_of(from)));
+        put_text(&text, "[] into ");
+        put_text(&text, word_of(elements_of(to)));
+        put_text(&text, "[]");
+        return made(array_store, &text);
+    }
+    if (at < 0) return no_copy("source index ", at, from);
+    if (put < 0) return no_copy("destination index ", put, to);
+    if (count < 0) return negative_copy(count);
+    if ((int64_t)at + count > from->length) return no_copy("last source index ", (int64_t)at + count, from);
+    if ((int64_t)put + count > to->length) return no_copy("last destination index ", (int64_t)put + count, to);
+    zjar_array_copy(from, at, to, put, first_misfit(from, at, to, count));
+    bool narrower = holds_all_of(from, to);
+    put_text(&text, narrower ? "arraycopy: element type mismatch: can not cast one of the elements of " : "arraycopy: type mismatch: can not copy ");
+    put_element_type(&text, from);
+    put_text(&text, narrower ? "[] to the type of the destination array, " : "[] into ");
+    put_element_type(&text, to);
+    if (!narrower) put_text(&text, "[]");
+    return made(array_store, &text);
+}
+
+struct throwable *zjar_throw_slice(int32_t from, int32_t to, int32_t length) {
+    (void)length;
+    struct text text = {0};
+    put_text(&text, "Array index out of range: ");
+    put_long(&text, from < 0 ? from : to);
+    return made(array_index, &text);
+}
+
+bool zjar_has_no_start(const struct array *array, int32_t from, int32_t to) {
+    (void)to;
+    return from < 0 || from > array->length;
+}
+
+struct throwable *zjar_throw_copy_start(const struct array *array, int32_t from, int32_t to) {
+    (void)to;
+    return from < 0 ? no_copy("source index ", from, array) : negative_copy(array->length - from);
+}
+
+// A new array with these elements, and zeros after the last one.
+struct array *zjar_copy_range(const struct array *array, int32_t from, int32_t to) {
+    int32_t length = (int32_t)((uint32_t)to - (uint32_t)from);
+    struct array *copy = zjar_new_array(array->object.type, length);
+    int32_t there = array->length - from;
+    size_t size = array->object.type->size;
+    memcpy(copy->elements, array->elements + (size_t)from * size, (size_t)(there < length ? there : length) * size);
+    each_reference(&copy->object, retain);
+    return copy;
+}
+
+// An element that fits in an `int`.
+static int32_t int_at(const struct array *array, int32_t index) {
+    const char *elements = array->elements;
+    switch (elements_of(array)) {
+        case 'I': return ((const int32_t *)elements)[index];
+        case 'S': return ((const int16_t *)elements)[index];
+        case 'C': return ((const uint16_t *)elements)[index];
+        default: return ((const int8_t *)elements)[index];
+    }
+}
+
+static int64_t long_at(const struct array *array, int32_t index) {
+    return ((const int64_t *)array->elements)[index];
+}
+
+static float float_at(const struct array *array, int32_t index) {
+    return ((const float *)array->elements)[index];
+}
+
+static double double_at(const struct array *array, int32_t index) {
+    return ((const double *)array->elements)[index];
+}
+
+struct array *zjar_array_text(const struct array *array) {
+    if (array == NULL) {
+        put_text(&written, "null");
+        return zjar_text_end();
+    }
+    put_text(&written, "[");
+    for (int32_t i = 0; i < array->length; i++) {
+        if (i != 0) put_text(&written, ", ");
+        switch (elements_of(array)) {
+            case 'Z': zjar_text_boolean(int_at(array, i)); break;
+            case 'C': zjar_text_char(int_at(array, i)); break;
+            case 'J': zjar_text_long(long_at(array, i)); break;
+            case 'F': zjar_text_float(float_at(array, i)); break;
+            case 'D': zjar_text_double(double_at(array, i)); break;
+            default: zjar_text_int(int_at(array, i));
+        }
+    }
+    put_text(&written, "]");
+    return zjar_text_end();
+}
+
+// As `floatToIntBits` and `doubleToLongBits`, which know only one NaN.
+static int32_t bits_of_float(float v) {
+    int32_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    return v != v ? 0x7fc00000 : bits;
+}
+
+static int64_t bits_of_double(double v) {
+    int64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    return v != v ? INT64_C(0x7ff8000000000000) : bits;
+}
+
+int32_t zjar_array_hash(const struct array *array) {
+    if (array == NULL) return 0;
+    uint32_t hash = 1;
+    for (int32_t i = 0; i < array->length; i++) {
+        uint64_t bits;
+        switch (elements_of(array)) {
+            case 'Z': bits = int_at(array, i) != 0 ? 1231 : 1237; break;
+            case 'F': bits = (uint32_t)bits_of_float(float_at(array, i)); break;
+            case 'J': bits = (uint64_t)long_at(array, i); bits ^= bits >> 32; break;
+            case 'D': bits = (uint64_t)bits_of_double(double_at(array, i)); bits ^= bits >> 32; break;
+            default: bits = (uint64_t)int_at(array, i);
+        }
+        hash = 31 * hash + (uint32_t)bits;
+    }
+    return (int32_t)hash;
+}
+
+static int32_t order(int64_t one, int64_t other) {
+    return (one > other) - (one < other);
+}
+
+// As `Double.compare`: -0.0 is below 0.0, and NaN is above all others.
+static int32_t compare_doubles(double one, double other) {
+    if (one < other) return -1;
+    if (one > other) return 1;
+    return order(bits_of_double(one), bits_of_double(other));
+}
+
+// As the static `compare` or `compareUnsigned` of the wrapper class.
+static int32_t compare_elements(const struct array *one, int32_t at, const struct array *other, int32_t other_at, bool is_unsigned) {
+    switch (elements_of(one)) {
+        case 'J': {
+            uint64_t flip = is_unsigned ? UINT64_C(1) << 63 : 0;
+            return order((int64_t)((uint64_t)long_at(one, at) ^ flip), (int64_t)((uint64_t)long_at(other, other_at) ^ flip));
+        }
+        case 'F': return compare_doubles((double)float_at(one, at), (double)float_at(other, other_at));
+        case 'D': return compare_doubles(double_at(one, at), double_at(other, other_at));
+        case 'I':
+            if (is_unsigned) return order((uint32_t)int_at(one, at), (uint32_t)int_at(other, other_at));
+            return order(int_at(one, at), int_at(other, other_at));
+        default: {
+            int32_t mask = !is_unsigned ? -1 : elements_of(one) == 'B' ? 0xFF : 0xFFFF;
+            return (int_at(one, at) & mask) - (int_at(other, other_at) & mask);
+        }
+    }
+}
+
+// The first place where the two parts are not equal, or -1.
+static int32_t first_difference(const struct array *one, int32_t from, const struct array *other, int32_t other_from, int32_t count) {
+    for (int32_t i = 0; i < count; i++) {
+        if (compare_elements(one, from + i, other, other_from + i, false) != 0) return i;
+    }
+    return -1;
+}
+
+int32_t zjar_slices_mismatch(const struct array *one, int32_t from, int32_t to, const struct array *other, int32_t other_from, int32_t other_to) {
+    int32_t length = to - from, other_length = other_to - other_from;
+    int32_t both = length < other_length ? length : other_length;
+    int32_t at = first_difference(one, from, other, other_from, both);
+    return at < 0 && length != other_length ? both : at;
+}
+
+static int32_t compare_slices(const struct array *one, int32_t from, int32_t to, const struct array *other, int32_t other_from, int32_t other_to, bool is_unsigned) {
+    int32_t length = to - from, other_length = other_to - other_from;
+    int32_t at = first_difference(one, from, other, other_from, length < other_length ? length : other_length);
+    return at < 0 ? length - other_length : compare_elements(one, from + at, other, other_from + at, is_unsigned);
+}
+
+int32_t zjar_slices_compare(const struct array *one, int32_t from, int32_t to, const struct array *other, int32_t other_from, int32_t other_to) {
+    return compare_slices(one, from, to, other, other_from, other_to, false);
+}
+
+int32_t zjar_slices_compare_unsigned(const struct array *one, int32_t from, int32_t to, const struct array *other, int32_t other_from, int32_t other_to) {
+    return compare_slices(one, from, to, other, other_from, other_to, true);
+}
+
+static int32_t compare_arrays(const struct array *one, const struct array *other, bool is_unsigned) {
+    if (one == NULL || other == NULL) return (one != NULL) - (other != NULL);
+    return compare_slices(one, 0, one->length, other, 0, other->length, is_unsigned);
+}
+
+int32_t zjar_arrays_compare(const struct array *one, const struct array *other) {
+    return compare_arrays(one, other, false);
+}
+
+int32_t zjar_arrays_compare_unsigned(const struct array *one, const struct array *other) {
+    return compare_arrays(one, other, true);
+}
+
+int32_t zjar_arrays_equal(const struct array *one, const struct array *other) {
+    if (one == other) return true;
+    if (one == NULL || other == NULL || one->object.type != other->object.type || one->length != other->length) return false;
+    return first_difference(one, 0, other, 0, one->length) < 0;
+}
+
+void zjar_fill_int(struct array *array, int32_t from, int32_t to, int32_t v) {
+    char *elements = array->elements;
+    for (int32_t i = from; i < to; i++) {
+        switch (array->object.type->size) {
+            case 1: ((int8_t *)elements)[i] = (int8_t)v; break;
+            case 2: ((int16_t *)elements)[i] = (int16_t)v; break;
+            default: ((int32_t *)elements)[i] = v;
+        }
+    }
+}
+
+void zjar_fill_long(struct array *array, int32_t from, int32_t to, int64_t v) {
+    for (int32_t i = from; i < to; i++) ((int64_t *)array->elements)[i] = v;
+}
+
+void zjar_fill_float(struct array *array, int32_t from, int32_t to, float v) {
+    for (int32_t i = from; i < to; i++) ((float *)array->elements)[i] = v;
+}
+
+void zjar_fill_double(struct array *array, int32_t from, int32_t to, double v) {
+    for (int32_t i = from; i < to; i++) ((double *)array->elements)[i] = v;
+}
+
+// For qsort. Equal elements cannot be told apart, except that a NaN can have
+// other bits, which Java does not promise anything about.
+#define ORDER(name, type, compare) \
+    static int name(const void *one, const void *other) { \
+        return compare(*(const type *)one, *(const type *)other); \
+    }
+ORDER(order_bytes, int8_t, order)
+ORDER(order_chars, uint16_t, order)
+ORDER(order_shorts, int16_t, order)
+ORDER(order_ints, int32_t, order)
+ORDER(order_longs, int64_t, order)
+ORDER(order_floats, float, compare_doubles)
+ORDER(order_doubles, double, compare_doubles)
+
+void zjar_array_sort(struct array *array, int32_t from, int32_t to) {
+    int (*by)(const void *, const void *);
+    switch (elements_of(array)) {
+        case 'B': by = order_bytes; break;
+        case 'C': by = order_chars; break;
+        case 'S': by = order_shorts; break;
+        case 'I': by = order_ints; break;
+        case 'J': by = order_longs; break;
+        case 'F': by = order_floats; break;
+        default: by = order_doubles;
+    }
+    size_t size = array->object.type->size;
+    qsort(array->elements + (size_t)from * size, (size_t)(to - from), size, by);
+}
+
+// The steps are Java's, since the array may not be sorted.
+#define SEARCH(name, type, at, compare) \
+    int32_t name(const struct array *array, int32_t from, int32_t to, type key) { \
+        int32_t low = from, high = to - 1; \
+        while (low <= high) { \
+            int32_t middle = low + (high - low) / 2; \
+            int32_t is = compare(at(array, middle), key); \
+            if (is == 0) return middle; \
+            if (is < 0) low = middle + 1; \
+            else high = middle - 1; \
+        } \
+        return -(low + 1); \
+    }
+SEARCH(zjar_search_int, int32_t, int_at, order)
+SEARCH(zjar_search_long, int64_t, long_at, order)
+SEARCH(zjar_search_float, float, float_at, compare_doubles)
+SEARCH(zjar_search_double, double, double_at, compare_doubles)
 
 extern void zjar_entry(void);
 

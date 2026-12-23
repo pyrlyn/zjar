@@ -26,6 +26,7 @@ struct node {
 
 struct object **const zjar_roots[] = {NULL};
 const int64_t zjar_root_count = 0;
+const int64_t zjar_type_count = 0;
 
 // Nothing here throws.
 const struct type *const zjar_thrown_types[9] = {NULL};

@@ -16,6 +16,7 @@ const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
+const arrays = @import("arrays.zig");
 const acc = classfile.acc;
 
 pub const Entry = struct {
@@ -65,6 +66,8 @@ pub const Method = struct {
 pub const Op = union(enum) {
     /// An instruction without operands.
     byte: u8,
+    /// One for the local in this slot.
+    local: struct { opcode: u8, slot: u8 },
     /// `ldc_w` of a string.
     string: []const u8,
     /// Of the class with this name, or of this one.
@@ -640,11 +643,11 @@ fn valueOf(comptime descriptor: []const u8, comptime name: []const u8) Method {
 
 /// The static methods of `System` and `PrintStream` that give the two streams
 /// and write to one. Java has other fields, and a constructor that takes them.
-const system_methods = [_]Method{.{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
+const system_methods = [_]Method{ .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
     iconst_0,  standard, field(0xb3, system_out),
     iconst_1,  standard, field(0xb3, system_err),
     @"return",
-} } }};
+} } }, .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } } };
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
 const system_out = stream("out");
 const system_err = stream("err");
@@ -1647,6 +1650,13 @@ const objects_methods = checks('I') ++ checks('J') ++ [_]Method{
         .{ .string = "supplier.get()" },   static("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"),
         areturn,
     }),
+    computed("deepEquals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", &.{
+        aload_0,                                                                                        aload_1,           branch(if_acmpne, 0), iconst_1,
+        ireturn,                                                                                        target(0),         aload_0,              branch(ifnull, 1),
+        aload_1,                                                                                        branch(ifnull, 1), aload_0,              aload_1,
+        staticOf("java/util/Arrays", arrays.equal_elements, "(Ljava/lang/Object;Ljava/lang/Object;)Z"), ireturn,           target(1),            iconst_0,
+        ireturn,
+    }),
     helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
     helper("-outside", "(JJJI)Z", .{ .symbol = "zjar_outside_range" }),
     helper("-range", "(JJJI)Ljava/lang/String;", .{ .symbol = "zjar_bounds_text" }),
@@ -1741,7 +1751,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries;
+} ++ functions.entries ++ arrays.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -1921,6 +1931,10 @@ const Writer = struct {
             const opcode, const constant = switch (op) {
                 .byte => |byte| {
                     try out.append(w.arena, byte);
+                    continue;
+                },
+                .local => |local| {
+                    try out.appendSlice(w.arena, &.{ local.opcode, local.slot });
                     continue;
                 },
                 .string => |text| .{ 0x13, classfile.Constant{ .string = try w.add(.{ .utf8 = text }) } },

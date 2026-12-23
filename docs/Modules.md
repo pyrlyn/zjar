@@ -78,6 +78,11 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 `java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
 `classfile.zig` and `library.zig`.
 
+### arrays.zig
+
+[src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
+([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
+
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
