@@ -1,0 +1,2 @@
+Main.both:(D)V * invokevirtual dneg
+Main.random:(I)V arg=300 invokevirtual

@@ -39,7 +39,7 @@ flowchart TD
    through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
-6. `link.link` compiles the IR with `zig clang`, compiles a C entry shim and links with
+6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` and links with
    `zig cc`, then moves the result to the output path.
 
 `inspect` (`src/inspect.zig`) uses the same archive reader, manifest parser, class-file parser
@@ -79,17 +79,17 @@ stdout when inspection fails.
 - **A failed build leaves no artifact.** The linked file replaces the output path by a rename,
   and only after it has been checked to be a 64-bit arm64 Mach-O executable. The scratch
   directory is removed either way.
-- **Builds are repeatable.** The shim and object are linked with `-g0`, which keeps paths and
+- **Builds are repeatable.** The runtime and object are linked with `-g0`, which keeps paths and
   timestamps of the build machine out of the executable.
 - **No silent fallback.** Nothing selects a JVM, a JIT or another mode because compilation
   failed.
 
 ## Runtime of a compiled program
 
-There is no runtime library beyond a C shim that `link.zig` compiles into every executable. It
-defines `main`, which calls the compiled entry point `zjar_entry`, the two print functions
-behind `println(int)` and `println(long)`, and the function that reports a zero divisor and
-exits with status 1. The fixture tests check that the executable links only `libSystem`.
+There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
+into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
+print functions behind `println`, with the digits of Java 17 for `float` and `double`, and the
+function that reports a zero divisor and exits with status 1. The fixture tests check that the executable links only `libSystem`.
 
 ## Diagnostics
 

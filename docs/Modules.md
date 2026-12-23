@@ -80,8 +80,8 @@ depends on `lower.zig`, `bytecode.zig` and `text.zig`.
 
 ### link.zig
 
-[src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and the C shim to
-a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
+[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`).
 
@@ -135,8 +135,8 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | --- | --- |
 | `fixtures/m1/` | Milestone 1 programs: loops, branches, static calls, integer edge cases |
 | `fixtures/ints/` | Stack instructions, narrowing, wide locals, switches, `long`, division |
-| `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons and conversions |
-| `fixtures/floats/` | `float` arithmetic, remainder, comparisons and conversions |
+| `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons, conversions and printing |
+| `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/throws/` | Programs that end in an uncaught `ArithmeticException` from a zero divisor |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |

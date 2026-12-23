@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])` that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`; no static initializer, or an empty one | Other superclasses, any other static initializer |
 | Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println(int)` and `println(long)` | Every other method of `System.out`, also `println(double)`, `println(float)`, `println(char)`, `println(boolean)` and `println(String)` |
+| Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures.
 
@@ -103,7 +103,7 @@ A unit test compares these lists with the table in `src/opcode.zig`.
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
 | `0xb2` | `getstatic` | only `java/lang/System.out`, as the receiver of `println` |
-| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V` or `(J)V` |
+| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -215,7 +215,7 @@ The stack instructions work on `int`, `long`, `float` and `double` in every form
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. Arrays and fields of either type, `println(double)` and `println(float)` are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Arrays and fields of either type are refused.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -224,6 +224,8 @@ The stack instructions work on `int`, `long`, `float` and `double` in every form
 A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only there, as do `fcmpl` and `fcmpg`, and each becomes a pair of LLVM comparisons of which one accepts an unordered pair. `-0.0` equals `0.0`; dividing by them gives infinities of different signs.
 
 `d2i`, `d2l`, `f2i` and `f2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range. `l2f` is one LLVM `sitofp`, so the `long` is rounded once and not through a `double`. `d2f` is `fptrunc` and `f2d` is `fpext`. A `float` constant reaches LLVM as its 32 bits.
+
+`println(double)` and `println(float)` print what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
 
 Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
 

@@ -1,6 +1,6 @@
 //! Build an arm64 Mach-O using the Zig 0.17.1 executable that built zjar.
 //!
-//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles the C shim
+//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c
 //! and links the executable. Work happens in a new scratch directory next to
 //! the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
@@ -23,32 +23,7 @@ pub const LinkError = error{
     Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.RenameError ||
     Io.Cancelable || Io.UnexpectedError;
 
-// zjar_uncaught_div_by_zero prints the first line `java -jar` prints for an
-// uncaught ArithmeticException from a zero divisor, without the stack
-// trace, and exits with the JVM's status 1.
-const shim =
-    \\#include <stdio.h>
-    \\#include <stdint.h>
-    \\#include <stdlib.h>
-    \\void zjar_println_int(int32_t v) {
-    \\    printf("%d\n", (int)v);
-    \\    fflush(stdout);
-    \\}
-    \\void zjar_println_long(int64_t v) {
-    \\    printf("%lld\n", (long long)v);
-    \\    fflush(stdout);
-    \\}
-    \\__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
-    \\    fflush(stdout);
-    \\    fputs("Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n", stderr);
-    \\    exit(1);
-    \\}
-    \\extern void zjar_entry(void);
-    \\int main(void) {
-    \\    zjar_entry();
-    \\    return 0;
-    \\}
-;
+const runtime = @embedFile("runtime.c");
 
 /// M1 builds target the macOS arm64 host. The CLI has no target selector,
 /// so a different host results in WrongHost.
@@ -80,18 +55,18 @@ pub fn link(
 
     const ll = try std.fmt.allocPrint(gpa, "{s}/program.ll", .{scratch});
     defer gpa.free(ll);
-    const cc = try std.fmt.allocPrint(gpa, "{s}/shim.c", .{scratch});
+    const cc = try std.fmt.allocPrint(gpa, "{s}/runtime.c", .{scratch});
     defer gpa.free(cc);
     const bin = try std.fmt.allocPrint(gpa, "{s}/linked", .{scratch});
     defer gpa.free(bin);
     try cwd.writeFile(io, .{ .sub_path = ll, .data = ir });
-    try cwd.writeFile(io, .{ .sub_path = cc, .data = shim });
+    try cwd.writeFile(io, .{ .sub_path = cc, .data = runtime });
 
     try runTool(gpa, io, scratch, detail, &.{
         zig_exe, "clang", "-target", llvm_emit.triple, opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
     });
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "shim.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "runtime.c", "program.o", "-o", "linked",
     });
 
     const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {

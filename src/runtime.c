@@ -1,0 +1,287 @@
+// C code that link.zig compiles into every executable: `main`, the println
+// methods and the report of an uncaught ArithmeticException.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void zjar_println_int(int32_t v) {
+    printf("%d\n", (int)v);
+    fflush(stdout);
+}
+
+void zjar_println_long(int64_t v) {
+    printf("%lld\n", (long long)v);
+    fflush(stdout);
+}
+
+// println(double) and println(float) print what Double.toString and
+// Float.toString of Java 17 return. That is not always the shortest decimal
+// that reads back as the same value (Java 19 changed it), so neither printf
+// nor a shortest-digits algorithm gives the same text.
+
+// An unsigned integer, least significant word first. The largest one needed
+// is below 2^1090: 2^1074, for the smallest double, times small factors.
+enum { words = 36 };
+typedef struct {
+    uint32_t word[words];
+} big;
+
+static big shifted(uint64_t v, int by) {
+    big a = {{0}};
+    int at = by / 32;
+    a.word[at] = (uint32_t)(v << by % 32);
+    a.word[at + 1] = (uint32_t)(v << by % 32 >> 32);
+    if (by % 32 != 0) a.word[at + 2] = (uint32_t)(v >> (64 - by % 32));
+    return a;
+}
+
+static big times(big a, uint32_t factor) {
+    uint64_t carry = 0;
+    for (int i = 0; i < words; i++) {
+        carry += (uint64_t)a.word[i] * factor;
+        a.word[i] = (uint32_t)carry;
+        carry >>= 32;
+    }
+    return a;
+}
+
+static big sum(big a, const big *b) {
+    uint64_t carry = 0;
+    for (int i = 0; i < words; i++) {
+        carry += (uint64_t)a.word[i] + b->word[i];
+        a.word[i] = (uint32_t)carry;
+        carry >>= 32;
+    }
+    return a;
+}
+
+// b must not be larger than a.
+static big difference(big a, const big *b) {
+    uint64_t borrow = 0;
+    for (int i = 0; i < words; i++) {
+        uint64_t v = (uint64_t)a.word[i] - b->word[i] - borrow;
+        a.word[i] = (uint32_t)v;
+        borrow = v >> 63;
+    }
+    return a;
+}
+
+static uint64_t low64(const big *a) {
+    return (uint64_t)a->word[1] << 32 | a->word[0];
+}
+
+// Negative, zero or positive as a is less than, equal to or more than b.
+static int compare(const big *a, const big *b) {
+    for (int i = words - 1; i >= 0; i--) {
+        if (a->word[i] != b->word[i]) return a->word[i] < b->word[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+// Decimal digits d1 d2 d3 ... without trailing zeros; the value they stand
+// for is d1.d2d3... * 10^exponent.
+struct decimal {
+    char digits[24];
+    int count;
+    int exponent;
+};
+
+static void trim(struct decimal *d) {
+    while (d->count > 1 && d->digits[d->count - 1] == '0') d->count--;
+}
+
+// A whole number below 2^63 is printed from its integer value. When it has
+// `spare` more bits than the type's precision, as many low decimal digits as
+// 2^spare can fill are rounded away, a half upwards.
+static void whole(struct decimal *d, uint64_t v, int spare) {
+    int dropped = 0;
+    if (spare > 1) {
+        uint64_t unit = 1;
+        for (uint64_t limit = UINT64_C(1) << spare; limit / unit >= 10; unit *= 10) dropped++;
+        v = v / unit + (dropped > 0 && v % unit >= unit / 2);
+    }
+    d->count = snprintf(d->digits, sizeof d->digits, "%llu", (unsigned long long)v);
+    d->exponent = d->count - 1 + dropped;
+    trim(d);
+}
+
+static int min(int a, int b) {
+    return a < b ? a : b;
+}
+
+// The number of bits of 5^n, or 64 when it does not fit in 63 bits.
+static int bits_of_5_to(int n) {
+    if (n >= 27) return 64;
+    uint64_t v = 1;
+    while (n-- > 0) v *= 5;
+    return 64 - __builtin_clzll(v);
+}
+
+static int64_t wrap(uint64_t v, int width) {
+    return width == 32 ? (int32_t)v : (int64_t)v;
+}
+
+// Generates digits of odd * 2^twos until what is left, `rest`, is less than
+// the distance `half` = 2^half_twos within which a decimal reads back as the
+// same value, or until adding `half` reaches the next larger digit.
+//
+// Java 17 does this in int or long arithmetic when it expects the operands
+// to fit, and the sum of rest and half can overflow there. That changes the
+// last digit of some values between 1.9E25 and 3.9E25, for example, so the
+// two decisions are made at the same width and on the same scale here.
+static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos) {
+    // The tangent of log10 at 1.5 never lies below it: the exponent is right
+    // or one too high, and then the first digit is 0.
+    int log2 = 63 - __builtin_clzll(odd);
+    double significand = (double)odd / (double)(UINT64_C(1) << log2);
+    double estimate = (significand - 1.5) * 0.289529654 + 0.176091259 + (twos + log2) * 0.301029995663981;
+    d->exponent = (int)estimate;
+    if (d->exponent > estimate) d->exponent--;
+
+    // The value is rest / unit * 10^d->exponent, without a common factor 2.
+    int rest_tens = d->exponent < 0 ? -d->exponent : 0;
+    int unit_tens = d->exponent > 0 ? d->exponent : 0;
+    int rest_twos = twos + rest_tens;
+    half_twos += rest_tens;
+    int common = min(unit_tens, min(rest_twos, half_twos));
+    int rest_bits = log2 + 1 + rest_twos - common + bits_of_5_to(rest_tens);
+    int unit_bits = unit_tens - common + 1 + bits_of_5_to(unit_tens + 1);
+    int width = rest_bits < 32 && unit_bits < 32 ? 32 : rest_bits < 64 && unit_bits < 64 ? 64 : 0;
+    big rest = shifted(odd, rest_twos - common);
+    big half = shifted(1, half_twos - common);
+    big unit = shifted(1, unit_tens - common);
+    for (int i = 0; i < rest_tens; i++) {
+        rest = times(rest, 5);
+        half = times(half, 5);
+    }
+    for (int i = 0; i < unit_tens; i++) unit = times(unit, 5);
+
+    bool low, high;
+    d->count = 0;
+    do {
+        int digit = 0;
+        while (compare(&rest, &unit) >= 0) {
+            rest = difference(rest, &unit);
+            digit++;
+        }
+        // From here on for the next digit, so everything is ten times larger.
+        rest = times(rest, 10);
+        half = times(half, 10);
+        if (width == 0) {
+            big reach = sum(rest, &half), next = times(unit, 10);
+            low = compare(&rest, &half) < 0;
+            high = compare(&reach, &next) >= 0;
+        } else {
+            int64_t distance = wrap(low64(&half), width);
+            low = distance <= 0 || (int64_t)low64(&rest) < distance;
+            high = distance <= 0 || wrap(low64(&rest) + (uint64_t)distance, width) > (int64_t)(low64(&unit) * 10);
+        }
+        if (d->count == 0 && digit == 0 && !high) {
+            d->exponent--;
+            low = false;
+            continue;
+        }
+        d->digits[d->count++] = (char)('0' + digit);
+        // At least two digits here, so 4.9E-324 and not 5E-324.
+        if (d->count == 1 && (d->exponent < -3 || d->exponent >= 8)) low = high = false;
+    } while (!low && !high);
+
+    // Both the digits so far and the next larger ones may read back as the
+    // value: take the nearer, or the even one.
+    big twice = sum(rest, &rest), next = times(unit, 10);
+    int nearer = compare(&twice, &next);
+    bool odd_digit = (d->digits[d->count - 1] - '0') % 2 != 0;
+    if (high && (!low || nearer > 0 || (nearer == 0 && odd_digit))) {
+        int i = d->count - 1;
+        while (i > 0 && d->digits[i] == '9') d->digits[i--] = '0';
+        if (d->digits[i] == '9') {
+            d->digits[i] = '1';
+            d->exponent++;
+        } else {
+            d->digits[i]++;
+        }
+    }
+    trim(d);
+}
+
+// Prints a value whose magnitude is fraction * 2^exponent. `precision` is
+// the number of bits in the significand of the type.
+static void println_finite(bool negative, uint64_t fraction, int exponent, int precision) {
+    const char *sign = negative ? "-" : "";
+    if (fraction == 0) {
+        printf("%s0.0\n", sign);
+        return;
+    }
+    int zeros = __builtin_ctzll(fraction);
+    int bits = 64 - __builtin_clzll(fraction) + exponent;
+    struct decimal d;
+    if (exponent + zeros >= 0 && bits <= 63) {
+        whole(&d, fraction >> zeros << (exponent + zeros), bits - precision - 2);
+    } else {
+        // Half the distance to a neighbour. Below a power of two that one is
+        // half as far away, and Java 17 uses its distance on both sides.
+        bool power_of_two = fraction >> zeros == 1;
+        fractional(&d, fraction >> zeros, exponent + zeros, exponent - 1 - power_of_two);
+    }
+    if (d.exponent >= 7 || d.exponent < -3) {
+        printf("%s%c.%.*sE%d\n", sign, d.digits[0], d.count > 1 ? d.count - 1 : 1,
+               d.count > 1 ? d.digits + 1 : "0", d.exponent);
+    } else if (d.exponent < 0) {
+        printf("%s0.%.*s%.*s\n", sign, -d.exponent - 1, "00", d.count, d.digits);
+    } else {
+        int before = d.exponent + 1;
+        while (d.count <= before) d.digits[d.count++] = '0';
+        printf("%s%.*s.%.*s\n", sign, before, d.digits, d.count - before, d.digits + before);
+    }
+}
+
+void zjar_println_double(double v) {
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    int biased = (int)(bits >> 52) & 0x7ff;
+    uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
+    bool negative = bits >> 63 != 0;
+    if (biased == 0x7ff) {
+        puts(fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
+    } else if (biased == 0) {
+        println_finite(negative, fraction, -1074, 53);
+    } else {
+        println_finite(negative, fraction | UINT64_C(1) << 52, biased - 1075, 53);
+    }
+    fflush(stdout);
+}
+
+void zjar_println_float(float v) {
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    int biased = (int)(bits >> 23) & 0xff;
+    uint32_t fraction = bits & ((UINT32_C(1) << 23) - 1);
+    bool negative = bits >> 31 != 0;
+    if (biased == 0xff) {
+        puts(fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
+    } else if (biased == 0) {
+        println_finite(negative, fraction, -149, 24);
+    } else {
+        println_finite(negative, fraction | UINT32_C(1) << 23, biased - 150, 24);
+    }
+    fflush(stdout);
+}
+
+// Prints the first line `java -jar` prints for an uncaught
+// ArithmeticException from a zero divisor, without the stack trace, and
+// exits with the JVM's status 1.
+__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
+    fflush(stdout);
+    fputs("Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n", stderr);
+    exit(1);
+}
+
+extern void zjar_entry(void);
+
+int main(void) {
+    zjar_entry();
+    return 0;
+}

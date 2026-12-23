@@ -98,7 +98,7 @@ const supported = blk: {
         0xaa, 0xab, // tableswitch lookupswitch
         0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
         0xb2, // getstatic, only java/lang/System.out
-        0xb6, // invokevirtual, only PrintStream.println of int or long
+        0xb6, // invokevirtual, only PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
     };
     for (ops) |op| table[op] = true;
