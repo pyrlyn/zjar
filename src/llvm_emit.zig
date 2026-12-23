@@ -31,6 +31,7 @@
 
 const std = @import("std");
 const lower = @import("lower.zig");
+const classfile = @import("classfile.zig");
 const bytecode = @import("bytecode.zig");
 const program = @import("program.zig");
 const safe = @import("text.zig").safe;
@@ -41,12 +42,12 @@ pub const triple = "arm64-apple-macosx15.0.0";
 pub const zig_target = "aarch64-macos.15.0";
 
 const object_code =
-    \\@zjar_args = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\@zjar_out = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\
     \\declare noalias nonnull ptr @zjar_new_array(ptr, i32) nounwind
     \\declare noalias nonnull ptr @zjar_new_arrays(ptr, i32, ...) nounwind
     \\declare noalias nonnull ptr @zjar_new_object(ptr) nounwind
+    \\declare noalias nonnull ptr @zjar_arguments(ptr, ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
@@ -155,16 +156,17 @@ const object_code =
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\n");
+    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\ndeclare void @zjar_println_string(ptr)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.fields, 0..) |f, i| {
         try w.print("; {f}.{f}\n@zjar_s{d} = internal global ", .{ safe(f.class_name), safe(f.name), i });
-        if (f.ty == .ref) try w.writeAll("ptr null\n") else try w.print("i{d} {d}\n", .{ @as(u32, 32) * f.ty.slots(), f.bits });
+        if (f.string) |string| try w.print("ptr @zjar_l{d}\n", .{string}) else if (f.ty == .ref) try w.writeAll("ptr null\n") else try w.print("i{d} {d}\n", .{ @as(u32, 32) * f.ty.slots(), f.bits });
     }
     try emitRoots(ir, w);
     try w.writeAll(object_code);
     try emitTypes(ir, w);
+    try emitStrings(ir, w);
     try emitTests(ir, w);
     try w.print("@zjar_thrown_types = constant [{d} x ptr] [", .{ir.thrown.len});
     for (ir.thrown, 0..) |class, i| {
@@ -179,16 +181,18 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
     for (ir.inits, 0..) |init, i| if (ir.catches) try emitCatchingInit(w, i, init) else try emitInit(w, i, init);
     for (ir.funcs, 0..) |f, i| try emitFunc(w, i, f, ir.catches);
-    // `main` has no parameters here and no result.
+    // `main` has no result.
     try w.writeAll("define void @zjar_entry() {\nentry:\n");
+    if (ir.args) |args| try w.print("  %args = call ptr @zjar_arguments(ptr @zjar_t{d}, ptr @zjar_c{d})\n", .{ args.array, args.string });
+    const args = if (ir.args != null) "ptr %args" else "";
     if (ir.catches) {
         if (ir.main_init) |init| try w.print("  %failed = call ptr @zjar_init{d}()\n  %fails = icmp ne ptr %failed, null\n  br i1 %fails, label %uncaught, label %run\nrun:\n", .{init});
-        try w.print("  %thrown = call ptr @zjar_f{d}()\n  %throws = icmp ne ptr %thrown, null\n  br i1 %throws, label %uncaught, label %done\nuncaught:\n  %exception = phi ptr ", .{ir.main_func});
+        try w.print("  %thrown = call ptr @zjar_f0({s})\n  %throws = icmp ne ptr %thrown, null\n  br i1 %throws, label %uncaught, label %done\nuncaught:\n  %exception = phi ptr ", .{args});
         if (ir.main_init != null) try w.writeAll("[ %failed, %entry ], [ %thrown, %run ]") else try w.writeAll("[ %thrown, %entry ]");
         return w.writeAll("\n  call void @zjar_uncaught(ptr %exception)\n  unreachable\ndone:\n  ret void\n}\n");
     }
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}()\n", .{init});
-    try w.print("  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
+    try w.print("  call void @zjar_f0({s})\n  ret void\n}}\n", .{args});
 }
 
 /// The static fields that hold objects. At `--opt none` the runtime looks
@@ -246,6 +250,25 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
     try w.writeAll("\n");
 }
+
+/// The string constants, as `struct array` in runtime.c with the characters in
+/// UTF-16. Each has more counts than a program can take away.
+fn emitStrings(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    for (ir.strings, 0..) |text, i| {
+        var units: usize = 0;
+        for (text) |byte| units += @intFromBool(byte & 0xc0 != 0x80);
+        try w.print("@zjar_l{d} = internal global {{ ptr, i64, i32, i32, [{d} x i8] }} {{ ptr @zjar_c{d}, i64 {d}, i32 {d}, i32 0, [{d} x i8] c\"", .{ i, 2 * units, ir.args.?.string, constant_count, units, 2 * units });
+        var at: usize = 0;
+        while (at < text.len) {
+            const unit = classfile.nextUnit(text, &at);
+            try w.print("\\{X:0>2}\\{X:0>2}", .{ unit & 0xff, unit >> 8 });
+        }
+        try w.writeAll("\" }\n");
+    }
+}
+
+/// `constant_count` in runtime.c.
+const constant_count = 1 << 62;
 
 /// The checks of `checkcast` and `instanceof`. The number of a class is its
 /// bit in the set of those that pass. An array has the number of
@@ -710,7 +733,7 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func, catches: bool) std.I
                 try w.writeAll(")\n");
             },
             .println => |p| {
-                try w.print("  call void @zjar_println_{s}({s} ", .{ @tagName(p.ty), tyName(p.ty) });
+                try w.print("  call void @zjar_println_{s}({s} ", .{ if (p.ty == .ref) "string" else @tagName(p.ty), tyName(p.ty) });
                 try writeVal(w, f, p.arg);
                 try w.writeAll(")\n");
             },
@@ -845,7 +868,8 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
         // every NaN of a float. The bits themselves are exact.
         .fconst => |bits| try w.print("bitcast (i32 {d} to float)", .{bits}),
         .null => try w.writeAll("null"),
-        .stand_in => |what| try w.print("@zjar_{t}", .{what}),
+        .string => |index| try w.print("@zjar_l{d}", .{index}),
+        .out => try w.writeAll("@zjar_out"),
         .inst => try w.print("%v{d}", .{id}),
     }
 }

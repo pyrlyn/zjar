@@ -46,8 +46,8 @@ since.
 ## What is not there
 
 These are refused today: objects that could
-form a cycle that no ownership file answers, strings, exception messages, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
-and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
+form a cycle that no ownership file answers, the methods of strings, exception messages, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
+and threads. [[support#Input]] lists the refusals precisely.
 
 ## Planned
 

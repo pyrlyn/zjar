@@ -27,7 +27,8 @@ const classfile = @import("classfile.zig");
 const npe = @import("npe.zig");
 const opcode = @import("opcode.zig");
 const program = @import("program.zig");
-const throwable = @import("library.zig").throwable;
+const library = @import("library.zig");
+const throwable = library.throwable;
 
 pub const VerifyError = error{
     TruncatedInstruction,
@@ -545,6 +546,9 @@ pub const InstOp = union(enum) {
     dconst: u64,
     /// The bits, as for a double.
     fconst: u32,
+    /// The constant in modified UTF-8. `index` is into `Program.strings`,
+    /// filled by the loader.
+    string: struct { text: []const u8, index: usize = 0 },
     load: Var,
     store: Var,
     iinc: struct { local: u16, by: i16 },
@@ -563,6 +567,7 @@ pub const InstOp = union(enum) {
     push_out,
     get_static: StaticField,
     put_static: StaticField,
+    /// `ref` prints a string.
     println: Prim,
     call: Call,
     throw: struct {
@@ -595,8 +600,7 @@ pub const Inst = struct {
 };
 
 /// Whether the compiled program can have values of every type in the
-/// descriptor. `main(String[])` is not such a method; the loader admits it
-/// separately.
+/// descriptor.
 fn acceptsDescriptor(world: *const program.Classes, desc: []const u8) bool {
     if (desc.len < 3 or desc[0] != '(') return false;
     var i: usize = 1;
@@ -1088,6 +1092,10 @@ fn exec(
                 try w.pushPrim(.float);
                 return .{ .fconst = cf.constants[index].float };
             }
+            if (index != 0 and index < cf.constants.len and cf.constants[index] == .string) {
+                try w.push(.{ .object = library.string });
+                return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
+            }
             const v = try intConstant(cf, index, spot, code, in);
             try w.push(.int);
             return .{ .iconst = v };
@@ -1498,9 +1506,11 @@ fn exec(
                 .float
             else if (std.mem.eql(u8, m.descriptor, "(D)V"))
                 .double
+            else if (std.mem.eql(u8, m.descriptor, "(Ljava/lang/String;)V"))
+                .ref
             else
                 return mark(spot, code, in, error.UnsupportedInvoke);
-            try w.popPrim(ty);
+            if (ty == .ref) try w.popDescriptor("Ljava/lang/String;") else try w.popPrim(ty);
             switch (try w.pop()) {
                 .foreign => |name| if (!std.mem.eql(u8, name, print_stream)) return mark(spot, code, in, error.BadStack),
                 .null => return mark(spot, code, in, error.UnsupportedType),
@@ -1769,7 +1779,7 @@ fn intConstant(
     if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
     return switch (cf.constants[index]) {
         .integer => |v| v,
-        .string, .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
+        .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
         else => mark(spot, code, in, error.BadConstant),
     };
 }

@@ -136,6 +136,8 @@ pub const StaticField = struct {
     /// The value of its `ConstantValue` attribute, or 0. No instruction can
     /// see that it is there before the class is initialized.
     bits: u64,
+    /// The same for a string: index into `Program.strings`.
+    string: ?usize = null,
 };
 
 /// What initializing one class runs (JVMS 5.5), once, on the first use.
@@ -150,6 +152,7 @@ pub const ClassInit = struct {
 
 pub const Program = struct {
     arena: std.heap.ArenaAllocator,
+    /// The first one is `main`.
     methods: []VerifiedMethod,
     fields: []const StaticField = &.{},
     /// The first one is `java/lang/Object`.
@@ -157,6 +160,10 @@ pub const Program = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    /// The string constants, in modified UTF-8. No two are the same.
+    strings: []const []const u8 = &.{},
+    /// What the runtime makes for `main`.
+    args: ?Args = null,
     /// The weak fields that code reads or writes, as the ownership file names
     /// them.
     weak: []const []const u8 = &.{},
@@ -173,6 +180,13 @@ pub const Program = struct {
     pub fn deinit(p: *Program) void {
         p.arena.deinit();
     }
+};
+
+pub const Args = struct {
+    /// Index into `Program.arrays` of `String[]`.
+    array: usize,
+    /// Index into `Program.classes` of `String`.
+    string: usize,
 };
 
 pub const Thrown = [std.enums.values(library.Thrown).len]?usize;
@@ -353,6 +367,7 @@ const Plan = struct {
     /// Names of the weak fields, for `Program.weak`.
     weak: std.ArrayList([]const u8) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
+    string_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     walks: usize = 0,
     catches: bool = false,
 
@@ -420,6 +435,10 @@ const Plan = struct {
         return out;
     }
 
+    fn addString(p: *Plan, text: []const u8) !usize {
+        return (try p.string_at.getOrPut(p.arena, text)).index;
+    }
+
     fn addTest(p: *Plan, name: []const u8) !usize {
         return (try p.test_at.getOrPut(p.arena, name)).index;
     }
@@ -479,14 +498,18 @@ const Plan = struct {
                 .class_name = cf.thisName(),
                 .name = field.name,
                 .ty = bytecode.Elem.ofDescriptor(field.descriptor).prim(),
-                .bits = initialValue(cf, field),
+                .bits = 0,
             });
+            const made = &p.fields.items[known.value_ptr.*];
+            switch (initialValue(cf, field) orelse return known.value_ptr.*) {
+                .bits => |bits| made.bits = bits,
+                .string => |text| made.string = try p.addString(text),
+            }
         }
         return known.value_ptr.*;
     }
 
-    /// Lays out the objects of a class whose superclasses `link` has checked:
-    /// first the fields of the superclass, then its own.
+    /// The number of a weak field in the messages of the runtime.
     fn addWeak(p: *Plan, class: *const Loaded, index: usize) !usize {
         const field = &class.cf.fields[index];
         const name = try std.fmt.allocPrint(p.arena, "{s}.{s}:{s}", .{ class.cf.thisName(), field.name, field.descriptor });
@@ -495,6 +518,8 @@ const Plan = struct {
         return p.weak.items.len - 1;
     }
 
+    /// Lays out the objects of a class whose superclasses `link` has checked:
+    /// first the fields of the superclass, then its own.
     fn addClass(p: *Plan, world: *const Classes, index: usize) !usize {
         var chain: std.ArrayList(usize) = .empty;
         var at: ?usize = index;
@@ -554,6 +579,8 @@ pub fn load(
             .selectors = result.selectors,
             .arrays = result.arrays,
             .tests = result.tests,
+            .strings = result.strings,
+            .args = result.args,
             .weak = result.weak,
             .inits = result.inits,
             .main_init = result.main_init,
@@ -574,6 +601,8 @@ const Inner = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    strings: []const []const u8 = &.{},
+    args: ?Args = null,
     weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
@@ -702,6 +731,13 @@ fn loadInner(
     var plan: Plan = .{ .arena = arena };
     try plan.classes.append(arena, .{ .name = object_name, .super = null, .size = header_size, .references = &.{} });
     _ = try plan.addMethod(main);
+    // `main` gets an array of strings, and a constant is one too.
+    const string = world.find(library.string).?;
+    const args: Args = .{
+        .string = try plan.addClass(&world, string),
+        .array = try plan.addArray("[L" ++ library.string ++ ";", 1, main),
+    };
+    try plan.addObjects(&world, string);
     // The launcher initializes the class it was given, also when that class
     // inherits main.
     try initialize(gpa, diag, &world, &plan, entry_index);
@@ -805,6 +841,8 @@ fn loadInner(
         .selectors = selectors,
         .arrays = plan.arrays.items,
         .tests = try plan.typeTests(&world),
+        .strings = plan.string_at.keys(),
+        .args = args,
         .weak = plan.weak.items,
         .fields = plan.fields.items,
         .classes = plan.classes.items,
@@ -891,6 +929,10 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .check_cast, .instance_of => |*cast| {
             cast.index = try plan.addTest(cast.class_name);
             return namedClass(world, user, cast.class_name);
+        },
+        .string => |*string| {
+            string.index = try plan.addString(string.text);
+            return null;
         },
         .new_array => |*new| {
             new.index = try plan.addArray(new.class_name, new.sizes, user);
@@ -1059,15 +1101,6 @@ fn checkInterfaces(gpa: Allocator, diag: *Diag, world: *const Classes, user: *co
 
 const Cycle = struct { class: *const Loaded, fields: []const u8 };
 
-/// Objects that refer to each other in a circle keep their counts and are
-/// never freed. Nothing says yet which field should not count, so a program
-/// in which that could happen is refused (docs/arc-weak-policy.md, rule 3).
-///
-/// The graph has a node for each class and array that the program makes
-/// objects of, which leads to the types of its fields or elements, and a node
-/// for each type, which leads to the objects that a field of that type can
-/// hold. A strongly connected component is a possible cycle. The result names
-/// the fields in the first one.
 /// Marks what the lines of an ownership file declare:
 ///
 ///     com/example/Node.parent:Lcom/example/Tree; weak
@@ -1178,6 +1211,15 @@ const Graph = struct {
     }
 };
 
+/// Objects that refer to each other in a circle keep their counts and are
+/// never freed. A program in which that could happen is refused, unless its
+/// ownership file answers it (docs/arc-weak-policy.md, rule 3).
+///
+/// The graph has a node for each class and array that the program makes
+/// objects of, which leads to the types of its fields or elements, and a node
+/// for each type, which leads to the objects that a field of that type can
+/// hold. A strongly connected component is a possible cycle. The result names
+/// the fields in the first one.
 fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     const arena = world.arena;
     const n = world.list.len;
@@ -1325,17 +1367,19 @@ fn checkVersion(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
 
 /// The value of a static field before `<clinit>` runs, as stored: narrowed
 /// and as the bits of its type (JVMS 4.7.2).
-fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) u64 {
+fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) ?union(enum) { bits: u64, string: []const u8 } {
     const data = for (field.attributes) |a| {
         if (std.mem.eql(u8, a.name, "ConstantValue")) break a.data;
-    } else return 0;
-    return switch (cf.constants[std.mem.readInt(u16, data[0..2], .big)]) { // the parser checked the kind
+    } else return null;
+    const bits: u64 = switch (cf.constants[std.mem.readInt(u16, data[0..2], .big)]) { // the parser checked the kind
         .integer => |v| @as(u32, @bitCast(if (bytecode.Narrow.ofResult(field.descriptor)) |to| to.of(v) else v)),
         .long => |v| @bitCast(v),
         .float => |bits| bits,
         .double => |bits| bits,
-        else => 0,
+        .string => |text| return .{ .string = cf.utf8(text) },
+        else => unreachable,
     };
+    return .{ .bits = bits };
 }
 
 /// Resolves a field (JVMS 5.4.3.2): the class itself, then its interfaces,
@@ -1511,7 +1555,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
 }
 
 fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
-    if (constructor) return world.list[index].library;
+    if (constructor or world.list[index].library) return world.list[index].library;
     return isSubclass(world, index, world.find(library.throwable).?);
 }
 
@@ -1642,7 +1686,9 @@ test "an array that can hold itself is refused" {
             var p = program;
             defer p.deinit();
             try t.expect(!case[1]);
-            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[0].name);
+            // The first array type is that of main's arguments.
+            try t.expectEqual(2, p.arrays.len);
+            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[1].name);
         } else |err| {
             try t.expect(case[1]);
             try t.expectEqual(error.PossibleCycle, err);

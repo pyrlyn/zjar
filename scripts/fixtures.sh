@@ -230,7 +230,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -263,7 +263,7 @@ check_fixture() {
     fi
 
     status=0
-    bounded java -Xint -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
+    bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
     if [ -n "$exception" ]; then
         [ "$status" = 1 ] || fail "$suite/$name: Java exited $status, expected 1 for an uncaught exception"
@@ -411,7 +411,30 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits "$out"/objects/object-arrays/hits "$out"/exceptions/handlers/hits "$out"/exceptions/unusual/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits "$out"/objects/object-arrays/hits "$out"/exceptions/handlers/hits "$out"/exceptions/unusual/hits "$out"/strings/literals/hits "$out"/strings/constant-value/hits || fail "incomplete instruction coverage"
+
+# The same program with arguments: none, empty, longer than one byte per
+# character, and bytes that are not UTF-8, which become U+FFFD.
+work="$out/strings/arguments"
+broken=$(printf 'a\377b\300\200\355\240\200\342\202')
+long=$(printf '\340\200\200\360\200\200\200\364\220\200\200')
+euro=$(printf '\303\251\342\202\254\360\237\230\200')
+while IFS= read -r list; do
+    eval "set -- $list"
+    bounded env LC_ALL=en_US.UTF-8 java -jar "$work/arguments.jar" "$@" >"$work/args.oracle" || fail "strings/arguments: Java exited $?"
+    [ "$(head -n 1 "$work/args.oracle")" = "$#" ] || fail "strings/arguments: Java did not get $# arguments"
+    for opt in none speed; do
+        sandboxed "$work/native-$opt" "$@" >"$work/args.stdout" 2>"$work/args.stderr" || fail "strings/arguments: native exit $? ($list)"
+        cmp -s "$work/args.oracle" "$work/args.stdout" || fail "strings/arguments: wrong stdout for $list (--opt $opt)"
+        [ ! -s "$work/args.stderr" ] || fail "strings/arguments: $(cat "$work/args.stderr")"
+    done
+done <<'EOF'
+''
+one
+one two three
+"$euro" "$broken" "$long" -version '' ' a  b '
+EOF
+echo "fixtures: ok: main gets the arguments of the command line"
 
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
@@ -605,7 +628,7 @@ BadDeclaration|com/example/Main$Node.previous:Lcom/example/Main$Node;
 BadDeclaration|acyclic [Lcom/example/Main$Node
 NoSuchClass|com/example/Gone.previous:Lcom/example/Main$Node; weak
 NoSuchClass|acyclic java/lang/Object
-NoSuchClass|acyclic [Ljava/lang/String;
+NoSuchClass|acyclic [Ljava/lang/Integer;
 NoSuchField|com/example/Main$Node.previous:Lcom/example/Main$Tree; weak
 NoSuchField|com/example/Main$Root.parent:Lcom/example/Main$Tree; weak
 StaticField|com/example/Main.kept:Lcom/example/Main$Tree; weak

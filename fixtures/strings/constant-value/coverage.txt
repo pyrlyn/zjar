@@ -1,0 +1,3 @@
+Ops.get:()Ljava/lang/String; getstatic
+Ops.name:()Ljava/lang/String; ldc_w
+Ops.plain:()Ljava/lang/String; getstatic

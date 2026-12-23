@@ -1,11 +1,11 @@
 //! The classes of the Java library that a program can use as if they were in
-//! its JAR: what the JVM throws, and what `javac` and small programs need to
-//! throw and catch.
+//! its JAR: strings, what the JVM throws, and what `javac` and small programs
+//! need to throw and catch.
 //!
 //! Each is written here as the class file that would say the same, so the
-//! rest of the compiler treats it like any other. It has a constructor without
-//! parameters and no other method. There are no strings yet, so the message
-//! is a field that only the runtime sets and prints.
+//! rest of the compiler treats it like any other. An exception has a
+//! constructor without parameters and no other method, and a message that only
+//! the runtime sets and prints. A string has no methods at all yet.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -15,10 +15,15 @@ const Entry = struct {
     name: []const u8,
     super: []const u8,
     fields: []const classfile.Field = &.{},
+    /// Final, and without the constructor.
+    closed: bool = false,
 };
+
+pub const string = "java/lang/String";
 
 /// `struct throwable` in runtime.c has the fields too.
 const entries = [_]Entry{
+    .{ .name = string, .super = "java/lang/Object", .closed = true },
     .{ .name = "java/lang/Throwable", .super = "java/lang/Object", .fields = &.{hidden("detailMessage", "[B")} },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable" },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception" },
@@ -92,12 +97,12 @@ pub fn classes(arena: Allocator) error{OutOfMemory}![]const classfile.ClassFile 
                 .{ .name_and_type = .{ .name = 5, .descriptor = 6 } },
                 .{ .methodref = .{ .class = 4, .name_and_type = 7 } },
             }),
-            .access_flags = classfile.acc.public | classfile.acc.super,
+            .access_flags = classfile.acc.public | classfile.acc.super | (if (entry.closed) classfile.acc.final else 0),
             .this_class = 2,
             .super_class = 4,
             .interfaces = &.{},
             .fields = entry.fields,
-            .methods = &.{.{
+            .methods = if (entry.closed) &.{} else &.{.{
                 .access_flags = classfile.acc.public,
                 .name = "<init>",
                 .descriptor = "()V",
@@ -121,7 +126,7 @@ pub fn classes(arena: Allocator) error{OutOfMemory}![]const classfile.ClassFile 
     return out;
 }
 
-pub const throwable = entries[0].name;
+pub const throwable = "java/lang/Throwable";
 
 /// Whether this is a final method of `Throwable`, which has none here.
 pub fn isFinal(name: []const u8, descriptor: []const u8) bool {
@@ -148,7 +153,7 @@ test "each superclass comes before the class" {
     for (entries[1..], 1..) |entry, i| {
         for (entries[0..i]) |above| {
             if (std.mem.eql(u8, above.name, entry.super)) break;
-        } else return error.TestUnexpectedResult;
+        } else if (!std.mem.eql(u8, entry.super, "java/lang/Object")) return error.TestUnexpectedResult;
     }
     for (std.enums.values(Thrown)) |thrown| {
         for (entries) |entry| {

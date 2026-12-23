@@ -37,16 +37,16 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Archive | One JAR; stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
-| Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
+| Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
+| Output | `System.out.println` of an `int`, `long`, `float`, `double` or [`String`](#strings) | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(Object)` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
+Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ## Instructions
 
@@ -66,8 +66,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x08` | `iconst_5` | |
 | `0x10` | `bipush` | |
 | `0x11` | `sipush` | |
-| `0x12` | `ldc` | `int` and `float` constants only |
-| `0x13` | `ldc_w` | `int` and `float` constants only |
+| `0x12` | `ldc` | `int`, `float` and [string](#strings) constants only |
+| `0x13` | `ldc_w` | `int`, `float` and [string](#strings) constants only |
 | `0x15` | `iload` | |
 | `0x1a` | `iload_0` | |
 | `0x1b` | `iload_1` | |
@@ -105,7 +105,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
 | `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [other fields](#static-fields-and-initialization) |
-| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
+| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V`, `(D)V` or `(Ljava/lang/String;)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -221,7 +221,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
 | `0x01` | `aconst_null` | |
-| `0x19` | `aload` | not of the argument of `main` |
+| `0x19` | `aload` | |
 | `0x2a` | `aload_0` | |
 | `0x2b` | `aload_1` | |
 | `0x2c` | `aload_2` | |
@@ -278,11 +278,11 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types, of [arrays](#arrays) of them and of [classes in the JAR](#objects) work, `volatile` ones as others because there is one thread. A field of another type, as `String`, is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Integer`, is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
-- A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero or null.
+- A `ConstantValue` attribute gives the first value, a number narrowed in the same way or a string, also of a field that is not `final`. Every other field starts as zero or null.
 
 A class is initialized when `new` first makes an object of it, when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
 
@@ -299,7 +299,7 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types, of the classes and interfaces in the JAR and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new String[1][2]`, and so are the methods of an array, as `clone()`.
+Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`, and so are the methods of an array, as `clone()`.
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
@@ -324,7 +324,7 @@ The tests are [the array fixtures](../fixtures/arrays/), [the object fixture](..
 
 ### Objects
 
-`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the classes and interfaces in the JAR, `Object` and [arrays](#arrays) of them.
+`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the classes and interfaces in the JAR, `Object`, [`String`](#strings) and [arrays](#arrays) of them.
 
 - The verifier follows an object from `new` to the end of its constructor (JVMS 4.10.1.4, 4.10.1.9). Before that it cannot be read, stored or passed. A constructor must call another one of its class or its superclass on every path that returns. Before that call it can only set fields that its own class declares.
 - An instance field is resolved and its access checked like a [static](#static-fields-and-initialization) one (JVMS 5.4.3.2, 5.4.4), with the rule for `protected` members of another package (JVMS 4.10.1.8). Only a constructor of its own class can set a `final` field. A constructor must be declared in the class that the instruction names (JVMS 6.5).
@@ -405,7 +405,7 @@ The tests are [the object fixtures](../fixtures/objects/), the `null-field` prog
 
 ### Casts and instanceof
 
-`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object` or an [array](#arrays) that zjar supports.
+`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String` or an [array](#arrays) that zjar supports.
 
 - Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
 - An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
@@ -415,11 +415,26 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to a class that is not in the JAR, as `String`, `String[]` or `Cloneable`, is refused (`UnsupportedType`).
+- A cast to a class that is not in the JAR, as `Integer`, `Integer[]` or `Cloneable`, is refused (`UnsupportedType`).
 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
+
+### Strings
+
+A program can use string constants and the arguments of `main` as values of type `java/lang/String`: in locals, arguments, results, fields and arrays, with `==`, casts and `instanceof`, and in `println(String)`.
+
+- `ldc` and `ldc_w` of the same characters give the same object in every class (JVMS 5.1, `CONSTANT_String_info`), and so does a `ConstantValue` attribute (JVMS 4.7.2).
+- A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
+- `println(String)` writes UTF-8, `null` for null and `?` for half of a pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8.
+- `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
+
+Every method and constructor of `String` is refused (`UnsupportedInvoke`), and so is `+` with something that is not a constant, for which `javac` writes `invokedynamic` (`UnsupportedOpcode`). A `switch` on a string calls `hashCode` and `equals`. The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+
+A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
+
+The tests are [the string fixtures](../fixtures/strings/), `cast-string` and `null-string-call` in [the failing programs](../fixtures/throws/) and the refusals `string-*` and `switch-string` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 

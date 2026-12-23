@@ -80,20 +80,21 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
 | Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
 | Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 24 of `java.base`]], only with constructors without parameters |
-| Exception messages, causes and suppressed exceptions in Java code | unsupported | `getMessage`, `RuntimeException(String)`, `try` with resources: they need strings |
+| Exception messages, causes and suppressed exceptions in Java code | unsupported | `getMessage`, `RuntimeException(String)`, `try` with resources: they need more of `String` |
 | Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static and instance fields | tested | Of primitive types, classes in the JAR, `Object` and arrays of them. Other types are unsupported |
-| Arrays | tested | [[support#Arrays]]. Of primitive types and classes in the JAR. `Object[]` is refused: it could hold itself |
+| Static and instance fields | tested | Of primitive types, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
+| Arrays | tested | [[support#Arrays]]. Of primitive types, `String` and classes in the JAR. `Object[]` is refused: it could hold itself |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
-| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object` and arrays of them and of primitive types |
-| Strings | unsupported | plan.md section 3.3 |
+| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String` and arrays of them and of primitive types |
+| String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
+| Methods and constructors of `String`, `+` | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Dynamic calls | unsupported | plan.md section 3.3 |
-| `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |
+| `System.out.println` of a number or a string | tested | `int`, `long`, `float`, `double` and `String` |
 | Any other JDK method | unsupported | |
-| Program arguments | unsupported | `main` may not use its array |
+| Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
 
 ## Packaging

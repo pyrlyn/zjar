@@ -393,6 +393,13 @@ static void deallocate(struct object *object) {
 #endif
 }
 
+// A string constant starts with this count, and no program can take that many
+// away. It has nothing in front, as `allocate` did not make it.
+#define constant_count (INT64_C(1) << 62)
+static bool is_constant(const struct object *object) {
+    return object->count > constant_count / 2;
+}
+
 #ifdef ZJAR_REPORT_LEAKS
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
@@ -402,7 +409,7 @@ extern const int64_t zjar_root_count;
 static struct front *reached;
 
 static void reach(struct object *object) {
-    if (object == NULL || front(object)->previous == NULL) return;
+    if (object == NULL || is_constant(object) || front(object)->previous == NULL) return;
     struct front *at = front(object);
     leave_ring(at);
     at->previous = NULL;
@@ -431,12 +438,12 @@ static void report_leaks(void) {
 
 #ifdef ZJAR_WEAK_FIELDS
 static void release_weak(struct object *object) {
-    if (object != NULL && --front(object)->weak == 0) deallocate(object);
+    if (object != NULL && !is_constant(object) && --front(object)->weak == 0) deallocate(object);
 }
 
 void zjar_store_weak(struct object **field, struct object *object) {
     struct object *old = *field;
-    if (object != NULL) front(object)->weak++;
+    if (object != NULL && !is_constant(object)) front(object)->weak++;
     *field = object;
     release_weak(old);
 }
@@ -463,6 +470,32 @@ static void each_weak(struct object *object, void (*with)(struct object *)) {
     }
 }
 #endif
+
+// Writes UTF-8. A surrogate that is not in a pair becomes a question mark.
+void zjar_println_string(const struct array *string) {
+    if (string == NULL) {
+        puts("null");
+        fflush(stdout);
+        return;
+    }
+    const uint16_t *units = (const uint16_t *)string->elements;
+    for (int32_t i = 0; i < string->length; i++) {
+        uint32_t c = units[i];
+        if (c >= 0xD800 && c < 0xE000) {
+            bool pair = c < 0xDC00 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00;
+            c = pair ? 0x10000 + ((c & 0x3FF) << 10 | (units[++i] & 0x3FF)) : '?';
+        }
+        if (c < 0x80) {
+            putchar_unlocked((int)c);
+            continue;
+        }
+        int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+        putchar_unlocked((int)((0xFF00 >> (more + 1) & 0xFF) | c >> 6 * more));
+        while (more-- > 0) putchar_unlocked((int)(0x80 | (c >> 6 * more & 0x3F)));
+    }
+    putchar_unlocked('\n');
+    fflush(stdout);
+}
 
 // Those without a count whose own references are not released yet.
 static struct object *dying;
@@ -517,6 +550,15 @@ struct array *zjar_new_array(const struct type *type, int32_t length) {
     array->object.count = 1;
     array->length = length;
     return array;
+}
+
+// A string is laid out as an array of char, but its type is a class.
+static struct array *new_string(const struct type *type, size_t length) {
+    struct array *string = allocate_or_exit(sizeof(struct array) + length * sizeof(uint16_t));
+    string->object.type = type;
+    string->object.count = 1;
+    string->length = (int32_t)length;
+    return string;
 }
 
 static struct array *new_arrays(const struct type *type, const int32_t *sizes, int32_t count) {
@@ -734,9 +776,60 @@ __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) 
     exit(1);
 }
 
+// Reads one character of UTF-8 and moves `*at` past it. What is not UTF-8
+// gives U+FFFD, as often as in Java: for a surrogate and for a character that
+// the text ends in once, else once for each byte that cannot go on.
+static uint32_t next_character(const unsigned char **at) {
+    const unsigned char *in = *at;
+    uint32_t first = in[0];
+    *at += 1;
+    if (first < 0x80) return first;
+    if (first < 0xC2 || first > 0xF4) return 0xFFFD;
+    int more = first < 0xE0 ? 1 : first < 0xF0 ? 2 : 3;
+    uint32_t character = first & (0x3F >> more);
+    for (int i = 1; i <= more; i++) {
+        // The second byte is where a longer form than needed, and what is above
+        // U+10FFFF, show. A byte 0 ends the text.
+        bool goes_on = (in[i] & 0xC0) == 0x80 && !(i == 1 && ((first == 0xE0 && in[i] < 0xA0) ||
+                       (first == 0xF0 && in[i] < 0x90) || (first == 0xF4 && in[i] >= 0x90)));
+        if (!goes_on) return 0xFFFD;
+        character = character << 6 | (in[i] & 0x3F);
+        *at += 1;
+    }
+    return character >= 0xD800 && character < 0xE000 ? 0xFFFD : character;
+}
+
+static int argument_count;
+static char **arguments;
+
+// The argument of `main`: what follows the name of the program.
+struct array *zjar_arguments(const struct type *array_type, const struct type *string_type) {
+    int count = argument_count > 1 ? argument_count - 1 : 0;
+    struct array *all = zjar_new_array(array_type, count);
+    for (int i = 0; i < count; i++) {
+        const unsigned char *text = (const unsigned char *)arguments[i + 1];
+        size_t length = 0;
+        for (const unsigned char *at = text; *at != 0;) length += next_character(&at) > 0xFFFF ? 2 : 1;
+        struct array *string = new_string(string_type, length);
+        uint16_t *units = (uint16_t *)string->elements;
+        for (const unsigned char *at = text; *at != 0;) {
+            uint32_t character = next_character(&at);
+            if (character > 0xFFFF) {
+                *units++ = (uint16_t)(0xD7C0 + (character >> 10));
+                character = 0xDC00 | (character & 0x3FF);
+            }
+            *units++ = (uint16_t)character;
+        }
+        ((struct array **)all->elements)[i] = string;
+    }
+    return all;
+}
+
 extern void zjar_entry(void);
 
-int main(void) {
+int main(int argc, char **argv) {
+    argument_count = argc;
+    arguments = argv;
     zjar_entry();
 #ifdef ZJAR_REPORT_LEAKS
     report_leaks();

@@ -7,6 +7,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.out.println((String) pick() == null ? 1 : 0);
+        System.out.println((Integer) pick() == null ? 1 : 0);
     }
 }

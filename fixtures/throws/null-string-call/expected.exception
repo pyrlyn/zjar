@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "com.example.Main.join(String, Object, String[])" because the return value of "com.example.Main.none(String)" is null

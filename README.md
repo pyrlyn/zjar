@@ -111,8 +111,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 
 - `build` requires Java 17 class-file version 61.0 for every class in the JAR. `inspect` can report other readable versions.
 - The host and target are macOS arm64. There is no `--target` option.
-- The executable ignores command-line arguments. `main(String[])` must leave its argument array unused.
-- `println(String)` is unsupported even for string literals.
+- [Strings](docs/support.md#strings) are constants and the arguments of `main`. They can be stored, passed, compared with `==`, cast and printed with `println(String)`. Their methods and constructors and `+` are not supported yet.
 
 [`double` and `float`](docs/support.md#floating-point) have arithmetic, comparisons and conversions between them and from and to `int` and `long`. `println` prints them as Java 17 does.
 
