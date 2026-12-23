@@ -1,5 +1,9 @@
 package com.example;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+
 /** Fields and arrays that could hold a cycle by their types, and by what the program writes do not. */
 public final class Main {
     /** Every object that a list holds is stored late, in an array that can hold anything. */
@@ -148,6 +152,75 @@ public final class Main {
         System.out.println(node.children.length + " " + node.children[1] + " " + node.parent);
     }
 
+    /** The other box is no action. */
+    static void views(boolean action) {
+        Box box = new Box();
+        shared = box;
+        Box other = new Box();
+        other.value = box;
+        Object value = action ? new Same() : other;
+        if (value instanceof Action same) box.value = same;
+        System.out.println(box.value == value);
+        shared = null;
+    }
+
+    static final class Pair {
+        Object first;
+        Object second;
+
+        void copy() {
+            second = first;
+        }
+    }
+
+    static void copy(Pair pair) {
+        pair.copy();
+    }
+
+    /** One call copies in both pairs, but from none to the other. */
+    static void pairs() {
+        Pair inner = new Pair();
+        inner.first = "first";
+        Pair outer = new Pair();
+        shared = outer;
+        outer.first = inner;
+        copy(inner);
+        copy(outer);
+        System.out.println(inner.second + " " + (outer.second == inner));
+        shared = null;
+    }
+
+    /** Nothing knows the copy of the array until it is complete. */
+    static final class Tree {
+        final Tree[] parts;
+        final int size;
+
+        Tree(Tree... parts) {
+            Tree[] own = new Tree[parts.length];
+            System.arraycopy(parts, 0, own, 0, parts.length);
+            this.parts = own;
+            int sum = 1;
+            for (Tree part : own) sum += part.size;
+            size = sum;
+        }
+    }
+
+    static void trees() {
+        Tree tree = new Tree();
+        for (int i = 0; i < 5; i++) tree = new Tree(tree, tree);
+        System.out.println(tree.size);
+    }
+
+    /** Each comparator of the library holds another one. */
+    static void orders() {
+        Comparator<String> byLength = Comparator.comparing(String::length);
+        String[] words = {"bb", "a", "ccc", "dd"};
+        Arrays.sort(words, Collections.reverseOrder(byLength));
+        System.out.println(String.join(" ", words));
+        Arrays.sort(words, Comparator.nullsFirst(byLength));
+        System.out.println(String.join(" ", words));
+    }
+
     public static void main(String[] args) {
         lists();
         chain();
@@ -157,5 +230,10 @@ public final class Main {
         exceptions();
         arrays();
         unused(new Node());
+        views(true);
+        views(false);
+        pairs();
+        trees();
+        orders();
     }
 }
