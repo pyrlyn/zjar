@@ -1,7 +1,7 @@
 //! Build an arm64 Mach-O using the Zig 0.17.1 executable that built zjar.
 //!
-//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c
-//! and links the executable. Work happens in a new scratch directory next to
+//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c,
+//! and fdlibm.c if the program needs it, and links the executable. Work happens in a new scratch directory next to
 //! the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
 //! build machine out of it, so the same input gives the same bytes.
@@ -24,6 +24,7 @@ pub const LinkError = error{
     Io.Cancelable || Io.UnexpectedError;
 
 const runtime = @embedFile("runtime.c");
+const fdlibm = @embedFile("fdlibm.c");
 
 /// M1 builds target the macOS arm64 host. The CLI has no target selector,
 /// so a different host results in WrongHost.
@@ -69,9 +70,18 @@ pub fn link(
     // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
     const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
     const weak: []const u8 = if (weak_fields) "-DZJAR_WEAK_FIELDS" else "-UZJAR_WEAK_FIELDS";
-    try runTool(gpa, io, scratch, detail, &.{
+    const compile = [_][]const u8{
         zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, "runtime.c", "program.o", "-o", "linked",
-    });
+    };
+    // Only a program that uses one of its functions gets fdlibm.
+    if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {
+        const math = try std.fmt.allocPrint(gpa, "{s}/fdlibm.c", .{scratch});
+        defer gpa.free(math);
+        try cwd.writeFile(io, .{ .sub_path = math, .data = fdlibm });
+        try runTool(gpa, io, scratch, detail, &(compile ++ .{"fdlibm.c"}));
+    } else {
+        try runTool(gpa, io, scratch, detail, &compile);
+    }
 
     const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
         // A successful linker must have produced an executable.

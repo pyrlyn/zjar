@@ -69,7 +69,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 their fields and methods, and makes a class file for each: `Object`, `String` and its
 interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `System`,
 `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
-`src/runtime.c`. `Thrown` names those that the
+`src/runtime.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
 ### program.zig
@@ -100,7 +100,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 ### link.zig
 
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
-[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
+[src/fdlibm.c](../src/fdlibm.c) if the program uses a function of it, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
 leaked objects.

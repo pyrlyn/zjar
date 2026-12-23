@@ -5,7 +5,8 @@
 //!
 //! Each is written here as the class file that would say the same, so the
 //! rest of the compiler treats it like any other. Only the methods that are
-//! listed exist. A native one is a function in runtime.c or llvm_emit.zig.
+//! listed exist. A native one is a function in runtime.c, fdlibm.c or
+//! llvm_emit.zig.
 //! A name that starts with `-` is no name in Java: Java does the same in
 //! another way.
 
@@ -1186,6 +1187,9 @@ fn mathMethods(comptime strict: bool) []const Method {
         function("round", "(F)I", "zjar_round_float"),
         function("round", "(D)J", "zjar_round_double"),
         function("random", "()D", "zjar_random"),
+        function("atan2", "(DD)D", "fdlibm_atan2"),
+        function("hypot", "(DD)D", "fdlibm_hypot"),
+        function("pow", "(DD)D", "fdlibm_pow"),
         function("toRadians", "(D)D", "zjar_to_radians"),
         function("toDegrees", "(D)D", "zjar_to_degrees"),
         function("IEEEremainder", "(DD)D", "remainder"),
@@ -1203,6 +1207,11 @@ fn mathMethods(comptime strict: bool) []const Method {
         helper("-floor-div", "(JJ)J", .{ .symbol = "zjar_floor_div" }),
         helper("-floor-mod", "(JJ)J", .{ .symbol = "zjar_floor_mod" }),
     };
+    // Java allows `Math` other results than `StrictMath` here. zjar has one.
+    for ([_][]const u8{
+        "sin",  "cos",  "tan",  "asin", "acos",  "atan",  "exp",  "expm1",
+        "sinh", "cosh", "tanh", "log",  "log10", "log1p", "cbrt",
+    }) |name| methods = methods ++ [_]Method{function(name, "(D)D", "fdlibm_" ++ name)};
     for ([_]u8{ 'I', 'J' }, [_][]const u8{ integer, long }, [_][]const u8{ "integer", "long" }, [_][]const u8{ "Integer", "Long" }, 0..) |of, class, kind, big, i| {
         const p: []const u8 = &.{of};
         const one = "(" ++ p ++ ")" ++ p;

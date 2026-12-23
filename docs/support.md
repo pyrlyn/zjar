@@ -443,17 +443,19 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 ### Math and Objects
 
-`java/lang/Math` and `java/lang/StrictMath` have the methods whose results Java defines to the last bit:
+`java/lang/Math` and `java/lang/StrictMath` have all their methods of Java 17:
 
 - for `int` and `long`: `abs`, `max`, `min`, `floorDiv`, `floorMod`, `multiplyFull`, `multiplyHigh` and the methods whose names end in `Exact`. These throw an `ArithmeticException` with Java's message when the result does not fit.
 - for `float` and `double`: `abs`, `max`, `min`, `signum`, `copySign`, `ulp`, `getExponent`, `nextAfter`, `nextUp`, `nextDown`, `scalb`, `fma` and `round`, and for `double` also `sqrt`, `ceil`, `floor`, `rint`, `IEEEremainder`, `toRadians` and `toDegrees`. `StrictMath.copySign` takes the sign of a NaN as positive, as in Java.
 - `random` gives numbers from 0 up to but not including 1, from the random numbers of macOS. Java does not say which ones to expect.
 
-The others are refused (`UnsupportedInvoke`): `sin`, `cos`, `tan` and their inverses, the hyperbolic functions, `exp`, `log`, `pow`, `cbrt`, `hypot` and those that belong to them. Java allows `Math` an error of one or two units in the last place there, but `StrictMath` has to give the results of the library fdlibm, and those of the C library of macOS differ from them.
+- `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `expm1`, `log`, `log10`, `log1p`, `pow`, `cbrt` and `hypot` give the results of fdlibm 5.3, bit for bit. Java requires that of `StrictMath`. The functions are in [src/fdlibm.c](../src/fdlibm.c), and only a program that uses one of them contains them.
+
+`Math` has the same results as `StrictMath`. Java allows `Math` an error of one or two units in the last place in the functions of the last point, and a JVM can use that: Temurin 17 on arm64 gives another last digit for `Math.sin` or `Math.cos` for about 7 in 100 numbers, never more than one unit away. The other functions gave the same results there. So a program that prints `Math.sin(x)` in full can print another last digit than on a JVM; `StrictMath.sin(x)` prints the same.
 
 `java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message, `requireNonNullElse`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals`, `compare` and the methods that take a `Supplier` are refused.
 
-The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusals `math-sin`, `objects-deep-equals` and `objects-hash` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusals `objects-deep-equals` and `objects-hash` in [fixtures/negative](../fixtures/negative/).
 
 ### Casts and instanceof
 
