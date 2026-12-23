@@ -674,8 +674,8 @@ PrimitiveField|com/example/Main$Node.value:I weak
 PrimitiveField|acyclic [[I
 EOF
 # One answer of the two that the program needs.
-sed '/^acyclic.*Node/d' "$root/fixtures/objects/weak-fields/ownership" >"$neg/ownership"
-refuse_build 3 one-answer "$owned" 'unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;' \
+sed '/^acyclic.*Tree/d' "$root/fixtures/objects/weak-fields/ownership" >"$neg/ownership"
+refuse_build 3 one-answer "$owned" 'unsupported input: PossibleCycle through com/example/Main$Tree.children:[Lcom/example/Main$Tree;' \
     --ownership "$neg/ownership"
 refuse_build 1 no-ownership "$owned" "zjar: error: $neg/gone: I/O error: cannot read ownership file: FileNotFound" --ownership "$neg/gone"
 echo "fixtures: ok: ownership files are checked against the JAR"

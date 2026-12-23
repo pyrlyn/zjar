@@ -308,6 +308,100 @@ public final class Main {
         System.err.print('\ud83d');
     }
 
+    /** Gives many bytes, says how many it was asked for, and gives none now and then. */
+    static final class Wide extends InputStream {
+        int left;
+        int zeros;
+
+        Wide(int left, int zeros) {
+            this.left = left;
+            this.zeros = zeros;
+        }
+
+        @Override
+        public int read() {
+            return left > 0 ? left-- & 255 : -1;
+        }
+
+        @Override
+        public int read(byte[] to, int from, int count) {
+            System.out.print("[" + from + "," + count + "]");
+            if (left == 0) return -1;
+            if (zeros > 0 && (left & 1) == 0) {
+                zeros--;
+                left--;
+                return 0;
+            }
+            int now = Math.min(left, count);
+            for (int i = 0; i < now; i++) to[from + i] = (byte) left--;
+            return now;
+        }
+    }
+
+    /** Says that it has more, and then gives nothing once. */
+    static final class Promises extends FilterInputStream {
+        Promises(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int available() {
+            return 3;
+        }
+    }
+
+    static long sum(byte[] bytes) {
+        long sum = bytes.length;
+        for (byte b : bytes) sum = sum * 31 + b;
+        return sum;
+    }
+
+    static final class Parts extends OutputStream {
+        @Override
+        public void write(int b) {
+            System.out.print(" " + b);
+        }
+
+        @Override
+        public void write(byte[] from, int start, int count) {
+            System.out.print("<" + start + "," + count + ">");
+        }
+    }
+
+    static void wide() throws IOException {
+        System.out.println(new Wide(5, 0).available());
+        step(() -> sum(new Wide(20_001, 0).readAllBytes()));
+        step(() -> sum(new Wide(8192, 0).readAllBytes()));
+        step(() -> sum(new Wide(20_002, 1).readAllBytes()));
+        step(() -> sum(new Wide(20_000, 0).readNBytes(9000)));
+        step(() -> new Wide(100, 1).readNBytes(new byte[50], 3, 40));
+        step(() -> new Wide(9000, 0).skip(5000));
+        step(() -> new Wide(9000, 1).skip(5000));
+        step(() -> new Wide(3000, 0).skip(1L << 40));
+        step(() -> new Wide(17_000, 0).transferTo(new Parts()));
+        step(() -> new Wide(100, 1).transferTo(new Parts()));
+        InputStream buffered = new BufferedInputStream(new Wide(20_000, 0));
+        step(() -> buffered.read());
+        step(() -> buffered.read(new byte[9000]));
+        step(() -> buffered.skip(100));
+        InputStream promises = new BufferedInputStream(new Promises(new Wide(20, 1)), 8);
+        step(() -> promises.read(new byte[6]));
+        step(() -> promises.read(new byte[6]));
+        InputStream long_ago = new BufferedInputStream(new Promises(new Wide(20, 1)), 4);
+        step(() -> long_ago.read(new byte[6]));
+        step(() -> long_ago.read(new byte[16]));
+        InputStream much = new ByteArrayInputStream(new byte[300_000]);
+        step(() -> much.transferTo(new Parts()));
+        step(() -> much.transferTo(null));
+        step(() -> new ByteArrayInputStream(new byte[3]).transferTo(null));
+        Room single = new Room(3);
+        for (int i = 0; i < 100; i++) {
+            single.write(i);
+            System.out.print(single.room() + "; ");
+        }
+        System.out.println();
+    }
+
     public static void main(String[] args) throws IOException {
         byte[] bytes = new byte[70];
         for (int i = 0; i < bytes.length; i++) {
@@ -326,6 +420,7 @@ public final class Main {
         output(bytes);
         errors(bytes);
         buffers(bytes);
+        wide();
         print(bytes);
     }
 }
