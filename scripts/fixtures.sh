@@ -887,6 +887,96 @@ refuse_build 3 old-own "$jars/old-named.jar" 'lib/OnlyMethod.class: lib/OnlyMeth
     --main-class lib.Holder
 echo "fixtures: ok: $count class paths"
 
+# Resources: the program reads the files that its arguments name, from JARs
+# with and without compression, from directories and in any order.
+files="$out/resources"
+mkdir -p "$files/classes" "$files/app/com/example/sub" "$files/other/com/example" "$files/multi/META-INF"
+javac --release 17 -d "$files/classes" "$root/fixtures/resources/src/com/example/Main.java"
+echo 'next to the class' >"$files/app/com/example/text.txt"
+echo 'deeper' >"$files/app/com/example/sub/text.txt"
+echo 'at the root' >"$files/app/top"
+: >"$files/app/empty"
+echo 'odd name' >"$files/app/a b%20#é"
+awk 'BEGIN { for (i = 0; i < 4000; i++) print i, i * i % 1009 }' >"$files/app/numbers"
+cp -R "$files/app/." "$files/multi/"
+cp -R "$files/classes/." "$files/app/"
+echo 'also at the root, from the other place' >"$files/other/top"
+echo 'only in the other place' >"$files/other/com/example/other.txt"
+echo 'root' >"$files/multi/META-INF/notes"
+for version in 9 13 18; do
+    mkdir -p "$files/multi/META-INF/versions/$version/com/example/new" "$files/multi/META-INF/versions/$version/META-INF"
+    echo "top for $version" >"$files/multi/META-INF/versions/$version/top"
+    echo "text for $version" >"$files/multi/META-INF/versions/$version/com/example/text.txt"
+    echo "new in $version" >"$files/multi/META-INF/versions/$version/com/example/new/$version"
+    echo "never seen for $version" >"$files/multi/META-INF/versions/$version/META-INF/notes"
+done
+echo 'top for 13 only' >"$files/multi/META-INF/versions/13/only"
+printf 'Multi-Release: true\n' >"$files/manifest.txt"
+jar --create --file "$files/app.jar" --date "$jar_date" --main-class com.example.Main -C "$files/app" .
+jar --create --no-compress --file "$files/stored.jar" --date "$jar_date" --main-class com.example.Main -C "$files/app" .
+jar --create --file "$files/classes.jar" --date "$jar_date" -C "$files/classes" .
+jar --create --file "$files/other.jar" --date "$jar_date" -C "$files/other" .
+# jar refuses to update such a JAR for a version it does not know, but not to make one.
+jar --create --no-compress --file "$files/multi.jar" --date "$jar_date" --manifest "$files/manifest.txt" -C "$files/multi" .
+
+# read_resources <JAR> <--class-path or nothing> <name>... The label is the
+# place in the list below.
+read_resources() {
+    label=$1
+    file=$2
+    option=$3
+    shift 3
+    code=0
+    bounded java -Xint -cp "$file${option:+:$option}" com.example.Main "$@" >"$label.java" 2>"$label.error" || code=$?
+    [ "$code" = 0 ] && [ ! -s "$label.error" ] || fail "$label: Java failed: $(cat "$label.error")"
+    for level in none speed; do
+        bounded "$zjar" build "$file" -o "$label-$level" --main-class com.example.Main --opt "$level" ${option:+--class-path "$option"} || fail "$label: build failed"
+        check_binary "$label-$level" "$label"
+        sandboxed "$PWD/$label-$level" "$@" >"$label.stdout" 2>"$label.stderr" || fail "$label: exit $?: $(cat "$label.stderr")"
+        cmp "$label.java" "$label.stdout" && [ ! -s "$label.stderr" ] || fail "$label: output differs from the JVM at --opt $level"
+    done
+}
+names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt /com/example/other.txt nothing /nothing /top/ //top TEXT.TXT /META-INF/notes new/9 new/13 new/18 /only /META-INF/versions/9/top /META-INF/versions/13/com/example/text.txt /META-INF/versions/18/top null'
+cd "$files"
+set -f
+# shellcheck disable=SC2086
+{
+    read_resources deflated app.jar '' $names /META-INF/MANIFEST.MF sub sub/ /com '' / '/a b%20#é' ./text.txt sub//text.txt sub/../text.txt
+    read_resources stored stored.jar '' $names /META-INF/MANIFEST.MF sub sub/ /com '' / '/a b%20#é' ./text.txt sub//text.txt sub/../text.txt
+    read_resources first app.jar other.jar:multi.jar $names /META-INF/MANIFEST.MF
+    read_resources last classes.jar multi.jar:other.jar:app.jar $names new new/ /META-INF/versions/9/ /META-INF/versions/13/com
+}
+names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing'
+# shellcheck disable=SC2086
+{
+    read_resources directory classes.jar app $names '/a b%20#é'
+    read_resources mixed classes.jar other:app.jar:multi $names
+}
+set +f
+# stop_resource <what> <binary> <argument> <name from the root> is for what Java finds and zjar does
+# not have.
+stop_resource() {
+    code=0
+    sandboxed "$PWD/$2" "$3" >stop.stdout 2>stop.stderr || code=$?
+    [ "$code" = 70 ] || fail "resources: exit $code instead of 70 for $3"
+    printf 'zjar: cannot read the %s "%s" as a resource\n' "$1" "$4" | cmp - stop.stderr || fail "resources: stopped with $(cat stop.stderr)"
+}
+stop_resource 'class file' deflated-none Main.class 'com/example/Main.class'
+stop_resource 'class file' deflated-speed /java/lang/String.class 'java/lang/String.class'
+stop_resource 'directory' directory-none sub 'com/example/sub'
+stop_resource 'directory' directory-speed sub/ 'com/example/sub/'
+stop_resource 'directory' directory-none / ''
+stop_resource 'unusual name' directory-none ./text.txt 'com/example/./text.txt'
+stop_resource 'unusual name' directory-none sub/../text.txt 'com/example/sub/../text.txt'
+stop_resource 'unusual name' directory-speed //top '/top'
+stop_resource 'unusual name' directory-speed /top/ 'top/'
+stop_resource 'unusual name' stored-none /😀 '😀'
+cd "$root"
+# Only a program that asks for resources has them.
+if grep -q 'next to the class' "$paths/case-two/native-none"; then fail "a program without resources has them"; fi
+grep -q 'next to the class' "$files/directory-none" || fail "a program with resources does not have them"
+echo "fixtures: ok: resources from JARs and directories"
+
 # Publishing the output fails after linking. This is a filesystem error.
 mkdir -p "$neg/occupied/inside"
 expect_failure 1 build "$first_jar" -o "$neg/occupied"

@@ -85,6 +85,24 @@ With `Multi-Release: true` in the main section of its manifest, a JAR can have c
 
 `build` does not read the classes that Java 17 does not take, so they may be damaged or of another version. `inspect` counts them as `for other versions of Java`. Without the header, `META-INF/versions/9/a/B.class` is a class file stored under a wrong name.
 
+### Resources
+
+`Class.getResourceAsStream` finds the files on the [class path](#class-path) that are no class files. The name counts from the package of the class, or from the root if it starts with `/`, and an array is in the package of its elements. The first file on the class path that has the name wins, and [multi-release JARs](#multi-release-jars) give what they give to Java 17. If there is no file, the result is null, also for the classes of Java itself and for `int.class`, which Java looks up elsewhere.
+
+If the program can call the method, `build` puts all these files into the executable, uncompressed. So the executable needs none of them later and does not see their changes. One file can have up to 64 MiB and all together 1 GiB (`EntryTooLarge`, `ClassPathTooLong`).
+
+The streams do what those of Java 17 do, which depends on where the file comes from: from a JAR compressed, from a JAR as it is, or from a directory. That includes `skip` backwards, reading after `close` and the messages of exceptions. One thing differs: from 65,535 bytes on, Java's stream for a compressed file can give fewer bytes at a time than `read` asks for.
+
+Where Java finds something that zjar does not have, the program stops with exit status 70 and a message on stderr, such as `zjar: cannot read the class file "com/example/Main.class" as a resource`. That happens for:
+
+- names that end in `.class`, since Java also finds the class files of its own library
+- a directory on the class path or in one, for which Java gives the list of its files
+- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
+
+With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
+
+`getResource`, `getClassLoader` and everything in `ClassLoader` are refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+
 ## Instructions
 
 A unit test compares these lists with the table in `src/opcode.zig`. The instructions that are missing here are in [the support matrix](matrix.md#instructions).
@@ -516,9 +534,10 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
+- `getResourceAsStream` reads [resources](#resources).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `getClassLoader`, `newInstance` and the ones that find methods, fields, constructors or annotations.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 

@@ -89,6 +89,17 @@ pub const ClassPath = struct {
         return null;
     }
 
+    /// What `Class.getResourceAsStream` can find, in the form that runtime.c
+    /// reads: `resource` there says what the numbers are.
+    pub fn resources(p: *const ClassPath, diag: *Diag) ![]const u8 {
+        var all: Resources = .{ .path = p, .diag = diag };
+        for (p.elements, 0..) |*element, i| {
+            if (element.archive == null) try all.addDirectory(i, "", 0) else try all.addArchive(i);
+        }
+        diag.at = .{};
+        return all.write();
+    }
+
     /// Names a file in an element. The caller of zjar knows the JAR.
     pub fn location(p: *const ClassPath, element: usize, name: []const u8) diagnostic.Location {
         const e = &p.elements[element];
@@ -123,6 +134,109 @@ pub fn open(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, extra
     }
     return .{ .arena = arena, .io = io, .elements = b.elements.items, .missing = b.missing.items };
 }
+
+const Resource = struct {
+    /// As in runtime.c.
+    kind: enum(i64) { stored, deflated, in_directory, directory },
+    data: []const u8,
+};
+
+const Resources = struct {
+    path: *const ClassPath,
+    diag: *Diag,
+    found: std.StringArrayHashMapUnmanaged(Resource) = .empty,
+    bytes: usize = 0,
+
+    /// The first file on the class path that has a name wins.
+    fn add(r: *Resources, name: []const u8, resource: Resource) !void {
+        const known = try r.found.getOrPut(r.path.arena, name);
+        if (known.found_existing) return;
+        known.value_ptr.* = resource;
+        r.bytes += name.len + resource.data.len;
+        if (r.bytes > max_bytes) return error.ClassPathTooLong;
+    }
+
+    fn addArchive(r: *Resources, at: usize) !void {
+        const element = &r.path.elements[at];
+        const entries = element.archive.?.entries;
+        for (entries) |*entry| try r.addEntry(at, entry, false);
+        // Java finds `images/` as `images` too, if nothing else has that name.
+        for (entries) |*entry| if (std.mem.endsWith(u8, entry.name, "/")) try r.addEntry(at, entry, true);
+    }
+
+    fn addEntry(r: *Resources, at: usize, entry: *const zip.Entry, without_slash: bool) !void {
+        const element = &r.path.elements[at];
+        const versioned = element.nameOf(entry) orelse "";
+        // Every entry has its own name too, and nothing in META-INF versions.
+        const names = [_][]const u8{ versioned, if (element.multi_release and !std.mem.startsWith(u8, entry.name, "META-INF/")) "" else entry.name };
+        for (names, 0..) |name, n| {
+            if (name.len == 0 or std.mem.endsWith(u8, name, ".class")) continue;
+            if (n == 0 and entry.name.ptr != name.ptr and std.mem.startsWith(u8, name, "META-INF/")) continue;
+            const key = if (without_slash) name[0 .. name.len - 1] else name;
+            if (key.len == 0 or r.found.contains(key)) continue;
+            r.diag.at = r.path.location(at, entry.name);
+            try r.add(key, .{ .kind = if (entry.method == .stored) .stored else .deflated, .data = try element.archive.?.read(r.path.arena, entry) });
+        }
+    }
+
+    /// Java gives a list of the files for a directory, which zjar refuses when
+    /// the program asks for it.
+    fn addDirectory(r: *Resources, at: usize, name: []const u8, depth: usize) !void {
+        const arena = r.path.arena;
+        const io = r.path.io.?;
+        const label = r.path.elements[at].label;
+        r.diag.at = r.path.location(at, name);
+        // A link can lead back to where it is.
+        if (depth > 100) return error.ClassPathTooLong;
+        try r.add(name, .{ .kind = .directory, .data = "" });
+        if (name.len != 0) try r.add(try std.mem.concat(arena, u8, &.{ name, "/" }), .{ .kind = .directory, .data = "" });
+        var dir = try Io.Dir.cwd().openDir(io, try std.fmt.allocPrint(arena, "{s}/{s}", .{ if (label.len == 0) "/" else label, name }), .{ .iterate = true });
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (try it.next(io)) |file| {
+            const full = try std.fmt.allocPrint(arena, "{s}{s}{s}", .{ name, if (name.len == 0) "" else "/", file.name });
+            // Java ignores a link to nothing.
+            const stat = dir.statFile(io, file.name, .{}) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            if (stat.kind == .directory) {
+                try r.addDirectory(at, full, depth + 1);
+            } else if (stat.kind == .file and !std.mem.endsWith(u8, full, ".class") and !r.found.contains(full)) {
+                r.diag.at = r.path.location(at, full);
+                const limits: zip.Limits = .{};
+                const data = dir.readFileAlloc(io, file.name, arena, .limited(limits.max_entry_bytes)) catch |err| switch (err) {
+                    error.StreamTooLong => return error.EntryTooLarge,
+                    else => return err,
+                };
+                try r.add(full, .{ .kind = .in_directory, .data = data });
+            }
+        }
+    }
+
+    fn write(r: *Resources) error{OutOfMemory}![]const u8 {
+        const arena = r.path.arena;
+        const Names = struct {
+            keys: []const []const u8,
+            pub fn lessThan(names: @This(), a: usize, b: usize) bool {
+                return std.mem.lessThan(u8, names.keys[a], names.keys[b]);
+            }
+        };
+        r.found.sort(Names{ .keys = r.found.keys() });
+        const table = 8 + 5 * 8 * r.found.count();
+        var numbers: std.ArrayList(u8) = .empty;
+        var bytes: std.ArrayList(u8) = .empty;
+        try numbers.appendSlice(arena, &std.mem.toBytes(@as(i64, @intCast(r.found.count()))));
+        for (r.found.keys(), r.found.values()) |name, resource| {
+            const at = table + bytes.items.len;
+            for ([_]usize{ at, name.len, at + name.len, resource.data.len, @intCast(@backingInt(resource.kind)) }) |number|
+                try numbers.appendSlice(arena, &std.mem.toBytes(@as(i64, @intCast(number))));
+            try bytes.appendSlice(arena, name);
+            try bytes.appendSlice(arena, resource.data);
+        }
+        return std.mem.concat(arena, u8, &.{ numbers.items, bytes.items });
+    }
+};
 
 const Builder = struct {
     arena: Allocator,

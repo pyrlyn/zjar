@@ -76,7 +76,7 @@ Implement these in dependency order. Each stage needs an explicit compatibility 
 
 Support JARs plus directories of class files, explicit classpaths, deterministic precedence, manifest classpath rules, multi-release selection, modular JARs, JPMS module paths and visibility, duplicate policy, and resources. Add explicit packaging profiles for shaded and nested/fat JARs. Preserve service descriptors, resource lookup behavior, locale bundles and required metadata. Treat signed JARs and runtime signature checks as a separate verified policy. Keep remote resolution opt-in; if added, pin versions, provenance and hashes. Reject unsupported package layouts with alternatives rather than guessing.
 
-Done: JARs and class directories from `Class-Path` and `--class-path`, first file wins, multi-release JARs, sealed packages and the packages of the JDK as in Java ([class path](docs/support.md#class-path)). Signed JARs are refused until there is a policy for them. Not done: modules, resources, nested JARs.
+Done: JARs and class directories from `Class-Path` and `--class-path`, first file wins, multi-release JARs, sealed packages and the packages of the JDK as in Java ([class path](docs/support.md#class-path)). `Class.getResourceAsStream` reads [resources](docs/support.md#resources), which are part of the executable (`fixtures/resources`). Signed JARs are refused until there is a policy for them. Not done: modules, `getResource` and class loaders, services, nested JARs.
 
 ### 3.2 Bytecode and JVM execution semantics
 

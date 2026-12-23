@@ -2901,3 +2901,144 @@ int main(int argc, char **argv) {
 #ifdef ZJAR_CHARACTERS
 #include "characters.c"
 #endif
+
+#ifdef ZJAR_RESOURCES
+// What classpath.zig wrote: the number of names, the names in order, and the
+// bytes. All places count from the start.
+__asm__(".const\n.p2align 3\n_zjar_resources:\n.incbin \"resources\"\n");
+struct resource { int64_t name, name_size, bytes, size, kind; };
+extern const struct { int64_t count; struct resource all[]; } resources __asm__("_zjar_resources");
+enum { stored, deflated, in_directory, directory };
+
+struct resource_stream {
+    struct object object;
+    struct object *in;
+    const struct resource *resource;
+    int64_t at, rest, closed;
+};
+
+__attribute__((noreturn)) static void no_resource(const struct array *name, const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "zjar: cannot read the %s \"", what);
+    write_units(stderr, units_of(name), (size_t)name->length);
+    fputs("\" as a resource\n", stderr);
+    exit(70);
+}
+
+// Null if there is none. Stops the program where Java finds something that is
+// not here: a class file, which can be one of its own library, the list of the
+// files in a directory, and names that only the file system understands.
+const struct resource *zjar_find_resource(const struct array *name, int32_t of_program) {
+    const uint16_t *units = units_of(name);
+    unsigned char *text = malloc((size_t)name->length * 3 + 1);
+    if (text == NULL) out_of_memory();
+    size_t size = 0;
+    for (int32_t i = 0; i < name->length; i++) {
+        // Java throws an exception for these, but only for a file in a JAR.
+        if (units[i] >= 0xD800 && units[i] < 0xE000 && of_program) no_resource(name, "unusual name");
+        size += (size_t)put_utf_8(text + size, units[i]);
+    }
+    if (size >= 6 && memcmp(text + size - 6, ".class", 6) == 0) no_resource(name, "class file");
+    const char *start = (const char *)&resources;
+    const struct resource *found = NULL;
+    int64_t from = 0, to = of_program ? resources.count : 0;
+    while (found == NULL && from < to) {
+        int64_t middle = (from + to) / 2;
+        const struct resource *it = &resources.all[middle];
+        size_t its_size = (size_t)it->name_size;
+        int order = memcmp(start + it->name, text, its_size < size ? its_size : size);
+        if (order == 0 && its_size == size) found = it;
+        else if (order < 0 || (order == 0 && its_size < size)) from = middle + 1;
+        else to = middle;
+    }
+    if (found != NULL && found->kind == directory) no_resource(name, "directory");
+    // A program with files from a directory has the empty name of the directory
+    // itself, which is the first.
+    if (found == NULL && of_program && resources.count > 0 && resources.all[0].name_size == 0) {
+        size_t begin = 0;
+        for (size_t end = 0; end <= size; end++) {
+            if (end < size && text[end] != '/') continue;
+            size_t part = end - begin;
+            if (part == 0 || (part <= 2 && text[begin] == '.' && text[end - 1] == '.')) no_resource(name, "unusual name");
+            begin = end + 1;
+        }
+    }
+    free(text);
+    return found;
+}
+
+int64_t zjar_resource_size(const struct resource *resource) {
+    return resource->size;
+}
+
+int32_t zjar_is_in_directory(const struct resource *resource) {
+    return resource->kind == in_directory;
+}
+
+static void take_resource(struct resource_stream *stream, int64_t count) {
+    stream->at += count;
+    stream->rest -= count;
+    if (stream->rest == 0 && stream->resource->kind == stored) stream->closed = 1;
+}
+
+// The number of bytes, -1 at the end, -2 if the stream is closed, -3 if there
+// is no array, -4 if the array has no such part. The order in which Java looks
+// at these depends on whether the JAR has the entry compressed.
+int32_t zjar_read_resource(struct resource_stream *stream, struct array *bytes, int32_t offset, int32_t count) {
+    int64_t rest = stream->rest;
+    if (stream->resource->kind == stored) {
+        if (rest == 0) return -1;
+        if (count > rest) count = (int32_t)rest;
+        if (count <= 0) return 0;
+    } else if (stream->closed) return -2;
+    if (bytes == NULL) return -3;
+    if (offset < 0 || count < 0 || count > bytes->length - offset) return -4;
+    if (count == 0) return 0;
+    // A file in a directory can have been skipped beyond its end.
+    if (rest <= 0) return -1;
+    if (count > rest) count = (int32_t)rest;
+    memcpy(bytes->elements + offset, (const char *)&resources + stream->resource->bytes + stream->at, (size_t)count);
+    take_resource(stream, count);
+    return count;
+}
+
+// 0 if `skip` can go on, else 1 for a closed stream, 2 for a negative count and
+// 3 for an error of the system, which `zjar_error_text` has.
+int32_t zjar_resource_problem(const struct resource_stream *stream, int64_t count) {
+    int64_t to;
+    if (stream->resource->kind == in_directory) {
+        if (__builtin_add_overflow(stream->at, count, &to)) errno = EOVERFLOW;
+        else if (to < 0) errno = EINVAL;
+        else return 0;
+        return 3;
+    }
+    if (stream->resource->kind != deflated) return 0;
+    return count < 0 ? 2 : stream->closed != 0;
+}
+
+int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
+    int64_t rest = stream->rest;
+    switch (stream->resource->kind) {
+    case deflated:
+        if (count > INT32_MAX) count = INT32_MAX;
+        if (count > rest) count = rest;
+        break;
+    case stored:
+        // Java goes back too, and then a closed stream has bytes again.
+        if (count > 0 ? count > rest : -count > stream->at) count = count > 0 ? rest : -stream->at;
+        break;
+    }
+    take_resource(stream, count);
+    return count;
+}
+
+int32_t zjar_resource_available(const struct resource_stream *stream) {
+    if (stream->resource->kind == deflated && stream->closed) return 0;
+    return stream->rest < 0 ? 0 : stream->rest > INT32_MAX ? INT32_MAX : (int32_t)stream->rest;
+}
+
+void zjar_close_resource(struct resource_stream *stream) {
+    if (!stream->closed && stream->resource->kind == stored) stream->rest = 0;
+    stream->closed = 1;
+}
+#endif

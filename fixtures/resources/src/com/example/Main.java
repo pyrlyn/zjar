@@ -1,0 +1,114 @@
+package com.example;
+
+import java.io.IOException;
+import java.io.InputStream;
+
+/** Reads the resources that the arguments name. "null" stands for no name. */
+public class Main {
+    interface Call {
+        long run() throws IOException;
+    }
+
+    private static int seed = 17;
+
+    private static int random(int limit) {
+        seed = seed * 1103515245 + 12345;
+        return (seed >>> 16) % limit;
+    }
+
+    private static void show(String what, Call call) {
+        try {
+            System.out.println("  " + what + " " + call.run());
+        } catch (IOException | RuntimeException e) {
+            System.out.println("  " + what + " " + e);
+        }
+    }
+
+    private static InputStream open(Class<?> from, String name) {
+        InputStream in = null;
+        try {
+            in = from.getResourceAsStream(name);
+            System.out.println(from.getName() + " [" + name + "] " + (in == null ? "is not there" : in.getClass().getName()));
+        } catch (NullPointerException e) {
+            System.out.println(from.getName() + " " + e);
+        }
+        return in;
+    }
+
+    private static long sum(byte[] bytes, int count) {
+        long sum = count;
+        for (int i = 0; i < count; i++) sum = sum * 31 + bytes[i];
+        return sum;
+    }
+
+    private static void step(InputStream in) {
+        int count = random(40) - 2;
+        switch (random(16)) {
+            case 0, 1, 2 -> show("read", in::read);
+            case 3, 4, 5 -> show("part", () -> {
+                byte[] bytes = new byte[random(60)];
+                int from = random(12) - 1;
+                int read = in.read(bytes, from, count);
+                return read * 1_000_000_007L + sum(bytes, bytes.length);
+            });
+            case 6 -> show("array", () -> {
+                byte[] bytes = new byte[random(30)];
+                return in.read(bytes) * 1_000_000_007L + sum(bytes, bytes.length);
+            });
+            case 7, 8 -> show("skip " + count, () -> in.skip(count));
+            case 9 -> show("skip far", () -> in.skip(random(3) == 0 ? Long.MAX_VALUE : 1L << 33));
+            case 10 -> show("no array", () -> in.read(null, random(3) - 1, count));
+            case 11 -> show("no array", () -> in.read(null));
+            case 12 -> show("mark", () -> {
+                in.mark(random(50));
+                return in.markSupported() ? 1 : 0;
+            });
+            case 13 -> show("reset", () -> {
+                in.reset();
+                return 0;
+            });
+            case 14 -> show("rest", () -> {
+                byte[] bytes = in.readAllBytes();
+                return sum(bytes, bytes.length);
+            });
+            default -> {
+                if (random(4) == 0) show("close", () -> {
+                    in.close();
+                    return 0;
+                });
+            }
+        }
+        show("available", in::available);
+    }
+
+    private static void read(Class<?> from, String name) throws IOException {
+        try (InputStream in = open(from, name)) {
+            if (in == null) return;
+            byte[] all = in.readAllBytes();
+            System.out.println("  " + all.length + " " + sum(all, all.length));
+            if (all.length < 100) System.out.println("  " + new String(all).trim());
+        }
+        for (int round = 0; round < 12; round++) {
+            InputStream in = open(from, name);
+            for (int i = random(25); i >= 0; i--) step(in);
+        }
+    }
+
+    public static void main(String[] args) throws IOException {
+        for (String arg : args) {
+            String name = arg.equals("null") ? null : arg;
+            read(Main.class, name);
+            open(Main[][].class, name);
+            open(Inner.Deep.class, name);
+            open(String.class, name);
+            open(int.class, name);
+            open(long[].class, name);
+            open(Main[].class.getSuperclass(), name);
+        }
+    }
+
+    static class Inner {
+        record Deep() {
+        }
+    }
+}

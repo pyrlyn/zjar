@@ -39,7 +39,8 @@ are refused. `Manifest.sealed` also looks at the sections after it. The entry po
 
 [src/classpath.zig](../src/classpath.zig) finds classes by name ([[support#Class path]]). `open` reads the JAR of
 the program, follows `Class-Path` and adds the files of `--class-path`; `ClassPath.read` gives the first class file
-with a name, and `ClassPath.location` says where it was. `ofJar` opens a JAR alone. It depends on `zip.zig`,
+with a name, and `ClassPath.location` says where it was. `ClassPath.resources` writes the table of all other files for
+the runtime ([[support#Resources]]). `ofJar` opens a JAR alone. It depends on `zip.zig`,
 `manifest.zig` and `diagnostic.zig`.
 
 ### classfile.zig
@@ -93,7 +94,7 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
-to an array, `System.in` ([[support#Streams of bytes]]) and readers ([[support#Readers]]). `PrintStream` is in `library.zig`. It depends on
+to an array, `System.in` ([[support#Streams of bytes]]) readers ([[support#Readers]]) and the streams of resources ([[support#Resources]]). `PrintStream` is in `library.zig`. It depends on
 `classfile.zig`, `library.zig` and `arrays.zig`, whose names for instructions it uses.
 
 ### dynamic.zig
@@ -141,7 +142,7 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
 [src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
 [src/fdlibm.c](../src/fdlibm.c) and
-[src/characters.c](../src/characters.c) if the program uses a function of them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/characters.c](../src/characters.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
 leaked objects.

@@ -156,6 +156,8 @@ pub const class_questions = [_][]const u8{ "isInterface", "isArray", "isPrimitiv
 pub const array_flag = 1 << 1;
 pub const primitive_flag = 1 << 2;
 pub const enum_flag = 1 << 3;
+/// The class, or that of the elements, does not come with Java.
+pub const program_bit = class_questions.len;
 
 const class_texts = [_][]const u8{ "getName", "getSimpleName", "getTypeName", "getCanonicalName", "getPackageName" };
 const class_fields = fields: {
@@ -195,6 +197,19 @@ const class_methods = methods: {
         } ++ new("java/lang/ClassCastException", "(Ljava/lang/String;)V", &.{
             .{ .string = "Cannot cast " }, aload_1, get_class, get_name, concat, .{ .string = " to " }, concat, aload_0, get_name, concat,
         }) ++ [_]Op{ athrow, target(0), aload_1, areturn } } },
+        .{ .name = "getResourceAsStream", .descriptor = "(Ljava/lang/String;)Ljava/io/InputStream;", .body = .{ .code = &.{
+            aload_1,            .{ .string = "Cannot invoke \"String.startsWith(String)\" because \"name\" is null" }, staticOf("java/util/Arrays", "-need", "(Ljava/lang/Object;Ljava/lang/String;)V"), aload_1,
+            .{ .string = "/" }, virtualOf(string, "startsWith", "(Ljava/lang/String;)Z"),                              branch(ifeq, 0),                                                                  aload_1,
+            iconst_1,           virtualOf(string, "substring", "(I)Ljava/lang/String;"),                               astore_1,                                                                         branch(goto, 1),
+            target(0),          aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   virtualOf(string, "isEmpty", "()Z"),
+            branch(ifne, 1),    aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   bipush,
+            .{ .byte = '.' },   bipush,                                                                                .{ .byte = '/' },                                                                 virtualOf(string, "replace", "(CC)Ljava/lang/String;"),
+            .{ .string = "/" }, concat,                                                                                aload_1,                                                                          concat,
+            astore_1,           branch(goto, 1),                                                                       target(1),                                                                        aload_1,
+            aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = program_bit },
+            iushr,              iconst_1,                                                                              iand,                                                                             streams.open_resource,
+            areturn,
+        } } },
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
@@ -1310,6 +1325,10 @@ fn sipush(comptime v: i16) [3]Op {
 }
 
 /// A static method of any class.
+fn virtualOf(class_name: []const u8, name: []const u8, descriptor: []const u8) Op {
+    return .{ .call = .{ .opcode = 0xb6, .class = class_name, .name = name, .descriptor = descriptor } };
+}
+
 fn staticOf(class_name: []const u8, name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .class = class_name, .name = name, .descriptor = descriptor } };
 }

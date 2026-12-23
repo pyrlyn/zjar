@@ -129,7 +129,7 @@ pub const ClassObject = struct {
     /// Indices into `Program.class_objects`.
     super: ?usize,
     component: ?usize,
-    /// A bit for each of `library.class_questions`.
+    /// A bit for each of `library.class_questions`, and `library.program_bit`.
     flags: u32,
     /// Index into `Program.tests`, if the program can ask for its instances
     /// and it is not primitive.
@@ -776,9 +776,7 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             if (path.elements[0].files.contains(file)) continue; // added already
             var pdiag: classpath.Diag = .{};
             const found = path.read(file, &pdiag) catch |err| {
-                try publish(gpa, diag, .{ .entry = pdiag.at.entry orelse file });
-                if (pdiag.at.container) |c| diag.container = try gpa.dupe(u8, c);
-                diag.directory = pdiag.at.directory;
+                try publishFile(gpa, diag, pdiag.at, file);
                 return err;
             } orelse continue;
             const at = path.location(found.element, found.name);
@@ -1941,6 +1939,21 @@ fn nestHost(world: *const Classes, cf: *const classfile.ClassFile) []const u8 {
 
 const Names = struct { texts: [5]?[]const u8, flags: u32 };
 
+fn publishFile(gpa: Allocator, diag: *Diag, at: diagnostic.Location, name: []const u8) !void {
+    try publish(gpa, diag, .{ .entry = at.entry orelse name });
+    if (at.container) |c| diag.container = try gpa.dupe(u8, c);
+    diag.directory = at.directory;
+}
+
+/// `ClassPath.resources` with the place of an error in `diag`.
+pub fn resources(gpa: Allocator, path: *const classpath.ClassPath, diag: *Diag) ![]const u8 {
+    var pdiag: classpath.Diag = .{};
+    return path.resources(&pdiag) catch |err| {
+        try publishFile(gpa, diag, pdiag.at, "");
+        return err;
+    };
+}
+
 /// What `java/lang/Class` says about a class, an array or a primitive type.
 fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
     const arena = world.arena;
@@ -1956,7 +1969,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
             text.* = try std.mem.concat(arena, u8, &.{ it, "[]" });
         };
         texts[0] = full;
-        return .{ .texts = texts, .flags = library.array_flag };
+        return .{ .texts = texts, .flags = library.array_flag | held.flags & 1 << library.program_bit };
     }
     const class = &world.list[world.find(name).?];
     const cf = &class.cf;
@@ -1976,6 +1989,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         local and inner.name != null,
         local and inner.name == null,
         access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and cf.attribute(.Record) != null,
+        !class.library,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
     return .{ .texts = .{ full, try simpleName(arena, cf, class.library), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
 }

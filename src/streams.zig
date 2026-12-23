@@ -25,6 +25,7 @@ const lines_name = "java/io/BufferedReader";
 const from_string_name = "java/io/StringReader";
 const writer_name = "java/io/Writer";
 const system_name = "java/lang/System$-in";
+const resource_name = "sun/net/www/protocol/jar/JarURLConnection$JarURLInputStream";
 const io_exception = "java/io/IOException";
 const illegal = "java/lang/IllegalArgumentException";
 const I = "L" ++ input_name ++ ";";
@@ -426,6 +427,63 @@ const file: Entry = .{
     },
 };
 
+/// What `Class.getResourceAsStream` gives, which is in the executable. For a
+/// file from a directory the program gets it with a buffer around it, as
+/// Java's `FileInputStream`. The fields are those of `resource_stream` in
+/// runtime.c.
+const resource: Entry = .{
+    .name = resource_name,
+    .super = filter_name,
+    .fields = &.{
+        library.hidden("-resource", "J"),
+        library.hidden("-at", "J"),
+        library.hidden("-rest", "J"),
+        library.hidden("-closed", "J"),
+    },
+    .methods = &.{
+        constructorOf(filter_name, "(" ++ I ++ ")V", "(J)V", 0, &.{aconst_null}, &.{
+            a(0),                                             l(1), put(resource_name, library.hidden("-resource", "J")),
+            a(0),                                             l(1), static(resource_name, "-size", "(J)J"),
+            put(resource_name, library.hidden("-rest", "J")),
+        }),
+        // Takes the name from the root and whether the class is not Java's own.
+        .{ .flags = acc.static, .name = "-open", .descriptor = "(" ++ S ++ "Z)" ++ I, .locals = &.{ "J", "L" ++ resource_name ++ ";" }, .body = .{ .code = flat(.{
+            aconst_null,                                    astore(4),                            a(0),      i(1),            static(resource_name, "-find", "(" ++ S ++ "Z)J"), lstore(2),
+            l(2),                                           lconst_0,                             lcmp,      branch(ifne, 0), aconst_null,                                       areturn,
+            target(0),                                      new(resource_name, "(J)V", &.{l(2)}), astore(4), l(2),            static(resource_name, "-in-directory", "(J)Z"),    branch(ifeq, 1),
+            new(buffered_name, "(" ++ I ++ ")V", &.{a(4)}), areturn,                              target(1), a(4),            areturn,
+        }) } },
+        with(&.{"[B"}, code("read", "()I", &.{ iconst_1, newarray, byte, astore(1), a(0), a(1), iconst_0, iconst_1, virtual(resource_name, "read", range), iconst_1, branch(if_icmpeq, 0), iconst_m1, ireturn, target(0), a(1), iconst_0, baload, sipush, slot(0), slot(255), iand, ireturn })),
+        with(&.{"I"}, code("read", range, flat(.{
+            a(0),      a(1),                                                    i(2),                 i(3),                 static(resource_name, "-read", "(L" ++ resource_name ++ ";[BII)I"), istore(4),
+            i(4),      iconst_m1,                                               branch(if_icmplt, 0), i(4),                 ireturn,                                                            target(0),
+            i(4),      bipush,                                                  slot(0xfe),           branch(if_icmpne, 1), throw(io_exception, closed),                                        target(1),
+            i(4),      bipush,                                                  slot(0xfd),           branch(if_icmpne, 2), new("java/lang/NullPointerException", "()V", &.{}),                 athrow,
+            target(2), new("java/lang/IndexOutOfBoundsException", "()V", &.{}), athrow,
+        }))),
+        with(&.{"I"}, code("skip", "(J)J", flat(.{
+            a(0),      l(1),                 static(resource_name, "-problem", "(L" ++ resource_name ++ ";J)I"), istore(3),                                                       i(3),                                                                            branch(ifeq, 2),
+            i(3),      iconst_1,             branch(if_icmpne, 0),                                               throw(io_exception, closed),                                     target(0),                                                                       i(3),
+            iconst_2,  branch(if_icmpne, 1), throw(illegal, "negative skip length"),                             target(1),                                                       new(io_exception, "(" ++ S ++ ")V", &.{static(file_name, "-error", "()" ++ S)}), athrow,
+            target(2), a(0),                 l(1),                                                               static(resource_name, "-skip", "(L" ++ resource_name ++ ";J)J"), lreturn,
+        }))),
+        code("available", "()I", &.{ a(0), static(resource_name, "-available", "(L" ++ resource_name ++ ";)I"), ireturn }),
+        code("close", "()V", &.{ a(0), static(resource_name, "-close", "(L" ++ resource_name ++ ";)V"), @"return" }),
+        code("markSupported", "()Z", &.{ iconst_0, ireturn }),
+        code("mark", "(I)V", &.{@"return"}),
+        code("reset", "()V", throw(io_exception, "mark/reset not supported")),
+        native("-find", "(" ++ S ++ "Z)J", "zjar_find_resource"),
+        native("-size", "(J)J", "zjar_resource_size"),
+        native("-in-directory", "(J)Z", "zjar_is_in_directory"),
+        native("-read", "(L" ++ resource_name ++ ";[BII)I", "zjar_read_resource"),
+        native("-problem", "(L" ++ resource_name ++ ";J)I", "zjar_resource_problem"),
+        native("-skip", "(L" ++ resource_name ++ ";J)J", "zjar_skip_resource"),
+        native("-available", "(L" ++ resource_name ++ ";)I", "zjar_resource_available"),
+        native("-close", "(L" ++ resource_name ++ ";)V", "zjar_close_resource"),
+    },
+};
+pub const open_resource = static(resource_name, "-open", "(" ++ S ++ "Z)" ++ I);
+
 /// `System` inherits `in` from this interface, which Java does not have. So
 /// only a program that reads it has the code.
 pub const system_in: Entry = .{ .name = system_name, .fields = &.{standard}, .flags = acc.interface | acc.abstract, .methods = &.{
@@ -807,7 +865,7 @@ const writer: Entry = .{
     } ++ library.appendable(writer_name)),
 };
 
-pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, file, system_in, reader, writer, decoding, lines, from_string };
+pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, file, resource, system_in, reader, writer, decoding, lines, from_string };
 
 const read_all_of_it = needed(1, "b") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(input_name, "read", range), ireturn };
 
