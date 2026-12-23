@@ -32,11 +32,13 @@ pub fn main(init: std.process.Init) void {
         std.process.exit(@backingInt(diagnostic.kindOf(err).exitCode()));
     };
 
+    // Streaming, because the default writes a regular file from its start and
+    // so over what the caller or the other stream wrote there.
     var stderr_buf: [1024]u8 = undefined;
-    var stderr_w: Io.File.Writer = .init(.stderr(), io, &stderr_buf);
+    var stderr_w: Io.File.Writer = .initStreaming(.stderr(), io, &stderr_buf);
     const stderr = &stderr_w.interface;
     var stdout_buf: [4096]u8 = undefined;
-    var stdout_w: Io.File.Writer = .init(.stdout(), io, &stdout_buf);
+    var stdout_w: Io.File.Writer = .initStreaming(.stdout(), io, &stdout_buf);
     const stdout = &stdout_w.interface;
 
     var code = run(gpa, io, args, stdout, stderr) catch |err| blk: {
