@@ -452,6 +452,16 @@ grep -qF 'bad-class.jar!/com/example/Main.class: class-file offset ' "$neg/stder
 # An invalid --main-class value is a command-line error.
 expect_failure 1 inspect "$first_jar" --main-class com..example.Main
 grep -q BadMainClassName "$neg/stderr" || fail "bad --main-class not reported: $(cat "$neg/stderr")"
+# Both streams continue a file that they share with other programs.
+{
+    echo first
+    "$zjar" --version
+    "$zjar" build "$neg/missing.jar" -o "$neg/none" || :
+    "$zjar" --version
+} >"$neg/shared" 2>&1
+[ "$(cut -d ' ' -f 1 "$neg/shared" | tr '\n' ' ')" = "first zjar zjar: zjar " ] \
+    || fail "the output is not in order: $(cat "$neg/shared")"
+
 echo "fixtures: ok: negative CLI checks"
 
 # A refused build neither creates the output file nor touches one that exists,
