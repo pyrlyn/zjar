@@ -96,7 +96,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
-| Charsets by name, `split`, regular expressions | unsupported | plan.md section 3.3 |
+| `split`, `matches`, `replaceAll` and `replaceFirst` with a constant pattern | tested | [[support#Patterns]] lists the patterns. Others are refused |
+| Charsets by name, `java/util/regex` | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |

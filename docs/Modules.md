@@ -103,6 +103,12 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/random.zig](../src/random.zig) has the entries of `library.zig` for `java/util/Random` and `RandomGenerator`
 ([[support#Random numbers]]). It depends on `classfile.zig`, `library.zig`, `arrays.zig` and `streams.zig`.
 
+### regex.zig
+
+[src/regex.zig](../src/regex.zig) has the methods of `String` that take a regular expression, and says which patterns
+are supported ([[support#Patterns]]). `program.zig` asks it about each call. The matcher is in `runtime.c`. It depends on
+`bytecode.zig`, `classfile.zig`, `library.zig` and `streams.zig`.
+
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write

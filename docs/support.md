@@ -764,9 +764,27 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+`split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
+
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `lines` and `chars`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
+
+### Patterns
+
+`split` without and with a limit, `matches`, `replaceAll` and `replaceFirst` of `String` work for the patterns that zjar knows when it compiles and that consist of these elements, one after the other:
+
+- a character, also as `\t`, `\n`, `\r`, `\f` or with a backslash before a sign, as `\.` and `\|`
+- `.`, and the sets `\s`, `\d`, `\w`, `\S`, `\D` and `\W`
+- a set in brackets, as `[,;]`, `[a-z0-9_]` or `[^\s,]`
+
+Each can have `?`, `*` or `+` after it. The empty pattern works too, as in `split("")`.
+
+Every other pattern is refused (`UnsupportedPattern`), also a wrong one, for which Java throws a `PatternSyntaxException`: groups, `|`, `^` and `$` outside brackets, `{2}`, `+?` and `++`, `&&` and brackets inside brackets, other letters after a backslash, characters above U+FFFF, and a range from below the surrogates to above them. In the text all characters can occur.
+
+The pattern has to be a string constant that the bytecode loads right before the call, or right before the second argument. That is so for a literal and for a `static final` field with one. A pattern in a variable, a choice as `b ? "," : ";"` and a method reference as `String::split` are refused with the same error. The limit has to be a constant or a local variable, and the replacement a string constant without `$` and `\`.
+
+`java/util/regex` is not there. JVMS does not describe these methods. The tests compare them with Java 17: `fixtures/strings/patterns`, the refusals `pattern-*` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/regex.zig`.
 
 #### Bytes and charsets
 
