@@ -26,6 +26,12 @@ pub const Changing = struct {
 
 /// `called` is for calls in which the class of the object decides.
 pub fn changing(arena: Allocator, methods: []const program.VerifiedMethod, called: []const program.Called) error{OutOfMemory}!Changing {
+    return changingWithin(arena, methods, called, 1 << 22);
+}
+
+/// `max_work` is the largest number of instructions times locals. Of a larger
+/// method all writes are late.
+fn changingWithin(arena: Allocator, methods: []const program.VerifiedMethod, called: []const program.Called, max_work: usize) error{OutOfMemory}!Changing {
     var found: Changing = .{};
     var it: Following = .{
         .arena = arena,
@@ -34,6 +40,7 @@ pub fn changing(arena: Allocator, methods: []const program.VerifiedMethod, calle
         .found = &found,
         .tells = try arena.alloc(bool, methods.len),
         .scratch = .init(arena),
+        .max_work = max_work,
     };
     defer it.scratch.deinit();
     @memset(it.tells, false);
@@ -127,10 +134,7 @@ const Following = struct {
     tells: []bool,
     /// For one method at a time.
     scratch: std.heap.ArenaAllocator,
-
-    /// The largest number of instructions times locals. Of a larger method all
-    /// writes are late.
-    const max_work = 1 << 22;
+    max_work: usize,
 
     /// Goes through a method. Adds what it writes late to `found`. Returns whether
     /// anything else can know its object at the end or when it throws.
@@ -149,7 +153,7 @@ const Following = struct {
             if (!known.found_existing) known.value_ptr.* = place;
         };
         const depth = locals.count();
-        if (m.insts.len * depth > max_work) {
+        if (m.insts.len * depth > f.max_work) {
             for (m.insts, 0..) |in, i| switch (in.op) {
                 .put_field => |field| try f.lateField(field),
                 .array_store => |access| if (access.elem == .ref) try f.lateStore(.{ .method = method, .inst = i }),
@@ -514,4 +518,34 @@ test "objects and arrays that only the running method knows" {
     try expect(!try arrays(&.{ zero, array, dup, .{ .array_length = .{ .elem = .ref } }, load(1), into, .ret }, &.{}));
     // Casting neither.
     try expect(!try fields(&.{ new, .{ .check_cast = .{ .class_name = "A" } }, load(1), put, .ret }, &.{}));
+}
+
+test "all writes of a very large method are late" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const load = TestCase.load;
+    const zero: bytecode.InstOp = .{ .iconst = 0 };
+    const array: bytecode.InstOp = .{ .new_array = .{ .class_name = "[LA;" } };
+    const copy: bytecode.InstOp = .{ .call = .{ .class_name = "java/lang/System", .method_name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .how = .static } };
+    const ops = [_]bytecode.InstOp{
+        .{ .new_object = .{ .class_name = "A" } }, load(0),                               TestCase.put,
+        zero,                                      array,                                 zero,
+        load(0),                                   .{ .array_store = .{ .elem = .ref } }, zero,
+        .{ .new_array = .{ .class_name = "[I" } }, zero,                                  zero,
+        .{ .array_store = .{ .elem = .int } },     load(0),                               zero,
+        load(0),                                   zero,                                  zero,
+        copy,                                      .ret,
+    };
+    var insts: [ops.len]Inst = undefined;
+    for (&insts, ops, 0..) |*in, op, i| in.* = .{ .at = @intCast(i), .op = op, .leader = i == 0 };
+    const method: program.VerifiedMethod = .{ .entry_name = "", .class_name = "A", .method_name = "m", .descriptor = "()V", .receiver = true, .insts = &insts };
+    for ([_]usize{ ops.len, ops.len - 1 }, [_]bool{ false, true }) |max_work, late| {
+        const found = try changingWithin(arena.allocator(), &.{ method, method }, &.{}, max_work);
+        try std.testing.expectEqual(late, found.fields.contains(.{ .class_index = 1, .field_index = 2 }));
+        for (0..2) |m| {
+            try std.testing.expectEqual(late, found.stores.contains(.{ .method = m, .inst = 7 }));
+            try std.testing.expect(found.stores.contains(.{ .method = m, .inst = 18 }));
+        }
+        try std.testing.expectEqual(@as(usize, if (late) 4 else 2), found.stores.count());
+    }
 }
