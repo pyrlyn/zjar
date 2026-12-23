@@ -150,11 +150,9 @@ pub fn isSupported(text: []const u8) bool {
             else => |first| _ = r.character(first) catch return false,
         }
         switch (r.peek()) {
-            '?', '*', '+' => {
-                _ = r.next();
-                // As few as possible, or never less.
-                if (r.peek() == '?' or r.peek() == '+') return false;
-            },
+            // Another one means as few as possible, or never less. The loop
+            // refuses that.
+            '?', '*', '+' => _ = r.next(),
             else => {},
         }
     }
@@ -207,12 +205,13 @@ test "supported patterns" {
         return err;
     };
     for ([_][]const u8{
-        "(a)",        "a|b",          "^a",                       "a$",             "a{2}",             "{",       "*",
-        "a**",        "a+?",          "a?+",                      "a++",            "a*{",              "[a",      "[",
-        "[^",         "[]",           "[]a]",                     "[^]a]",          "[a[b]]",           "[a&&b]",  "[b-a]",
-        "[a-",        "[a-[b]]",      "\\",                       "a\\",            "\\Qa",             "\\bword", "\\1",
-        "\\h",        "\\p{L}",       "\\x41",                    "\\u0041",        "[a-\\d]",          "[\\b]",   "[a\\",
-        "\\\xc3\xa9", "[\\\xc3\xa9]", "\xed\xa0\xbd\xed\xb8\x80", "[\xed\xa0\xbd]", "[a-\xed\xbf\xbf]", "[a-\\",   "[a-\xef\xbc\x80]",
+        "(a)",          "a|b",              "^a",                       "a$",             "a{2}",             "{",       "*",
+        "a**",          "a+?",              "a?+",                      "a++",            "a*{",              "[a",      "[",
+        "[^",           "[]",               "[]a]",                     "[^]a]",          "[a[b]]",           "[a&&b]",  "[b-a]",
+        "[a-",          "[a-[b]]",          "\\",                       "a\\",            "\\Qa",             "\\bword", "\\1",
+        "\\h",          "\\p{L}",           "\\x41",                    "\\u0041",        "[a-\\d]",          "[\\b]",   "[a\\",
+        "\\\xc3\xa9",   "[\\\xc3\xa9]",     "\xed\xa0\xbd\xed\xb8\x80", "[\xed\xa0\xbd]", "[a-\xed\xbf\xbf]", "[a-\\",   "[a-\xef\xbc\x80]",
+        "\xed\xa0\x80", "[a-\xee\x80\x80]",
     }) |text| t.expect(!isSupported(text)) catch |err| {
         std.debug.print("{s}\n", .{text});
         return err;

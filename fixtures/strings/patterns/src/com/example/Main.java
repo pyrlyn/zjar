@@ -269,6 +269,8 @@ public final class Main {
         // The limit is a constant or a variable, and the pattern may be one of a field.
         parts("", "k=v=w".split("=", 2));
         parts("", "a,b".split(COMMA));
+        parts("", (args.length == 0 ? "d,e" : "f").split(","));
+        parts("", (args.length == 0 ? "d,e" : "f").split(",", 1));
         System.out.println("a1b22c".split("\\d+")[2]);
 
         // Each part lives without the text and the other parts.
