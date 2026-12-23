@@ -50,7 +50,7 @@ pub fn changing(arena: Allocator, methods: []const program.VerifiedMethod, calle
     return found;
 }
 
-/// What a slot holds, seen from the running method. The numbers from 2 are two
+/// What a slot holds, seen from the running method. The numbers from 4 are two
 /// for each object that only this method knows: that object, and one that may
 /// be it. An instruction that makes objects stands for the last one it made.
 const Value = usize;
@@ -58,8 +58,10 @@ const Value = usize;
 const other: Value = 0;
 /// Anything. Whatever was in the slot, others know it.
 const any: Value = 1;
+/// The constant `null`. Writing it makes no reference.
+const nothing: Value = 2;
 /// The object that the method was called for.
-const this: Value = 2;
+const this: Value = 4;
 
 fn made(at: usize) Value {
     return this + 2 * (at + 1);
@@ -73,23 +75,26 @@ fn objectOf(value: Value) ?Value {
 /// What the method has in its locals and on its stack, in this order.
 const State = struct {
     slots: std.ArrayList(?usize) = .empty,
+    /// Whether `this` was told on the way through the block or at its start.
     told: bool = false,
 
-    /// Now others know the object of the value.
+    /// Now others know the object of the value. Returns whether a slot had it.
     fn tell(state: *State, value: Value) bool {
         const object = objectOf(value) orelse return false;
         if (object == this) state.told = true;
-        for (state.slots.items) |*slot| {
-            if (objectOf(slot.*.?) == object) slot.* = any;
-        }
-        return true;
+        var had = false;
+        for (state.slots.items) |*slot| if (objectOf(slot.*.?) == object) {
+            slot.* = any;
+            had = true;
+        };
+        return had;
     }
 
     /// Takes in what another path has here. Returns whether that is new. A slot
-    /// only goes from one object, or none, to maybe that object, and to `any`.
+    /// only goes from `nothing` to `other`, from both of them or one object to maybe
+    /// that object, and to `any`.
     fn merge(state: *State, from: State) bool {
-        var changed = from.told and !state.told;
-        state.told = state.told or from.told;
+        var changed = false;
         for (state.slots.items, from.slots.items) |*slot, new| {
             const had = slot.*.?;
             const now = new.?;
@@ -97,13 +102,14 @@ const State = struct {
             const a = objectOf(had);
             const b = objectOf(now);
             if (had != any and now != any and (a == null or b == null or a == b)) {
-                slot.* = (a orelse b.?) + 1;
+                slot.* = if (a orelse b) |object| object + 1 else other;
             } else {
+                // Also in the slots before this one, which may be done.
                 slot.* = any;
-                _ = state.tell(had);
-                _ = state.tell(now);
+                if (state.tell(had)) changed = true;
+                if (state.tell(now)) changed = true;
             }
-            changed = changed or slot.*.? != had;
+            if (slot.*.? != had) changed = true;
         }
         return changed;
     }
@@ -167,8 +173,6 @@ const Following = struct {
                     try blocks.enter(i, state);
                     break;
                 }
-                // It can throw before or after what it does.
-                for (in.handlers) |handler| try blocks.enterHandler(handler, state, depth);
                 const taken = try npe.pops(arena, in.op);
                 try f.step(in.op, &state, taken, m);
                 var pushed: Value = other;
@@ -179,6 +183,7 @@ const Following = struct {
                     .store => |v| if (v.ty == .ref) {
                         state.slots.items[locals.get(v.slot).?] = state.slots.getLast();
                     },
+                    .null => pushed = nothing,
                     .new_object, .new_array => {
                         pushed = made(i);
                         // The one that it made before is another object.
@@ -194,6 +199,8 @@ const Following = struct {
                     else => {},
                 }
                 try npe.step(arena, &state.slots, in.op, pushed);
+                // It can throw before it does that too, but then fewer objects are
+                // told and the locals are the same.
                 for (in.handlers) |handler| try blocks.enterHandler(handler, state, depth);
                 switch (in.op) {
                     .goto => |target| try blocks.enter(blocks.at.get(target).?, state),
@@ -224,13 +231,14 @@ const Following = struct {
             // These only look at the object or move it. The caller knows what a
             // method returns, but nothing that this method writes later.
             .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value, .store, .array_load, .array_length => return,
-            .put_field => |field| if (isLate(used[0].?, used[1..], constructs)) try f.lateField(field),
+            .put_field => |field| if (used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
             .array_store => |access| if (access.elem == .ref) {
-                if (!moves and isLate(used[0].?, used[2..], false)) try f.lateArray(access.holds);
+                if (!moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateArray(access.holds);
             },
             .call => |call| if (library.copiesArray(call.class_name, call.method_name)) {
-                // It keeps neither of them, and others know what is in the first.
-                if (isLate(used[2].?, used[0..1], false)) try f.lateArray(anything);
+                // It keeps neither of them, and others know what is in the first. If
+                // both are the same one, elements only move.
+                if (isLate(used[2].?, &.{}, false)) try f.lateArray(anything);
                 return;
             } else if (call.receiver() and objectOf(used[0].?) != null) {
                 const object = used[0].?;
@@ -286,7 +294,7 @@ const Blocks = struct {
     fn enter(b: *Blocks, first: usize, state: State) error{OutOfMemory}!void {
         const known = try b.states.getOrPut(b.arena, first);
         if (!known.found_existing) {
-            known.value_ptr.* = .{ .told = state.told };
+            known.value_ptr.* = .{};
             try known.value_ptr.slots.appendSlice(b.arena, state.slots.items);
         } else if (!known.value_ptr.merge(state)) return;
         try b.open.append(b.arena, first);
@@ -294,7 +302,7 @@ const Blocks = struct {
 
     /// The stack has only the exception there.
     fn enterHandler(b: *Blocks, handler: *const bytecode.Handler, state: State, depth: usize) error{OutOfMemory}!void {
-        var there: State = .{ .told = state.told };
+        var there: State = .{};
         try there.slots.ensureTotalCapacity(b.arena, depth + 1);
         there.slots.appendSliceAssumeCapacity(state.slots.items[0..depth]);
         there.slots.appendAssumeCapacity(other);
@@ -467,6 +475,19 @@ test "objects and arrays that only the running method knows" {
     const if_null: bytecode.InstOp = .{ .branch = .{ .cond = .isnull, .target = 5 } };
     try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(1), set(2), load(2), load(1), put, .ret }, &.{ 4, 5, 7 }));
     try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(2), tell, load(2), load(1), put, .ret }, &.{ 4, 5, 7 }));
+    // Local 3 has the object only on one path. The object may be in itself then,
+    // and telling of what is in local 3 tells of the object.
+    for ([_][2]bytecode.InstOp{ .{ load(2), load(1) }, .{ load(1), load(2) } }) |one| {
+        try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, one[0], .{ .goto = 8 }, one[1], set(3), load(2), load(3), put, .ret }, &.{ 4, 5, 7, 8 }));
+        try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, one[0], .{ .goto = 8 }, one[1], set(3), load(3), tell, load(2), load(1), put, .ret }, &.{ 4, 5, 7, 8 }));
+    }
+    // On the other path it has one that is told, from which nobody goes back.
+    for ([_][2]bytecode.InstOp{ .{ load(2), load(4) }, .{ load(4), load(2) } }) |one| {
+        try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 11 }, new, set(4), load(4), tell, one[0], .{ .goto = 16 }, new, set(4), load(4), tell, one[1], set(3), load(3), tell, load(2), load(1), put, .ret }, &.{ 4, 5, 11, 16 }));
+    }
+    // Of two objects it has one or the other. Nobody follows both.
+    try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(2), .{ .goto = 9 }, new, .nop, set(3), load(2), load(1), put, .ret }, &.{ 4, 5, 7, 9 }));
+    try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, new, .{ .goto = 9 }, load(2), .nop, set(3), load(2), load(1), put, .ret }, &.{ 4, 5, 7, 9 }));
     // An array, with something, itself, and after it is told.
     try expect(!try arrays(&.{ zero, array, zero, load(1), into, .ret }, &.{}));
     try expect(try arrays(&.{ zero, array, dup, zero, .{ .shuffle = .swap }, into, .ret }, &.{}));
@@ -476,6 +497,16 @@ test "objects and arrays that only the running method knows" {
     try expect(!try fields(&.{ zero, array, zero, new, dup, load(1), put, into, .ret }, &.{}));
     try expect(try fields(&.{ new, set(2), zero, array, zero, load(2), into, load(2), load(1), put, .ret }, &.{}));
     try expect(!try arrays(&.{ zero, array, set(2), load(2), zero, load(1), into, load(2), zero, load(1), into, .ret }, &.{}));
+    // `null` can be written any time, but not what is `null` on one path only.
+    try expect(!try fields(&.{ load(1), .null, put, .ret }, &.{}));
+    try expect(!try fields(&.{ .null, set(2), load(1), load(2), put, .ret }, &.{}));
+    try expect(!try arrays(&.{ load(1), zero, .null, into, .ret }, &.{}));
+    for ([_][2]bytecode.InstOp{ .{ .null, load(1) }, .{ load(1), .null } }) |one| {
+        try expect(try fields(&.{ load(1), .nop, load(1), if_null, .{ .goto = 7 }, one[0], .{ .goto = 8 }, one[1], put, .ret }, &.{ 4, 5, 7, 8 }));
+    }
+    for ([_][2]bytecode.InstOp{ .{ .null, load(2) }, .{ load(2), .null } }) |one| {
+        try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, one[0], .{ .goto = 8 }, one[1], tell, load(2), load(1), put, .ret }, &.{ 4, 5, 7, 8 }));
+    }
     // Looking at the array tells nobody.
     try expect(!try arrays(&.{ zero, array, dup, .{ .array_length = .{ .elem = .ref } }, load(1), into, .ret }, &.{}));
     // Casting neither.

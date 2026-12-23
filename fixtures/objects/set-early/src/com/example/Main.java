@@ -33,6 +33,7 @@ public final class Main {
         Object pop() {
             Node node = top;
             top = node.next;
+            node.next = null;
             return node.value;
         }
     }
@@ -101,6 +102,9 @@ public final class Main {
         return table;
     }
 
+    /** Everything knows this array, but a string has no nodes. */
+    static final String[] NAMES = {"first", "second"};
+
     public static void main(String[] args) {
         Stack stack = new Stack();
         for (int i = 0; i < 5; i++) {
@@ -126,6 +130,12 @@ public final class Main {
 
         Node[][] table = table(3);
         System.out.println(table[2][2].value + " " + table[1][2].value);
+
+        Node[] row = table[0];
+        row[0] = null;
+        System.out.println(table[0][0] + " " + table[0][1].value);
+        NAMES[1] = NAMES[0] + table.length;
+        System.out.println(NAMES[1]);
 
         // The array of the arguments, and sorting: elements only change places.
         System.out.println(Objects.hash("a", 2, 'c') + " " + Objects.hash());
