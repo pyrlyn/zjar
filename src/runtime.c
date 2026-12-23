@@ -937,10 +937,14 @@ struct array *zjar_string_of_boolean(int32_t v) {
     return zjar_text_end();
 }
 
-struct array *zjar_describe(const struct throwable *exception) {
-    if (exception == NULL) return NULL;
+// As `Throwable.toString`, for the result of `getLocalizedMessage`.
+struct array *zjar_throwable_text(const struct throwable *exception, const struct array *message) {
     struct text text = {0};
-    put_exception(&text, exception);
+    put_name(&text, exception->object.type->name);
+    if (message != NULL) {
+        put_text(&text, ": ");
+        put_string(&text, message);
+    }
     return string_of(&text);
 }
 
@@ -1009,6 +1013,41 @@ __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) 
     }
     put_text(&text, "\n");
     print(true, text.units, text.length);
+    exit(1);
+}
+
+// For the report of an exception that has methods of its own. The calls that
+// report the earlier exceptions hold them, so no other one gets their address.
+int32_t zjar_seen(const struct throwable *exception) {
+    static const struct throwable **seen;
+    static size_t count;
+    for (size_t i = 0; i < count; i++) {
+        if (seen[i] == exception) return 1;
+    }
+    const struct throwable **more = realloc(seen, (count + 1) * sizeof *seen);
+    if (more == NULL) abort();
+    seen = more;
+    seen[count++] = exception;
+    return 0;
+}
+
+struct array *zjar_caption(const struct array *string, int32_t circular) {
+    struct text text = {0};
+    put_text(&text, circular ? "Caused by: [CIRCULAR REFERENCE: " : "Caused by: ");
+    if (string == NULL) put_text(&text, "null"); else put_string(&text, string);
+    if (circular) put_text(&text, "]");
+    return string_of(&text);
+}
+
+// After that report, which ended with this exception if it is not null.
+__attribute__((noreturn)) void zjar_reported(const struct throwable *exception) {
+    if (exception != NULL) {
+        struct text text = {0};
+        put_text(&text, "\nException: ");
+        put_name(&text, exception->object.type->name);
+        put_text(&text, " thrown from the UncaughtExceptionHandler in thread \"main\"\n");
+        print(true, text.units, text.length);
+    }
     exit(1);
 }
 

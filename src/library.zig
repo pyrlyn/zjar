@@ -169,7 +169,7 @@ const stream_methods = [_]Method{
         .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(Z)V" } }, areturn,
     } } },
     // With the end of a line or without.
-    .{ .flags = acc.private | acc.static, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V", .body = .{ .native = .{ .symbol = "zjar_write" } } },
+    .{ .flags = acc.public | acc.static, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V", .body = .{ .native = .{ .symbol = "zjar_write" } } },
     .{ .name = "flush", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
     .{ .name = "println", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), .{ .string = "" }, iconst_1, write, @"return" } } },
 } ++ prints("I", iload_1) ++ prints("J", lload_1) ++ prints("F", fload_1) ++ prints("D", dload_1) ++ prints("C", iload_1) ++ prints("Z", iload_1) ++ prints("Ljava/lang/String;", aload_1) ++ prints("Ljava/lang/Object;", aload_1) ++ prints("[C", aload_1) ++ [_]Method{
@@ -204,11 +204,81 @@ const throwable_methods = [_]Method{
         areturn,
     } } },
     .{ .name = "getCause", .descriptor = "()Ljava/lang/Throwable;", .body = .{ .code = &.{ aload_0, field(0xb4, cause), areturn } } },
-    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, describe, areturn } } },
-    // No class can override the methods it stands for, so it needs no call of
-    // them. Null for null.
-    .{ .flags = acc.private | acc.static, .name = "-describe", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_describe" } } },
+    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0,                                                                                               aload_0,
+        .{ .call = .{ .opcode = 0xb6, .name = "getLocalizedMessage", .descriptor = "()Ljava/lang/String;" } }, static("-text", "(Ljava/lang/Throwable;Ljava/lang/String;)Ljava/lang/String;"),
+        areturn,
+    } } },
+    helper("-text", "(Ljava/lang/Throwable;Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_throwable_text" }),
+    // There is no trace to fill.
+    .{ .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;", .body = .{ .code = &.{ aload_0, areturn } } },
+    // Null for null.
+    .{
+        .flags = acc.private | acc.static,
+        .name = "-describe",
+        .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;",
+        .frame = 6,
+        .body = .{
+            .code = &.{
+                aload_0,     .{ .branch = .{ .opcode = 0xc7, .offset = 5 } }, // ifnonnull
+                aconst_null, areturn,
+                aload_0,     .{ .call = .{ .opcode = 0xb6, .name = "toString", .descriptor = "()Ljava/lang/String;" } },
+                areturn,
+            },
+        },
+    },
+    // What Java prints when nothing catches the exception, without the traces.
+    // `zjar_uncaught` in runtime.c does the same without calls.
+    .{ .flags = acc.public | acc.static, .name = report, .descriptor = report_descriptor, .body = .{ .code = &.{
+        iconst_1,   .{ .string = "Exception in thread \"main\" " }, iconst_0,                                    write_text,
+        iconst_1,   aload_0,                                        text_of,                                     iconst_1,
+        write_text, aload_0,                                        static("-seen", "(Ljava/lang/Throwable;)Z"), pop,
+        aload_0,    get_cause,                                      static("-cause", report_descriptor),         @"return",
+    } } },
+    .{
+        .flags = acc.private | acc.static,
+        .name = "-cause",
+        .descriptor = report_descriptor,
+        .frame = 5,
+        .body = .{
+            .code = &.{
+                aload_0,                                .{ .branch = .{ .opcode = 0xc7, .offset = 4 } }, // ifnonnull
+                @"return",                              aload_0,
+                static("-enclosed", report_descriptor), @"return",
+            },
+        },
+    },
+    .{
+        .flags = acc.private | acc.static,
+        .name = "-enclosed",
+        .descriptor = report_descriptor,
+        .frame = 21,
+        .body = .{
+            .code = &.{
+                aload_0,    static("-seen", "(Ljava/lang/Throwable;)Z"), .{ .branch = .{ .opcode = 0x99, .offset = 17 } }, // ifeq
+                iconst_1,   aload_0,                                     text_of,
+                iconst_1,   caption,                                     iconst_1,
+                write_text, @"return",                                   iconst_1,
+                aload_0,    text_of,                                     iconst_0,
+                caption,    iconst_1,                                    write_text,
+                aload_0,    get_cause,                                   static("-cause", report_descriptor),
+                @"return",
+            },
+        },
+    },
+    // Whether this was called with the exception before.
+    helper("-seen", "(Ljava/lang/Throwable;)Z", .{ .symbol = "zjar_seen" }),
+    helper("-caption", "(Ljava/lang/String;Z)Ljava/lang/String;", .{ .symbol = "zjar_caption" }),
 };
+const write_text: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V" } };
+const text_of: Op = .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valueOf", .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;" } };
+const caption: Op = static("-caption", "(Ljava/lang/String;Z)Ljava/lang/String;");
+const get_cause: Op = .{ .call = .{ .opcode = 0xb6, .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } };
+const fill: [3]Op = .{ aload_0, .{ .call = .{ .opcode = 0xb6, .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;" } }, pop };
+
+/// A method of `Throwable`.
+pub const report = "-report";
+const report_descriptor = "(Ljava/lang/Throwable;)V";
 
 /// `struct throwable` in runtime.c has them too.
 const message = hidden("detailMessage", "Ljava/lang/String;");
@@ -222,6 +292,7 @@ const iload_1: Op = .{ .byte = 0x1b };
 const lload_1: Op = .{ .byte = 0x1f };
 const fload_1: Op = .{ .byte = 0x23 };
 const dload_1: Op = .{ .byte = 0x27 };
+const pop: Op = .{ .byte = 0x57 };
 const dup: Op = .{ .byte = 0x59 };
 const @"return": Op = .{ .byte = 0xb1 };
 const aload_0: Op = .{ .byte = 0x2a };
@@ -454,10 +525,10 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
     const made: Op = .{ .call = .{ .opcode = 0xb8, .name = "-message", .descriptor = if (takes == .int) "(I)Ljava/lang/String;" else "(J)Ljava/lang/String;" } };
     const plain: Op = .{ .call = .{ .opcode = 0xb7, .class = entry.super.?, .name = "<init>", .descriptor = "()V" } };
     const ops: []const Op = if (entry.fields.len != 0) switch (takes) {
-        .nothing => &.{ aload_0, plain, @"return" },
-        .message => &.{ aload_0, plain, aload_0, aload_1, field(0xb5, message), @"return" },
-        .message_and_cause => &.{ aload_0, plain, aload_0, aload_1, field(0xb5, message), aload_0, aload_2, field(0xb5, cause), @"return" },
-        .cause => &.{ aload_0, plain, aload_0, aload_1, field(0xb5, cause), aload_0, aload_1, describe, field(0xb5, message), @"return" },
+        .nothing => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{@"return"}),
+        .message => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), @"return" }),
+        .message_and_cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), aload_0, aload_2, field(0xb5, cause), @"return" }),
+        .cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, describe, field(0xb5, message), aload_0, aload_1, field(0xb5, cause), @"return" }),
         .only_cause, .int, .long => unreachable,
     } else switch (takes) {
         .nothing => &.{ aload_0, above, @"return" },
@@ -483,15 +554,17 @@ pub fn isFinal(name: []const u8, descriptor: []const u8) bool {
         std.mem.eql(u8, name, "getSuppressed") and std.mem.eql(u8, descriptor, "()[Ljava/lang/Throwable;");
 }
 
-/// Whether Java calls this method of an exception itself, when it is made or
-/// to print one that nothing caught.
-pub fn isCalledByJava(name: []const u8, descriptor: []const u8) bool {
+/// Whether this is what Java calls to print an exception that nothing caught.
+pub fn isTrace(name: []const u8, descriptor: []const u8) bool {
+    return std.mem.eql(u8, name, "printStackTrace") and std.mem.eql(u8, descriptor, "(Ljava/io/PrintStream;)V");
+}
+
+/// Whether that calls this method of the exception.
+pub fn isInReport(name: []const u8, descriptor: []const u8) bool {
     const methods = [_]struct { []const u8, []const u8 }{
-        .{ "fillInStackTrace", "()Ljava/lang/Throwable;" },
         .{ "getCause", "()Ljava/lang/Throwable;" },
         .{ "getLocalizedMessage", "()Ljava/lang/String;" },
         .{ "getMessage", "()Ljava/lang/String;" },
-        .{ "printStackTrace", "(Ljava/io/PrintStream;)V" },
         .{ "toString", "()Ljava/lang/String;" },
     };
     for (methods) |method| if (std.mem.eql(u8, name, method[0]) and std.mem.eql(u8, descriptor, method[1])) return true;

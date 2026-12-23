@@ -176,8 +176,12 @@ pub const Program = struct {
     main_init: ?usize = null,
     /// Indices into `classes` of what the runtime throws, by `library.Thrown`.
     thrown: Thrown = @splat(null),
-    /// Reachable code has an exception handler.
+    /// Something has to look at exceptions: a handler in reachable code, or
+    /// `report`.
     catches: bool = false,
+    /// Index into `methods` of what prints an exception that nothing caught,
+    /// if that calls methods of the program.
+    report: ?usize = null,
     /// The entry class is not major 61.0, so the subset was not checked.
     skipped: bool = false,
 
@@ -375,6 +379,8 @@ const Plan = struct {
     string_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     walks: usize = 0,
     catches: bool = false,
+    /// As in `Program`.
+    report: ?usize = null,
 
     /// Lays out what the runtime throws. The program sees these objects only
     /// if it catches any.
@@ -600,6 +606,7 @@ pub fn load(
             .main_init = result.main_init,
             .thrown = result.thrown,
             .catches = result.catches,
+            .report = result.report,
             .skipped = result.skipped,
         };
     } else |err| {
@@ -624,6 +631,7 @@ const Inner = struct {
     main_init: ?usize = null,
     thrown: Thrown = @splat(null),
     catches: bool = false,
+    report: ?usize = null,
     skipped: bool = false,
 };
 
@@ -876,6 +884,7 @@ fn loadInner(
         .main_init = loaded[entry_index].init,
         .thrown = thrown,
         .catches = plan.catches,
+        .report = plan.report,
     };
 }
 
@@ -1028,11 +1037,16 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         while (above) |a| : (above = world.find(world.list[a].cf.superName() orelse break)) {
             if (overridesFinal(&class.cf, &world.list[a].cf)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
         }
-        if (class.library or !isSubclass(world, i, world.find(library.throwable).?)) continue;
+        const throwable = world.find(library.throwable).?;
+        if (class.library or !isSubclass(world, i, throwable)) continue;
         for (class.cf.methods) |m| {
             if (m.access_flags & (classfile.acc.static | classfile.acc.private) != 0) continue;
             if (library.isFinal(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
-            if (library.isCalledByJava(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.UnsupportedThrowableMethod);
+            if (library.isTrace(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.UnsupportedThrowableMethod);
+            if (library.isInReport(m.name, m.descriptor)) {
+                plan.catches = true;
+                plan.report = try plan.addMethod(findMethod(world, throwable, library.report, "(Ljava/lang/Throwable;)V").?);
+            }
         }
     }
 }

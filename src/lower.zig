@@ -258,6 +258,7 @@ pub const Ir = struct {
     thrown: program.Thrown = @splat(null),
     /// Functions return an exception next to their result.
     catches: bool = false,
+    report: ?usize = null,
 };
 
 /// What `lowerFunc` needs to know about the rest of the program.
@@ -364,6 +365,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .main_init = loaded.main_init,
         .thrown = loaded.thrown,
         .catches = loaded.catches,
+        .report = loaded.report,
     };
 }
 

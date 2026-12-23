@@ -1,11 +1,12 @@
 package com.example;
 
-// Java itself calls getMessage when it reports the exception, and zjar does
-// not run code for that.
+import java.io.PrintStream;
+
+// Java itself calls this method when it reports the exception.
 public class Main {
     static class Failure extends RuntimeException {
-        public String getMessage() {
-            return null;
+        @Override
+        public void printStackTrace(PrintStream stream) {
         }
     }
 

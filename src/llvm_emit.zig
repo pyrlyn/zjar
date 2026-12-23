@@ -51,6 +51,7 @@ const object_code =
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
     \\declare void @zjar_uncaught(ptr) noreturn nounwind cold
+    \\declare void @zjar_reported(ptr) noreturn nounwind cold
     \\declare ptr @zjar_throw_div_by_zero() nounwind cold
     \\declare ptr @zjar_throw_null(ptr) nounwind cold
     \\declare ptr @zjar_throw_element(ptr, i32, ptr) nounwind cold
@@ -220,7 +221,11 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (ir.main_init) |init| try w.print("  %failed = call ptr @zjar_init{d}()\n  %fails = icmp ne ptr %failed, null\n  br i1 %fails, label %uncaught, label %run\nrun:\n", .{init});
         try w.print("  %thrown = call ptr @zjar_f0({s})\n  %throws = icmp ne ptr %thrown, null\n  br i1 %throws, label %uncaught, label %done\nuncaught:\n  %exception = phi ptr ", .{args});
         if (ir.main_init != null) try w.writeAll("[ %failed, %entry ], [ %thrown, %run ]") else try w.writeAll("[ %thrown, %entry ]");
-        return w.writeAll("\n  call void @zjar_uncaught(ptr %exception)\n  unreachable\ndone:\n  ret void\n}\n");
+        if (ir.report) |func|
+            try w.print("\n  %failure = call ptr @zjar_f{d}(ptr %exception)\n  call void @zjar_reported(ptr %failure)", .{func})
+        else
+            try w.writeAll("\n  call void @zjar_uncaught(ptr %exception)");
+        return w.writeAll("\n  unreachable\ndone:\n  ret void\n}\n");
     }
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}()\n", .{init});
     try w.print("  call void @zjar_f0({s})\n  ret void\n}}\n", .{args});
