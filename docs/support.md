@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out.print` and `println`](#printing) of a primitive type or a [`String`](#strings), and `println()` | Every other method of `System.out`, also `println(Object)` and `println(char[])` |
+| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type or a [`String`](#strings), `println()` and `flush()` | Every other method of `PrintStream`, also `println(Object)` and `println(char[])`. Streams that the program makes, and every other member of `System` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -104,8 +104,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [other fields](#static-fields-and-initialization) |
-| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and [`print` and `println`](#printing) |
+| `0xb2` | `getstatic` | see [Static fields](#static-fields-and-initialization). Of the library only [`System.out` and `System.err`](#printing) |
+| `0xb6` | `invokevirtual` | see [Method calls](#method-calls) |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -448,13 +448,15 @@ A constant is part of the program's data and is never freed. Its reference count
 
 #### Printing
 
-`System.out.print` and `println` take a primitive type or a `String`, and `println` also nothing. `println(Object)`, `println(char[])` and the other methods, as `printf`, are refused (`UnsupportedInvoke`).
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type or a `String`, and `println` also nothing. `flush` does nothing, because no text waits in a buffer. `println(Object)`, `println(char[])` and the other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
 
-The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written.
+A call on a null stream throws a `NullPointerException` with Java's message.
 
-Each call writes its text to the output before the program continues.
+The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call on the same stream, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written. One that waits in `System.err` when an exception is uncaught becomes `?` before the report.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `println-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
+Each call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
+
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `println-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 

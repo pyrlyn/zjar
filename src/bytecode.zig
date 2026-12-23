@@ -82,8 +82,8 @@ pub const Ty = union(enum) {
     float,
     /// A class of the JAR, `Object` or an array that the program can have.
     object: []const u8,
-    /// Another class or array. The compiled program has no such object, but
-    /// some instructions know `System.out` and the argument of `main`.
+    /// Another class or array, which only a frame can name. The compiled
+    /// program has no such object.
     foreign: []const u8,
     null,
     /// `this` in a constructor that has not called another one yet.
@@ -564,7 +564,6 @@ pub const InstOp = union(enum) {
     @"switch": *const Switch,
     ret,
     ret_value: Prim,
-    push_out,
     get_static: StaticField,
     put_static: StaticField,
     text: Text,
@@ -575,13 +574,11 @@ pub const InstOp = union(enum) {
     },
 };
 
-/// Text that is made of values, one after the other: a call of `print` or
-/// `println`, or what `javac` writes for `+` with a string.
+/// A string that is made of values, one after the other, as `javac` writes `+`.
 pub const Text = struct {
-    /// What the instruction pops, without the stream.
+    /// What the instruction pops.
     args: []const Kind,
     parts: []Part,
-    to: enum { string, out, out_line },
 
     pub const Part = union(enum) {
         /// Index into `args`.
@@ -625,7 +622,7 @@ pub const Text = struct {
 
     /// How many slots of the stack the instruction pops.
     pub fn slots(text: Text) usize {
-        var n: usize = @intFromBool(text.to != .string);
+        var n: usize = 0;
         for (text.args) |kind| n += kind.prim().slots();
         return n;
     }
@@ -1436,16 +1433,9 @@ fn exec(
         },
         0xb2 => {
             const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
-            if (tyOf(world, field.descriptor) != .foreign) {
-                try w.pushDescriptor(field.descriptor);
-                return .{ .get_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
-            }
-            if (!std.mem.eql(u8, field.class_name, "java/lang/System") or
-                !std.mem.eql(u8, field.name, "out") or
-                !std.mem.eql(u8, field.descriptor, "Ljava/io/PrintStream;"))
-                return mark(spot, code, in, error.UnsupportedField);
-            try w.push(.{ .foreign = print_stream });
-            return .push_out;
+            if (tyOf(world, field.descriptor) == .foreign) return mark(spot, code, in, error.UnsupportedField);
+            try w.pushDescriptor(field.descriptor);
+            return .{ .get_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
         },
         0xb3 => {
             const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
@@ -1546,29 +1536,9 @@ fn exec(
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
             // The program can have an `Object`, but nothing compiles its methods.
-            if (world.has(m.class_name) and !std.mem.eql(u8, m.class_name, "java/lang/Object")) {
-                const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
-                return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
-            }
-            const line = std.mem.eql(u8, m.name, "println");
-            if (!std.mem.eql(u8, m.class_name, print_stream) or !(line or std.mem.eql(u8, m.name, "print")) or resultOf(m.descriptor) != null)
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            const takes = try paramDescriptors(arena, m.descriptor);
-            if (takes.len > 1 or !line and takes.len == 0) return mark(spot, code, in, error.UnsupportedInvoke);
-            const text = try w.textOf(takes) orelse return mark(spot, code, in, error.UnsupportedInvoke);
-            for (takes) |param| {
-                // There is no such method in Java.
-                if (param[0] == 'B' or param[0] == 'S') return mark(spot, code, in, error.UnsupportedInvoke);
-                try w.popDescriptor(param);
-            }
-            switch (try w.pop()) {
-                .foreign => |name| if (!std.mem.eql(u8, name, print_stream)) return mark(spot, code, in, error.BadStack),
-                .null => return mark(spot, code, in, error.UnsupportedType),
-                else => return mark(spot, code, in, error.BadStack),
-            }
-            const parts = try arena.alloc(Text.Part, takes.len);
-            for (parts) |*part| part.* = .{ .arg = 0 };
-            return .{ .text = .{ .args = text, .parts = parts, .to = if (line) .out_line else .out } };
+            if (!world.has(m.class_name) or std.mem.eql(u8, m.class_name, "java/lang/Object")) return mark(spot, code, in, error.UnsupportedInvoke);
+            const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
+            return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
         },
         0xba => {
             // The last two bytes are always zero.
@@ -1583,7 +1553,7 @@ fn exec(
             var left = std.mem.reverseIterator(takes);
             while (left.next()) |param| try w.popDescriptor(param);
             try w.push(.{ .object = library.string });
-            return .{ .text = .{ .args = args, .parts = parts, .to = .string } };
+            return .{ .text = .{ .args = args, .parts = parts } };
         },
         0xb8 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
@@ -1613,8 +1583,6 @@ fn exec(
         else => return mark(spot, code, in, error.UnsupportedOpcode),
     }
 }
-
-const print_stream = "java/io/PrintStream";
 
 /// What an `invokedynamic` puts together if its bootstrap method is
 /// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
@@ -1657,7 +1625,7 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
     }
     // The limit of the bootstrap method. `javac` splits what is longer.
     const max_slots = 200;
-    const text: Text = .{ .args = args, .parts = parts.items, .to = .string };
+    const text: Text = .{ .args = args, .parts = parts.items };
     if (next != args.len or text.slots() > max_slots or constants.len != 0) return null;
     return parts.items;
 }
@@ -2008,9 +1976,8 @@ fn assignable(world: *const program.Classes, have: State, want: State) error{Out
     return result;
 }
 
-/// Of assignable states: whether a reference that only some instructions
-/// know, such as `System.out`, stays one that is known when the method is
-/// compiled. The other way, to an `Object`, is possible.
+/// Of assignable states: whether each reference stays one of a class that the
+/// program can have.
 fn keepsMarkers(have: State, want: State) bool {
     for ([_][2][]const Ty{ .{ have.locals, want.locals }, .{ have.stack, want.stack } }) |pair| {
         for (pair[0], pair[1]) |h, w| {
@@ -3252,7 +3219,6 @@ test "invokedynamic puts text together" {
     try t.expectEqualStrings("constant", text.parts[2].constant.text);
     try t.expectEqual(1, text.parts[3].arg);
     try t.expectEqualStrings("b", text.parts[4].constant.text);
-    try t.expectEqual(.string, text.to);
 }
 
 test "invokedynamic of another kind is refused" {

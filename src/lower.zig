@@ -4,8 +4,7 @@
 //! with 31 (63 for a long) and then the shift, so the IR does not hand LLVM
 //! an unbounded shift count. Division and remainder stay one `bin` effect;
 //! llvm_emit adds the zero-divisor and `MIN_VALUE / -1` checks around
-//! them. `System.out.println` is one effect; the
-//! `PrintStream` reference is not a value. Locals and the stack are tracked
+//! them. Locals and the stack are tracked
 //! by JVM slot; the second slot of a long or a double holds no value. A method's
 //! parameters enter through a block of their own, because bytecode may branch
 //! back to offset 0 and an LLVM entry block must not have predecessors.
@@ -55,11 +54,6 @@ pub const Val = union(enum) {
     /// Index into `Ir.strings`. The object is there from the start and is never
     /// freed, so nothing has to count it.
     string: usize,
-    /// `System.out`. It does not exist in the compiled program, and no
-    /// instruction can use it as such. But a frame may call it an `Object`,
-    /// which code can compare. So this is an object of its own, which is never
-    /// freed.
-    out,
     /// Defined by a phi or a body instruction. Printed as `%vN`.
     inst,
 };
@@ -89,15 +83,14 @@ pub const Effect = union(enum) {
     call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value },
     /// A function that is not in `Ir.funcs`. It takes no counts away. Throws
     /// if `native.fails` says so.
-    native: struct { dst: Value, native: library.Native, result: Prim, types: []const Prim, args: []const Value },
+    native: struct { dst: ?Value, native: library.Native, result: ?Prim, types: []const Prim, args: []const Value },
     /// Runs `Ir.inits` with this index, unless it has started before.
     init: usize,
     /// `field` is an index into `Ir.fields`.
     get_static: struct { dst: Value, ty: Prim, field: usize },
     put_static: struct { ty: Prim, field: usize, arg: Value },
     /// `ref` prints a string, or null.
-    /// Writes these and then prints them, or makes a string if there is `dst`.
-    text: struct { dst: ?Value, parts: []const TextPart, line: bool },
+    text: struct { dst: Value, parts: []const TextPart },
     /// Adds one to the count of an object. Nothing for null.
     retain: Value,
     /// Takes one away, and frees the object after the last. Nothing for null.
@@ -153,7 +146,7 @@ pub const Target = union(enum) {
 
 /// A local or a stack slot.
 const Slot = struct {
-    /// Null for the second slot of a long or a double, for `System.out`, and
+    /// Null for the second slot of a long or a double, and
     /// for a local that is not in use.
     v: ?Value = null,
     /// `none` for what is not an object.
@@ -457,10 +450,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         @memset(stack_phi[bi], .{});
         for ([_][]const bytecode.Ty{ entry.locals, entry.stack }, [_][]Slot{ local_phi[bi], stack_phi[bi] }) |types, slots| {
             for (types, slots) |ty, *slot| {
-                const prim = valueTy(ty) orelse {
-                    if (ty == .foreign) slot.v = try addVal(&vals, arena, .out);
-                    continue;
-                };
+                const prim = valueTy(ty) orelse continue;
                 const dst = try addVal(&vals, arena, .inst);
                 try phis[bi].append(arena, .{ .dst = dst, .ty = prim, .incoming = &.{} });
                 slot.* = .{ .v = dst, .count = if (prim == .ref) .own else .none };
@@ -681,7 +671,6 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     for (shape.put) |i| try stack.append(arena, taken[i]);
                 },
                 .narrow => |to| try push(&stack, arena, try narrow(&vals, &effects[bi], arena, try pop(&stack), to)),
-                .push_out => try push(&stack, arena, try addVal(&vals, arena, .out)),
                 .get_static => |field| {
                     if (context.needs(field.init)) |init| try ways.init(context, init, &.{});
                     const dst = try addVal(&vals, arena, .inst);
@@ -715,16 +704,15 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         const ty = text.args[n].prim();
                         popped[n] = if (ty == .ref) try popSlot(&stack) else .{ .v = try popPrim(&stack, ty) };
                     }
-                    if (text.to != .string) _ = try pop(&stack);
                     const parts = try arena.alloc(TextPart, text.parts.len);
                     for (text.parts, parts) |part, *out| out.* = switch (part) {
                         .arg => |arg| .{ .kind = text.args[arg], .arg = popped[arg].v.? },
                         .constant => |constant| .{ .kind = .string, .arg = try addVal(&vals, arena, .{ .string = constant.index }) },
                     };
-                    const dst: ?Value = if (text.to == .string) try addVal(&vals, arena, .inst) else null;
-                    try effects[bi].append(arena, .{ .text = .{ .dst = dst, .parts = parts, .line = text.to == .out_line } });
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .text = .{ .dst = dst, .parts = parts } });
                     for (popped, text.args) |slot, kind| if (kind == .string) try counts.drop(slot);
-                    if (dst != null) try stack.append(arena, .{ .v = dst, .count = .own });
+                    try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .call => |c| {
                     const types = try paramsOf(arena, c.receiver(), c.descriptor);
@@ -753,7 +741,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         try messages.append(arena, c.message);
                     }
                     if (native) |it| {
-                        try effects[bi].append(arena, .{ .native = .{ .dst = dst.?, .native = it, .result = result.?, .types = types, .args = args } });
+                        try effects[bi].append(arena, .{ .native = .{ .dst = dst, .native = it, .result = result, .types = types, .args = args } });
                         if (it.fails != null) try ways.exit(popped);
                         for (popped) |slot| try counts.drop(slot);
                     } else {

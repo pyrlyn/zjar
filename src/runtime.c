@@ -1,6 +1,7 @@
 // C code that link.zig compiles into every executable: `main`, the text
 // of values, uncaught exceptions, and the arrays.
 
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -276,8 +277,7 @@ static void put_finite(struct text *text, bool negative, uint64_t fraction, int 
     put_text(text, out);
 }
 
-// What the program puts together to print it or to make a string. It never
-// runs code of the program before it is done with that.
+// What the program puts together. It runs no code before it is done with that.
 static struct text written;
 
 void zjar_text_int(int32_t v) {
@@ -559,18 +559,25 @@ void zjar_text_string(const struct array *string) {
 
 // Java waits for the other half when the text ends with the first half of a
 // surrogate pair. If the program ends without more text, it is never written.
-void zjar_text_print(bool line) {
-    static struct text out;
-    if (line) put_text(&written, "\n");
-    put(&out, written.units, written.length);
-    written.length = 0;
-    if (out.length == 0) return;
-    uint16_t last = out.units[out.length - 1];
+static void print(bool is_error, const uint16_t *units, size_t length) {
+    static struct text waiting[2];
+    struct text *text = &waiting[is_error];
+    put(text, units, length);
+    if (text->length == 0) return;
+    uint16_t last = text->units[text->length - 1];
     bool half = last >= 0xD800 && last < 0xDC00;
-    write_units(stdout, out.units, out.length - half);
-    fflush(stdout);
-    out.length = 0;
-    if (half) put(&out, &last, 1);
+    FILE *file = is_error ? stderr : stdout;
+    write_units(file, text->units, text->length - half);
+    fflush(file);
+    text->length = 0;
+    if (half) put(text, &last, 1);
+}
+
+void zjar_write(int32_t is_error, const struct array *string, int32_t line) {
+    zjar_text_string(string);
+    if (line != 0) put_text(&written, "\n");
+    print(is_error != 0, written.units, written.length);
+    written.length = 0;
 }
 
 // Those without a count whose own references are not released yet.
@@ -956,8 +963,7 @@ __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) 
         put_exception(&text, exception);
     }
     put_text(&text, "\n");
-    fflush(stdout);
-    write_units(stderr, text.units, text.length);
+    print(true, text.units, text.length);
     exit(1);
 }
 
@@ -1015,6 +1021,8 @@ extern void zjar_entry(void);
 int main(int argc, char **argv) {
     argument_count = argc;
     arguments = argv;
+    // As in Java, text that nobody reads does not end the program.
+    signal(SIGPIPE, SIG_IGN);
     zjar_entry();
 #ifdef ZJAR_REPORT_LEAKS
     report_leaks();

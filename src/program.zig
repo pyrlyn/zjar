@@ -1579,6 +1579,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     if (call.how == .constructor and found.class_index != class_index) return error.UnresolvedMethod;
     const cf = &world.list[found.class_index].cf;
     const flags = cf.methods[found.method_index].access_flags;
+    // Java does not have the helpers in library.zig.
+    if (call.method_name[0] == '-' and world.list[found.class_index].library and !world.list[caller_index].library) return error.UnsupportedInvoke;
     if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
     if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     return found;
@@ -1703,6 +1705,26 @@ test "a refusal in main names the method and the bytecode offset" {
     try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
+}
+
+test "only the library calls the helpers in the library" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var list: std.ArrayList(Loaded) = .empty;
+    var world: Classes = .{ .arena = a, .list = &.{} };
+    for (try library.classes(a), 0..) |cf, i| {
+        try list.append(a, .{ .entry_name = "", .library = true, .cf = cf });
+        try world.by_name.put(a, cf.thisName(), i);
+    }
+    // Stands for a class of the JAR.
+    const own = list.items.len;
+    try list.append(a, .{ .entry_name = "", .cf = list.items[world.find("java/lang/System").?].cf });
+    world.list = list.items;
+    const stream = "java/io/PrintStream";
+    const helper: bytecode.Call = .{ .class_name = stream, .method_name = "-standard", .descriptor = "(Z)L" ++ stream ++ ";", .how = .static, .interface = false };
+    _ = try resolve(&world, world.find("java/lang/System").?, helper);
+    try t.expectError(error.UnsupportedInvoke, resolve(&world, own, helper));
 }
 
 test "an array that can hold itself is refused" {

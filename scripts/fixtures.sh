@@ -28,8 +28,9 @@ timeout_s=30
 jar_date=2026-01-01T00:00:00Z
 
 # Runs a command with a wall-clock limit (macOS has no coreutils `timeout`).
+# `mise` ignores SIGPIPE, and a program would inherit that.
 bounded() {
-    perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$timeout_s" "$@"
+    perl -e '$SIG{PIPE} = "DEFAULT"; alarm shift; exec @ARGV or die "exec: $!"' "$timeout_s" "$@"
 }
 
 fail() {
@@ -434,6 +435,16 @@ one
 one two three
 "$euro" "$broken" "$long" -version '' ' a  b '
 EOF
+
+# Output into a pipe that nobody reads.
+work="$out/strings/streams"
+mkfifo "$work/pipe"
+exec 3<>"$work/pipe" 4>"$work/pipe" 3>&-
+bounded java -jar "$work/streams.jar" >&4 2>&4 || fail "strings/streams: Java exited $? without a reader"
+for opt in none speed; do
+    sandboxed "$work/native-$opt" >&4 2>&4 || fail "strings/streams: native exit $? without a reader (--opt $opt)"
+done
+exec 4>&-
 echo "fixtures: ok: main gets the arguments of the command line"
 
 # Some of the objects that this program makes stay, and no field leads to them.

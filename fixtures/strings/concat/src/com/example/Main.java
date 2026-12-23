@@ -89,6 +89,19 @@ public class Main {
         System.out.println(cells[0] + at);
         print(("a" + 1).equals("a1"));
         print("a" + FIVE == "a5");
+        // The message names what was on the stack below the operands.
+        String[] absent = {null};
+        try {
+            System.out.println(absent[0].concat("a" + Long.MAX_VALUE + args.length + 1.5));
+        } catch (NullPointerException e) {
+            System.out.println(e.getMessage());
+        }
+        try {
+            long wide = args.length;
+            System.out.println(absent[0].concat(wide + "b" + wide));
+        } catch (NullPointerException e) {
+            System.out.println(e.getMessage());
+        }
         for (int divisor = 1; divisor >= 0; divisor--) {
             try {
                 System.out.println(fail(two("made", "here"), divisor));

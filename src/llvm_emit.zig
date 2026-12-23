@@ -42,7 +42,6 @@ pub const triple = "arm64-apple-macosx15.0.0";
 pub const zig_target = "aarch64-macos.15.0";
 
 const object_code =
-    \\@zjar_out = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\
     \\declare noalias nonnull ptr @zjar_new_array(ptr, i32) nounwind
     \\declare noalias nonnull ptr @zjar_new_arrays(ptr, i32, ...) nounwind
@@ -179,7 +178,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
     for (std.enums.values(bytecode.Text.Kind)) |kind| try w.print("declare void @zjar_text_{s}({s}) nounwind\n", .{ @tagName(kind), tyName(kind.prim()) });
-    try w.writeAll("declare void @zjar_text_print(i1 zeroext) nounwind\ndeclare noalias nonnull ptr @zjar_text_end() nounwind\n");
+    try w.writeAll("declare noalias nonnull ptr @zjar_text_end() nounwind\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.fields, 0..) |f, i| {
@@ -661,7 +660,9 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func, catches: bool) std.I
                     try writeArgs(w, f, n.args, n.types);
                     try checks.pass(checks.of(ei).?);
                 }
-                try w.print("  %v{d} = call {s} @{s}(", .{ n.dst, tyName(n.result), n.native.symbol });
+                try w.writeAll("  ");
+                if (n.dst) |dst| try w.print("%v{d} = ", .{dst});
+                try w.print("call {s} @{s}(", .{ tyName(n.result), n.native.symbol });
                 try writeArgs(w, f, n.args, n.types);
             },
             .init => |init| if (checks.of(ei)) |to| {
@@ -775,11 +776,7 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func, catches: bool) std.I
                     try w.print("  call void @zjar_text_{s}(", .{@tagName(part.kind)});
                     try writeArgs(w, f, &.{part.arg}, &.{part.kind.prim()});
                 }
-                if (text.dst) |dst| {
-                    try w.print("  %v{d} = call ptr @zjar_text_end()\n", .{dst});
-                } else {
-                    try w.print("  call void @zjar_text_print(i1 zeroext {})\n", .{text.line});
-                }
+                try w.print("  %v{d} = call ptr @zjar_text_end()\n", .{text.dst});
             },
         };
         switch (b.term) {
@@ -922,7 +919,6 @@ fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Err
         .fconst => |bits| try w.print("bitcast (i32 {d} to float)", .{bits}),
         .null => try w.writeAll("null"),
         .string => |index| try w.print("@zjar_l{d}", .{index}),
-        .out => try w.writeAll("@zjar_out"),
         .inst => try w.print("%v{d}", .{id}),
     }
 }

@@ -94,7 +94,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.out.print` and `println` | tested | [[support#Printing]]. Of primitive types and `String` |
+| `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types and `String` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
