@@ -36,7 +36,7 @@ Keep stdout and stderr separable, return the [documented CLI exit codes](docs/su
 
 ### Input and compatibility contract
 
-- One seekable JAR, no external classpath. Compile fixtures with `javac --release 17`. Require version 61.0 (Java 17) for every class in the JAR at build time. Reject all other versions, including preview classes.
+- One seekable JAR, no external classpath ([added later](docs/support.md#class-path), section 3.1). Compile fixtures with `javac --release 17`. Require version 61.0 (Java 17) for every class in the JAR at build time. Reject all other versions, including preview classes.
 - Parse the ZIP central directory and stored/deflated entries. Limit expansion, total bytes, entry count and nesting; reject duplicate class entries, truncated data and invalid CRC. Do not extract archive paths to disk or execute anything from the input.
 - Read `META-INF/MANIFEST.MF` including folded lines and CRLF. Resolve `Main-Class` or a CLI override. Require `public static void main(String[])`. Milestone 1 executables ignore command-line arguments and refuse bytecode that uses the argument array; both work since [strings](docs/support.md#strings) do (section 3.2). Refuse manifests that require unsupported classpath behavior and reject multi-release JARs in this milestone.
 - Decode class files and constant pools with checked bounds, checked references and method descriptors. Understand the attributes needed by the subset; preserve Java rules for optional attributes and do not silently ignore a required semantic feature.
@@ -75,6 +75,8 @@ Implement these in dependency order. Each stage needs an explicit compatibility 
 ### 3.1 Inputs, resolution and packaging
 
 Support JARs plus directories of class files, explicit classpaths, deterministic precedence, manifest classpath rules, multi-release selection, modular JARs, JPMS module paths and visibility, duplicate policy, and resources. Add explicit packaging profiles for shaded and nested/fat JARs. Preserve service descriptors, resource lookup behavior, locale bundles and required metadata. Treat signed JARs and runtime signature checks as a separate verified policy. Keep remote resolution opt-in; if added, pin versions, provenance and hashes. Reject unsupported package layouts with alternatives rather than guessing.
+
+Done: JARs and class directories from `Class-Path` and `--class-path`, first file wins, sealed packages and the packages of the JDK as in Java ([class path](docs/support.md#class-path)). Signed JARs are refused until there is a policy for them. Not done: multi-release selection, modules, resources, nested JARs.
 
 ### 3.2 Bytecode and JVM execution semantics
 

@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
 const zip = @import("zip.zig");
+const classpath = @import("classpath.zig");
 const bytecode = @import("bytecode.zig");
 const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
@@ -35,6 +36,9 @@ pub const Ownership = struct {
 };
 
 pub const Diag = struct {
+    container: ?[]u8 = null,
+    /// `container` is a directory.
+    directory: bool = false,
     entry: ?[]u8 = null,
     class_name: ?[]u8 = null,
     method_name: ?[]u8 = null,
@@ -50,6 +54,7 @@ pub const Diag = struct {
 
     pub fn deinit(d: *Diag, gpa: Allocator) void {
         if (d.fields) |s| gpa.free(s);
+        if (d.container) |s| gpa.free(s);
         if (d.entry) |s| gpa.free(s);
         if (d.class_name) |s| gpa.free(s);
         if (d.method_name) |s| gpa.free(s);
@@ -59,6 +64,8 @@ pub const Diag = struct {
 
     pub fn location(d: *const Diag) diagnostic.Location {
         return .{
+            .container = d.container,
+            .directory = d.directory,
             .entry = d.entry,
             .outside = d.ownership_line != null,
             .line = d.ownership_line,
@@ -238,6 +245,10 @@ pub const Thrown = [std.enums.values(library.Thrown).len]?usize;
 
 const Loaded = struct {
     entry_name: []const u8,
+    /// Where on the class path it was, unless in the JAR of the program.
+    container: ?[]const u8 = null,
+    directory: bool = false,
+    element: usize = 0,
     /// Comes from library.zig and not from the JAR.
     library: bool = false,
     cf: classfile.ClassFile,
@@ -681,7 +692,9 @@ const Plan = struct {
 };
 
 const Loc = struct {
-    entry: []const u8,
+    /// Gives the entry and the name of the class.
+    class: ?*const Loaded = null,
+    entry: []const u8 = "",
     class_name: []const u8 = "",
     method_name: ?[]const u8 = null,
     method_descriptor: ?[]const u8 = null,
@@ -692,13 +705,13 @@ const Loc = struct {
 
 pub fn load(
     gpa: Allocator,
-    bytes: []const u8,
+    path: *const classpath.ClassPath,
     main_binary_name: []const u8,
     policy: Policy,
     diag: *Diag,
 ) !Program {
     var arena = std.heap.ArenaAllocator.init(gpa);
-    if (loadInner(gpa, &arena, bytes, main_binary_name, policy, diag)) |result| {
+    if (loadInner(gpa, &arena, path, main_binary_name, policy, diag)) |result| {
         return .{
             .arena = arena,
             .methods = result.methods,
@@ -722,6 +735,99 @@ pub fn load(
     } else |err| {
         arena.deinit();
         return err;
+    }
+}
+
+fn parseClass(gpa: Allocator, arena: Allocator, data: []const u8, of: Loaded, diag: *Diag) !Loaded {
+    var class = of;
+    var cdiag: classfile.Diagnostic = .{};
+    class.cf = classfile.parse(arena, try arena.dupe(u8, data), &cdiag) catch |err| {
+        try publish(gpa, diag, .{
+            .entry = class.entry_name,
+            .method_name = cdiag.member_name,
+            .method_descriptor = cdiag.member_descriptor,
+            .class_file_offset = cdiag.offset,
+        });
+        if (class.container) |c| diag.container = try gpa.dupe(u8, c);
+        diag.directory = class.directory;
+        return err;
+    };
+    return class;
+}
+
+/// Adds the classes of the other files of the class path that `main_path` or
+/// a class added before names, so the program can load no others.
+fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: *std.ArrayList(Loaded), main_path: []const u8, diag: *Diag) !void {
+    if (path.elements.len == 1) return;
+    var names: std.StringArrayHashMapUnmanaged(void) = .empty;
+    try names.put(arena, main_path[0 .. main_path.len - ".class".len], {});
+    var next_name: usize = 0;
+    var next_class: usize = 0;
+    while (true) {
+        while (next_name < names.count()) : (next_name += 1) {
+            const name = names.keys()[next_name];
+            if (isPlatform(name)) continue;
+            const file = try std.mem.concat(arena, u8, &.{ name, ".class" });
+            if (path.elements[0].archive.?.find(file) != null) continue; // added already
+            var pdiag: classpath.Diag = .{};
+            const found = path.read(file, &pdiag) catch |err| {
+                try publish(gpa, diag, .{ .entry = file });
+                if (pdiag.at.container) |c| diag.container = try gpa.dupe(u8, c);
+                diag.directory = pdiag.at.directory;
+                return err;
+            } orelse continue;
+            const at = path.location(found.element, file);
+            try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
+        }
+        if (next_class == classes.items.len) return;
+        const cf = &classes.items[next_class].cf;
+        next_class += 1;
+        for (cf.constants) |constant| switch (constant) {
+            .class => |i| {
+                const name = cf.utf8(i);
+                if (name[0] == '[') try addNames(arena, &names, name) else try names.put(arena, name, {});
+            },
+            else => {},
+        };
+        // The member that a constant names has the same descriptor.
+        for (cf.fields) |field| try addNames(arena, &names, field.descriptor);
+        for (cf.methods) |method| try addNames(arena, &names, method.descriptor);
+    }
+}
+
+/// Adds the classes in a descriptor.
+fn addNames(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), text: []const u8) !void {
+    var rest = text;
+    while (std.mem.indexOfScalar(u8, rest, 'L')) |start| {
+        const end = std.mem.indexOfScalarPos(u8, rest, start, ';') orelse return;
+        try names.put(arena, rest[start + 1 .. end], {});
+        rest = rest[end + 1 ..];
+    }
+}
+
+/// Whether the JVM looks for the class only in its own modules.
+fn isPlatform(name: []const u8) bool {
+    if (std.mem.startsWith(u8, name, "java/")) return true;
+    const package = name[0 .. std.mem.lastIndexOfScalar(u8, name, '/') orelse return false];
+    var it = std.mem.tokenizeScalar(u8, @embedFile("platform_packages.txt"), '\n');
+    while (it.next()) |known| if (std.mem.eql(u8, known, package)) return true;
+    return false;
+}
+
+/// A sealed package may have classes in one file only.
+fn checkSealed(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: []const Loaded, diag: *Diag) !void {
+    for (path.elements) |*e| {
+        if (e.manifest != null and e.manifest.?.sealed) break;
+    } else return;
+    const Home = struct { class: *const Loaded, element: usize };
+    var homes: std.StringHashMapUnmanaged(Home) = .empty;
+    for (classes) |*class| {
+        const name = class.cf.thisName();
+        const home = try homes.getOrPut(arena, name[0 .. std.mem.lastIndexOfScalar(u8, name, '/') orelse 0]);
+        if (!home.found_existing) home.value_ptr.* = .{ .class = class, .element = class.element };
+        const first = home.value_ptr.element;
+        if (first == class.element) continue;
+        for ([_]usize{ first, class.element }) |i| if (path.elements[i].manifest) |mf| if (mf.sealed) return refuseClass(gpa, diag, class, error.SealedPackage);
     }
 }
 
@@ -749,19 +855,13 @@ const Inner = struct {
 fn loadInner(
     gpa: Allocator,
     arena_state: *std.heap.ArenaAllocator,
-    bytes: []const u8,
+    path: *const classpath.ClassPath,
     main_binary_name: []const u8,
     policy: Policy,
     diag: *Diag,
 ) !Inner {
     const arena = arena_state.allocator();
-    var failed: ?[]const u8 = null;
-    var archive = zip.open(gpa, bytes, .{}, &failed) catch |err| {
-        if (failed) |name| diag.entry = try gpa.dupe(u8, name);
-        return err;
-    };
-    defer archive.deinit(gpa);
-
+    const archive = &path.elements[0].archive.?;
     var classes: std.ArrayList(Loaded) = .empty;
     for (archive.entries) |*e| {
         if (e.isDirectory() or !std.mem.endsWith(u8, e.name, ".class")) continue;
@@ -770,48 +870,33 @@ fn loadInner(
             return err;
         };
         defer gpa.free(data);
-        const owned = try arena.dupe(u8, data);
-        var cdiag: classfile.Diagnostic = .{};
-        const cf = classfile.parse(arena, owned, &cdiag) catch |err| {
-            try publish(gpa, diag, .{
-                .entry = e.name,
-                .method_name = cdiag.member_name,
-                .method_descriptor = cdiag.member_descriptor,
-                .class_file_offset = cdiag.offset,
-            });
-            return err;
-        };
-        try classes.append(arena, .{ .entry_name = try arena.dupe(u8, e.name), .cf = cf });
+        try classes.append(arena, try parseClass(gpa, arena, data, .{ .entry_name = try arena.dupe(u8, e.name), .cf = undefined }, diag));
     }
-    const in_jar = classes.items.len;
+    const main_path = classfile.entryForBinaryName(arena, main_binary_name) catch |err| return err;
+    try addReferenced(gpa, arena, path, &classes, main_path, diag);
+    try checkSealed(gpa, arena, path, classes.items, diag);
+    const in_path = classes.items.len;
     for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
     for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
-        try classes.append(arena, .{ .entry_name = classes.items[i].entry_name, .cf = cf });
+        var class = classes.items[i];
+        class.cf = cf;
+        try classes.append(arena, class);
     };
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded };
     for (loaded, 0..) |*c, i| {
         const name = c.cf.thisName();
-        if (i >= in_jar) {
+        if (i >= in_path) {
             try world.by_name.put(arena, name, i);
             continue;
         }
-        // The JVM loads these only from its own library.
-        if (std.mem.startsWith(u8, name, "java/")) continue;
+        if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.entry_name[0 .. c.entry_name.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
 
     if (policy.require_java_17) {
-        for (loaded) |c| {
-            if (!isBaseline(&c.cf)) {
-                try publish(gpa, diag, .{
-                    .entry = c.entry_name,
-                    .class_name = c.cf.thisName(),
-                    .class_file_offset = 6,
-                });
-                return error.ClassVersionNotBaseline;
-            }
-        }
+        // The classes of the other files count when the program uses them.
+        for (loaded) |*c| if (c.container == null) try checkVersion(gpa, diag, c);
     }
 
     if (policy.ownership) |file| {
@@ -824,14 +909,9 @@ fn loadInner(
         };
     }
 
-    const path = classfile.entryForBinaryName(gpa, main_binary_name) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.BadMainClassName => return error.BadMainClassName,
-    };
-    defer gpa.free(path);
     const entry_index: usize = find: {
-        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.entry_name, path)) break :find i;
-        try publish(gpa, diag, .{ .entry = path, .class_name = main_binary_name });
+        for (loaded, 0..) |c, i| if (std.mem.eql(u8, c.entry_name, main_path)) break :find i;
+        try publish(gpa, diag, .{ .entry = main_path, .class_name = main_binary_name });
         return error.EntryNotFound;
     };
     if (!isBaseline(&loaded[entry_index].cf)) {
@@ -839,16 +919,14 @@ fn loadInner(
     }
     if (world.find(loaded[entry_index].cf.thisName()) != entry_index) {
         try publish(gpa, diag, .{
-            .entry = loaded[entry_index].entry_name,
-            .class_name = loaded[entry_index].cf.thisName(),
+            .class = &loaded[entry_index],
         });
         return error.WrongClassName;
     }
 
     const main = findMain(&world, entry_index) catch |err| {
         try publish(gpa, diag, .{
-            .entry = loaded[entry_index].entry_name,
-            .class_name = loaded[entry_index].cf.thisName(),
+            .class = &loaded[entry_index],
             .method_name = classfile.main_name,
             .method_descriptor = classfile.main_descriptor,
         });
@@ -858,8 +936,7 @@ fn loadInner(
     const main_method = &main_class.cf.methods[main.method_index];
     if (main_method.code == null) {
         try publish(gpa, diag, .{
-            .entry = main_class.entry_name,
-            .class_name = main_class.cf.thisName(),
+            .class = main_class,
             .method_name = main_method.name,
             .method_descriptor = main_method.descriptor,
         });
@@ -898,8 +975,7 @@ fn loadInner(
         const constants = class.library and std.mem.eql(u8, method.name, library.constants_of);
         const insts: []bytecode.Inst = if (native != null or constants) &.{} else bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
-                .entry = class.entry_name,
-                .class_name = class.cf.thisName(),
+                .class = class,
                 .method_name = method.name,
                 .method_descriptor = method.descriptor,
                 .bytecode_offset = spot.bytecode_offset,
@@ -983,7 +1059,7 @@ fn loadInner(
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
     if (try possibleCycle(&world, &plan, try construction.changing(arena, methods.items, plan.called.items))) |cycle| {
-        try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
+        try publish(gpa, diag, .{ .class = cycle.class });
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
     }
@@ -1017,8 +1093,7 @@ fn refuseInst(gpa: Allocator, diag: *Diag, world: *const Classes, job: Job, at: 
     const method = &class.cf.methods[job.method_index];
     const code = method.code.?;
     try publish(gpa, diag, .{
-        .entry = class.entry_name,
-        .class_name = class.cf.thisName(),
+        .class = class,
         .method_name = method.name,
         .method_descriptor = method.descriptor,
         .bytecode_offset = at,
@@ -1559,15 +1634,14 @@ fn components(arena: Allocator, edges: []const std.ArrayList(usize)) ![]const us
 }
 
 fn refuseClass(gpa: Allocator, diag: *Diag, class: *const Loaded, err: anyerror) anyerror {
-    try publish(gpa, diag, .{ .entry = class.entry_name, .class_name = class.cf.thisName() });
+    try publish(gpa, diag, .{ .class = class });
     return err;
 }
 
 fn checkVersion(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
     if (!isBaseline(&class.cf)) {
         try publish(gpa, diag, .{
-            .entry = class.entry_name,
-            .class_name = class.cf.thisName(),
+            .class = class,
             .class_file_offset = 6,
         });
         return error.ClassVersionNotBaseline;
@@ -1981,8 +2055,15 @@ fn isBaseline(cf: *const classfile.ClassFile) bool {
 
 fn publish(gpa: Allocator, diag: *Diag, loc: Loc) !void {
     errdefer diag.deinit(gpa);
-    diag.entry = try gpa.dupe(u8, loc.entry);
-    if (loc.class_name.len != 0) diag.class_name = try gpa.dupe(u8, loc.class_name);
+    if (loc.class) |class| {
+        if (class.container) |c| diag.container = try gpa.dupe(u8, c);
+        diag.directory = class.directory;
+        diag.entry = try gpa.dupe(u8, class.entry_name);
+        diag.class_name = try gpa.dupe(u8, class.cf.thisName());
+    } else {
+        diag.entry = try gpa.dupe(u8, loc.entry);
+        if (loc.class_name.len != 0) diag.class_name = try gpa.dupe(u8, loc.class_name);
+    }
     if (loc.method_name) |m| diag.method_name = try gpa.dupe(u8, m);
     if (loc.method_descriptor) |d| diag.method_descriptor = try gpa.dupe(u8, d);
     diag.bytecode_offset = loc.bytecode_offset;
@@ -1993,13 +2074,25 @@ fn publish(gpa: Allocator, diag: *Diag, loc: Loc) !void {
 const t = std.testing;
 const CT = classfile.testing;
 
+/// Loads from a JAR in memory. What it returns does not need the JAR.
+pub fn loadJar(bytes: []const u8, main: []const u8, policy: Policy, diag: *Diag) !Program {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var pdiag: classpath.Diag = .{};
+    const path = classpath.ClassPath.ofJar(arena.allocator(), bytes, &pdiag) catch |err| {
+        if (pdiag.at.entry) |entry| diag.entry = try t.allocator.dupe(u8, entry);
+        return err;
+    };
+    return load(t.allocator, &path, main, policy, diag);
+}
+
 test "a failure in main names the method and the bytecode offset" {
     const bytes = try jarWithMain(t.allocator, "\x04\x05\xc2\xb1", 2, 1, null);
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
     // An int has no monitor.
-    try t.expectError(error.BadStack, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
+    try t.expectError(error.BadStack, loadJar(bytes, "com.example.Main", .{}, &diag));
     try t.expectEqual(@as(?u16, 2), diag.bytecode_offset);
     try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
@@ -2033,7 +2126,7 @@ test "an array that can hold itself is refused" {
         defer t.allocator.free(bytes);
         var diag: Diag = .{};
         defer diag.deinit(t.allocator);
-        if (load(t.allocator, bytes, "com.example.Main", .{}, &diag)) |program| {
+        if (loadJar(bytes, "com.example.Main", .{}, &diag)) |program| {
             var p = program;
             defer p.deinit();
             try t.expect(!case[1]);
@@ -2068,7 +2161,7 @@ test "a field in an ownership file is found by its whole name" {
         var diag: Diag = .{};
         defer diag.deinit(t.allocator);
         // The class has no main, so a file without an error gets that far.
-        const got = load(t.allocator, bytes, "Main", .{ .ownership = .{ .path = "o", .text = case[0] } }, &diag);
+        const got = loadJar(bytes, "Main", .{ .ownership = .{ .path = "o", .text = case[0] } }, &diag);
         try t.expectError(case[1] orelse error.MainMethodNotFound, got);
         try t.expectEqual(if (case[1] == null) null else @as(?usize, case[2]), diag.ownership_line);
         if (case[1] != null) try t.expectEqualStrings("o", diag.location().entry.?);
@@ -2088,7 +2181,7 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
     defer diag.deinit(t.allocator);
     var declaration = "acyclic com/example/Main\r\nacyclic [Lcom/example/Main;".*;
     const ownership: Ownership = .{ .path = "ownership", .text = CT.mutate(smith, &declaration) };
-    if (load(t.allocator, bytes, "com.example.Main", .{ .require_java_17 = true, .ownership = ownership }, &diag)) |program| {
+    if (loadJar(bytes, "com.example.Main", .{ .require_java_17 = true, .ownership = ownership }, &diag)) |program| {
         var p = program;
         defer p.deinit();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -2156,7 +2249,7 @@ test "an entry that cannot be read is named" {
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
-    try t.expectError(error.CrcMismatch, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
+    try t.expectError(error.CrcMismatch, loadJar(bytes, "com.example.Main", .{}, &diag));
     try t.expectEqualStrings("com/example/Main.class", diag.entry.?);
 }
 

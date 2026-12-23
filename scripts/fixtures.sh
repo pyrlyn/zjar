@@ -681,11 +681,155 @@ refuse_build 2 no-line-end "$neg/no-line-end.jar" 'invalid entry point: MainClas
 echo "fixtures: ok: Main-Class as java -jar reads it"
 
 # The manifest is checked even when --main-class names the entry class.
-for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
+for header in 'Class-Path: http://127.0.0.1/lib.jar' 'Multi-Release: true' \
+    'Launcher-Agent-Class: com.example.Main' 'JavaFX-Application-Class: com.example.Main'; do
     printf '%s\n' "$header" >"$neg/manifest.txt"
     jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
     refuse_build 3 "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF: unsupported input: ' --main-class com.example.Main
 done
+
+# The class path: fixtures/classpath/cases.txt says what each case has in
+# Class-Path and in --class-path. Every app.jar has a directory of its own.
+paths="$out/classpath"
+sources="$root/fixtures/classpath"
+jars="$paths/jars"
+mkdir -p "$jars" "$paths/links" "$paths/deep/down" "$paths/bad-classes/lib"
+for part in first second platform; do
+    # shellcheck disable=SC2046
+    javac --release 17 -d "$paths/$part" $(find "$sources/$part" -name '*.java')
+done
+# shellcheck disable=SC2046
+javac --release 17 -cp "$paths/first" -d "$paths/app" $(find "$sources/app" -name '*.java')
+javac --release 17 -cp "$paths/first" -d "$paths/own" "$sources/own/own/Start.java"
+cp -R "$paths/first" "$paths/classes"
+
+# library_jar <name> <directory> [<manifest line>...] packs one of the libraries.
+library_jar() {
+    file=$1
+    from=$2
+    shift 2
+    printf 'Manifest-Version: 1.0\n' >"$paths/manifest.txt"
+    for line do printf '%s\n' "$line" >>"$paths/manifest.txt"; done
+    jar --create --no-compress --file "$jars/$file" --date "$jar_date" --manifest "$paths/manifest.txt" -C "$from" .
+}
+mkdir -p "$paths/nothing" "$paths/part/lib" "$paths/signed/META-INF" "$paths/platform/org/w3c/dom" "$paths/wrong"
+cp "$paths/first/lib/More.class" "$paths/part/lib/"
+cp -R "$paths/first/." "$paths/signed/"
+echo 'Signature-Version: 1.0' >"$paths/signed/META-INF/T.SF"
+library_jar first.jar "$paths/first"
+library_jar second.jar "$paths/second"
+cp "$jars/first.jar" "$jars/a b.jar"
+cp "$jars/first.jar" "$jars/é.jar"
+cp "$jars/first.jar" "$jars/first"
+library_jar chain.jar "$paths/nothing" 'Class-Path: second.jar'
+library_jar circle.jar "$paths/nothing" 'Class-Path: circle.jar ../jars/circle.jar first.jar'
+library_jar unsealed.jar "$paths/first" 'Sealed: false' 'Launcher-Agent-Class: lib.Gone'
+library_jar sealed-lib.jar "$paths/first" 'Sealed: true'
+library_jar sealed-part.jar "$paths/part" '' 'Name: lib/' 'Sealed: true'
+library_jar signed.jar "$paths/signed"
+ln -s ../jars/first.jar "$paths/links/first.jar"
+ln -s ../jars/chain.jar "$paths/links/chain.jar"
+head -c 200 "$jars/first.jar" >"$jars/broken.jar"
+perl -0777 -pe 's/seen in first/seen in third/' "$jars/first.jar" >"$jars/bad-crc.jar"
+head -c 40 "$paths/first/lib/Answer.class" >"$paths/bad-classes/lib/Answer.class"
+library_jar bad-class.jar "$paths/bad-classes"
+cp -R "$paths/first" "$paths/old"
+perl -0777 -pe 'substr($_, 7, 1) = "\x3c"' "$paths/first/lib/Answer.class" >"$paths/old/lib/Answer.class"
+library_jar old.jar "$paths/old"
+library_jar sealed-own.jar "$paths/own" 'Sealed: true'
+library_jar sealed-app.jar "$paths/app" 'Main-Class: com.example.Main' 'Sealed: true'
+cp -R "$paths/first" "$paths/old-named"
+perl -0777 -pe 'substr($_, 7, 1) = "\x3c"' "$paths/first/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
+library_jar old-named.jar "$paths/old-named"
+cp -R "$paths/first" "$paths/wrong/lib"
+cp "$paths/first/lib/More.class" "$paths/wrong/lib/Answer.class"
+library_jar wrong-name.jar "$paths/wrong"
+# javac does not compile a class into a package of a module.
+perl -0777 -pe 's{org/w3c/dim}{org/w3c/dom}g' "$paths/platform/org/w3c/dim/Answer.class" >"$paths/platform/org/w3c/dom/Answer.class"
+mkdir -p "$paths/platform/java/dim"
+perl -0777 -pe 's{\x12org/w3c/dim/Answer}{\x0fjava/dim/Answer}g' "$paths/platform/org/w3c/dim/Answer.class" >"$paths/platform/java/dim/Answer.class"
+library_jar platform.jar "$paths/platform"
+mkdir -p "$paths/bad-platform/org/w3c/dom"
+head -c 40 "$paths/platform/org/w3c/dom/Answer.class" >"$paths/bad-platform/org/w3c/dom/Answer.class"
+library_jar bad-platform.jar "$paths/bad-platform"
+perl -MIO::Compress::Zip=:all -e '
+    my $z = IO::Compress::Zip->new($ARGV[0], Name => "META-INF/MANIFEST.MF") or die;
+    $z->print("Manifest-Version: 1.0\nbroken\n"); $z->close or die;
+' "$jars/bad-manifest.jar"
+
+check_path() {
+    name=${1##*/case-}
+    IFS='|' read -r _ header option expected main <<EOF
+$(grep "^$name|" "$sources/cases.txt")
+EOF
+    cd "$1"
+    printf 'Manifest-Version: 1.0\nMain-Class: com.example.Main\n' >manifest.txt
+    [ -z "$header" ] || printf 'Class-Path: %s\n' "$header" >>manifest.txt
+    jar --create --file app.jar --date "$jar_date" --manifest manifest.txt -C "$paths/app" .
+    if [ "$name" = symlink ]; then
+        mv app.jar "$paths/deep/down/app.jar"
+        ln -s ../deep/down/app.jar app.jar
+    fi
+    set -- -jar app.jar
+    [ -z "$option$main" ] || set -- -cp "app.jar${option:+:$option}" "${main:-com.example.Main}"
+    code=0
+    bounded java -Xint "$@" >oracle.stdout 2>oracle.stderr || code=$?
+    set --
+    [ -z "$option" ] || set -- "$@" --class-path "$option"
+    [ -z "$main" ] || set -- "$@" --main-class "$main"
+    if [ "$expected" = java ]; then
+        [ "$code" = 0 ] && [ ! -s oracle.stderr ] || fail "$name: Java failed: $(cat oracle.stderr)"
+        bounded "$zjar" inspect app.jar "$@" >inspect.txt || fail "$name: inspect failed"
+        grep -q '^reachable:$' inspect.txt || fail "$name: inspect did not follow the class path: $(cat inspect.txt)"
+        for level in none speed; do
+            bounded "$zjar" build app.jar -o "native-$level" --opt "$level" "$@" 2>error || fail "$name: build failed: $(cat error)"
+            check_binary "native-$level" "$name"
+            sandboxed "$PWD/native-$level" >stdout 2>stderr || fail "$name: exit $?: $(cat stderr)"
+            cmp oracle.stdout stdout && cmp oracle.stderr stderr || fail "$name: output differs from the JVM at --opt $level"
+        done
+    else
+        neg=$PWD
+        refuse_build "${expected%% *}" "$name" app.jar "${expected#* }" "$@"
+        case $expected in
+        *SealedPackage) grep -q SecurityException oracle.stderr || fail "$name: Java took the sealed package" ;;
+        esac
+        case $expected in
+        3*)
+            bounded "$zjar" inspect app.jar "$@" >inspect.txt || fail "$name: inspect failed"
+            needle=${expected#* }
+            needle=${needle#app.jar: }
+            grep -F -- "${needle#app.jar!/}" inspect.txt | grep -q '^  - ' || fail "$name: inspect does not note the refusal: $(cat inspect.txt)"
+            [ "$(grep -c '^  - ' inspect.txt)" = 1 ] || fail "$name: inspect has other notes: $(cat inspect.txt)"
+            ;;
+        esac
+    fi
+}
+set --
+for name in $(sed -n 's/^\([a-z-]*\)|.*/\1/p' "$sources/cases.txt"); do
+    mkdir "$paths/case-$name"
+    set -- "$@" "$paths/case-$name"
+done
+side_by_side check_path "$@"
+sed -n '/^class path:$/,/^main-class/p' "$paths/case-listing/inspect.txt" >"$paths/listing"
+cat <<EOF | cmp - "$paths/listing" || fail "inspect lists another class path: $(cat "$paths/listing")"
+class path:
+  $jars/circle.jar
+  $jars/first.jar
+  $paths/classes/
+  ../jars/second.jar
+  $paths/case-listing/gone.jar (not found)
+  $paths/gone/ (not found)
+  $paths/classes (not found)
+main-class: com.example.Main
+EOF
+refuse_build 2 platform "$jars/platform.jar" 'org/w3c/dom/Answer.class: org/w3c/dom/Answer: invalid entry point: WrongClassName' \
+    --main-class org.w3c.dom.Answer
+if java -cp "$jars/sealed-app.jar:$jars/first.jar" com.example.Main >/dev/null 2>&1; then fail "Java took the package of a sealed app"; fi
+refuse_build 3 sealed-app "$jars/sealed-app.jar" 'unsupported input: SealedPackage' --class-path "$jars/first.jar"
+# The program's own JAR may not have one, even if no code uses it.
+refuse_build 3 old-own "$jars/old-named.jar" 'lib/OnlyMethod.class: lib/OnlyMethod: class-file offset 6: incompatible class-file version' \
+    --main-class lib.Holder
+echo "fixtures: ok: $count class paths"
 
 # Publishing the output fails after linking. This is a filesystem error.
 mkdir -p "$neg/occupied/inside"

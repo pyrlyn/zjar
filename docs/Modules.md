@@ -16,8 +16,8 @@ and run through `zig build test`.
 ### main.zig
 
 [src/main.zig](../src/main.zig) is the command-line entry point. It parses the arguments of
-`inspect` and `build`, reads the JAR into memory, prints errors on stderr and turns them into
-exit codes. It depends on `inspect.zig`, `compile.zig`, `link.zig`, `zip.zig` and
+`inspect` and `build`, reads the JAR into memory, opens the class path, prints errors on stderr and turns them into
+exit codes. It depends on `inspect.zig`, `compile.zig`, `classpath.zig`, `link.zig`, `zip.zig` and
 `diagnostic.zig`, and on the `build_options` module that carries the path of the Zig executable.
 
 ### zip.zig
@@ -33,7 +33,14 @@ the standard library.
 
 [src/manifest.zig](../src/manifest.zig) parses the main section of `META-INF/MANIFEST.MF`:
 CRLF, LF or CR line ends, continuation lines, case-insensitive header names. Duplicate headers
-are refused. The entry points are `parse` and `Manifest.get`.
+are refused. `Manifest.sealed` also looks at the sections after it. The entry points are `parse` and `Manifest.get`.
+
+### classpath.zig
+
+[src/classpath.zig](../src/classpath.zig) finds classes by name ([[support#Class path]]). `open` reads the JAR of
+the program, follows `Class-Path` and adds the files of `--class-path`; `ClassPath.read` gives the first class file
+with a name, and `ClassPath.location` says where it was. `ofJar` opens a JAR alone. It depends on `zip.zig`,
+`manifest.zig` and `diagnostic.zig`.
 
 ### classfile.zig
 
@@ -99,14 +106,15 @@ call on it. `program.zig` needs no answer for a cycle of other fields. It depend
 
 ### program.zig
 
-[src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
+[src/program.zig](../src/program.zig) loads the classes of a class path that the program can name and verifies the methods reachable from
 `main`. `load` returns a `Program` with the verified methods, the static fields they use and what
 initializing each class runs (`ClassInit`), the layout and the method
 tables of the classes it makes objects of (`Class`), and where a virtual call finds its method
 (`Selector`, [[support#Method calls]]). It resolves methods and fields
-in the same JAR, checks access and superclasses, reads the ownership file, refuses classes whose objects could form a cycle that it does not answer ([[arc-weak-policy]]), and records the location of a failure in its
+in them, checks access and superclasses, reads the ownership file, refuses classes whose objects could form a cycle that it does not answer ([[arc-weak-policy]]), and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
-`zip.zig`, `classfile.zig`, `bytecode.zig`, `library.zig` and `diagnostic.zig`.
+`classpath.zig`, `zip.zig`, `classfile.zig`, `bytecode.zig`, `library.zig` and `diagnostic.zig`. The packages that only the JDK
+has are in [src/platform_packages.txt](../src/platform_packages.txt).
 
 ### lower.zig
 
@@ -173,6 +181,7 @@ location and an error in the form both commands use.
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
+| [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 
 ## Fixtures
 
@@ -195,6 +204,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
+| `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

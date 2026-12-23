@@ -34,9 +34,9 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Item | Supported | Refused |
 | --- | --- | --- |
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
-| Archive | One JAR; stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
-| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
-| Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
+| Archive | One JAR and its [class path](#class-path); stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
+| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Multi-Release: true`, also with `--main-class` and in a library; `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
+| Class files | Version 61.0 (Java 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
@@ -47,6 +47,24 @@ The entry point is the `main` that `java -jar` runs: the public `main(String[])`
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
 Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
+
+### Class path
+
+A program can use the classes of other files: those that `Class-Path` in the manifest names, and those of `--class-path <list>`, with `:` between the files. In what follows, "in the JAR" means in one of them. `zjar build app.jar --class-path a.jar:b.jar` takes the classes in the order of `java -cp app.jar:a.jar:b.jar`: the first file that has a class wins, and what the manifest of a JAR names comes right after that JAR, also for the JARs of `--class-path` and of `Class-Path` itself. A file that comes a second time adds nothing. The executable needs none of the files.
+
+| Item | Supported | Refused |
+| --- | --- | --- |
+| `Class-Path` | Relative URLs, from the directory of the JAR with symbolic links resolved: a JAR whatever its name, or a directory with `/` at the end; `.`, `..` and `%20`. As in Java, a file that is not there and a directory without `/` are ignored | URLs with a scheme, a host, a query or a fragment, `//` and wrong `%` escapes (`ClassPathUnsupported`) |
+| `--class-path` | JARs and directories, with or without `/` | A file that is not there, which Java ignores; an empty name, which is the current directory for Java; `*` |
+| A JAR on the class path | As the JAR of the program, without the need for a `Main-Class` | Signed JARs, because zjar checks no signatures (`SignedArchive`); a file that is not a JAR, which Java ignores |
+| Sealed packages | A package in one file | A package of a sealed JAR (`Sealed` in any section of its manifest) with classes of another file in the program. Java throws a `SecurityException` (`SealedPackage`) |
+| Size | 1000 files, 1 GiB in all | More (`ClassPathTooLong`) |
+
+zjar reads from the other files the classes that the program can name: those in the class constants, the fields and the methods of a class that it has read. The rest of such a file may be damaged or of another version. All classes of the program's own JAR must be well formed and of version 61.0, as without a class path.
+
+The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, come from there only (`src/platform_packages.txt`). As in Java, a class of such a package in a file is never loaded.
+
+`inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
 
 ## Instructions
 
@@ -283,7 +301,7 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Runtime`, is refused (`UnsupportedField`).
 
-- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
+- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not there is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
 - A `ConstantValue` attribute gives the first value, a number narrowed in the same way or a string, also of a field that is not `final`. Every other field starts as zero or null.
 
@@ -746,12 +764,12 @@ zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecod
 | `unsupported input` | Valid, but outside the tables above |
 | `unsupported host` | Not macOS on Apple Silicon |
 | `toolchain failure` | The Zig compiler or linker is missing or failed; its message follows |
-| `I/O error` | The JAR or the ownership file cannot be read or the output cannot be written |
+| `I/O error` | The JAR, a file of `--class-path` or the ownership file cannot be read or the output cannot be written |
 | `internal error` | A defect in zjar or a memory allocation failure |
 
-The entry, class, method and offset are printed when they are known. A failed build creates no output file and leaves an existing one unchanged.
+The entry, class, method and offset are printed when they are known. For a class from the [class path](#class-path) the text starts with its file, as `lib.jar!/lib/A.class` or `classes/lib/A.class`. A failed build creates no output file and leaves an existing one unchanged.
 
-The same JAR, ownership file, zjar and toolchain give byte-identical executables.
+The same JAR, class path, ownership file, zjar and toolchain give byte-identical executables.
 
 ## CLI exit codes
 

@@ -33,16 +33,17 @@ flowchart TD
 `build` (`src/compile.zig`) runs these steps in order:
 
 1. Check the host. Anything other than macOS arm64 fails with `WrongHost` before any other work.
-2. Open the archive and resolve the main class from `--main-class` or the manifest's
-   `Main-Class`. A `Multi-Release: true` or `Class-Path` header is refused.
-3. `program.load` parses the classes, finds `main` and verifies every method reachable from it
+2. `classpath.open` opens the archive, the files that `Class-Path` names and those of
+   `--class-path` ([[support#Class path]]). The main class is that of `--main-class` or the
+   manifest's `Main-Class`. A `Multi-Release: true` header is refused.
+3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
    through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
 6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with
    `zig cc`, then moves the result to the output path.
 
-`inspect` (`src/inspect.zig`) uses the same archive reader, manifest parser, class-file parser
+`inspect` (`src/inspect.zig`) uses the same class path, manifest parser, class-file parser
 and `program.load`, without the Java 17 policy, and buffers its report so that nothing reaches
 stdout when inspection fails.
 

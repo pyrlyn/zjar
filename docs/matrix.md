@@ -122,9 +122,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | --- | --- | --- |
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
-| `Class-Path`, multi-release JARs | recognized | Refused with exit code 3 |
+| `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
+| Multi-release JARs, signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| Class directories, class path, module path | unsupported | plan.md section 3.1 |
+| Module path | unsupported | plan.md section 3.1 |
 
 ## Targets
 

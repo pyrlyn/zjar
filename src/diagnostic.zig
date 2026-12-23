@@ -166,6 +166,10 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnsupportedCompression,
         error.MultiReleaseUnsupported,
         error.ClassPathUnsupported,
+        error.ClassPathTooLong,
+        error.UnsupportedHeader,
+        error.SignedArchive,
+        error.SealedPackage,
         error.UnsupportedOpcode,
         error.UnsupportedConstant,
         error.UnsupportedField,
@@ -191,6 +195,10 @@ pub fn kindOf(err: anyerror) Kind {
 
 /// Where in the input. Slices are owned by whoever filled it in.
 pub const Location = struct {
+    /// The JAR or directory of the class path that has `entry`, unless it is
+    /// the JAR of the program.
+    container: ?[]const u8 = null,
+    directory: bool = false,
     entry: ?[]const u8 = null,
     /// `entry` is a file next to the archive, not in it.
     outside: bool = false,
@@ -206,9 +214,13 @@ pub const Location = struct {
     detail: ?[]const u8 = null,
 };
 
-/// `<entry>[:line]: <class>.<member>: <offset>: <kind>: <error> [detail]`,
+/// `[<container>!/]<entry>[:line]: <class>.<member>: <offset>: <kind>: <error> [detail]`,
 /// leaving out what is not known. Names from the JAR are escaped.
 pub fn write(w: *Io.Writer, at: Location, err: anyerror) Io.Writer.Error!void {
+    if (at.container) |c| {
+        try w.print("{f}", .{safe(c)});
+        try w.writeAll(if (at.entry == null) ": " else if (at.directory) "/" else "!/");
+    }
     if (at.entry) |e| {
         try w.print("{f}", .{safe(e)});
         if (at.line) |l| try w.print(":{d}", .{l});
@@ -271,11 +283,14 @@ test "diagnostic text" {
     }, error.UnsupportedOpcode);
     try expectText("META-INF/MANIFEST.MF:3: malformed input: InvalidHeader", .{ .entry = "META-INF/MANIFEST.MF", .line = 3 }, error.InvalidHeader);
     try expectText("invalid entry point: MainClassMissing", .{}, error.MainClassMissing);
+    try expectText("lib/a.jar!/p/A.class: malformed input: BadClassMagic", .{ .container = "lib/a.jar", .entry = "p/A.class" }, error.BadClassMagic);
+    try expectText("lib/p/A.class: malformed input: BadClassMagic", .{ .container = "lib", .directory = true, .entry = "p/A.class" }, error.BadClassMagic);
+    try expectText("lib/a.jar: malformed input: TrailingData", .{ .container = "lib/a.jar" }, error.TrailingData);
 }
 
 test "every input error has a kind of its own" {
     const Input = @import("zip.zig").Error || @import("manifest.zig").Error || @import("classfile.zig").Error ||
-        @import("classfile.zig").MainError || @import("bytecode.zig").VerifyError;
+        @import("classfile.zig").MainError || @import("bytecode.zig").VerifyError || @import("classpath.zig").Error;
     inline for (@typeInfo(Input).error_set.error_names.?) |name| {
         const err = @field(anyerror, name);
         if (err == error.OutOfMemory) continue;
