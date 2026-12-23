@@ -339,6 +339,7 @@ const TestCase = struct {
     const put: bytecode.InstOp = .{ .put_field = .{ .class_name = "A", .name = "f", .descriptor = "LA;", .declared = .{ .class_index = 1, .field_index = 2 } } };
     /// A write of another field.
     const keep: bytecode.InstOp = .{ .put_field = .{ .class_name = "B", .name = "g", .descriptor = "LA;", .declared = .{ .class_index = 2, .field_index = 0 } } };
+    const copy: bytecode.InstOp = .{ .call = .{ .class_name = "java/lang/System", .method_name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .how = .static } };
     const tell: bytecode.InstOp = .{ .put_static = .{ .class_name = "A", .name = "all", .descriptor = "LA;" } };
 
     /// Whether a constructor of these instructions writes the field too late.
@@ -504,6 +505,11 @@ test "objects and arrays that only the running method knows" {
     try expect(!try fields(&.{ zero, array, zero, new, dup, load(1), put, into, .ret }, &.{}));
     try expect(try fields(&.{ new, set(2), zero, array, zero, load(2), into, load(2), load(1), put, .ret }, &.{}));
     try expect(!try arrays(&.{ zero, array, set(2), load(2), zero, load(1), into, load(2), zero, load(1), into, .ret }, &.{}));
+    // Copying in a new array and in one that is told. It tells of neither.
+    const copy = TestCase.copy;
+    try expect(!try arrays(&.{ load(1), zero, zero, array, zero, zero, copy, .ret }, &.{}));
+    try expect(!try arrays(&.{ zero, array, set(2), load(1), zero, load(2), zero, zero, copy, load(2), zero, load(1), into, .ret }, &.{}));
+    try expect(try arrays(&.{ zero, array, dup, tell, set(2), load(1), zero, load(2), zero, zero, copy, .ret }, &.{}));
     // `null` can be written any time, but not what is `null` on one path only.
     try expect(!try fields(&.{ load(1), .null, put, .ret }, &.{}));
     try expect(!try fields(&.{ .null, set(2), load(1), load(2), put, .ret }, &.{}));
@@ -526,7 +532,7 @@ test "all writes of a very large method are late" {
     const load = TestCase.load;
     const zero: bytecode.InstOp = .{ .iconst = 0 };
     const array: bytecode.InstOp = .{ .new_array = .{ .class_name = "[LA;" } };
-    const copy: bytecode.InstOp = .{ .call = .{ .class_name = "java/lang/System", .method_name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .how = .static } };
+    const copy = TestCase.copy;
     const ops = [_]bytecode.InstOp{
         .{ .new_object = .{ .class_name = "A" } }, load(0),                               TestCase.put,
         zero,                                      array,                                 zero,
