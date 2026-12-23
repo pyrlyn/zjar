@@ -84,7 +84,7 @@ pub fn addMessages(
 
     var namer: Namer = .{ .arena = arena, .cf = cf, .method = method, .insts = insts, .operands = operands };
     for (insts, operands) |*in, op| switch (in.op) {
-        inline .array_load, .array_store, .array_length, .get_field, .put_field, .call, .throw => |*access, tag| {
+        inline .array_load, .array_store, .array_length, .get_field, .put_field, .call, .throw, .monitor => |*access, tag| {
             if (tag == .call and !access.throws()) continue;
             namer.out = .empty;
             try namer.message(tag, access.*, op.object);
@@ -152,7 +152,7 @@ fn sourceOf(insts: []const Inst, at: ?usize, written: std.DynamicBitSetUnmanaged
 /// for one that works on none.
 fn belowObject(arena: Allocator, op: bytecode.InstOp) error{OutOfMemory}!?usize {
     return switch (op) {
-        .array_length, .get_field, .throw => 0,
+        .array_length, .get_field, .throw, .monitor => 0,
         .array_load => 1,
         .array_store => |access| 1 + @as(usize, access.elem.prim().slots()),
         .put_field => |field| field.elem().prim().slots(),
@@ -234,7 +234,7 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
             for (shape.put) |i| try stack.append(arena, taken[i]);
         },
         .branch => |b| pops = b.cond.pops(),
-        .@"switch", .throw => pops = 1,
+        .@"switch", .throw, .monitor => pops = 1,
         .ret_value => |ty| pops = ty.slots(),
         .get_static => |f| pushes = f.prim().slots(),
         .put_static => |f| pops = f.prim().slots(),
@@ -266,6 +266,7 @@ const Namer = struct {
         switch (what) {
             .array_length => try n.out.appendSlice(n.arena, "Cannot read the array length"),
             .throw => try n.out.appendSlice(n.arena, "Cannot throw exception"),
+            .monitor => try n.out.print(n.arena, "Cannot {s} synchronized block", .{if (access.enter) "enter" else "exit"}),
             .get_field => try n.out.print(n.arena, "Cannot read field \"{s}\"", .{access.name}),
             .put_field => try n.out.print(n.arena, "Cannot assign field \"{s}\"", .{access.name}),
             .call => {

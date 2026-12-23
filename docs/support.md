@@ -253,6 +253,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xc5` | `multianewarray` | see [Arrays](#arrays) |
 | `0xbe` | `arraylength` | see [Arrays](#arrays) |
 | `0xbf` | `athrow` | see [Exceptions](#exceptions) |
+| `0xc2` | `monitorenter` | see [Monitors](#monitors) |
+| `0xc3` | `monitorexit` | see [Monitors](#monitors) |
 | `0xb0` | `areturn` | |
 | `0xa5` | `if_acmpeq` | |
 | `0xa6` | `if_acmpne` | |
@@ -398,8 +400,6 @@ These are refused:
 - Methods of JDK classes that this page does not name, and [some of `java/lang/Object`](#methods-of-object) (`UnsupportedInvoke`).
 - A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
-A `synchronized` method runs like any other: there is one thread.
-
 The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
 
 #### Methods of Object
@@ -431,6 +431,20 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
+
+### Monitors
+
+A program has one thread, so a `synchronized` block or method never waits.
+
+- `monitorenter` and `monitorexit` throw a `NullPointerException` for null, with the message of Java 17.
+- `monitorexit` throws an `IllegalMonitorStateException` for an object that the thread has not locked. An object can be locked more than once (JVMS 6.5).
+- A locked object is not freed.
+- A `synchronized` method runs like any other.
+- The rules for structured locking (JVMS 2.11.10) are not enforced, which the specification allows. Java 17 throws an `IllegalMonitorStateException` when a method returns and has not unlocked an object, or unlocks one that its caller has locked. `javac` never produces such code.
+
+`synchronized (Main.class)` is refused, because there are no objects of `java/lang/Class`. So are `wait` and `notify`.
+
+The tests are the fixtures [`monitors`](../fixtures/exceptions/monitors/src/com/example/Main.java) and [`monitor-pairs`](../fixtures/exceptions/monitor-pairs/Gen.java).
 
 ### Strings
 
@@ -502,7 +516,7 @@ The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-
 
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
-- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.

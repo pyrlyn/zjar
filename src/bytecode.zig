@@ -579,6 +579,11 @@ pub const InstOp = union(enum) {
         /// As in `Access`.
         message: []const u8 = "",
     },
+    monitor: struct {
+        enter: bool,
+        /// As in `Access`.
+        message: []const u8 = "",
+    },
 };
 
 /// A string that is made of values, one after the other, as `javac` writes `+`.
@@ -1477,6 +1482,11 @@ fn exec(
         0xbf => {
             try w.needAssignable(try w.popObject(), .{ .object = throwable });
             return .{ .throw = .{} };
+        },
+        0xc2, 0xc3 => {
+            // `Call.made`: there is no object yet.
+            if (isNewString(cf, code, try w.popReference())) return mark(spot, code, in, error.UnsupportedType);
+            return .{ .monitor = .{ .enter = in.op == 0xc2 } };
         },
         0xbb => {
             const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);

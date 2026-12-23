@@ -297,7 +297,7 @@ const Context = struct {
                 .lconst => |v| v != 0,
                 else => false,
             }),
-            .new_array, .get_field, .put_field, .array_load, .array_store, .array_length, .check_cast, .throw => true,
+            .new_array, .get_field, .put_field, .array_load, .array_store, .array_length, .check_cast, .throw, .monitor => true,
             .new_object => |new| c.initThrows(new.init),
             .get_static, .put_static => |field| c.initThrows(field.init),
             .call => |call| call.throws() or c.initThrows(call.init) or c.callThrows(c.targetOf(call)),
@@ -805,6 +805,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         .blocks = succ_of[bi][1..],
                     } };
                     stopped = true;
+                },
+                .monitor => |monitor| {
+                    const object = try popSlot(&stack);
+                    try effects[bi].append(arena, .{ .check_null = .{ .object = object.v.?, .message = messages.items.len } });
+                    try ways.exit(&.{});
+                    try messages.append(arena, monitor.message);
+                    const native = if (monitor.enter) library.lock else library.unlock;
+                    try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = native, .result = null, .types = &.{.ref}, .args = try arena.dupe(Value, &.{object.v.?}) } });
+                    if (native.fails != null) try ways.exit(&.{object});
+                    try counts.drop(object);
                 },
                 .throw => |throw| {
                     var object = try popSlot(&stack);

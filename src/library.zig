@@ -89,6 +89,10 @@ pub const Native = struct {
     fails: ?struct { check: []const u8, throw: []const u8 } = null,
 };
 
+/// `monitorenter` and `monitorexit`, for an object that is not null.
+pub const lock: Native = .{ .symbol = "zjar_lock", .in_ir = true };
+pub const unlock: Native = .{ .symbol = "zjar_unlock", .in_ir = true, .fails = .{ .check = "zjar_is_not_locked", .throw = "not_locked" } };
+
 pub const object = "java/lang/Object";
 pub const string = "java/lang/String";
 const print_stream = "java/io/PrintStream";
@@ -836,6 +840,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/ClassCastException", .super = "java/lang/RuntimeException", .constructors = two },
     .{ .name = "java/lang/IllegalArgumentException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/NumberFormatException", .super = "java/lang/IllegalArgumentException", .constructors = two },
+    .{ .name = "java/lang/IllegalMonitorStateException", .super = "java/lang/RuntimeException", .constructors = two },
     .{ .name = "java/lang/IllegalStateException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/IndexOutOfBoundsException", .super = "java/lang/RuntimeException", .constructors = &.{ .nothing, .message, .int, .long }, .methods = &.{ indexMessage("(I)Ljava/lang/String;", "zjar_index_message"), indexMessage("(J)Ljava/lang/String;", "zjar_long_index_message") } },
     .{ .name = "java/lang/ArrayIndexOutOfBoundsException", .super = "java/lang/IndexOutOfBoundsException", .constructors = &.{ .nothing, .message, .int }, .methods = &.{indexMessage("(I)Ljava/lang/String;", "zjar_array_index_message")} },
@@ -932,6 +937,7 @@ pub const Thrown = enum {
     array_store,
     class_cast,
     negative_size,
+    monitor_state,
     /// The last two only if the program can catch what an initializer throws.
     initializer,
     no_class,
@@ -945,6 +951,7 @@ pub const Thrown = enum {
             .array_store => "java/lang/ArrayStoreException",
             .class_cast => "java/lang/ClassCastException",
             .negative_size => "java/lang/NegativeArraySizeException",
+            .monitor_state => "java/lang/IllegalMonitorStateException",
             .initializer => "java/lang/ExceptionInInitializerError",
             .no_class => "java/lang/NoClassDefFoundError",
         };

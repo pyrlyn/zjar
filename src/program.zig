@@ -1738,12 +1738,13 @@ fn publish(gpa: Allocator, diag: *Diag, loc: Loc) !void {
 const t = std.testing;
 const CT = classfile.testing;
 
-test "a refusal in main names the method and the bytecode offset" {
+test "a failure in main names the method and the bytecode offset" {
     const bytes = try jarWithMain(t.allocator, "\x04\x05\xc2\xb1", 2, 1, null);
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
-    try t.expectError(error.UnsupportedOpcode, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
+    // An int has no monitor.
+    try t.expectError(error.BadStack, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
     try t.expectEqual(@as(?u16, 2), diag.bytecode_offset);
     try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);

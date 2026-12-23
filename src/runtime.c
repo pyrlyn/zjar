@@ -689,6 +689,7 @@ enum thrown {
     array_store,
     class_cast,
     negative_size,
+    monitor_state,
     initializer,
     no_class,
 };
@@ -817,6 +818,48 @@ struct throwable *zjar_throw_size(int32_t size) {
     struct text text = {0};
     put_long(&text, size);
     return made(negative_size, &text);
+}
+
+// The objects that the only thread has locked, each once for each time. They
+// have a count, so that no other object gets the address of one.
+static struct {
+    struct object **objects;
+    size_t count, size;
+} locked;
+
+void zjar_lock(struct object *object) {
+    if (locked.count == locked.size) {
+        locked.size = locked.size == 0 ? 16 : 2 * locked.size;
+        locked.objects = realloc(locked.objects, locked.size * sizeof(struct object *));
+        if (locked.objects == NULL) out_of_memory();
+    }
+    object->count++;
+    locked.objects[locked.count++] = object;
+}
+
+// The place of the last lock of this object, or `locked.count`.
+static size_t lock_of(const struct object *object) {
+    for (size_t i = locked.count; i > 0; i--) {
+        if (locked.objects[i - 1] == object) return i - 1;
+    }
+    return locked.count;
+}
+
+bool zjar_is_not_locked(const struct object *object) {
+    return lock_of(object) == locked.count;
+}
+
+// The caller has a count of its own.
+void zjar_unlock(struct object *object) {
+    size_t at = lock_of(object);
+    locked.count--;
+    memmove(locked.objects + at, locked.objects + at + 1, (locked.count - at) * sizeof(struct object *));
+    object->count--;
+}
+
+struct throwable *zjar_throw_not_locked(const struct object *object) {
+    (void)object;
+    return (struct throwable *)zjar_new_object(zjar_thrown_types[monitor_state]);
 }
 
 struct throwable *zjar_throw_store(const struct object *object) {

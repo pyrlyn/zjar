@@ -22,14 +22,12 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 196 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 6. All of them are decoded, so code that is not reachable may use them.
+The 198 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 4. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
-| `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 
 ## Attributes
@@ -78,7 +76,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
 | Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
-| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 25 of `java.base`]] |
+| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 26 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
 | Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
@@ -103,7 +101,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
-| Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
+| `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |
+| Threads, `wait` and `notify`, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
 
 ## Packaging
 
