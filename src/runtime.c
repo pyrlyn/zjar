@@ -1248,19 +1248,34 @@ struct throwable *zjar_throw_store(const struct object *object) {
     return made(array_store, &text);
 }
 
-// Whether the class comes with Java and not from the JAR.
-static bool is_builtin(const char *name) {
+extern const int64_t zjar_package_count;
+extern const struct { const char *name, *module; } zjar_packages[];
+
+// The module of the class, or of what an array holds. Null is the unnamed one.
+static const char *module_of(const char *name) {
     if (name[0] == '[') {
         while (*name == '[') name++;
-        if (*name++ != 'L') return true;
+        if (*name++ != 'L') return "java.base";
     }
-    return strncmp(name, "java/", strlen("java/")) == 0;
+    if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
+    const char *end = strrchr(name, '/');
+    size_t size = end == NULL ? 0 : (size_t)(end - name);
+    for (int64_t i = 0; i < zjar_package_count; i++) {
+        const char *package = zjar_packages[i].name;
+        if (strncmp(package, name, size) == 0 && package[size] == 0) return zjar_packages[i].module;
+    }
+    return NULL;
+}
+
+static void put_module(struct text *text, const char *module) {
+    put_text(text, module == NULL ? "unnamed module" : "module ");
+    if (module != NULL) put_text(text, module);
+    put_text(text, module != NULL && strcmp(module, "java.base") == 0 ? " of loader 'bootstrap'" : " of loader 'app'");
 }
 
 struct throwable *zjar_throw_cast(const struct object *object, const char *target) {
-    static const char builtin[] = "module java.base of loader 'bootstrap'";
-    static const char from_jar[] = "unnamed module of loader 'app'";
     const char *name = object->type->name;
+    const char *from = module_of(name), *to = module_of(target);
     struct text text = {0};
     put_text(&text, "class ");
     put_name(&text, name);
@@ -1268,18 +1283,18 @@ struct throwable *zjar_throw_cast(const struct object *object, const char *targe
     put_name(&text, target);
     put_text(&text, " (");
     put_name(&text, name);
-    if (is_builtin(name) == is_builtin(target)) {
+    if (from == to || (from != NULL && to != NULL && strcmp(from, to) == 0)) {
         put_text(&text, " and ");
         put_name(&text, target);
         put_text(&text, " are in ");
-        put_text(&text, is_builtin(name) ? builtin : from_jar);
+        put_module(&text, from);
     } else {
         put_text(&text, " is in ");
-        put_text(&text, is_builtin(name) ? builtin : from_jar);
+        put_module(&text, from);
         put_text(&text, "; ");
         put_name(&text, target);
         put_text(&text, " is in ");
-        put_text(&text, is_builtin(target) ? builtin : from_jar);
+        put_module(&text, to);
     }
     put_text(&text, ")");
     return made(class_cast, &text);
@@ -3194,9 +3209,12 @@ int main(int argc, char **argv) {
 // What classpath.zig wrote: the number of names, the names in order, and the
 // bytes. All places count from the start.
 __asm__(".const\n.p2align 3\n_zjar_resources:\n.incbin \"resources\"\n");
-struct resource { int64_t name, name_size, bytes, size, kind; };
+struct resource { int64_t module, name, name_size, bytes, size, kind, callers; };
 extern const struct { int64_t count; struct resource all[]; } resources __asm__("_zjar_resources");
-enum { stored, deflated, in_directory, directory };
+enum { stored, deflated, in_directory, directory, in_module_directory };
+enum { no_module = 1 };
+// The module that calls `Class.getResourceAsStream`.
+extern int32_t zjar_caller;
 
 struct resource_stream {
     struct object object;
@@ -3213,36 +3231,48 @@ __attribute__((noreturn)) static void no_resource(const struct array *name, cons
     exit(70);
 }
 
+static const struct resource *resource_of(int32_t module, const unsigned char *text, size_t size) {
+    int64_t from = 0, to = resources.count;
+    while (from < to) {
+        int64_t middle = (from + to) / 2;
+        const struct resource *it = &resources.all[middle];
+        size_t its_size = (size_t)it->name_size;
+        int64_t order = it->module - module;
+        if (order == 0) order = memcmp((const char *)&resources + it->name, text, its_size < size ? its_size : size);
+        if (order == 0) order = it->name_size - (int64_t)size;
+        if (order == 0) return it;
+        if (order < 0) from = middle + 1;
+        else to = middle;
+    }
+    return NULL;
+}
+
 // Null if there is none. Stops the program where Java finds something that is
 // not here: a class file, which can be one of its own library, the list of the
 // files in a directory, and names that only the file system understands.
-const struct resource *zjar_find_resource(const struct array *name, int32_t of_program) {
+const struct resource *zjar_find_resource(const struct array *name, int32_t module) {
     const uint16_t *units = units_of(name);
     unsigned char *text = malloc((size_t)name->length * 3 + 1);
     if (text == NULL) out_of_memory();
     size_t size = 0;
     for (int32_t i = 0; i < name->length; i++) {
         // Java throws an exception for these, but only for a file in a JAR.
-        if (units[i] >= 0xD800 && units[i] < 0xE000 && of_program) no_resource(name, "unusual name");
+        if (units[i] >= 0xD800 && units[i] < 0xE000 && module != 0) no_resource(name, "unusual name");
         size += (size_t)put_utf_8(text + size, units[i]);
     }
     if (size >= 6 && memcmp(text + size - 6, ".class", 6) == 0) no_resource(name, "class file");
-    const char *start = (const char *)&resources;
-    const struct resource *found = NULL;
-    int64_t from = 0, to = of_program ? resources.count : 0;
-    while (found == NULL && from < to) {
-        int64_t middle = (from + to) / 2;
-        const struct resource *it = &resources.all[middle];
-        size_t its_size = (size_t)it->name_size;
-        int order = memcmp(start + it->name, text, its_size < size ? its_size : size);
-        if (order == 0 && its_size == size) found = it;
-        else if (order < 0 || (order == 0 && its_size < size)) from = middle + 1;
-        else to = middle;
+    // From here Java looks into the modules too.
+    if (module == no_module && zjar_package_count > 0) no_resource(name, "file outside of the modules");
+    const struct resource *found = resource_of(module, text, size);
+    if (found != NULL && found->callers != 0 && ((const char *)&resources)[found->callers + zjar_caller] == 0) {
+        free(text);
+        return NULL;
     }
     if (found != NULL && found->kind == directory) no_resource(name, "directory");
+    if (found != NULL && found->kind == in_module_directory) no_resource(name, "file of a module in a directory");
     // A program with files from a directory has the empty name of the directory
-    // itself, which is the first.
-    if (found == NULL && of_program && resources.count > 0 && resources.all[0].name_size == 0) {
+    // itself.
+    if (found == NULL && resource_of(module, text, 0) != NULL) {
         size_t begin = 0;
         for (size_t end = 0; end <= size; end++) {
             if (end < size && text[end] != '/') continue;
@@ -3259,8 +3289,11 @@ int64_t zjar_resource_size(const struct resource *resource) {
     return resource->size;
 }
 
-int32_t zjar_is_in_directory(const struct resource *resource) {
-    return resource->kind == in_directory;
+// 0 for a file of a JAR on the class path, and in a module 1 if it is stored
+// and 2 if not. Others are in a directory.
+int32_t zjar_resource_kind(const struct resource *resource) {
+    if (resource->kind == in_directory) return 3;
+    return resource->module == no_module ? 0 : resource->kind == stored ? 1 : 2;
 }
 
 static void take_resource(struct resource_stream *stream, int64_t count) {

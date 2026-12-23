@@ -27,6 +27,8 @@ struct node {
 struct object **const zjar_roots[] = {NULL};
 const int64_t zjar_root_count = 0;
 const int64_t zjar_type_count = 0;
+const int64_t zjar_package_count = 0;
+const struct { const char *name, *module; } zjar_packages[1];
 const int64_t zjar_constant_strings = 0;
 struct array *const zjar_constants[1];
 

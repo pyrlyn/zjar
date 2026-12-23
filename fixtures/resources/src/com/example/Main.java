@@ -128,6 +128,17 @@ public class Main {
             open(long[].class, name);
             open(Main[].class.getSuperclass(), name);
         }
+        open(String.class, "\uD83D\uDE00");
+        open(Main.class, "\uE000");
+        for (String name : new String[] {"/top", "/com/example/text.txt"}) {
+            Object in = Main.class.getResourceAsStream(name);
+            try {
+                Runnable runnable = (Runnable) in;
+                System.out.println(runnable);
+            } catch (ClassCastException e) {
+                System.out.println(e.getMessage());
+            }
+        }
     }
 
     static class Inner {

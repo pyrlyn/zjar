@@ -142,6 +142,12 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadSuperclass,
         error.OverriddenFinalMethod,
         error.AbstractClass,
+        // Modules (modules.zig, classpath.zig)
+        error.BadModule,
+        error.DuplicateModule,
+        error.ModuleNotFound,
+        error.ModuleCycle,
+        error.SplitPackage,
         => .malformed,
 
         error.BadMainClassName,
@@ -168,6 +174,8 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnsupportedHeader,
         error.SignedArchive,
         error.SealedPackage,
+        error.PlatformPackage,
+        error.UnsupportedModule,
         error.UnsupportedOpcode,
         error.UnsupportedConstant,
         error.UnsupportedField,

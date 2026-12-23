@@ -34,8 +34,8 @@ flowchart TD
 
 1. Check the host. Anything other than macOS arm64 fails with `WrongHost` before any other work.
 2. `classpath.open` opens the archive, the files that `Class-Path` names and those of
-   `--class-path` ([[support#Class path]]). The main class is that of `--main-class` or the
-   manifest's `Main-Class`. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
+   `--class-path` ([[support#Class path]]), or finds the modules of `--module-path` ([[support#Modules]]). The main class is that of `--main-class`, the
+   manifest's `Main-Class` or that of the module. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
 3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
    through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 51 to 61.
 4. `lower.lower` turns the verified instructions into a small SSA IR.

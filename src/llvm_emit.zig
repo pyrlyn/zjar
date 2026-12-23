@@ -317,6 +317,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try emitTypes(ir, w);
     try emitStrings(ir, w);
     try emitClassObjects(ir, w);
+    try emitPackages(ir, w);
     try emitTests(ir, w);
     try w.print("@zjar_thrown_types = constant [{d} x ptr] [", .{ir.thrown.len});
     for (ir.thrown, 0..) |class, i| {
@@ -466,6 +467,18 @@ fn emitFrames(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 
 fn writeClassObject(w: *std.Io.Writer, index: ?usize) std.Io.Writer.Error!void {
     if (index) |at| try w.print("@zjar_k{d}", .{at}) else try w.writeAll("null");
+}
+
+/// Which module each package is in, for the texts of exceptions.
+fn emitPackages(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    for (ir.packages, 0..) |package, i| for ([_][]const u8{ package.name, package.module }, "nm") |text, kind| {
+        try w.print("@zjar_package_{c}{d} = private constant [{d} x i8] c\"", .{ kind, i, text.len + 1 });
+        for (text) |byte| try w.print("\\{X:0>2}", .{byte});
+        try w.writeAll("\\00\"\n");
+    };
+    try w.print("@zjar_package_count = constant i64 {d}\n@zjar_packages = constant [{d} x {{ ptr, ptr }}] [", .{ ir.packages.len, ir.packages.len });
+    for (0..ir.packages.len) |i| try w.print("{s}{{ ptr, ptr }} {{ ptr @zjar_package_n{d}, ptr @zjar_package_m{d} }}", .{ if (i == 0) "" else ", ", i, i });
+    try w.writeAll("]\n@zjar_caller = global i32 0\n");
 }
 
 /// The objects of `java/lang/Class`, which are constants like strings. The
@@ -875,6 +888,7 @@ fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches:
                     try w.print("  %v{d} = sub i32 %v{d}.gt.i32, %v{d}.lt.i32\n", .{ c.dst, c.dst, c.dst });
                 },
                 .check_null => |c| try checks.notNull(checks.of(ei), index, c.object, c.message),
+                .caller => |module| try w.print("  store i32 {d}, ptr @zjar_caller\n", .{module}),
                 .call => |c| {
                     if (c.target == .slot) {
                         try w.print("  %b{d}.t{d} = load ptr, ptr ", .{ b.at, ei });

@@ -82,6 +82,8 @@ pub const Effect = union(enum) {
     /// Throws if the object is null. `message` is an index into
     /// `Func.messages`.
     check_null: struct { object: Value, message: usize },
+    /// The number of the module that calls the next function.
+    caller: u32,
     call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value },
     /// A function that is not in `Ir.funcs`. It takes no counts away. Throws
     /// if `native.fails` says so.
@@ -264,6 +266,7 @@ pub const Ir = struct {
     tests: []const program.Test = &.{},
     strings: []const []const u8 = &.{},
     class_objects: []const program.ClassObject = &.{},
+    packages: []const program.Package = &.{},
     args: ?program.Args = null,
     /// Names of weak fields.
     weak: []const []const u8 = &.{},
@@ -375,6 +378,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .tests = loaded.tests,
         .strings = loaded.strings,
         .class_objects = loaded.class_objects,
+        .packages = loaded.packages,
         .args = loaded.args,
         .weak = loaded.weak,
         .inits = loaded.inits,
@@ -770,6 +774,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         try ways.exit(popped);
                         try messages.append(arena, c.message);
                     }
+                    if (c.caller) |caller| try effects[bi].append(arena, .{ .caller = caller });
                     if (native) |it| {
                         try effects[bi].append(arena, .{ .native = .{ .dst = dst, .native = it, .result = result, .types = types, .args = args } });
                         if (it.fails != null) try ways.exit(popped);

@@ -112,14 +112,22 @@ pub fn run(
 
     if (n_hidden != 0) try out.print("for other versions of Java: {d} class(es)\n", .{n_hidden});
 
-    if (path.elements.len + path.missing.len > 1) {
+    if (path.graph) |g| {
+        try out.writeAll("modules:\n");
+        for (g.modules) |m| {
+            const e = path.elements[m.element];
+            try out.print("  {f}{s}{f}{s} {f}{s}\n", .{ safe(m.name), if (m.version == null) "" else "@", safe(m.version orelse ""), if (m.automatic) " (automatic)" else "", safe(if (m.element == 0) label else e.label), if (e.archive == null) "/" else "" });
+        }
+    }
+    const others = path.elements[if (path.graph == null) 1 else path.first..];
+    if (others.len + path.missing.len != 0) {
         try out.writeAll("class path:\n");
-        for (path.elements[1..]) |e| try out.print("  {f}{s}\n", .{ safe(e.label), if (e.archive == null) "/" else "" });
+        for (others) |e| try out.print("  {f}{s}\n", .{ safe(e.label), if (e.archive == null) "/" else "" });
         for (path.missing) |file| try out.print("  {f} (not found)\n", .{safe(file)});
     }
     if (opts.refused) |why| try notes.append(gpa, try gpa.dupe(u8, why));
 
-    const main_class = if (path.elements[0].manifest) |mf| mf.mainClass() else null;
+    const main_class = path.mainClass();
     var entry_name: ?[]const u8 = null;
     if (opts.main_class) |name| {
         try out.print("main-class: {f} (from --main-class)\n", .{safe(name)});
@@ -130,7 +138,7 @@ pub fn run(
         try entryPoint(gpa, arena, path, name, "Main-Class", out, &notes, diag);
         entry_name = name;
     } else {
-        try out.print("main-class: none ({s}; pass --main-class)\n", .{if (path.elements[0].manifest == null) "no META-INF/MANIFEST.MF" else "no Main-Class in the manifest"});
+        try out.print("main-class: none ({s}; pass --main-class)\n", .{if (path.graph != null) "the module does not name it" else if (path.elements[0].manifest == null) "no META-INF/MANIFEST.MF" else "no Main-Class in the manifest"});
         try out.writeAll("entry-point: none\n");
     }
 
