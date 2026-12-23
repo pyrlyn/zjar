@@ -1,3 +1,0 @@
-error: file not found: s1/58/Main.java
-Usage: javac <options> <source files>
-use --help for a list of possible options
