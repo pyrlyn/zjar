@@ -636,7 +636,7 @@ const builder_methods = [_]Method{
         iinc,    slot_1,  by_1,                                                                             iinc,
         slot_4,  by_1,    branch(goto, 0),
     }) } },
-} ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
+} ++ appendable(builder) ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/StringBuilder;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_builder_char_at", .in_ir = true, .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } });
 
 /// `StringBuffer` has the methods of `StringBuilder`. Its locks change nothing
@@ -783,10 +783,23 @@ const stream_methods = [_]Method{
 } ++ prints("I", iload_1) ++ prints("J", lload_1) ++ prints("F", fload_1) ++ prints("D", dload_1) ++ prints("C", iload_1) ++ prints("Z", iload_1) ++ prints("Ljava/lang/String;", aload_1) ++ prints("Ljava/lang/Object;", aload_1) ++ prints("[C", aload_1) ++ [_]Method{
     helper("-there", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_there", .fails = .{ .check = "zjar_is_null", .throw = "no_text" } }),
     helper("-chars", "([C)Ljava/lang/String;", .{ .symbol = "zjar_string_of_chars", .fails = .{ .check = "zjar_is_null", .throw = "no_buffer" } }),
-};
+    .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_0, aload_1, staticOf(string, "valueOf", "(Ljava/lang/Object;)Ljava/lang/String;"), call("print", "(Ljava/lang/String;)V"), aload_0, areturn } } },
+    .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;II)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_1, branch(ifnonnull, 0), .{ .string = "null" }, streams.astore(1), target(0), aload_0, aload_1, iload_2, iload_3, .{ .interface = .{ .class = sequence, .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;" } }, call("append", "(Ljava/lang/CharSequence;)Ljava/io/PrintStream;"), areturn } } },
+    .{ .name = "append", .descriptor = "(C)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_0, iload_1, call("print", "(C)V"), aload_0, areturn } } },
+} ++ appendable(print_stream);
 const flush_bytes: Op = static("-flush", "(Z)V");
 const write_bytes: Op = static("-write", "(Z[BII)V");
 const write: Op = .{ .call = .{ .opcode = 0xb8, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V" } };
+
+/// The methods of `Appendable`, which call those that return the class itself.
+pub fn appendable(comptime of: []const u8) [3]Method {
+    var out: [3]Method = undefined;
+    for (&out, [_][]const u8{ "(Ljava/lang/CharSequence;)", "(Ljava/lang/CharSequence;II)", "(C)" }, [_][]const Op{ &.{aload_1}, &.{ aload_1, iload_2, iload_3 }, &.{iload_1} }) |*method, takes, args| {
+        const own = Op{ .call = .{ .opcode = 0xb6, .name = "append", .descriptor = takes ++ "L" ++ of ++ ";" } };
+        method.* = .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "append", .descriptor = takes ++ "Ljava/lang/Appendable;", .body = .{ .code = [_]Op{aload_0} ++ args ++ [_]Op{ own, areturn } } };
+    }
+    return out;
+}
 
 /// `print` and `println` of a value of this type.
 fn prints(comptime descriptor: []const u8, comptime load: Op) [2]Method {
@@ -1870,9 +1883,14 @@ const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
     .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = "java/lang/Appendable", .methods = &.{
+        .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
+        .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;", .body = .abstract },
+        .{ .name = "append", .descriptor = "(C)Ljava/lang/Appendable;", .body = .abstract },
+    }, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
-    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable }, .flags = acc.public | acc.super | acc.final },
-    .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable, "java/lang/Appendable" }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence, "java/lang/Appendable" }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
@@ -1901,7 +1919,7 @@ const entries = [_]Entry{
     streams.output,
     // Only what `getSuperclass` finds.
     .{ .name = "java/io/FilterOutputStream", .super = streams.output.name, .methods = &.{hiddenConstructor(streams.output.name, "()V", &.{})} },
-    .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
+    .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{ "java/lang/Appendable", "java/io/Closeable" } },
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .interfaces = &.{streams.system_in.name}, .flags = acc.public | acc.super | acc.final },
     .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
@@ -1988,7 +2006,7 @@ fn hiddenConstructor(comptime super: []const u8, comptime descriptor: []const u8
     return .{ .flags = 0, .name = "<init>", .descriptor = hidden_constructor, .body = .{ .code = [_]Op{aload_0} ++ args ++ [_]Op{ .{ .call = .{ .opcode = 0xb7, .class = super, .name = "<init>", .descriptor = descriptor } }, @"return" } } };
 }
 
-fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
+pub fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
     return .{ .access_flags = acc.private, .name = name, .descriptor = descriptor, .attributes = &.{} };
 }
 

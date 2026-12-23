@@ -1,7 +1,8 @@
-//! Byte streams: the classes of `java/io` that read, those that write to an
-//! array, and `System.in`. `PrintStream` is in library.zig. What reads the
-//! standard input is C, in runtime.c. The rest is bytecode. The calls of the
-//! methods that a program can override are those that Java makes.
+//! The classes of `java/io` that read bytes or characters, those that write
+//! bytes to an array, and `System.in`. `PrintStream` is in library.zig. What
+//! reads the standard input and decodes characters is C, in runtime.c. The rest
+//! is bytecode. The calls of the methods that a program can override are those
+//! that Java makes.
 
 const arrays = @import("arrays.zig");
 const acc = classfile.acc;
@@ -18,13 +19,21 @@ const buffered_name = "java/io/BufferedInputStream";
 const file_name = "java/io/FileInputStream";
 const bytes_name = "java/io/ByteArrayOutputStream";
 const from_bytes_name = "java/io/ByteArrayInputStream";
+const reader_name = "java/io/Reader";
+const decoding_name = "java/io/InputStreamReader";
+const lines_name = "java/io/BufferedReader";
+const from_string_name = "java/io/StringReader";
+const writer_name = "java/io/Writer";
 const system_name = "java/lang/System$-in";
 const io_exception = "java/io/IOException";
 const illegal = "java/lang/IllegalArgumentException";
 const I = "L" ++ input_name ++ ";";
 const O = "L" ++ output_name ++ ";";
 const S = "Ljava/lang/String;";
+const R = "L" ++ reader_name ++ ";";
+const C = "Ljava/nio/charset/Charset;";
 const range = "([BII)I";
+const char_range = "([CII)I";
 
 const interfaces: []const []const u8 = &.{"java/io/Closeable"};
 const abstract_flags = acc.public | acc.super | acc.abstract;
@@ -424,7 +433,381 @@ pub const system_in: Entry = .{ .name = system_name, .fields = &.{standard}, .fl
 } };
 const standard: classfile.Field = .{ .access_flags = acc.public | acc.static | acc.final, .name = "in", .descriptor = I, .attributes = &.{} };
 
-pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, file, system_in };
+/// Java has a field `lock` too, but nothing here has more than one thread.
+const lock_constructor = constructorOf(library.object, "()V", "(Ljava/lang/Object;)V", acc.protected, &.{}, flat(.{ a(1), branch(ifnonnull, 0), new("java/lang/NullPointerException", "()V", &.{}), athrow, target(0) }));
+
+const reader: Entry = .{
+    .name = reader_name,
+    .interfaces = interfaces,
+    .fields = &.{skipped},
+    .flags = abstract_flags,
+    .methods = &.{
+        constructor("()V", acc.protected, &.{}),
+        lock_constructor,
+        with(&.{"[C"}, code("read", "()I", &.{ iconst_1, newarray, char, astore(1), a(0), a(1), iconst_0, iconst_1, virtual(reader_name, "read", char_range), iconst_m1, branch(if_icmpne, 0), iconst_m1, ireturn, target(0), a(1), iconst_0, caload, ireturn })),
+        code("read", "([C)I", needed(1, "cbuf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(reader_name, "read", char_range), ireturn }),
+        .{ .name = "read", .descriptor = char_range, .body = .abstract },
+        // The locals: the size of a part, what is left, the last count.
+        with(&.{ "I", "J", "I" }, code("skip", "(J)J", flat(.{
+            iconst_0,                   istore(3), lconst_0,  lstore(4), iconst_0,                   istore(6),         not_negative, l(1),                                     eight_k,     i2l,             smaller_long,         l2i,
+            istore(3),                  l(1),      lstore(4), a(0),      take(reader_name, skipped), branch(ifnull, 1), a(0),         take(reader_name, skipped),               arraylength, i(3),            branch(if_icmpge, 2), target(1),
+            a(0),                       i(3),      newarray,  char,      put(reader_name, skipped),  target(2),         l(4),         lconst_0,                                 lcmp,        branch(ifle, 3), a(0),                 a(0),
+            take(reader_name, skipped), iconst_0,  l(4),      i(3),      i2l,                        smaller_long,      l2i,          virtual(reader_name, "read", char_range), istore(6),   i(6),            iconst_m1,            branch(if_icmpeq, 3),
+            l(4),                       i(6),      i2l,       lsub,      lstore(4),                  branch(goto, 2),   target(3),    l(1),                                     l(4),        lsub,            lreturn,
+        }))),
+        code("ready", "()Z", &.{ iconst_0, ireturn }),
+        code("markSupported", "()Z", &.{ iconst_0, ireturn }),
+        code("mark", "(I)V", throw(io_exception, "mark() not supported")),
+        code("reset", "()V", throw(io_exception, "reset() not supported")),
+        .{ .name = "close", .descriptor = "()V", .body = .abstract },
+        with(&.{ "J", "[C", "I" }, code("transferTo", "(L" ++ writer_name ++ ";)J", flat(.{
+            a(1),      @as(Op, .{ .string = "out" }),            there,
+            pop,       lconst_0,                                 lstore(2),
+            eight_k,   newarray,                                 char,
+            astore(4), iconst_0,                                 istore(5),
+            target(0), a(0),                                     a(4),
+            iconst_0,  eight_k,                                  virtual(reader_name, "read", char_range),
+            istore(5), i(5),                                     branch(iflt, 1),
+            a(1),      a(4),                                     iconst_0,
+            i(5),      virtual(writer_name, "write", "([CII)V"), l(2),
+            i(5),      i2l,                                      ladd,
+            lstore(2), branch(goto, 0),                          target(1),
+            l(2),      lreturn,
+        }))),
+    },
+};
+const skipped = library.hidden("-skipped", "[C");
+
+/// Decodes what an `InputStream` gives.
+const decoding: Entry = .{
+    .name = decoding_name,
+    .super = reader_name,
+    // The bytes, how many of them are used and there, the character that `read()`
+    // has read too much or -1, the charset, and the one that the mark for the
+    // order of the bytes has made of it.
+    .fields = &.{ from, bytes, used, filled_to, extra, coded, coded_now },
+    .methods = methods: {
+        const its = struct {
+            fn load(comptime field: classfile.Field) [2]Op {
+                return .{ a(0), take(decoding_name, field) };
+            }
+            fn store(comptime field: classfile.Field) Op {
+                return put(decoding_name, field);
+            }
+            fn own(comptime name: []const u8, comptime descriptor: []const u8) Op {
+                return virtual(decoding_name, name, descriptor);
+            }
+        };
+        const load = its.load;
+        const store = its.store;
+        const own = its.own;
+        const open = [_]Op{ a(0), own("-open", "()V") };
+        break :methods &.{
+            code("<init>", "(" ++ I ++ ")V", &.{ a(0), a(1), utf_8, special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"), @"return" }),
+            .{ .name = "<init>", .descriptor = "(" ++ I ++ C ++ ")V", .body = .{ .code = flat(.{
+                a(0),             a(1),      special(reader_name, "<init>", "(Ljava/lang/Object;)V"), a(2),         branch(ifnonnull, 0), throw("java/lang/NullPointerException", "charset"),
+                target(0),        a(0),      a(1),                                                    store(from),  a(0),                 eight_k,
+                newarray,         byte,      store(bytes),                                            a(0),         iconst_m1,            store(extra),
+                a(0),             a(2),      virtual("java/nio/charset/Charset", "-kind", "()I"),     store(coded), a(0),                 load(coded),
+                store(coded_now), @"return",
+            }) } },
+            private("-open", "()V", flat(.{ load(from), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
+            // Two characters, as in Java, because a pair must fit.
+            with(&.{ "[C", "I" }, code("read", "()I", flat(.{
+                iconst_0, istore(2),       aconst_null,  astore(1), load(extra),  branch(iflt, 0), load(extra),              istore(2),
+                a(0),     iconst_m1,       store(extra), i(2),      ireturn,      target(0),       iconst_2,                 newarray,
+                char,     astore(1),       a(0),         a(1),      iconst_0,     iconst_2,        own("-read", char_range), istore(2),
+                i(2),     branch(ifgt, 1), iconst_m1,    ireturn,   target(1),    i(2),            iconst_2,                 branch(if_icmpne, 2),
+                a(0),     a(1),            iconst_1,     caload,    store(extra), target(2),       a(1),                     iconst_0,
+                caload,   ireturn,
+            }))),
+            code("read", char_range, &.{ a(0), a(1), i(2), i(3), own("-read", char_range), ireturn }),
+            // The locals: 1 if the character that was read too much is used, the
+            // next one.
+            with(&.{ "I", "I" }, private("-read", char_range, flat(.{
+                open,                                                    iconst_0,             istore(4),                  iconst_0,
+                istore(5),                                               i(2),                 branch(iflt, 0),            needed(1, "cbuf"),
+                i(2),                                                    i(3),                 ior,                        i(2),
+                i(3),                                                    iadd,                 ior,                        a(1),
+                arraylength,                                             i(2),                 i(3),                       iadd,
+                isub,                                                    ior,                  branch(ifge, 1),            target(0),
+                new("java/lang/IndexOutOfBoundsException", "()V", &.{}), athrow,               target(1),                  i(3),
+                branch(ifne, 2),                                         iconst_0,             ireturn,                    target(2),
+                load(extra),                                             branch(iflt, 3),      a(1),                       i(2),
+                load(extra),                                             i2c,                  castore,                    a(0),
+                iconst_m1,                                               store(extra),         iconst_1,                   istore(4),
+                iinc,                                                    slot(2),              by_1,                       iinc,
+                slot(3),                                                 slot(255),            i(3),                       branch(ifeq, 6),
+                a(0),                                                    own("-ready", "()Z"), branch(ifeq, 6),            target(3),
+                i(3),                                                    iconst_1,             branch(if_icmpne, 5),       a(0),
+                own("read", "()I"),                                      istore(5),            i(5),                       branch(ifge, 4),
+                i(4),                                                    branch(ifne, 6),      iconst_m1,                  ireturn,
+                target(4),                                               a(1),                 i(2),                       i(5),
+                i2c,                                                     castore,              i(4),                       iconst_1,
+                iadd,                                                    ireturn,              target(5),                  i(4),
+                a(0),                                                    a(1),                 i(2),                       i(2),
+                i(3),                                                    iadd,                 own("-decode", char_range), iadd,
+                ireturn,                                                 target(6),            i(4),                       ireturn,
+            }))),
+            // From `start` up to `end`. The locals: the place, 1 after the last byte,
+            // what `zjar_decode_some` says.
+            with(&.{ "I", "I", "J" }, private("-decode", char_range, flat(.{
+                i(2),                 istore(4),           iconst_0,             istore(5),
+                lconst_0,             lstore(6),           target(0),            load(bytes),
+                load(used),           load(filled_to),     a(1),                 i(4),
+                i(3),                 load(coded_now),     i(5),                 static(decoding_name, "-some", "([BII[CIIII)J"),
+                lstore(6),            a(0),                load(used),           l(6),
+                bipush,               slot(32),            lshr,                 l2i,
+                i2c,                  iadd,                store(used),          a(0),
+                l(6),                 bipush,              slot(48),             lshr,
+                l2i,                  store(coded_now),    i(4),                 l(6),
+                l2i,                  largest,             iand,                 iadd,
+                istore(4),            l(6),                l2i,                  branch(iflt, 2),
+                i(5),                 branch(ifne, 2),     i(4),                 i(3),
+                branch(if_icmpge, 2), i(4),                i(2),                 branch(if_icmple, 1),
+                a(0),                 own("-more", "()Z"), branch(ifeq, 2),      target(1),
+                a(0),                 own("-fill", "()I"), branch(ifge, 0),      iconst_1,
+                istore(5),            i(4),                i(2),                 branch(if_icmpne, 0),
+                load(used),           load(filled_to),     branch(if_icmplt, 0), target(2),
+                i(5),                 branch(ifeq, 3),     a(0),                 load(coded),
+                store(coded_now),     i(4),                i(2),                 branch(if_icmpne, 3),
+                iconst_m1,            ireturn,             target(3),            i(4),
+                i(2),                 isub,                ireturn,
+            }))),
+            native("-some", "([BII[CIIII)J", "zjar_decode_some"),
+            // Reads after the bytes that are left. Negative at the end.
+            with(&.{"I"}, private("-fill", "()I", flat(.{
+                load(bytes),      load(used),      load(bytes),                                                        iconst_0,
+                load(filled_to),  load(used),      isub,                                                               copy,
+                a(0),             load(filled_to), load(used),                                                         isub,
+                store(filled_to), a(0),            iconst_0,                                                           store(used),
+                load(from),       load(bytes),     load(filled_to),                                                    eight_k,
+                load(filled_to),  isub,            virtual(input_name, "read", range),                                 istore(1),
+                i(1),             branch(ifne, 0), throw(io_exception, "Underlying input stream returned zero bytes"), target(0),
+                i(1),             branch(iflt, 2), i(1),                                                               eight_k,
+                load(filled_to),  isub,            branch(if_icmple, 1),                                               new(illegal, "(" ++ S ++ ")V", &(load(filled_to) ++ [_]Op{ i(1), iadd, .{ .text = .{ .recipe = "newPosition > limit: (\x01 > 8192)", .takes = "(I" } } })),
+                athrow,           target(1),       a(0),                                                               load(filled_to),
+                i(1),             iadd,            store(filled_to),                                                   target(2),
+                i(1),             ireturn,
+            }))),
+            private("-more", "()Z", flat(.{ target(0), load(from), available, branch(ifle, 1), iconst_1, ireturn, target(1), iconst_0, ireturn, @as(Op, .{ .handler = .{ .from = 0, .to = 1, .class = io_exception } }), pop, iconst_0, ireturn })),
+            private("-ready", "()Z", flat(.{ load(used), load(filled_to), branch(if_icmpge, 0), iconst_1, ireturn, target(0), a(0), own("-more", "()Z"), ireturn })),
+            code("ready", "()Z", flat(.{ open, load(extra), branch(iflt, 0), iconst_1, ireturn, target(0), a(0), own("-ready", "()Z"), ireturn })),
+            with(&.{I}, code("close", "()V", flat(.{ load(from), astore(1), a(1), branch(ifnull, 0), a(0), aconst_null, store(from), a(1), virtual(input_name, "close", "()V"), target(0), @"return" }))),
+        };
+    },
+};
+const from = library.hidden("-in", I);
+const bytes = library.hidden("-bytes", "[B");
+const used = library.hidden("-used", "I");
+const filled_to = library.hidden("-to", "I");
+const extra = library.hidden("-extra", "I");
+const coded = library.hidden("-charset", "I");
+const coded_now = library.hidden("-charset-now", "I");
+const utf_8: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = C } };
+const not_negative = flat(.{ l(1), lconst_0, lcmp, branch(ifge, 0), throw(illegal, "skip value is negative"), target(0) });
+
+const lines: Entry = .{
+    .name = lines_name,
+    .super = reader_name,
+    // Of the mark: its place, -1 without one, -2 when it is lost, how far one can
+    // read after it, and `skip_lf` at that time. That is 1 after a `\r`.
+    .fields = &.{ read_from, chars, to, at, marked, limit, skip_lf, marked_skip_lf },
+    .methods = methods: {
+        const its = struct {
+            fn load(comptime field: classfile.Field) [2]Op {
+                return .{ a(0), take(lines_name, field) };
+            }
+            fn store(comptime field: classfile.Field) Op {
+                return put(lines_name, field);
+            }
+            fn set(comptime field: classfile.Field, comptime value: anytype) []const Op {
+                return flat(.{ a(0), value, store(field) });
+            }
+        };
+        const load = its.load;
+        const store = its.store;
+        const set = its.set;
+        const open = [_]Op{ a(0), virtual(lines_name, "-open", "()V") };
+        // Whether there is a character now, after a read if there was none.
+        const more = [_]Op{ a(0), virtual(lines_name, "-more", "()Z") };
+        const fill = [_]Op{ a(0), virtual(lines_name, "-fill", "()V") };
+        const step = set(at, flat(.{ load(at), iconst_1, iadd }));
+        const at_lf = flat(.{ load(chars), load(at), caload, bipush, slot('\n') });
+        const underlying_ready = flat(.{ load(read_from), virtual(reader_name, "ready", "()Z") });
+        break :methods &.{
+            code("<init>", "(" ++ R ++ ")V", flat(.{ a(0), a(1), eight_k, special(lines_name, "<init>", "(" ++ R ++ "I)V"), @"return" })),
+            .{ .name = "<init>", .descriptor = "(" ++ R ++ "I)V", .body = .{ .code = flat(.{
+                a(0),                 a(1),                                      special(reader_name, "<init>", "(Ljava/lang/Object;)V"), i(2),      branch(ifgt, 0), throw(illegal, "Buffer size <= 0"), target(0),
+                set(read_from, a(1)), set(chars, [_]Op{ i(2), newarray, char }), set(marked, iconst_m1),                                  @"return",
+            }) } },
+            private("-open", "()V", flat(.{ load(read_from), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
+            private("-more", "()Z", flat(.{ load(at), load(to), branch(if_icmplt, 0), fill, load(at), load(to), branch(if_icmplt, 0), iconst_0, ireturn, target(0), iconst_1, ireturn })),
+            // Reads more when all is read, and keeps what comes after the mark. The
+            // locals: where to, how much is kept, then how much was read.
+            with(&.{ "I", "I", "[C" }, private("-fill", "()V", flat(.{
+                iconst_0,             istore(1),             iconst_0,                                 istore(2),                                aconst_null,          astore(3),
+                load(marked),         branch(iflt, 3),       load(at),                                 load(marked),                             isub,                 istore(2),
+                i(2),                 load(limit),           branch(if_icmplt, 0),                     set(marked, [_]Op{ bipush, slot(0xfe) }), set(limit, iconst_0), branch(goto, 3),
+                target(0),            load(chars),           astore(3),                                load(limit),                              load(chars),          arraylength,
+                branch(if_icmple, 1), load(limit),           newarray,                                 char,                                     astore(3),            target(1),
+                load(chars),          load(marked),          a(3),                                     iconst_0,                                 i(2),                 copy,
+                set(chars, a(3)),     set(marked, iconst_0), i(2),                                     istore(1),                                set(to, i(2)),        set(at, i(2)),
+                target(3),            load(read_from),       load(chars),                              i(1),                                     load(chars),          arraylength,
+                i(1),                 isub,                  virtual(reader_name, "read", char_range), istore(2),                                i(2),                 branch(ifeq, 3),
+                i(2),                 branch(iflt, 4),       set(to, [_]Op{ i(1), i(2), iadd }),       set(at, i(1)),                            target(4),            @"return",
+            }))),
+            code("read", "()I", flat(.{
+                open,     target(0),            more,      branch(ifne, 1), iconst_m1, ireturn,     target(1), load(skip_lf), branch(ifeq, 2),      set(skip_lf, iconst_0),
+                at_lf,    branch(if_icmpne, 2), step,      branch(goto, 0), target(2), load(chars), a(0),      dup,           take(lines_name, at), dup_x1,
+                iconst_1, iadd,                 store(at), caload,          ireturn,
+            })),
+            // What the buffer has, or one read of the other reader.
+            private("-read", char_range, flat(.{
+                load(at),             load(to),        branch(if_icmplt, 0),                     i(3),                                     load(chars),            arraylength,
+                branch(if_icmplt, 0), load(marked),    branch(ifge, 0),                          load(skip_lf),                            branch(ifne, 0),        load(read_from),
+                a(1),                 i(2),            i(3),                                     virtual(reader_name, "read", char_range), ireturn,                target(0),
+                more,                 branch(ifeq, 1), load(skip_lf),                            branch(ifeq, 2),                          set(skip_lf, iconst_0), at_lf,
+                branch(if_icmpne, 2), step,            more,                                     branch(ifne, 2),                          target(1),              iconst_m1,
+                ireturn,              target(2),       i(3),                                     load(to),                                 load(at),               isub,
+                smaller,              istore(3),       load(chars),                              load(at),                                 a(1),                   i(2),
+                i(3),                 copy,            set(at, flat(.{ load(at), i(3), iadd })), i(3),                                     ireturn,
+            })),
+            with(&.{ "I", "I" }, code("read", char_range, flat(.{
+                open,            iconst_0,                                 istore(4), iconst_0,  istore(5),       needed(1, "cbuf"),                        i(2),                 i(3),
+                a(1),            arraylength,                              check,     pop,       i(3),            branch(ifne, 0),                          iconst_0,             ireturn,
+                target(0),       a(0),                                     a(1),      i(2),      i(3),            virtual(lines_name, "-read", char_range), istore(4),            i(4),
+                branch(ifgt, 1), i(4),                                     ireturn,   target(1), i(4),            i(3),                                     branch(if_icmpge, 2), underlying_ready,
+                branch(ifeq, 2), a(0),                                     a(1),      i(2),      i(4),            iadd,                                     i(3),                 i(4),
+                isub,            virtual(lines_name, "-read", char_range), istore(5), i(5),      branch(ifle, 2), i(4),                                     i(5),                 iadd,
+                istore(4),       branch(goto, 1),                          target(2), i(4),      ireturn,
+            }))),
+            // The locals: what comes before this part, the place, the character there,
+            // the start.
+            with(&.{ "Ljava/lang/StringBuilder;", "I", "I", "I" }, code("readLine", "()" ++ S, flat(.{
+                open,                                         aconst_null,                    astore(1),              iconst_0,                               istore(2),                                                          iconst_0,
+                istore(3),                                    iconst_0,                       istore(4),              target(0),                              more,                                                               branch(ifne, 2),
+                a(1),                                         branch(ifnull, 1),              a(1),                   virtual(builder_name, "length", "()I"), branch(ifeq, 1),                                                    a(1),
+                virtual(builder_name, "toString", "()" ++ S), areturn,                        target(1),              aconst_null,                            areturn,                                                            target(2),
+                load(skip_lf),                                branch(ifeq, 3),                at_lf,                  branch(if_icmpne, 3),                   step,                                                               target(3),
+                set(skip_lf, iconst_0),                       load(at),                       istore(2),              iconst_0,                               istore(3),                                                          target(4),
+                i(2),                                         load(to),                       branch(if_icmpge, 5),   load(chars),                            i(2),                                                               caload,
+                istore(3),                                    i(3),                           bipush,                 slot('\n'),                             branch(if_icmpeq, 5),                                               i(3),
+                bipush,                                       slot('\r'),                     branch(if_icmpeq, 5),   iinc,                                   slot(2),                                                            by_1,
+                branch(goto, 4),                              target(5),                      load(at),               istore(4),                              set(at, i(2)),                                                      a(1),
+                branch(ifnonnull, 6),                         new(builder_name, "()V", &.{}), astore(1),              target(6),                              a(1),                                                               load(chars),
+                i(4),                                         i(2),                           i(4),                   isub,                                   virtual(builder_name, "append", "([CII)Ljava/lang/StringBuilder;"), pop,
+                i(2),                                         load(to),                       branch(if_icmpge, 0),   step,                                   i(3),                                                               bipush,
+                slot('\r'),                                   branch(if_icmpne, 7),           set(skip_lf, iconst_1), target(7),                              a(1),                                                               virtual(builder_name, "toString", "()" ++ S),
+                areturn,
+            }))),
+            with(&.{ "J", "I" }, code("skip", "(J)J", flat(.{
+                iconst_0,        istore(5),     l(1),            lstore(3),              not_negative,    open,
+                target(1),       l(3),          lconst_0,        lcmp,                   branch(ifle, 4), more,
+                branch(ifeq, 4), load(skip_lf), branch(ifeq, 2), set(skip_lf, iconst_0), at_lf,           branch(if_icmpne, 2),
+                step,            target(2),     load(to),        load(at),               isub,            istore(5),
+                l(3),            i(5),          i2l,             lcmp,                   branch(ifgt, 3), set(at, flat(.{ load(at), l(3), l2i, iadd })),
+                lconst_0,        lstore(3),     branch(goto, 4), target(3),              l(3),            i(5),
+                i2l,             lsub,          lstore(3),       set(at, load(to)),      branch(goto, 1), target(4),
+                l(1),            l(3),          lsub,            lreturn,
+            }))),
+            code("ready", "()Z", flat(.{
+                open,      load(skip_lf), branch(ifeq, 2), load(at),             load(to),         branch(if_icmplt, 0), underlying_ready, branch(ifeq, 0), fill,
+                target(0), load(at),      load(to),        branch(if_icmpge, 2), at_lf,            branch(if_icmpne, 1), step,             target(1),       set(skip_lf, iconst_0),
+                target(2), load(at),      load(to),        branch(if_icmplt, 3), underlying_ready, ireturn,              target(3),        iconst_1,        ireturn,
+            })),
+            code("markSupported", "()Z", &.{ iconst_1, ireturn }),
+            code("mark", "(I)V", flat(.{ i(1), branch(ifge, 0), throw(illegal, "Read-ahead limit < 0"), target(0), open, set(limit, i(1)), set(marked, load(at)), set(marked_skip_lf, load(skip_lf)), @"return" })),
+            code("reset", "()V", flat(.{ open, load(marked), branch(ifge, 1), load(marked), iconst_m1, branch(if_icmpeq, 0), throw(io_exception, "Mark invalid"), target(0), throw(io_exception, "Stream not marked"), target(1), set(at, load(marked)), set(skip_lf, load(marked_skip_lf)), @"return" })),
+            // It is closed also if the other reader fails to close.
+            code("close", "()V", flat(.{ load(read_from), branch(ifnull, 1), target(0), load(read_from), virtual(reader_name, "close", "()V"), set(read_from, aconst_null), set(chars, aconst_null), target(1), @"return", @as(Op, .{ .handler = .{ .from = 0, .to = 1, .class = "java/lang/Throwable" } }), set(read_from, aconst_null), set(chars, aconst_null), athrow })),
+        };
+    },
+};
+const read_from = library.hidden("-in", R);
+const chars = library.hidden("-chars", "[C");
+const to = library.hidden("-to", "I");
+const at = library.hidden("-at", "I");
+const marked = library.hidden("-marked", "I");
+const limit = library.hidden("-limit", "I");
+const skip_lf = library.hidden("-skip-lf", "I");
+const marked_skip_lf = library.hidden("-marked-skip-lf", "I");
+const builder_name = "java/lang/StringBuilder";
+
+const from_string: Entry = .{
+    .name = from_string_name,
+    .super = reader_name,
+    .fields = &.{ text, at, marked },
+    .methods = methods: {
+        const its = struct {
+            fn load(comptime field: classfile.Field) [2]Op {
+                return .{ a(0), take(from_string_name, field) };
+            }
+            fn store(comptime field: classfile.Field) Op {
+                return put(from_string_name, field);
+            }
+        };
+        const load = its.load;
+        const store = its.store;
+        const open = [_]Op{ a(0), virtual(from_string_name, "-open", "()V") };
+        const length = virtual(library.string, "length", "()I");
+        const left = flat(.{ load(text), length, load(at), isub });
+        break :methods &.{
+            constructorOf(reader_name, "()V", "(" ++ S ++ ")V", acc.public, &.{}, &.{ a(1), .{ .string = "Cannot invoke \"String.length()\" because \"s\" is null" }, static("java/util/Arrays", "-need", "(Ljava/lang/Object;" ++ S ++ ")V"), a(0), a(1), store(text) }),
+            private("-open", "()V", flat(.{ load(text), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
+            code("read", "()I", flat(.{ open, left, branch(ifgt, 0), iconst_m1, ireturn, target(0), load(text), a(0), dup, take(from_string_name, at), dup_x1, iconst_1, iadd, store(at), virtual(library.string, "charAt", "(I)C"), ireturn })),
+            code("read", char_range, flat(.{
+                open,     needed(1, "cbuf"), i(2),      i(3),    a(1),      arraylength,                                     check,           pop,
+                i(3),     branch(ifne, 0),   iconst_0,  ireturn, target(0), left,                                            branch(ifgt, 1), iconst_m1,
+                ireturn,  target(1),         left,      i(3),    smaller,   istore(3),                                       load(text),      load(at),
+                load(at), i(3),              iadd,      a(1),    i(2),      virtual(library.string, "getChars", "(II[CI)V"), a(0),            load(at),
+                i(3),     iadd,              store(at), i(3),    ireturn,
+            })),
+            // Also back, for a negative number.
+            with(&.{"J"}, code("skip", "(J)J", flat(.{ open, lconst_0, lstore(3), left, branch(ifgt, 0), lconst_0, lreturn, target(0), left, i2l, l(1), smaller_long, load(at), ineg, i2l, larger_long, lstore(3), a(0), load(at), l(3), l2i, iadd, store(at), l(3), lreturn }))),
+            code("ready", "()Z", flat(.{ open, iconst_1, ireturn })),
+            code("markSupported", "()Z", &.{ iconst_1, ireturn }),
+            code("mark", "(I)V", flat(.{ i(1), branch(ifge, 0), throw(illegal, "Read-ahead limit < 0"), target(0), open, a(0), load(at), store(marked), @"return" })),
+            code("reset", "()V", flat(.{ open, a(0), load(marked), store(at), @"return" })),
+            code("close", "()V", flat(.{ a(0), aconst_null, store(text), @"return" })),
+        };
+    },
+};
+const text = library.hidden("-text", S);
+
+/// The part of the characters that Java writes at a time.
+const written = library.hidden("-written", "[C");
+const one_k = [_]Op{ sipush, slot(0x04), slot(0) };
+const W = "L" ++ writer_name ++ ";";
+const CS = "Ljava/lang/CharSequence;";
+
+const writer: Entry = .{
+    .name = writer_name,
+    .interfaces = &.{ "java/lang/Appendable", "java/io/Closeable", "java/io/Flushable" },
+    .fields = &.{written},
+    .flags = abstract_flags,
+    .methods = &([_]Method{
+        constructor("()V", acc.protected, &.{}),
+        lock_constructor,
+        code("write", "(I)V", flat(.{ a(0), one_k, virtual(writer_name, "-room", "(I)V"), a(0), take(writer_name, written), iconst_0, i(1), i2c, castore, a(0), a(0), take(writer_name, written), iconst_0, iconst_1, virtual(writer_name, "write", "([CII)V"), @"return" })),
+        private("-room", "(I)V", flat(.{ a(0), take(writer_name, written), branch(ifnonnull, 0), a(0), i(1), newarray, char, put(writer_name, written), target(0), @"return" })),
+        code("write", "([C)V", needed(1, "cbuf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(writer_name, "write", "([CII)V"), @"return" }),
+        .{ .name = "write", .descriptor = "([CII)V", .body = .abstract },
+        code("write", "(" ++ S ++ ")V", &.{ a(1), .{ .string = "Cannot invoke \"String.length()\" because \"str\" is null" }, static("java/util/Arrays", "-need", "(Ljava/lang/Object;" ++ S ++ ")V"), a(0), a(1), iconst_0, a(1), virtual(library.string, "length", "()I"), virtual(writer_name, "write", "(" ++ S ++ "II)V"), @"return" }),
+        with(&.{"[C"}, code("write", "(" ++ S ++ "II)V", flat(.{
+            aconst_null, astore(4),                                       i(3),     one_k, branch(if_icmpgt, 0), a(0),      one_k,                                    virtual(writer_name, "-room", "(I)V"), a(0), take(writer_name, written), astore(4), branch(goto, 1),
+            target(0),   i(3),                                            newarray, char,  astore(4),            target(1), a(1),                                     i(2),                                  i(2), i(3),                       iadd,      a(4),
+            iconst_0,    virtual(library.string, "getChars", "(II[CI)V"), a(0),     a(4),  iconst_0,             i(3),      virtual(writer_name, "write", "([CII)V"), @"return",
+        }))),
+        code("append", "(" ++ CS ++ ")" ++ W, &.{ a(0), a(1), static(library.string, "valueOf", "(Ljava/lang/Object;)" ++ S), virtual(writer_name, "write", "(" ++ S ++ ")V"), a(0), areturn }),
+        code("append", "(" ++ CS ++ "II)" ++ W, &.{ a(1), branch(ifnonnull, 0), .{ .string = "null" }, astore(1), target(0), a(0), a(1), i(2), i(3), .{ .interface = .{ .class = "java/lang/CharSequence", .name = "subSequence", .descriptor = "(II)" ++ CS } }, virtual(writer_name, "append", "(" ++ CS ++ ")" ++ W), areturn }),
+        code("append", "(C)" ++ W, &.{ a(0), i(1), virtual(writer_name, "write", "(I)V"), a(0), areturn }),
+        .{ .name = "flush", .descriptor = "()V", .body = .abstract },
+        .{ .name = "close", .descriptor = "()V", .body = .abstract },
+    } ++ library.appendable(writer_name)),
+};
+
+pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, file, system_in, reader, writer, decoding, lines, from_string };
 
 const read_all_of_it = needed(1, "b") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(input_name, "read", range), ireturn };
 
@@ -545,6 +928,8 @@ const bipush = arrays.bipush;
 const sipush: Op = .{ .byte = 0x11 };
 const baload: Op = .{ .byte = 0x33 };
 const bastore: Op = .{ .byte = 0x54 };
+const caload: Op = .{ .byte = 0x34 };
+const castore: Op = .{ .byte = 0x55 };
 const pop = arrays.pop;
 const dup = arrays.dup;
 const dup_x1: Op = .{ .byte = 0x5a };
@@ -554,6 +939,9 @@ const isub = arrays.isub;
 const lsub: Op = .{ .byte = 0x65 };
 const lmul: Op = .{ .byte = 0x69 };
 const ishl: Op = .{ .byte = 0x78 };
+const lshr: Op = .{ .byte = 0x7b };
+const ineg: Op = .{ .byte = 0x74 };
+const i2c: Op = .{ .byte = 0x92 };
 const iushr: Op = .{ .byte = 0x7c };
 const iand = arrays.iand;
 const ior: Op = .{ .byte = 0x80 };
@@ -569,6 +957,7 @@ const @"return" = arrays.@"return";
 /// Then the type of the elements.
 const newarray: Op = .{ .byte = 0xbc };
 const byte: Op = .{ .byte = 8 };
+const char: Op = .{ .byte = 5 };
 const arraylength = arrays.arraylength;
 const athrow: Op = .{ .byte = 0xbf };
 const ifeq = arrays.ifeq;
@@ -582,6 +971,7 @@ const if_icmpne = 0xa0;
 const if_icmplt = arrays.if_icmplt;
 const if_icmpge = arrays.if_icmpge;
 const if_icmpgt = arrays.if_icmpgt;
+const if_icmple = 0xa4;
 const goto = arrays.goto;
 const ifnull = arrays.ifnull;
 const ifnonnull = arrays.ifnonnull;

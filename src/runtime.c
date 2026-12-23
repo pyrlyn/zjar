@@ -2310,7 +2310,8 @@ __attribute__((noreturn)) void zjar_reported(const struct throwable *exception) 
 // Reads one character of UTF-8 and moves `*at` past it. What is not UTF-8
 // gives U+FFFD, as often as in Java: for a surrogate and for a character that
 // the text ends in once, else once for each byte that cannot go on.
-static uint32_t next_character(const unsigned char **at, const unsigned char *end) {
+// `*cut` tells that it is the end which is missing.
+static uint32_t next_character(const unsigned char **at, const unsigned char *end, bool *cut) {
     const unsigned char *in = *at;
     uint32_t first = in[0];
     *at += 1;
@@ -2323,6 +2324,7 @@ static uint32_t next_character(const unsigned char **at, const unsigned char *en
         // U+10FFFF, show.
         bool goes_on = in + i < end && (in[i] & 0xC0) == 0x80 && !(i == 1 && ((first == 0xE0 && in[i] < 0xA0) ||
                        (first == 0xF0 && in[i] < 0x90) || (first == 0xF4 && in[i] >= 0x90)));
+        *cut = in + i >= end;
         if (!goes_on) return 0xFFFD;
         character = character << 6 | (in[i] & 0x3F);
         *at += 1;
@@ -2335,12 +2337,13 @@ enum charset { us_ascii, iso_8859_1, utf_8, utf_16be, utf_16le, utf_16 };
 
 // A half of a surrogate pair without the other half gives U+FFFD, and so does
 // what the text ends in. In Java the first half takes what follows it along.
-static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end, bool little) {
+static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end, bool little, bool *cut) {
     const unsigned char *in = *at;
     uint32_t units[2] = {0, 0};
     for (int i = 0; i < 2; i++) {
         *at = end;
-        if (end - in < 2 * i + 2) return 0xFFFD;
+        *cut = end - in < 2 * i + 2;
+        if (*cut) return 0xFFFD;
         units[i] = little ? in[2 * i] | (uint32_t)in[2 * i + 1] << 8 : (uint32_t)in[2 * i] << 8 | in[2 * i + 1];
         *at = in + 2 * i + 2;
         if (i == 0 && (units[0] & 0xFC00) != 0xD800) return (units[0] & 0xFC00) == 0xDC00 ? 0xFFFD : units[0];
@@ -2348,32 +2351,69 @@ static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end
     return (units[1] & 0xFC00) == 0xDC00 ? 0x10000 + ((units[0] & 0x3FF) << 10 | (units[1] & 0x3FF)) : 0xFFFD;
 }
 
-static uint32_t next_of(const unsigned char **at, const unsigned char *end, enum charset charset) {
-    if (charset == utf_8) return next_character(at, end);
-    if (charset > utf_8) return next_of_pairs(at, end, charset == utf_16le);
+static uint32_t next_of(const unsigned char **at, const unsigned char *end, enum charset charset, bool *cut) {
+    *cut = false;
+    if (charset == utf_8) return next_character(at, end, cut);
+    if (charset > utf_8) return next_of_pairs(at, end, charset == utf_16le, cut);
     uint32_t byte = *(*at)++;
     return charset == us_ascii && byte > 0x7F ? 0xFFFD : byte;
 }
 
-static struct array *decode(const unsigned char *text, const unsigned char *end, enum charset charset) {
-    // The mark for the order of the bytes is part of the text for the others.
-    if (charset == utf_16 && end - text >= 2) {
-        if (text[0] == 0xFF && text[1] == 0xFE) charset = utf_16le;
-        if (charset == utf_16le || (text[0] == 0xFE && text[1] == 0xFF)) text += 2;
+// The mark for the order of the bytes is part of the text for the other charsets.
+static enum charset after_mark(const unsigned char **text, const unsigned char *end, enum charset charset) {
+    if (charset != utf_16 || end - *text < 2) return charset;
+    const unsigned char *mark = *text;
+    bool little = mark[0] == 0xFF && mark[1] == 0xFE;
+    if (little || (mark[0] == 0xFE && mark[1] == 0xFF)) *text += 2;
+    return little ? utf_16le : utf_16be;
+}
+
+static uint16_t *put_units(uint16_t *units, uint32_t character) {
+    if (character > 0xFFFF) {
+        *units++ = (uint16_t)(0xD7C0 + (character >> 10));
+        character = 0xDC00 | (character & 0x3FF);
     }
+    *units++ = (uint16_t)character;
+    return units;
+}
+
+static struct array *decode(const unsigned char *text, const unsigned char *end, enum charset charset) {
+    bool cut;
+    charset = after_mark(&text, end, charset);
     size_t length = 0;
-    for (const unsigned char *at = text; at < end;) length += next_of(&at, end, charset) > 0xFFFF ? 2 : 1;
+    for (const unsigned char *at = text; at < end;) length += next_of(&at, end, charset, &cut) > 0xFFFF ? 2 : 1;
     struct array *string = new_string(length);
     uint16_t *units = (uint16_t *)string->elements;
-    for (const unsigned char *at = text; at < end;) {
-        uint32_t character = next_of(&at, end, charset);
-        if (character > 0xFFFF) {
-            *units++ = (uint16_t)(0xD7C0 + (character >> 10));
-            character = 0xDC00 | (character & 0x3FF);
-        }
-        *units++ = (uint16_t)character;
-    }
+    for (const unsigned char *at = text; at < end;) units = put_units(units, next_of(&at, end, charset, &cut));
     return string;
+}
+
+// Decodes from a part of the bytes to a part of the characters, as much as fits.
+// A character whose end is missing stays, unless these are the last bytes. The
+// result has the number of characters in the low half, with the highest bit set
+// if no room was left for a pair, then 16 bits with the number of bytes, and the
+// charset, which the mark for the order of the bytes changes.
+int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, struct array *characters, int32_t at, int32_t end, int32_t charset, int32_t last) {
+    const unsigned char *start = (const unsigned char *)bytes->elements;
+    const unsigned char *text = start + from;
+    uint16_t *units = (uint16_t *)characters->elements + at;
+    int32_t room = end - at;
+    bool full = false;
+    enum charset now = after_mark(&text, start + to, (enum charset)charset);
+    while (text < start + to && room > 0 && !full) {
+        bool cut;
+        const unsigned char *next = text;
+        uint32_t character = next_of(&next, start + to, now, &cut);
+        if (cut && !last) break;
+        // Java looks at the last byte of four only if there is room for a pair.
+        full = room < 2 && (character > 0xFFFF || (now == utf_8 && *text >= 0xF0 && next - text == 3 && !cut));
+        if (full) break;
+        units = put_units(units, character);
+        room -= character > 0xFFFF ? 2 : 1;
+        text = next;
+    }
+    uint32_t count = (uint32_t)(end - at - room) | (uint32_t)full << 31;
+    return (int64_t)now << 48 | (text - start - from) << 32 | count;
 }
 
 struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t count, int32_t charset) {
