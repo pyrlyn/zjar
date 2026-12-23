@@ -1606,6 +1606,10 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
         const descriptor = try std.mem.concat(world.arena, u8, &.{ arguments, "Ljava/lang/String;" });
         return findMethod(world, world.find(library.string).?, library.make_string, descriptor) orelse error.UnsupportedInvoke;
     }
+    if (call.class_name[0] == '[' and call.how == .virtual) {
+        _ = try namedClass(world, .{ .class_index = caller_index, .method_index = 0 }, call.class_name);
+        return findMethod(world, world.find(library.object).?, library.clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;").?;
+    }
     const caller = &world.list[caller_index].cf;
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;

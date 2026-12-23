@@ -112,6 +112,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 - `build` requires Java 17 class-file version 61.0 for every class in the JAR. `inspect` can report other readable versions.
 - The host and target are macOS arm64. There is no `--target` option.
 - [Strings](docs/support.md#strings) are constants and the arguments of `main`. They can be stored, passed, compared with `==`, cast, printed and put together with `+`. Many [methods of `String`](docs/support.md#strings) work, as `substring`, `indexOf`, `replace` and `join`, and so do `switch` and [`StringBuilder`](docs/support.md#stringbuilder). So do the constructors of `String` that do not take a `byte[]`. Other methods are not supported yet.
+- An [`enum`](docs/support.md#enums) works, but not its `valueOf`.
 
 [`double` and `float`](docs/support.md#floating-point) have arithmetic, comparisons and conversions between them and from and to `int` and `long`. `println` prints them as Java 17 does.
 

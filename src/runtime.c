@@ -773,6 +773,29 @@ struct array *zjar_object_text(const struct object *object, int32_t hash) {
     return string_of(&text);
 }
 
+static void retain(struct object *object) {
+    if (object != NULL) object->count++;
+}
+
+struct array *zjar_clone_array(const struct array *array) {
+    struct array *copy = zjar_new_array(array->object.type, array->length);
+    memcpy(copy->elements, array->elements, (size_t)array->length * array->object.type->size);
+    each_reference(&copy->object, retain);
+    return copy;
+}
+
+static const struct type *enum_of(const struct object *constant) {
+    const struct type *type = constant->type;
+    // A constant with a body has a class of its own. The class of all constants
+    // is right below java.lang.Enum.
+    while (type->super->super->super != NULL) type = type->super;
+    return type;
+}
+
+int32_t zjar_same_enum(const struct object *constant, const struct object *other) {
+    return enum_of(constant) == enum_of(other);
+}
+
 struct array *zjar_string_of_chars(const struct array *chars) {
     struct array *string = new_string((size_t)chars->length);
     memcpy(string->elements, chars->elements, (size_t)chars->length * sizeof(uint16_t));

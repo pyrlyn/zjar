@@ -302,12 +302,13 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`, and so is `clone()` of an array. An array has the [methods of `Object`](#methods-of-object).
+Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`. An array has the [methods of `Object`](#methods-of-object).
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
 - A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
 - A `Square[]` is a `Shape[]` and an `Object[]` too, but holds only objects of `Square` and its subclasses. A store of another object throws `ArrayStoreException` with its class. The check comes after the one of the index, and null always passes.
+- `clone()` makes a new array of the same type with the same elements. The arrays or objects in it are not copied.
 - `anewarray` and `multianewarray` do not initialize the class. A class that is not accessible is malformed input (`IllegalAccess`).
 - Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
 
@@ -408,11 +409,22 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
 
-`clone`, `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`), and so is `getClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. Nothing calls a `finalize` that a class declares. Java does not promise that either.
+`clone` of an object that is no [array](#arrays), `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`), and so is `getClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. Nothing calls a `finalize` that a class declares. Java does not promise that either.
 
 The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
+
+### Enums
+
+An `enum` is a class below `java/lang/Enum` with a static field for each constant, and works like other classes: with fields, constructors, interfaces, methods, and constants that have a body. `values()` and a `switch` on a constant are bytecode that `javac` writes.
+
+- `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
+- `valueOf` is refused where the program can reach it (`UnsupportedConstant`), and so is `getDeclaringClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. `EnumMap` and `EnumSet` are not there.
+- `Enum` implements `Comparable`, but not `Serializable` or `Constable`.
+- An `enum` with a field that can hold one of its own constants can form a [cycle](#objects).
+
+The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), and the refusals `enum-*`, `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
 
 ### Casts and instanceof
 
@@ -516,7 +528,7 @@ The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-
 
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
-- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.

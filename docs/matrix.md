@@ -76,7 +76,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
 | Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
-| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 26 of `java.base`]] |
+| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 28 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
 | Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
@@ -95,7 +95,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Constructors of `String` from `byte[]`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
-| `getClass`, `clone`, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
+| `enum` with `values()`, `switch` and `compareTo` | tested | [[support#Enums]]. `valueOf` and `getDeclaringClass` are unsupported |
+| `clone` of an array | tested | [[support#Arrays]] |
+| `getClass`, `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |

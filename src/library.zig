@@ -101,6 +101,9 @@ const two: []const Constructor = &.{ .nothing, .message };
 const five: []const Constructor = &.{ .nothing, .message, .message_and_cause, .cause, .all };
 const four: []const Constructor = &.{ .nothing, .message, .message_and_cause, .cause };
 
+/// Copies an array that is not null.
+pub const clone_array = "-clone";
+
 const object_methods = [_]Method{
     .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, static("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z"), ireturn } } },
     .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, static("-hash", "(Ljava/lang/Object;)I"), ireturn } } },
@@ -111,6 +114,7 @@ const object_methods = [_]Method{
     } } },
     helper("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z", .{ .symbol = "zjar_same" }),
     helper("-hash", "(Ljava/lang/Object;)I", .{ .symbol = "zjar_identity_hash" }),
+    helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = "zjar_clone_array" }),
     helper("-text", "(Ljava/lang/Object;I)Ljava/lang/String;", .{ .symbol = "zjar_object_text" }),
 };
 
@@ -812,6 +816,30 @@ fn field(opcode: u8, of: classfile.Field) Op {
     return .{ .field = .{ .opcode = opcode, .name = of.name, .descriptor = of.descriptor } };
 }
 
+const enumeration = "java/lang/Enum";
+const enum_name = hidden("name", "Ljava/lang/String;");
+const ordinal = hidden("ordinal", "I");
+
+const enum_methods = [_]Method{
+    .{ .flags = acc.protected, .name = "<init>", .descriptor = "(Ljava/lang/String;I)V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, enum_name), aload_0, iload_2, field(0xb5, ordinal), @"return" } } },
+    .{ .flags = acc.public | acc.final, .name = "name", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, enum_name), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "ordinal", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, ordinal), ireturn } } },
+    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, enum_name), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z" } }, ireturn } } },
+    .{ .flags = acc.public | acc.final, .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "hashCode", .descriptor = "()I" } }, ireturn } } },
+    .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .code = &.{
+        aload_0,                                                                                    aload_1, .{ .class = .{ .opcode = 0xc0, .name = enumeration } },
+        .{ .call = .{ .opcode = 0xb6, .name = "compareTo", .descriptor = "(Ljava/lang/Enum;)I" } }, ireturn,
+    } } },
+    .{ .flags = acc.public | acc.final, .name = "compareTo", .descriptor = "(Ljava/lang/Enum;)I", .body = .{ .code = [_]Op{aload_0} ++
+        need(aload_1, "Cannot invoke \"Object.getClass()\" because \"other\"") ++ [_]Op{ static("-same", "(Ljava/lang/Enum;Ljava/lang/Enum;)Z"), branch(ifne, 0) } ++
+        new("java/lang/ClassCastException", "()V", &.{}) ++
+        [_]Op{ athrow, target(0), aload_0, field(0xb4, ordinal), aload_1, field(0xb4, ordinal), isub, ireturn } } },
+    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
+    // Whether both are constants of the same class.
+    helper("-same", "(Ljava/lang/Enum;Ljava/lang/Enum;)Z", .{ .symbol = "zjar_same_enum" }),
+};
+
 fn indexMessage(descriptor: []const u8, symbol: []const u8) Method {
     return .{ .flags = acc.private | acc.static, .name = "-message", .descriptor = descriptor, .body = .{ .native = .{ .symbol = symbol } } };
 }
@@ -824,6 +852,7 @@ const entries = [_]Entry{
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = builder, .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
@@ -853,6 +882,8 @@ const entries = [_]Entry{
     .{ .name = "java/lang/Error", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/AssertionError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message_and_cause }, .methods = &assertion_methods },
     .{ .name = "java/lang/LinkageError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message, .message_and_cause } },
+    .{ .name = "java/lang/IncompatibleClassChangeError", .super = "java/lang/LinkageError", .constructors = two },
+    .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
 };

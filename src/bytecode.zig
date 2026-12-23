@@ -1561,7 +1561,9 @@ fn exec(
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
-            if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
+            // `javac` names the array only for the method that every array has.
+            const clones = m.class_name[0] == '[' and std.mem.eql(u8, m.name, "clone") and std.mem.eql(u8, m.descriptor, "()Ljava/lang/Object;");
+            if (!(if (clones) tyOf(world, m.class_name) != .foreign else world.has(m.class_name))) return mark(spot, code, in, error.UnsupportedInvoke);
             const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
             return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
         },
