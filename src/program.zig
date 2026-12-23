@@ -14,6 +14,7 @@ const modules = @import("modules.zig");
 const bytecode = @import("bytecode.zig");
 const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
+const regex = @import("regex.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
 const construction = @import("construction.zig");
@@ -1038,7 +1039,8 @@ fn loadInner(
             },
         });
         if (class.library and library.changesReport(class.cf.thisName(), method.name)) try plan.addReport(&world);
-        for (insts) |*in| {
+        for (insts, 1..) |*in, count| {
+            if (!class.library and regex.refuses(insts[0..count])) return refuseInst(gpa, diag, &world, job, in.at, error.UnsupportedPattern);
             if (in.handlers.len != 0) plan.catches = true;
             for (in.handlers) |handler| {
                 const name = handler.class_name orelse continue;

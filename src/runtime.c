@@ -1766,6 +1766,158 @@ struct array *zjar_string_replace(struct array *string, const struct array *targ
     return result;
 }
 
+// Regular expressions that regex.zig accepts: one element after the other, each
+// a character or a set of them, with `?`, `*`, `+` or nothing after it.
+struct search {
+    const uint16_t *units;
+    int32_t length;
+    // Where the pattern ends, and whether it has to match up to the end.
+    const uint16_t *end;
+    bool whole;
+};
+
+static const uint16_t *after_element(const uint16_t *at) {
+    if (*at == '\\') return at + 2;
+    if (*at != '[') return at + 1;
+    do at += *at == '\\' ? 2 : 1;
+    while (*at != ']');
+    return at + 1;
+}
+
+// Whether the character is the one at `*at`, or in its set as `\d`. Moves
+// `*at` behind it, and sets `*low` to the character, or to -1 for a set.
+static bool fits_one(const uint16_t **at, int32_t character, int32_t *low) {
+    int32_t first = *(*at)++;
+    if (first == '\\') {
+        first = *(*at)++;
+        bool in = false, set = true;
+        switch (first | 0x20) {
+        case 'd': in = character >= '0' && character <= '9'; break;
+        case 's': in = character == ' ' || (character >= 0x9 && character <= 0xD); break;
+        case 'w': in = character == '_' || (character >= '0' && character <= '9') || ((character | 0x20) >= 'a' && (character | 0x20) <= 'z'); break;
+        case 't': first = '\t'; set = false; break;
+        case 'n': first = '\n'; set = false; break;
+        case 'r': first = '\r'; set = false; break;
+        case 'f': first = '\f'; set = false; break;
+        default: set = false;
+        }
+        if (set) {
+            *low = -1;
+            // A capital letter is for all others.
+            return in == (first >= 'a');
+        }
+    }
+    *low = first;
+    return character == first;
+}
+
+static bool fits(const uint16_t *at, int32_t character) {
+    int32_t low, high;
+    if (*at == '.') return character != '\n' && character != '\r' && character != 0x85 && character != 0x2028 && character != 0x2029;
+    if (*at != '[') return fits_one(&at, character, &low);
+    bool others = *++at == '^', in = false;
+    if (others) at++;
+    while (*at != ']') {
+        if (fits_one(&at, character, &low)) in = true;
+        if (low < 0 || *at != '-' || at[1] == ']') continue;
+        at++;
+        fits_one(&at, character, &high);
+        if (character >= low && character <= high) in = true;
+    }
+    return in != others;
+}
+
+// Where the rest of the pattern stops to match from this index on, or -1.
+// Each element takes as many characters as it can, and gives them back one by
+// one, as in Java.
+static int32_t matched(const struct search *search, const uint16_t *at, int32_t from) {
+    if (at == search->end) return search->whole && from != search->length ? -1 : from;
+    const uint16_t *next = after_element(at);
+    uint16_t many = next != search->end && (*next == '?' || *next == '*' || *next == '+') ? *next : 0;
+    const uint16_t *after = many == 0 ? next : next + 1;
+    int32_t least = many == 0 || many == '+' ? 1 : 0, most = many == 0 || many == '?' ? 1 : INT32_MAX;
+    int32_t count = 0, to = from;
+    for (; count < most && to < search->length; count++) {
+        int32_t character = character_at(search->units, to, search->length);
+        if (!fits(at, character)) break;
+        to += size_of(character);
+    }
+    for (; count >= least; count--) {
+        int32_t end = matched(search, after, to);
+        if (end >= 0) return end;
+        if (count != 0) to -= size_of(character_before(search->units, to, from));
+    }
+    return -1;
+}
+
+static struct search search_in(const struct array *string, const struct array *pattern, bool whole) {
+    return (struct search){.units = units_of(string), .length = string->length, .end = units_of(pattern) + pattern->length, .whole = whole};
+}
+
+// The index of the first match from here on, or -1.
+static int32_t find_match(const struct search *search, const struct array *pattern, int32_t from, int32_t *end) {
+    for (; from <= search->length; from++) {
+        *end = matched(search, units_of(pattern), from);
+        if (*end >= 0) return from;
+    }
+    return -1;
+}
+
+// Java looks for the next match at the end of the last one, or one unit later
+// if that was empty.
+static int32_t find_next(const struct search *search, const struct array *pattern, int32_t last, int32_t *end) {
+    return find_match(search, pattern, *end == last ? last + 1 : *end, end);
+}
+
+int32_t zjar_pattern_matches(const struct array *string, const struct array *pattern) {
+    struct search search = search_in(string, pattern, true);
+    return matched(&search, units_of(pattern), 0) >= 0;
+}
+
+// The number of parts. Writes the begin and the end of each to `bounds`, if it
+// is not NULL.
+int32_t zjar_pattern_split(const struct array *string, const struct array *pattern, int32_t limit, struct array *bounds) {
+    struct search search = search_in(string, pattern, false);
+    int32_t *out = bounds == NULL ? NULL : (int32_t *)bounds->elements;
+    int32_t count = 0, filled = 0, done = 0, end;
+    for (int32_t at = find_match(&search, pattern, 0, &end); at >= 0 && (limit <= 0 || count < limit - 1); at = find_next(&search, pattern, at, &end)) {
+        // No empty part before the first character.
+        if (end == 0) continue;
+        if (out != NULL && 2 * count < bounds->length) out[2 * count] = done, out[2 * count + 1] = at;
+        count++;
+        if (at != done) filled = count;
+        done = end;
+    }
+    if (out != NULL && 2 * count < bounds->length) out[2 * count] = done, out[2 * count + 1] = string->length;
+    count++;
+    if (done != string->length) filled = count;
+    // Without a limit there are no empty parts at the end.
+    return limit != 0 || done == 0 ? count : filled;
+}
+
+struct array *zjar_pattern_replace(struct array *string, const struct array *pattern, const struct array *with, int32_t first, struct array *empty) {
+    struct search search = search_in(string, pattern, false);
+    int32_t end, start = find_match(&search, pattern, 0, &end);
+    if (start < 0) return kept(string);
+    size_t length = (size_t)string->length;
+    int32_t stop = end;
+    for (int32_t at = start; at >= 0; at = first ? -1 : find_next(&search, pattern, at, &stop)) length = length - (size_t)(stop - at) + (size_t)with->length;
+    if (length > INT32_MAX) out_of_memory();
+    if (length == 0) return kept(empty);
+    struct array *result = new_string(length);
+    uint16_t *out = (uint16_t *)result->elements;
+    int32_t done = 0;
+    for (int32_t at = start; at >= 0; at = first ? -1 : find_next(&search, pattern, at, &end)) {
+        memcpy(out, search.units + done, (size_t)(at - done) * sizeof *out);
+        out += at - done;
+        memcpy(out, with->elements, (size_t)with->length * sizeof *out);
+        out += with->length;
+        done = end;
+    }
+    memcpy(out, search.units + done, (size_t)(search.length - done) * sizeof *out);
+    return result;
+}
+
 // The count is not negative.
 struct array *zjar_string_repeat(struct array *string, int32_t count, struct array *empty) {
     if (count == 1) return kept(string);
