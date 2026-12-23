@@ -2,11 +2,13 @@ package com.example;
 
 import java.io.PrintStream;
 
-// Java itself calls this method when it reports the exception.
+/** Java itself calls the method to report the exception. */
 public class Main {
     static class Failure extends RuntimeException {
         @Override
         public void printStackTrace(PrintStream stream) {
+            stream.println("own report, to System.err: " + (stream == System.err));
+            super.printStackTrace(stream);
         }
     }
 

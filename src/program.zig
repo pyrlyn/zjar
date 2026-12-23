@@ -96,6 +96,10 @@ pub const VerifiedMethod = struct {
     direct: ?library.Native = null,
     /// Is `library.constants_of`, which llvm_emit.zig writes.
     constants: bool = false,
+    /// Null if stack traces leave the method out.
+    trace: ?Trace = null,
+
+    pub const Trace = struct { code: *const classfile.Code, file: ?[]const u8 };
 };
 
 /// A class that the program makes objects of, or a superclass of one.
@@ -1000,8 +1004,14 @@ fn loadInner(
             .native = native,
             .constants = constants,
             .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) else null,
+            // Java hides the classes that it makes itself. The lines of its
+            // library are not those of library.zig.
+            .trace = if (class.library or class.cf.host != null) null else .{
+                .code = &method.code.?,
+                .file = if (class.cf.attribute(.SourceFile)) |file| class.cf.utf8(std.mem.readInt(u16, file[0..2], .big)) else null,
+            },
         });
-        if (loaded[job.class_index].library and library.linksLate(loaded[job.class_index].cf.methods[job.method_index].name)) try plan.addReport(&world);
+        if (class.library and library.changesReport(class.cf.thisName(), method.name)) try plan.addReport(&world);
         for (insts) |*in| {
             if (in.handlers.len != 0) plan.catches = true;
             for (in.handlers) |handler| {
@@ -1253,7 +1263,6 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         if (class.library or !isSubclass(world, i, throwable)) continue;
         for (class.cf.methods) |m| {
             if (m.access_flags & (classfile.acc.static | classfile.acc.private) != 0) continue;
-            if (library.isTrace(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.UnsupportedThrowableMethod);
             if (library.isInReport(m.name, m.descriptor)) try plan.addReport(world);
         }
     }

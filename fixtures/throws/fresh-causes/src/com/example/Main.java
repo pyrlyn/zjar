@@ -7,6 +7,11 @@ public class Main {
     static class Failure extends RuntimeException {
         final int number = left;
 
+        // Without a trace, whose "... 4 more" counts methods of java.base too.
+        Failure() {
+            super(null, null, true, false);
+        }
+
         @Override
         public String getMessage() {
             return "number " + number;

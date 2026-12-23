@@ -17,6 +17,7 @@ const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
+const traces = @import("traces.zig");
 const writers = @import("writers.zig");
 const formatter = @import("formatter.zig");
 const arrays = @import("arrays.zig");
@@ -747,6 +748,7 @@ const system_methods = [_]Method{
         @"return",
     } } },
     .{ .flags = acc.public | acc.static, .name = "setOut", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_out), @"return" } } },
+    .{ .flags = acc.public | acc.static, .name = "setErr", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_err), @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "setIn", .descriptor = "(Ljava/io/InputStream;)V", .body = .{ .code = &.{ aload_0, streams.put_in, @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
     // For the library, of bytes and characters: construction.zig sees that
@@ -792,8 +794,6 @@ const throwable_methods = [_]Method{
         areturn,
     } } },
     helper("-text", "(Ljava/lang/Throwable;Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_throwable_text" }),
-    // There is no trace to fill.
-    .{ .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;", .body = .{ .code = &.{ aload_0, areturn } } },
     // Null for null.
     .{
         .flags = acc.private | acc.static,
@@ -808,48 +808,14 @@ const throwable_methods = [_]Method{
             },
         },
     },
-    // What Java prints when nothing catches the exception, without the traces.
-    // `zjar_uncaught` in runtime.c does the same without calls.
+    // What Java does when nothing catches the exception. `zjar_uncaught` in
+    // runtime.c prints the same without calls.
     .{ .flags = acc.public | acc.static, .name = report, .descriptor = report_descriptor, .body = .{ .code = &.{
-        iconst_1,   .{ .string = "Exception in thread \"main\" " }, iconst_0, write_text,
-        iconst_1,   aload_0,                                        text_of,  iconst_1,
-        write_text, aload_0,                                        seen,     pop,
-        aload_0,    .{ .string = "" },                              rest,     @"return",
-    } } },
-    // What the exception holds. The string goes before each line.
-    .{ .flags = acc.private | acc.static, .name = "-rest", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;)V", .body = .{ .code = &.{
-        aload_0,                                                                                                                     field(0xb4, first),
-        aload_1,                                                                                                                     .{ .string = "\t" },
-        .{ .call = .{ .opcode = 0xb6, .class = string, .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;" } }, static("-each", "(L" ++ suppressed ++ ";Ljava/lang/String;)V"),
-        aload_0,                                                                                                                     get_cause,
-        aload_1,                                                                                                                     static("-cause", "(Ljava/lang/Throwable;Ljava/lang/String;)V"),
+        standard_error,                                                                                                  .{ .string = "Exception in thread \"main\" " },
+        .{ .call = .{ .opcode = 0xb6, .class = print_stream, .name = "print", .descriptor = "(Ljava/lang/String;)V" } }, aload_0,
+        standard_error,                                                                                                  .{ .call = .{ .opcode = 0xb6, .name = "printStackTrace", .descriptor = "(Ljava/io/PrintStream;)V" } },
         @"return",
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-each", .descriptor = "(L" ++ suppressed ++ ";Ljava/lang/String;)V", .body = .{ .code = &.{
-        target(0), aload_0,         branch(ifnonnull, 1),          @"return",
-        target(1), aload_0,         ofSuppressed(0xb4, exception), .{ .string = "Suppressed: " },
-        aload_1,   enclosed,        aload_0,                       ofSuppressed(0xb4, next),
-        astore_0,  branch(goto, 0),
-    } } },
-    .{ .flags = acc.private | acc.static, .name = "-cause", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;)V", .body = .{ .code = &.{
-        aload_0,   branch(ifnonnull, 0), @"return",
-        target(0), aload_0,              .{ .string = "Caused by: " },
-        aload_1,   enclosed,             @"return",
-    } } },
-    .{ .flags = acc.private | acc.static, .name = "-enclosed", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", .body = .{ .code = &.{
-        aload_0,   seen,       branch(ifeq, 0),
-        iconst_1,  aload_2,    aload_1,
-        aload_0,   text_of,    iconst_1,
-        line,      iconst_1,   write_text,
-        @"return", target(0),  iconst_1,
-        aload_2,   aload_1,    aload_0,
-        text_of,   iconst_0,   line,
-        iconst_1,  write_text, aload_0,
-        aload_2,   rest,       @"return",
-    } } },
-    // Whether this was called with the exception before.
-    helper("-seen", "(Ljava/lang/Throwable;)Z", .{ .symbol = "zjar_seen" }),
-    helper("-line", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;", .{ .symbol = "zjar_report_line" }),
     .{ .name = "initCause", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .body = .{ .code = &.{
         aload_0,                field(0xb4, has_cause), branch(ifeq, 0),
         aload_0,                aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
@@ -860,7 +826,7 @@ const throwable_methods = [_]Method{
         field(0xb5, cause),     aload_0,                iconst_1,
         field(0xb5, has_cause), aload_0,                areturn,
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 0) } ++ fill ++ [_]Op{ target(0), @"return" }) } },
+    .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 0) } ++ fill ++ [_]Op{ @"return", target(0), aload_0, iconst_1, field(0xb5, untraced), @"return" }) } },
     .{ .flags = acc.private | acc.static, .name = "-overwritten", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;", .body = .{
         .code = new("java/lang/IllegalStateException", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &.{ aload_1, static("-said", "(Ljava/lang/Throwable;)Ljava/lang/String;"), static("-overwrite", "(Ljava/lang/String;)Ljava/lang/String;"), aload_0 }) ++ [_]Op{areturn},
     } },
@@ -904,15 +870,11 @@ const throwable_methods = [_]Method{
     } } },
     helper("-count", "(Ljava/lang/Throwable;)I", .{ .symbol = "zjar_suppressed_count" }),
     helper("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;", .{ .symbol = "zjar_suppressed" }),
-};
-const seen: Op = static("-seen", "(Ljava/lang/Throwable;)Z");
-const rest: Op = static("-rest", "(Ljava/lang/Throwable;Ljava/lang/String;)V");
-const enclosed: Op = static("-enclosed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V");
-const line: Op = static("-line", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;");
+} ++ traces.methods;
+pub const standard_error: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/lang/System", .name = "err", .descriptor = "L" ++ print_stream ++ ";" } };
 const itself: Op = static("-itself", "(Ljava/lang/String;Ljava/lang/Throwable;)Ljava/lang/IllegalArgumentException;");
-const write_text: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V" } };
 const text_of: Op = .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valueOf", .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;" } };
-const get_cause: Op = .{ .call = .{ .opcode = 0xb6, .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } };
+pub const get_cause: Op = .{ .call = .{ .opcode = 0xb6, .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } };
 const fill: [3]Op = .{ aload_0, .{ .call = .{ .opcode = 0xb6, .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;" } }, pop };
 
 /// A method of `Throwable`.
@@ -925,15 +887,19 @@ const cause = hidden("cause", "Ljava/lang/Throwable;");
 /// Java has the exception itself as its cause until it is set.
 const has_cause = hidden("-has-cause", "Z");
 const unsuppressing = hidden("-unsuppressing", "Z");
+/// The exception never gets a trace.
+pub const untraced = hidden("-untraced", "Z");
 /// The suppressed exceptions, with the first one first.
-const first = hidden("-first", "L" ++ suppressed ++ ";");
+pub const first = hidden("-first", "L" ++ suppressed ++ ";");
 const last = hidden("-last", "L" ++ suppressed ++ ";");
+/// Only runtime.c looks into it.
+const trace = hidden("-trace", "[J");
 
 /// A link of that list, for which Java has an `ArrayList`. No class of the
 /// program can name it: only `java.base` has classes in its package.
-const suppressed = "java/lang/-Suppressed";
-const exception = package("exception", "Ljava/lang/Throwable;");
-const next = package("next", "L" ++ suppressed ++ ";");
+pub const suppressed = "java/lang/-Suppressed";
+pub const exception = package("exception", "Ljava/lang/Throwable;");
+pub const next = package("next", "L" ++ suppressed ++ ";");
 const suppressed_methods = [_]Method{.{ .flags = 0, .name = "<init>", .descriptor = "(Ljava/lang/Throwable;)V", .body = .{ .code = &.{
     aload_0,                .{ .call = .{ .opcode = 0xb7, .class = object, .name = "<init>", .descriptor = "()V" } },
     aload_0,                aload_1,
@@ -1883,7 +1849,7 @@ const entries = [_]Entry{
     writers.filter_output,
     writers.print_stream,
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .interfaces = &.{streams.system_in.name}, .flags = acc.public | acc.super | acc.final },
-    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
+    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, untraced, first, last, trace, traces.elements }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception", .constructors = two },
@@ -1913,7 +1879,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -2341,18 +2307,21 @@ pub fn movesElements(class_name: []const u8, name: []const u8) bool {
     return false;
 }
 
-/// Whether this is what Java calls to print an exception that nothing caught.
-pub fn isTrace(name: []const u8, descriptor: []const u8) bool {
-    return std.mem.eql(u8, name, "printStackTrace") and std.mem.eql(u8, descriptor, "(Ljava/io/PrintStream;)V");
+/// Whether `zjar_uncaught` does not print what Java does if the program calls
+/// this method.
+pub fn changesReport(class_name: []const u8, name: []const u8) bool {
+    if (std.mem.eql(u8, class_name, throwable)) return linksLate(name) or std.mem.eql(u8, name, "setStackTrace");
+    return std.mem.eql(u8, class_name, "java/lang/System") and std.mem.eql(u8, name, "setErr");
 }
 
-/// Whether that calls this method of the exception.
+/// Whether Java calls this method of an exception that nothing caught.
 pub fn isInReport(name: []const u8, descriptor: []const u8) bool {
     const methods = [_]struct { []const u8, []const u8 }{
         .{ "getCause", "()Ljava/lang/Throwable;" },
         .{ "getLocalizedMessage", "()Ljava/lang/String;" },
         .{ "getMessage", "()Ljava/lang/String;" },
         .{ "toString", "()Ljava/lang/String;" },
+        .{ "printStackTrace", "(Ljava/io/PrintStream;)V" },
     };
     for (methods) |method| if (std.mem.eql(u8, name, method[0]) and std.mem.eql(u8, descriptor, method[1])) return true;
     return false;

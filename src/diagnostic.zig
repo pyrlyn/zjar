@@ -180,7 +180,6 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnresolvedField,
         error.MissingCode,
         error.UnsupportedSuperclass,
-        error.UnsupportedThrowableMethod,
         error.PossibleCycle,
         => .unsupported,
 

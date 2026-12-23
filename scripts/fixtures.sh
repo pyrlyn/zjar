@@ -6,9 +6,9 @@
 # checked in (plan.md section 2, task 8). Positive fixtures are also compiled
 # with `zjar build` and compared with the JVM oracle. A fixture with an
 # `expected.exception` file ends in an uncaught exception: that file holds the
-# first stderr line of `java -jar`, the exit status must be 1, and the stack
-# trace below the first line is not compared. Negative fixtures must fail
-# without leaving an output file.
+# first stderr line of `java -jar`, and the exit status must be 1. Stack traces
+# are compared without the methods of java.base, which zjar leaves out. Negative
+# fixtures must fail without leaving an output file.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -23,6 +23,8 @@ if [ "${1-}" = --integers ]; then
     repeat="mise run test:integers -- $seed"
 fi
 zjar="$root/zig-out/bin/zjar"
+# A line of a stack trace for a method that zjar leaves out.
+java_frame='^		*at java\.base/'
 timeout_s=30
 # Fixed timestamp so repeated JAR builds are byte-identical.
 jar_date=2026-01-01T00:00:00Z
@@ -271,6 +273,11 @@ check_fixture() {
     status=0
     bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
+    for stream in stdout stderr; do
+        LC_ALL=C grep -aq "$java_frame" "$work/oracle.$stream" || continue
+        mv "$work/oracle.$stream" "$work/oracle.whole"
+        LC_ALL=C grep -av "$java_frame" "$work/oracle.whole" >"$work/oracle.$stream" || true
+    done
     if [ -n "$exception" ]; then
         [ "$status" = 1 ] || fail "$suite/$name: Java exited $status, expected 1 for an uncaught exception"
         [ "$(head -n 1 "$work/oracle.stderr")" = "$exception" ] \
@@ -350,14 +357,8 @@ check_fixture() {
             fi
             fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         fi
-        if [ -n "$exception" ]; then
-            # zjar prints no stack trace. Suppressed exceptions start with a tab too.
-            grep -vE '^	+(at |\.\.\. [0-9]+ more$)' "$work/oracle.stderr" | cmp -s - "$native.stderr" \
-                || fail "$suite/$name: native stderr (--opt $opt) is not the JVM's without the stack trace: $(cat "$native.stderr")"
-        else
-            cmp -s "$work/oracle.stderr" "$native.stderr" \
-                || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
-        fi
+        cmp -s "$work/oracle.stderr" "$native.stderr" \
+            || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM: $(cat "$native.stderr")"
         [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
 
         # Repeatability: the same JAR gives the same bytes under another name.

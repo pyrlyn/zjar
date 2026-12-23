@@ -124,6 +124,27 @@ pub const Code = struct {
     attributes: []const Attribute,
     /// Raw `StackMapTable` contents, decoded by the verifier.
     stack_map_table: ?[]const u8,
+
+    /// The line of the instruction at `pc`, found as HotSpot does: entries may
+    /// be in any order and in several attributes (JVMS 4.7.12).
+    pub fn line(c: *const Code, pc: u16) ?u16 {
+        var best: ?u16 = null;
+        var best_pc: u16 = 0;
+        for (c.attributes) |a| {
+            if (!std.mem.eql(u8, a.name, "LineNumberTable")) continue;
+            var at: usize = 2;
+            while (at < a.data.len) : (at += 4) {
+                const start = std.mem.readInt(u16, a.data[at..][0..2], .big);
+                const number = std.mem.readInt(u16, a.data[at + 2 ..][0..2], .big);
+                if (start == pc) return number;
+                if (start < pc and start >= best_pc) {
+                    best = number;
+                    best_pc = start;
+                }
+            }
+        }
+        return best;
+    }
 };
 
 pub const Field = struct {

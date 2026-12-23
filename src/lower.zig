@@ -207,6 +207,9 @@ pub const Block = struct {
     preds: []usize,
     phis: []Phi,
     effects: []Effect,
+    /// The line of each effect, and of `term` after them, or -1. Empty if
+    /// stack traces leave the block out.
+    lines: []const i32 = &.{},
     term: Term,
     /// In the order of `effects`. One that has none cannot throw.
     exits: []const Exit = &.{},
@@ -214,6 +217,12 @@ pub const Block = struct {
     exception: ?struct { dst: Value, from: []const Source } = null,
     /// Runs only after something was thrown.
     cold: bool = false,
+
+    /// Of effect `i`, or of the terminator if there are not as many.
+    pub fn line(b: Block, i: usize) i32 {
+        if (b.lines.len == 0) return -1;
+        return b.lines[@min(i, b.lines.len - 1)];
+    }
 
     /// The checks before the end of the block.
     pub fn checks(b: Block) usize {
@@ -241,6 +250,7 @@ pub const Func = struct {
     messages: []const []const u8 = &.{},
     /// Released before the first block, whose frame drops them.
     unused_params: []const Value = &.{},
+    trace: ?program.VerifiedMethod.Trace = null,
 };
 
 pub const Ir = struct {
@@ -452,6 +462,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
     var added: std.ArrayList(Block) = .empty;
     var moved: std.ArrayList(struct { block: usize, place: usize, pred: usize }) = .empty;
     const exits = try arena.alloc([]const Exit, blocks_n);
+    const lines = try arena.alloc([]const i32, blocks_n);
 
     for (starts.items, 0..) |start, bi| {
         const entry = insts[start];
@@ -493,7 +504,13 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
 
         ways.enter(bi, &effects[bi]);
         var stopped = false;
+        var line: i32 = -1;
+        var numbers: std.ArrayList(i32) = .empty;
         for (insts[start..end], start..) |in, at| {
+            if (method.trace) |trace| {
+                try numbers.appendNTimes(arena, line, effects[bi].items.len - numbers.items.len);
+                line = trace.code.line(in.at) orelse -1;
+            }
             ways.handlers = in.handlers;
             switch (in.op) {
                 .nop => {},
@@ -858,6 +875,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             }
         }
         if (!stopped) terms[bi] = .{ .jump = bi + 1 };
+        if (method.trace != null) try numbers.appendNTimes(arena, line, effects[bi].items.len + 1 - numbers.items.len);
+        lines[bi] = numbers.items;
         exits[bi] = ways.exits.items;
         ways.exits = .empty;
         for (stack.items) |*slot| _ = try counts.own(slot);
@@ -954,6 +973,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             .preds = preds[bi].items,
             .phis = phis[bi].items,
             .effects = effects[bi].items,
+            .lines = lines[bi],
             .term = terms[bi],
             .exits = exits[bi],
         };
@@ -969,6 +989,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .blocks = out_blocks,
         .messages = messages.items,
         .unused_params = unused_params.items,
+        .trace = method.trace,
     };
 }
 
