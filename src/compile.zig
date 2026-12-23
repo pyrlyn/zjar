@@ -28,7 +28,7 @@ pub const Diag = struct {
 
     pub fn location(d: *const Diag) diagnostic.Location {
         var at = d.program.location();
-        at.line = d.manifest_line;
+        if (d.manifest_line) |line| at.line = line;
         return at;
     }
 };
@@ -38,6 +38,7 @@ pub fn compile(
     io: Io,
     bytes: []const u8,
     main_override: ?[]const u8,
+    ownership: ?program.Ownership,
     output_path: []const u8,
     level: link.Level,
     zig_exe: []const u8,
@@ -47,7 +48,7 @@ pub fn compile(
     if (!link.hostSupported(builtin.cpu.arch, builtin.os.tag)) return error.WrongHost;
     const main_name = try mainClass(gpa, bytes, main_override, diag);
     defer gpa.free(main_name);
-    var loaded = program.load(gpa, bytes, main_name, .{ .require_java_17 = true }, &diag.program) catch |err| return err;
+    var loaded = program.load(gpa, bytes, main_name, .{ .require_java_17 = true, .ownership = ownership }, &diag.program) catch |err| return err;
     defer loaded.deinit();
     if (loaded.skipped) return error.ClassVersionNotBaseline;
 
@@ -57,7 +58,7 @@ pub fn compile(
     var text: Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
-    try link.link(gpa, io, zig_exe, text.written(), output_path, level, &diag.detail);
+    try link.link(gpa, io, zig_exe, text.written(), output_path, level, ir.weak.len != 0, &diag.detail);
 }
 
 fn mainClass(gpa: Allocator, bytes: []const u8, override: ?[]const u8, diag: *Diag) ![]u8 {

@@ -8,7 +8,7 @@ The documentation is an Obsidian vault that starts at [docs/Home.md](docs/Home.m
 
 ## What works today
 
-- `zjar inspect app.jar [--main-class <name>]` reads a JAR with a bounded, read-only ZIP reader (stored and deflated entries, CRC-checked, size limits, no ZIP64, no extraction to disk) and parses the main section of `META-INF/MANIFEST.MF`.
+- `zjar inspect app.jar [--main-class <name>] [--ownership <file>]` reads a JAR with a bounded, read-only ZIP reader (stored and deflated entries, CRC-checked, size limits, no ZIP64, no extraction to disk) and parses the main section of `META-INF/MANIFEST.MF`.
 - Every `.class` entry goes through the class-file parser (`src/classfile.zig`): bounded reads, constant-pool indices and kinds checked, modified UTF-8, class and member names, field and method descriptors, access flags, `Code` attributes, `BootstrapMethods` and attribute lengths.
 - From `main`, `inspect` and `build` decode bytecode and verify the supported subset: instruction bounds, branch targets, local indexes, stack merges against `StackMapTable`, and `invokestatic` targets in the same JAR. Missing or inconsistent frames at reachable branch targets are errors. The verifier does not synthesize frames. `inspect` lists the reachable methods. A malformed method and a valid but unsupported instruction are different errors.
 - `zjar build app.jar -o app` lowers that subset to LLVM IR and produces an arm64 Mach-O. `--opt speed` is `-O2`; the default is unoptimized. A failed build does not create or replace the output file. There is no fallback to a JVM, to a JIT, or to another mode.
@@ -141,7 +141,7 @@ A zero divisor in [integer division or remainder](docs/support.md#division) ends
 | `scripts/fixtures.sh` | Builds fixtures and records the JVM oracle |
 | `docs/support.md` | Supported input and instructions, refusals, error kinds |
 | `docs/matrix.md` | Level of every instruction, attribute, feature and target |
-| `docs/arc-weak-policy.md` | Adopted policy (implemented only for arrays, which need no weak fields): how fields become weak under ARC and what happens to cycles |
+| `docs/arc-weak-policy.md` | Adopted policy, implemented for the classes of the application: how fields become weak under ARC and what happens to cycles |
 | `ci/ci.cue` | Source of `.github/workflows/ci.yml`; regenerate with `mise run ci:gen` |
 
 ## CI

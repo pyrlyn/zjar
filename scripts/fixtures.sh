@@ -245,6 +245,9 @@ check_fixture() {
     entry=com/example/Main
     if [ -f "$dir/entry.txt" ]; then entry=$(cat "$dir/entry.txt"); fi
     exception=
+    # The answers to possible cycles, as options of zjar.
+    set --
+    if [ -f "$dir/ownership" ]; then set -- --ownership "$dir/ownership"; fi
     if [ -f "$dir/expected.exception" ]; then
         exception=$(cat "$dir/expected.exception")
         [ -n "$exception" ] || fail "$suite/$name: empty expected.exception"
@@ -288,7 +291,7 @@ check_fixture() {
         fi
     fi
 
-    bounded "$zjar" inspect "$work/$name.jar" >"$work/inspect.stdout" 2>"$work/inspect.stderr" \
+    bounded "$zjar" inspect "$work/$name.jar" "$@" >"$work/inspect.stdout" 2>"$work/inspect.stderr" \
         || fail "$suite/$name: zjar inspect failed: $(cat "$work/inspect.stderr")"
     grep -qx 'main-class: com.example.Main' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report the main class"
@@ -321,7 +324,7 @@ check_fixture() {
     for opt in none speed; do
         native="$work/native-$opt"
         rm -f "$native"
-        bounded "$zjar" build "$work/$name.jar" -o "$native" --opt "$opt" \
+        bounded "$zjar" build "$work/$name.jar" -o "$native" --opt "$opt" "$@" \
             >"$work/build.stdout" 2>"$work/build.stderr" \
             || fail "$suite/$name: zjar build --opt $opt failed: $(cat "$work/build.stderr")"
         [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
@@ -352,7 +355,7 @@ check_fixture() {
         [ "$nstatus" = "$status" ] || fail "$suite/$name: native exit $nstatus, JVM exit $status (--opt $opt)"
 
         # Repeatability: the same JAR gives the same bytes under another name.
-        bounded "$zjar" build "$work/$name.jar" -o "$work/again-$opt" --opt "$opt" \
+        bounded "$zjar" build "$work/$name.jar" -o "$work/again-$opt" --opt "$opt" "$@" \
             || fail "$suite/$name: second zjar build --opt $opt failed"
         cmp -s "$native" "$work/again-$opt" || fail "$suite/$name: native build --opt $opt is not repeatable"
         check_binary "$native" "$suite/$name --opt $opt"
@@ -421,6 +424,35 @@ printf 'zjar: leaked %s, count 1\n' Sub 'java/lang/Object' 'byte[]' 'byte[][]' '
     || fail "wrong leak report: $(cat "$out/leaks-DZJAR_REPORT_LEAKS.stderr")"
 [ ! -s "$out/leaks-UZJAR_REPORT_LEAKS.stderr" ] || fail "a leak report without the option"
 echo "fixtures: ok: leaked objects are reported"
+for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do
+    bounded zig cc -target aarch64-macos.15.0 "$leaks" "$root/fixtures/runtime/weak.c" -o "$out/weak$leaks" \
+        || fail "the control of weak fields does not compile"
+    sandboxed "$out/weak$leaks" || fail "the control of weak fields exited $?"
+done
+echo "fixtures: ok: weak fields keep memory only as long as they hold it"
+
+# Wrong answers in an ownership file. The program does what Java does until a
+# weak field has lost its object, or leaves a cycle that --opt none reports.
+for dir in "$root"/fixtures/ownership/*/; do
+    dir=${dir%/}
+    name=$(basename "$dir")
+    work="$out/ownership/$name"
+    fixture_jar "$dir" "$work" "$name"
+    bounded java -jar "$work/$name.jar" >"$work/oracle.stdout" || fail "ownership/$name: Java exited $?"
+    head -n "$(wc -l <"$dir/native.stdout")" "$work/oracle.stdout" | cmp -s - "$dir/native.stdout" \
+        || fail "ownership/$name: Java does not start with native.stdout"
+    for opt in none speed; do
+        bounded "$zjar" build "$work/$name.jar" -o "$work/$opt" --opt "$opt" --ownership "$dir/ownership" \
+            || fail "ownership/$name: zjar build --opt $opt failed"
+        status=0
+        sandboxed "$work/$opt" >"$work/$opt.stdout" 2>"$work/$opt.stderr" || status=$?
+        [ "$status" = "$(cat "$dir/native.status")" ] || fail "ownership/$name: native exit $status (--opt $opt)"
+        cmp -s "$dir/native.stdout" "$work/$opt.stdout" || fail "ownership/$name: wrong stdout (--opt $opt)"
+        cmp -s "$dir/$opt.stderr" "$work/$opt.stderr" \
+            || fail "ownership/$name: wrong stderr (--opt $opt): $(cat "$work/$opt.stderr")"
+    done
+done
+echo "fixtures: ok: wrong answers in an ownership file show"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"
@@ -559,6 +591,33 @@ check_refusal() {
 }
 side_by_side check_refusal "$root"/fixtures/negative/*/
 echo "fixtures: ok: $count negative fixtures"
+
+# Declarations are checked against the JAR, on the line where they are.
+owned="$out/objects/weak-fields/weak-fields.jar"
+while IFS='|' read -r error declaration; do
+    printf '# A comment\n\n%s\n' "$declaration" >"$neg/ownership"
+    refuse_build 2 "$declaration" "$owned" "zjar: error: $neg/ownership:3: malformed input: $error" --ownership "$neg/ownership"
+    bounded "$zjar" inspect "$owned" --ownership "$neg/ownership" >"$neg/stdout" || fail "inspect failed for '$declaration'"
+    grep -qF -- "  - $neg/ownership:3: malformed input: $error" "$neg/stdout" || fail "inspect does not note '$declaration'"
+done <<'EOF'
+BadDeclaration|weak
+BadDeclaration|com/example/Main$Node.previous:Lcom/example/Main$Node;
+BadDeclaration|acyclic [Lcom/example/Main$Node
+NoSuchClass|com/example/Gone.previous:Lcom/example/Main$Node; weak
+NoSuchClass|acyclic java/lang/Object
+NoSuchClass|acyclic [Ljava/lang/String;
+NoSuchField|com/example/Main$Node.previous:Lcom/example/Main$Tree; weak
+NoSuchField|com/example/Main$Root.parent:Lcom/example/Main$Tree; weak
+StaticField|com/example/Main.kept:Lcom/example/Main$Tree; weak
+PrimitiveField|com/example/Main$Node.value:I weak
+PrimitiveField|acyclic [[I
+EOF
+# One answer of the two that the program needs.
+sed '/^acyclic.*Node/d' "$root/fixtures/objects/weak-fields/ownership" >"$neg/ownership"
+refuse_build 3 one-answer "$owned" 'unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;' \
+    --ownership "$neg/ownership"
+refuse_build 1 no-ownership "$owned" "zjar: error: $neg/gone: I/O error: cannot read ownership file: FileNotFound" --ownership "$neg/gone"
+echo "fixtures: ok: ownership files are checked against the JAR"
 
 # A malformed name from the manifest is an input error, unlike a bad CLI override.
 printf 'Main-Class: com..example.Main\n' >"$neg/manifest.txt"

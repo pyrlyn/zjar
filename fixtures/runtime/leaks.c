@@ -16,6 +16,7 @@ struct type {
     const int32_t *references;
     int64_t number;
     const uint8_t *holds;
+    int64_t weak_count;
 };
 struct array *zjar_new_array(const struct type *type, int32_t length);
 struct array *zjar_new_arrays(const struct type *type, int32_t count, ...);

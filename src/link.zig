@@ -38,6 +38,7 @@ pub fn link(
     ir: []const u8,
     output_path: []const u8,
     level: Level,
+    weak_fields: bool,
     detail: *std.ArrayList(u8),
 ) LinkError!void {
     const opt: []const u8 = if (level == .speed) "-O2" else "-O0";
@@ -67,8 +68,9 @@ pub fn link(
     });
     // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
     const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
+    const weak: []const u8 = if (weak_fields) "-DZJAR_WEAK_FIELDS" else "-UZJAR_WEAK_FIELDS";
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, "runtime.c", "program.o", "-o", "linked",
     });
 
     const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
@@ -148,7 +150,7 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     }) |c| {
         var detail: std.ArrayList(u8) = .empty;
         defer detail.deinit(t.allocator);
-        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", output, .none, &detail));
+        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", output, .none, false, &detail));
     }
 
     const kept = try tmp.dir.readFileAlloc(t.io, "app", t.allocator, .limited(64));

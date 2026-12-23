@@ -84,10 +84,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, classes in the JAR, `Object` and arrays of them. Other types are unsupported |
 | Arrays | tested | [[support#Arrays]]. Of primitive types and classes in the JAR. `Object[]` is refused: it could hold itself |
-| Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle |
+| Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object` and arrays of them and of primitive types |
 | Strings | unsupported | plan.md section 3.3 |
-| Reference counting | tested | Arrays and objects. Programs whose objects could form a cycle are refused. Weak fields are unsupported: [[arc-weak-policy]] |
+| Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Dynamic calls | unsupported | plan.md section 3.3 |
 | `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |

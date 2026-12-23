@@ -21,6 +21,14 @@ pub const Policy = struct {
     /// `build` refuses every class that is not Java 17 (major 61, minor 0).
     /// `inspect` leaves this false and keeps reporting other versions as notes.
     require_java_17: bool = false,
+    ownership: ?Ownership = null,
+};
+
+/// The file with which the user answers possible cycles
+/// (docs/arc-weak-policy.md).
+pub const Ownership = struct {
+    path: []const u8,
+    text: []const u8,
 };
 
 pub const Diag = struct {
@@ -34,6 +42,8 @@ pub const Diag = struct {
     opcode_name: ?[]const u8 = null,
     /// The fields of a possible cycle, escaped.
     fields: ?[]u8 = null,
+    /// Set when `entry` is the ownership file.
+    ownership_line: ?usize = null,
 
     pub fn deinit(d: *Diag, gpa: Allocator) void {
         if (d.fields) |s| gpa.free(s);
@@ -47,6 +57,8 @@ pub const Diag = struct {
     pub fn location(d: *const Diag) diagnostic.Location {
         return .{
             .entry = d.entry,
+            .outside = d.ownership_line != null,
+            .line = d.ownership_line,
             .class_name = d.class_name,
             .member_name = d.method_name,
             .member_descriptor = d.method_descriptor,
@@ -76,6 +88,8 @@ pub const Class = struct {
     size: u32,
     /// Offsets of the fields that this class declares and that hold references.
     references: []const u32,
+    /// The same for its weak fields, which are not in `references`.
+    weak: []const u32 = &.{},
     /// Indices into `Program.methods` for `Selector.target`. Null for a method
     /// that no object of exactly this class has.
     table: []const ?usize = &.{},
@@ -142,6 +156,9 @@ pub const Program = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    /// The weak fields that code reads or writes, as the ownership file names
+    /// them.
+    weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
     /// Runs before `main`. Index into `inits`.
     main_init: ?usize = null,
@@ -166,8 +183,17 @@ const Loaded = struct {
     /// Index into `Plan.classes`, and the offset of each field in `cf.fields`.
     class: ?usize = null,
     offsets: []const u32 = &.{},
+    /// For each field in `cf.fields`, unless none is weak.
+    weak: []bool = &.{},
+    /// No object of this class or its subclasses is ever in a cycle, as the
+    /// ownership file says.
+    acyclic: bool = false,
     /// The program makes objects of exactly this class.
     instantiated: bool = false,
+
+    fn isWeak(l: *const Loaded, field: usize) bool {
+        return l.weak.len != 0 and l.weak[field];
+    }
 };
 
 /// The classes and interfaces of the JAR that a class can be assigned to.
@@ -186,6 +212,8 @@ pub const Classes = struct {
     arena: Allocator,
     list: []Loaded,
     by_name: std.StringHashMapUnmanaged(usize) = .empty,
+    /// Names of the types of arrays that the ownership file calls acyclic.
+    acyclic_arrays: std.ArrayList([]const u8) = .empty,
 
     fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -313,6 +341,8 @@ const Plan = struct {
     arrays: std.ArrayList(Array) = .empty,
     /// The first instruction that makes each one, or an array around it.
     array_users: std.ArrayList(Job) = .empty,
+    /// Names of the weak fields, for `Program.weak`.
+    weak: std.ArrayList([]const u8) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
     walks: usize = 0,
 
@@ -434,6 +464,14 @@ const Plan = struct {
 
     /// Lays out the objects of a class whose superclasses `link` has checked:
     /// first the fields of the superclass, then its own.
+    fn addWeak(p: *Plan, class: *const Loaded, index: usize) !usize {
+        const field = &class.cf.fields[index];
+        const name = try std.fmt.allocPrint(p.arena, "{s}.{s}:{s}", .{ class.cf.thisName(), field.name, field.descriptor });
+        for (p.weak.items, 0..) |known, i| if (std.mem.eql(u8, known, name)) return i;
+        try p.weak.append(p.arena, name);
+        return p.weak.items.len - 1;
+    }
+
     fn addClass(p: *Plan, world: *const Classes, index: usize) !usize {
         var chain: std.ArrayList(usize) = .empty;
         var at: ?usize = index;
@@ -448,18 +486,19 @@ const Plan = struct {
             const super = if (world.find(cf.superName().?)) |above| world.list[above].class.? else 0;
             var size = p.classes.items[super].size;
             var references: std.ArrayList(u32) = .empty;
+            var weak: std.ArrayList(u32) = .empty;
             const offsets = try p.arena.alloc(u32, cf.fields.len);
-            for (cf.fields, offsets) |field, *offset| {
+            for (cf.fields, offsets, 0..) |field, *offset, at_field| {
                 offset.* = 0;
                 if (field.access_flags & classfile.acc.static != 0) continue;
                 const elem = bytecode.Elem.ofDescriptor(field.descriptor);
                 offset.* = std.mem.alignForward(u32, size, elem.size());
                 size = offset.* + elem.size();
-                if (elem == .ref) try references.append(p.arena, offset.*);
+                if (elem == .ref) try (if (class.isWeak(at_field)) &weak else &references).append(p.arena, offset.*);
             }
             class.offsets = offsets;
             class.class = p.classes.items.len;
-            try p.classes.append(p.arena, .{ .name = cf.thisName(), .super = super, .size = size, .references = references.items });
+            try p.classes.append(p.arena, .{ .name = cf.thisName(), .super = super, .size = size, .references = references.items, .weak = weak.items });
         }
         return world.list[index].class.?;
     }
@@ -492,6 +531,7 @@ pub fn load(
             .selectors = result.selectors,
             .arrays = result.arrays,
             .tests = result.tests,
+            .weak = result.weak,
             .inits = result.inits,
             .main_init = result.main_init,
             .skipped = result.skipped,
@@ -509,6 +549,7 @@ const Inner = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
     skipped: bool = false,
@@ -571,6 +612,16 @@ fn loadInner(
                 return error.ClassVersionNotBaseline;
             }
         }
+    }
+
+    if (policy.ownership) |file| {
+        var line: usize = 0;
+        declare(&world, file.text, &line) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            diag.entry = try gpa.dupe(u8, file.path);
+            diag.ownership_line = line;
+            return err;
+        };
     }
 
     const path = classfile.entryForBinaryName(gpa, main_binary_name) catch |err| switch (err) {
@@ -657,7 +708,9 @@ fn loadInner(
                 .get_field, .put_field => |*field| {
                     try link(gpa, diag, &world, &plan, target.class_index);
                     _ = try plan.addClass(&world, target.class_index);
-                    field.offset = loaded[target.class_index].offsets[target.member_index];
+                    const declares = &loaded[target.class_index];
+                    field.offset = declares.offsets[target.member_index];
+                    if (declares.isWeak(target.member_index)) field.weak = try plan.addWeak(declares, target.member_index);
                     continue;
                 },
                 else => {},
@@ -707,6 +760,7 @@ fn loadInner(
         .selectors = selectors,
         .arrays = plan.arrays.items,
         .tests = try plan.typeTests(&world),
+        .weak = plan.weak.items,
         .fields = plan.fields.items,
         .classes = plan.classes.items,
         .inits = plan.inits.items,
@@ -961,6 +1015,50 @@ const Cycle = struct { class: *const Loaded, fields: []const u8 };
 /// for each type, which leads to the objects that a field of that type can
 /// hold. A strongly connected component is a possible cycle. The result names
 /// the fields in the first one.
+/// Marks what the lines of an ownership file declare:
+///
+///     com/example/Node.parent:Lcom/example/Tree; weak
+///     acyclic com/example/Node
+///
+/// A name in a class file can have spaces, but no dot, so a dot tells the two
+/// apart. `line` is where it failed, from 1.
+fn declare(world: *Classes, text: []const u8, line: *usize) !void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        line.* += 1;
+        const it = std.mem.trim(u8, raw, " \t\r");
+        if (it.len == 0 or it[0] == '#') continue;
+        if (std.mem.indexOfScalar(u8, it, '.')) |dot| {
+            const suffix = " weak";
+            if (!std.mem.endsWith(u8, it, suffix)) return error.BadDeclaration;
+            const wanted = std.mem.trimEnd(u8, it[dot + 1 .. it.len - suffix.len], " \t");
+            const class = &world.list[world.find(it[0..dot]) orelse return error.NoSuchClass];
+            const index = for (class.cf.fields, 0..) |f, i| {
+                if (wanted.len == f.name.len + 1 + f.descriptor.len and std.mem.startsWith(u8, wanted, f.name) and
+                    wanted[f.name.len] == ':' and std.mem.endsWith(u8, wanted, f.descriptor)) break i;
+            } else return error.NoSuchField;
+            const field = &class.cf.fields[index];
+            if (field.access_flags & classfile.acc.static != 0) return error.StaticField;
+            if (bytecode.Elem.ofDescriptor(field.descriptor) != .ref) return error.PrimitiveField;
+            if (class.weak.len == 0) {
+                class.weak = try world.arena.alloc(bool, class.cf.fields.len);
+                @memset(class.weak, false);
+            }
+            class.weak[index] = true;
+            continue;
+        }
+        const prefix = "acyclic ";
+        if (!std.mem.startsWith(u8, it, prefix)) return error.BadDeclaration;
+        const name = std.mem.trimStart(u8, it[prefix.len..], " \t");
+        if (name.len != 0 and name[0] == '[') {
+            if (!classfile.isFieldDescriptor(name)) return error.BadDeclaration;
+            const leaf = bytecode.leafClass(name) orelse return error.PrimitiveField;
+            if (!world.has(leaf)) return error.NoSuchClass;
+            try world.acyclic_arrays.append(world.arena, try world.arena.dupe(u8, name));
+        } else world.list[world.find(name) orelse return error.NoSuchClass].acyclic = true;
+    }
+}
+
 const Graph = struct {
     world: *const Classes,
     /// The nodes from 0 are the classes with objects, and those from
@@ -996,9 +1094,10 @@ const Graph = struct {
     }
 
     /// The same for the type of a field.
-    fn heldNode(g: *Graph, field: *const classfile.Field) !?usize {
+    fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
+        const field = &class.cf.fields[index];
         const desc = field.descriptor;
-        if (field.access_flags & classfile.acc.static != 0) return null;
+        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index)) return null;
         return switch (desc[0]) {
             'L' => g.typeNode(desc[1 .. desc.len - 1]),
             '[' => g.typeNode(desc),
@@ -1020,17 +1119,23 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
         if (!class.instantiated) continue;
         try graph.connect(graph.any(), i);
         var types = (try world.supersOf(i)).set.iterator(.{});
+        var acyclic = false;
         while (types.next()) |ty| {
             try graph.connect(n + ty, i);
+            if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
-            for (world.list[ty].cf.fields) |*field| {
-                if (try graph.heldNode(field)) |held| try graph.connect(i, held);
+            for (0..world.list[ty].cf.fields.len) |field| {
+                if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
             }
         }
+        // What cannot be in a cycle needs no edge to anything.
+        if (acyclic) graph.edges.items[i] = .empty;
     }
     for (plan.arrays.items, graph.any() + 1..) |array, node| {
         if (graph.arrayOf(array.name) == null) continue;
-        try graph.connect(node, (try graph.typeNode(bytecode.componentOf(array.name))).?);
+        for (world.acyclic_arrays.items) |wide| {
+            if (try bytecode.fits(world, .{ .object = array.name }, .{ .object = wide }) == .yes) break;
+        } else try graph.connect(node, (try graph.typeNode(bytecode.componentOf(array.name))).?);
     }
     // All types of arrays are known now.
     for (plan.arrays.items, graph.any() + 1..) |array, node| {
@@ -1052,8 +1157,8 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     var text: std.Io.Writer.Allocating = .init(arena);
     // A field is in a component when an object of a class that has it is.
     for (world.list, 0..) |*class, declared| {
-        for (class.cf.fields) |*field| {
-            const held = try graph.heldNode(field) orelse continue;
+        for (class.cf.fields, 0..) |*field, at_field| {
+            const held = try graph.heldNode(class, at_field) orelse continue;
             // Of a class without objects.
             if (held >= component.len) continue;
             if (found) |at| if (component[held] != at) continue;
@@ -1470,6 +1575,33 @@ test "an array that can hold itself is refused" {
     }
 }
 
+test "a field in an ownership file is found by its whole name" {
+    // Two fields that differ only in where the name ends, and one that has a
+    // colon and a space in its name, which the JVM allows.
+    const bytes = try jarWithFields(t.allocator, &.{ .{ "a", "LMain;" }, .{ "a:LMain", "[I" }, .{ "b :c", "LMain;" }, .{ "d", "J" } });
+    defer t.allocator.free(bytes);
+    for ([_]struct { []const u8, ?anyerror, usize }{
+        .{ "Main.a:LMain; weak", null, 1 },
+        .{ "\n# x. weak\n\tMain.b :c:LMain; weak \r\nacyclic  Main", null, 4 },
+        .{ "Main.a:LMain:[I weak\nMain.a:[I weak", error.NoSuchField, 2 },
+        .{ "Main.d:J weak", error.PrimitiveField, 1 },
+        .{ "Main.a:LMain;weak", error.BadDeclaration, 1 },
+        .{ "acyclic Main weak", error.NoSuchClass, 1 },
+        .{ "acyclic", error.BadDeclaration, 1 },
+        .{ "acyclic [Main", error.BadDeclaration, 1 },
+        .{ "acyclic [LGone;", error.NoSuchClass, 1 },
+        .{ "Main. weak", error.NoSuchField, 1 },
+    }) |case| {
+        var diag: Diag = .{};
+        defer diag.deinit(t.allocator);
+        // The class has no main, so a file without an error gets that far.
+        const got = load(t.allocator, bytes, "Main", .{ .ownership = .{ .path = "o", .text = case[0] } }, &diag);
+        try t.expectError(case[1] orelse error.MainMethodNotFound, got);
+        try t.expectEqual(if (case[1] == null) null else @as(?usize, case[2]), diag.ownership_line);
+        if (case[1] != null) try t.expectEqualStrings("o", diag.location().entry.?);
+    }
+}
+
 test "a JAR damaged anywhere is refused with a known error" {
     try std.testing.fuzz({}, fuzzLoad, .{});
 }
@@ -1481,7 +1613,9 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
     defer t.allocator.free(bytes);
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
-    if (load(t.allocator, bytes, "com.example.Main", .{ .require_java_17 = true }, &diag)) |program| {
+    var declaration = "acyclic com/example/Main\r\nacyclic [Lcom/example/Main;".*;
+    const ownership: Ownership = .{ .path = "ownership", .text = CT.mutate(smith, &declaration) };
+    if (load(t.allocator, bytes, "com.example.Main", .{ .require_java_17 = true, .ownership = ownership }, &diag)) |program| {
         var p = program;
         defer p.deinit();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -1551,4 +1685,20 @@ test "an entry that cannot be read is named" {
     defer diag.deinit(t.allocator);
     try t.expectError(error.CrcMismatch, load(t.allocator, bytes, "com.example.Main", .{}, &diag));
     try t.expectEqualStrings("com/example/Main.class", diag.entry.?);
+}
+
+/// `Main.class` with these fields, a name and a descriptor each, and no method.
+fn jarWithFields(gpa: Allocator, comptime fields: []const [2][]const u8) ![]u8 {
+    const all = comptime all: {
+        var cp: []const []const u8 = &.{ CT.utf8("Main"), CT.class(1), CT.utf8(object_name), CT.class(3) };
+        var members: []const CT.MemberSpec = &.{};
+        for (fields) |field| {
+            members = members ++ [_]CT.MemberSpec{.{ .access = 0, .name = cp.len + 1, .descriptor = cp.len + 2 }};
+            cp = cp ++ [_][]const u8{ CT.utf8(field[0]), CT.utf8(field[1]) };
+        }
+        break :all .{ cp, members };
+    };
+    const class = try CT.build(gpa, .{ .constants = all[0], .this_class = 2, .super_class = 4, .fields = all[1] });
+    defer gpa.free(class);
+    return zip.testing.build(gpa, &.{.{ .name = "Main.class", .data = class }}, "");
 }

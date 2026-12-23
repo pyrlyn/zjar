@@ -346,7 +346,36 @@ Objects are counted and freed [like arrays](#arrays), and what an object holds g
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This refuses lists and trees, whether or not they ever form a cycle, most uses of an instance field of type `Object`, and every `new Object[n]`. The answers that the policy allows, a weak field or the statement that there is no cycle, cannot be given yet.
+This concerns lists and trees, whether or not they ever form a cycle, most uses of an instance field of type `Object`, and every `new Object[n]`. The [ownership file](#ownership-file) answers it.
+
+#### Ownership file
+
+`--ownership <file>` names a text file with one declaration on each line. Empty lines and lines that start with `#` are skipped.
+
+```text
+com/example/Tree.parent:Lcom/example/Tree; weak
+acyclic com/example/Tree
+acyclic [Ljava/lang/Object;
+```
+
+- **`weak`** says that a field does not keep its object. It names the class that declares the field, the field and its descriptor, as the `PossibleCycle` message does. It must be an instance field with a reference.
+- **`acyclic`** says that no object of a class, its subclasses or the classes that implement an interface is ever part of a cycle. For the type of an array, it says so of the arrays that can be assigned to it. `java/lang/Object` alone is not accepted.
+
+A program needs enough declarations that no possible cycle is left. A list whose nodes have only a `next` needs one `acyclic`. With a `previous` too, that one has to be weak first: the two together are a cycle, and `acyclic` alone would be wrong. A declaration that does not fit the JAR is malformed input: `BadDeclaration`, `NoSuchClass`, `NoSuchField`, `StaticField` or `PrimitiveField`, with the line.
+
+A wrong declaration shows when the program runs:
+
+- A weak field whose object was freed stops the program when it is read, with exit status 70 and a message on stderr, at every `--opt`. Java would still have the object, so no value would be right, not even `null`. A field that the program itself set to `null` reads as `null`.
+
+  ```text
+  zjar: com/example/Tree.parent:Lcom/example/Tree; is weak in the ownership file, but is read after its object was freed
+  ```
+
+- Objects in a cycle that was declared not to exist are never freed. With `--opt none` they are reported at exit.
+
+An object in a weak field gives its own references back when it is freed, but its memory stays until no weak field holds it. A program that uses a weak field needs 8 more bytes for each object, and other programs need none. Objects are freed one after the other, so a long list does not need a deep stack.
+
+The tests are the object fixtures `weak-fields` and `acyclic`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
 
 ### Method calls
 
@@ -421,18 +450,18 @@ zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecod
 
 | Text | Meaning |
 | --- | --- |
-| `malformed input` | The archive, manifest, class file or bytecode is damaged, or classes do not fit together |
+| `malformed input` | The archive, manifest, class file, bytecode or ownership file is damaged, or classes do not fit together |
 | `invalid entry point` | The main class name is invalid, the class is missing or it has no usable `main` |
 | `incompatible class-file version` | Not Java 17, or preview features |
 | `unsupported input` | Valid, but outside the tables above |
 | `unsupported host` | Not macOS on Apple Silicon |
 | `toolchain failure` | The Zig compiler or linker is missing or failed; its message follows |
-| `I/O error` | The JAR cannot be read or the output cannot be written |
+| `I/O error` | The JAR or the ownership file cannot be read or the output cannot be written |
 | `internal error` | A defect in zjar or a memory allocation failure |
 
 The entry, class, method and offset are printed when they are known. A failed build creates no output file and leaves an existing one unchanged.
 
-The same JAR, zjar and toolchain give byte-identical executables.
+The same JAR, ownership file, zjar and toolchain give byte-identical executables.
 
 ## CLI exit codes
 

@@ -324,16 +324,22 @@ struct type {
     // Of an array with references: a bit for each type, by number, whose
     // objects it can hold.
     const uint8_t *holds;
+    // The weak fields that the class declares follow in `references`.
+    int64_t weak_count;
 };
-_Static_assert(sizeof(struct type) == 64, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 72, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, holds) == 56, "llvm_emit.zig");
 
 struct object {
     const struct type *type;
-    // How many locals, stack slots, static fields and elements of arrays hold
-    // a reference to the object. It is freed when none is left.
-    int64_t count;
+    union {
+        // How many locals, stack slots, fields and elements of arrays hold a
+        // reference to the object. It is freed when none is left.
+        int64_t count;
+        // While it is freed: the next one to free.
+        struct object *next;
+    };
 };
 
 struct array {
@@ -389,10 +395,8 @@ __attribute__((noreturn, cold)) void zjar_uncaught_store(const struct object *ob
     exit(1);
 }
 
-// Calls `with` for everything that the object holds, also for null. How deep
-// this can go is known when the program is compiled: an array has at most 255
-// dimensions, and an object never leads to one of its own class, since a
-// program where that is possible is refused.
+// Calls `with` for everything that the object holds, also for null, but not for
+// what is in a weak field. A list can be long, so `with` must not call this.
 static void each_reference(struct object *object, void (*with)(struct object *)) {
     if (object->type->holds != NULL) {
         struct array *array = (struct array *)object;
@@ -405,38 +409,79 @@ static void each_reference(struct object *object, void (*with)(struct object *))
     }
 }
 
+#if defined(ZJAR_REPORT_LEAKS) || defined(ZJAR_WEAK_FIELDS)
+// What is in front of an object.
+struct front {
 #ifdef ZJAR_REPORT_LEAKS
-// Every object that is not freed, in a ring. The links are in front of it.
-struct link {
-    struct link *next, *previous;
+    // Every object that is not freed, in a ring.
+    struct front *next, *previous;
+#endif
+#ifdef ZJAR_WEAK_FIELDS
+    // How many weak fields hold the object, and one more until it is freed.
+    // The memory stays until none is left, so that a weak field can tell.
+    int64_t weak;
+#endif
 };
-static struct link live = {&live, &live};
+
+static struct front *front(struct object *object) {
+    return (struct front *)object - 1;
+}
+#endif
+
+#ifdef ZJAR_REPORT_LEAKS
+static struct front live = {.next = &live, .previous = &live};
+
+static void leave_ring(struct front *at) {
+    at->previous->next = at->next;
+    at->next->previous = at->previous;
+}
+#endif
 
 static void *allocate(size_t size) {
-    struct link *link = calloc(1, sizeof *link + size);
-    if (link == NULL) return NULL;
-    link->next = live.next;
-    link->previous = &live;
-    live.next->previous = link;
-    live.next = link;
-    return link + 1;
+#if defined(ZJAR_REPORT_LEAKS) || defined(ZJAR_WEAK_FIELDS)
+    struct front *made = calloc(1, sizeof *made + size);
+    if (made == NULL) return NULL;
+#ifdef ZJAR_REPORT_LEAKS
+    made->next = live.next;
+    made->previous = &live;
+    live.next->previous = made;
+    live.next = made;
+#endif
+#ifdef ZJAR_WEAK_FIELDS
+    made->weak = 1;
+#endif
+    return made + 1;
+#else
+    return calloc(1, size);
+#endif
 }
 
 static void deallocate(struct object *object) {
-    struct link *link = (struct link *)object - 1;
-    link->previous->next = link->next;
-    link->next->previous = link->previous;
-    free(link);
+#ifdef ZJAR_REPORT_LEAKS
+    leave_ring(front(object));
+#endif
+#if defined(ZJAR_REPORT_LEAKS) || defined(ZJAR_WEAK_FIELDS)
+    free(front(object));
+#else
+    free(object);
+#endif
 }
 
+#ifdef ZJAR_REPORT_LEAKS
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
 
-// Sets the count of the object, and of all that it leads to, to 0.
+// Those that a static field leads to and whose own references are not followed
+// yet. They have left the ring, and `next` is the next one here.
+static struct front *reached;
+
 static void reach(struct object *object) {
-    if (object == NULL || object->count == 0) return;
-    object->count = 0;
-    each_reference(object, reach);
+    if (object == NULL || front(object)->previous == NULL) return;
+    struct front *at = front(object);
+    leave_ring(at);
+    at->previous = NULL;
+    at->next = reached;
+    reached = at;
 }
 
 // Called when `main` has returned, so only static fields can still lead to an
@@ -444,32 +489,80 @@ static void reach(struct object *object) {
 // cycle. This frees nothing.
 static void report_leaks(void) {
     for (int64_t i = 0; i < zjar_root_count; i++) reach(*zjar_roots[i]);
-    for (struct link *link = live.next; link != &live; link = link->next) {
-        const struct object *object = (const struct object *)(link + 1);
+    while (reached != NULL) {
+        struct object *object = (struct object *)(reached + 1);
+        reached = reached->next;
+        each_reference(object, reach);
+    }
+    for (struct front *at = live.next; at != &live; at = at->next) {
+        const struct object *object = (const struct object *)(at + 1);
+        // Freed, but a weak field still holds it.
         if (object->count == 0) continue;
         fprintf(stderr, "zjar: leaked %s, count %lld\n", object->type->name, (long long)object->count);
     }
 }
-#else
-static void *allocate(size_t size) {
-    return calloc(1, size);
+#endif
+
+#ifdef ZJAR_WEAK_FIELDS
+static void release_weak(struct object *object) {
+    if (object != NULL && --front(object)->weak == 0) deallocate(object);
 }
 
-static void deallocate(struct object *object) {
-    free(object);
+void zjar_store_weak(struct object **field, struct object *object) {
+    struct object *old = *field;
+    if (object != NULL) front(object)->weak++;
+    *field = object;
+    release_weak(old);
+}
+
+// Reads a weak field, and counts the result. Java would still have an object
+// that was freed here, so there is no right answer for one, not even null.
+struct object *zjar_load_weak(struct object *const *field, const char *name) {
+    struct object *object = *field;
+    if (object == NULL) return NULL;
+    if (object->count == 0) {
+        fflush(stdout);
+        fprintf(stderr, "zjar: %s is weak in the ownership file, but is read after its object was freed\n", name);
+        exit(70);
+    }
+    object->count++;
+    return object;
+}
+
+static void each_weak(struct object *object, void (*with)(struct object *)) {
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        for (int64_t i = 0; i < type->weak_count; i++) {
+            with(*(struct object **)((char *)object + type->references[type->reference_count + i]));
+        }
+    }
 }
 #endif
 
-void zjar_free(struct object *object);
+// Those without a count whose own references are not released yet.
+static struct object *dying;
 
 static void release(struct object *object) {
-    if (object != NULL && --object->count == 0) zjar_free(object);
+    if (object == NULL || --object->count != 0) return;
+    object->next = dying;
+    dying = object;
 }
 
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
-    each_reference(object, release);
-    deallocate(object);
+    object->next = NULL;
+    dying = object;
+    while (dying != NULL) {
+        object = dying;
+        dying = object->next;
+        each_reference(object, release);
+#ifdef ZJAR_WEAK_FIELDS
+        each_weak(object, release_weak);
+        object->count = 0;
+        release_weak(object);
+#else
+        deallocate(object);
+#endif
+    }
 }
 
 static void *allocate_or_exit(size_t size) {

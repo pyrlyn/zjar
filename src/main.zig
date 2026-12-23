@@ -6,6 +6,7 @@ const zip = @import("zip.zig");
 const inspect = @import("inspect.zig");
 const compile = @import("compile.zig");
 const link = @import("link.zig");
+const program = @import("program.zig");
 const build_options = @import("build_options");
 const diagnostic = @import("diagnostic.zig");
 const ExitCode = diagnostic.ExitCode;
@@ -13,8 +14,9 @@ const ExitCode = diagnostic.ExitCode;
 pub const version = "0.0.0-dev";
 
 const usage =
-    \\usage: zjar inspect <app.jar> [--main-class <name>]
-    \\       zjar build <app.jar> -o <output> [--main-class <name>] [--opt none|speed]
+    \\usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
+    \\       zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
+    \\                  [--opt none|speed]
     \\       zjar --version
     \\       zjar --help
     \\
@@ -64,13 +66,20 @@ fn run(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.W
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "inspect")) {
         var opts: inspect.Options = .{};
-        if (args.len == 5 and std.mem.eql(u8, args[3], "--main-class")) {
-            opts.main_class = args[4];
-        } else if (args.len != 3) {
+        var ownership: ?[]const u8 = null;
+        var rest = args[3..];
+        while (rest.len >= 2) : (rest = rest[2..]) {
+            if (opts.main_class == null and std.mem.eql(u8, rest[0], "--main-class")) {
+                opts.main_class = rest[1];
+            } else if (ownership == null and std.mem.eql(u8, rest[0], "--ownership")) {
+                ownership = rest[1];
+            } else break;
+        }
+        if (rest.len != 0) {
             try stderr.writeAll(usage);
             return .usage_or_io;
         }
-        return inspectCmd(gpa, io, args[2], opts, stdout, stderr);
+        return inspectCmd(gpa, io, args[2], opts, ownership, stdout, stderr);
     }
     try stderr.writeAll(usage);
     return .usage_or_io;
@@ -80,6 +89,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var jar: ?[]const u8 = null;
     var output: ?[]const u8 = null;
     var main_class: ?[]const u8 = null;
+    var ownership: ?[]const u8 = null;
     var level: link.Level = .none;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
@@ -89,6 +99,9 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         } else if (std.mem.eql(u8, args[i], "--main-class") and i + 1 < args.len) {
             i += 1;
             main_class = args[i];
+        } else if (std.mem.eql(u8, args[i], "--ownership") and i + 1 < args.len) {
+            i += 1;
+            ownership = args[i];
         } else if (std.mem.eql(u8, args[i], "--opt") and i + 1 < args.len) {
             i += 1;
             if (std.mem.eql(u8, args[i], "none")) {
@@ -115,6 +128,8 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         return .usage_or_io;
     };
 
+    const text = if (ownership) |path| readOwnership(gpa, io, path) catch |err| return reportOwnershipError(stderr, path, err) else null;
+    defer if (text) |t| gpa.free(t);
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, jar_path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
         return reportReadError(stderr, jar_path, err);
@@ -123,13 +138,23 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
-    compile.compile(gpa, io, bytes, main_class, out_path, level, build_options.zig_exe, &diag) catch |err| {
+    const declared: ?program.Ownership = if (text) |t| .{ .path = ownership.?, .text = t } else null;
+    compile.compile(gpa, io, bytes, main_class, declared, out_path, level, build_options.zig_exe, &diag) catch |err| {
         const code = try reportError(stderr, jar_path, diag.location(), err, main_class);
         const detail = std.mem.trimEnd(u8, diag.detail.items, "\n");
         if (detail.len != 0) try stderr.print("{s}\n", .{detail});
         return code;
     };
     return .success;
+}
+
+fn readOwnership(gpa: std.mem.Allocator, io: Io, path: []const u8) Io.Dir.ReadFileAllocError![]u8 {
+    return Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20));
+}
+
+fn reportOwnershipError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
+    try stderr.print("zjar: error: {s}: I/O error: cannot read ownership file: {t}\n", .{ path, err });
+    return .usage_or_io;
 }
 
 fn reportReadError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
@@ -145,7 +170,8 @@ fn reportReadError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAll
 
 /// `zjar: error: <jar>[!/<entry>...]: <kind>: <error>`
 fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location, err: anyerror, main_override: ?[]const u8) !ExitCode {
-    try stderr.print("zjar: error: {s}{s}", .{ jar_path, if (at.entry != null) "!/" else ": " });
+    try stderr.writeAll("zjar: error: ");
+    if (!at.outside) try stderr.print("{s}{s}", .{ jar_path, if (at.entry != null) "!/" else ": " });
     try diagnostic.write(stderr, at, err);
     try stderr.writeAll("\n");
     // The same invalid name can come from the command line or the manifest.
@@ -153,7 +179,11 @@ fn reportError(stderr: *Io.Writer, jar_path: []const u8, at: diagnostic.Location
     return diagnostic.kindOf(err).exitCode();
 }
 
-fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, opts: inspect.Options, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
+fn inspectCmd(gpa: std.mem.Allocator, io: Io, path: []const u8, options: inspect.Options, ownership: ?[]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !ExitCode {
+    var opts = options;
+    const text = if (ownership) |file| readOwnership(gpa, io, file) catch |err| return reportOwnershipError(stderr, file, err) else null;
+    defer if (text) |t| gpa.free(t);
+    if (text) |t| opts.ownership = .{ .path = ownership.?, .text = t };
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
         return reportReadError(stderr, path, err);

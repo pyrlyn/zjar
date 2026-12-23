@@ -463,6 +463,8 @@ pub const Field = struct {
     descriptor: []const u8,
     /// Of the field in the object. Filled by the loader.
     offset: u32 = 0,
+    /// Index into `Program.weak`, if the field is weak. Filled by the loader.
+    weak: ?usize = null,
     /// As in `Access`.
     message: []const u8 = "",
 
@@ -499,7 +501,7 @@ pub const Access = struct {
 };
 
 pub const TypeTest = struct {
-    /// Of a class in the JAR, `Object` or an array of primitive types.
+    /// Of a class in the JAR, `Object` or an array.
     class_name: []const u8,
     /// Index into `Program.tests`, filled by the loader.
     index: usize = 0,

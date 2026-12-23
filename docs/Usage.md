@@ -13,8 +13,9 @@ executable is `zig-out/bin/zjar`. It runs on macOS on Apple Silicon.
 ## Commands
 
 ```text
-usage: zjar inspect <app.jar> [--main-class <name>]
-       zjar build <app.jar> -o <output> [--main-class <name>] [--opt none|speed]
+usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
+       zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
+                  [--opt none|speed]
        zjar --version
        zjar --help
 ```
@@ -56,6 +57,7 @@ status 0 and does not guarantee a successful build.
 | --- | --- |
 | `-o <output>` | Path of the executable. Required. |
 | `--main-class <name>` | Entry class, overriding the manifest's `Main-Class`. |
+| `--ownership <file>` | Which fields are weak and which classes never form a cycle: [[support#Ownership file]]. |
 | `--opt none` | No optimization. This is the default. |
 | `--opt speed` | Optimize with `-O2`. |
 
@@ -68,7 +70,7 @@ zjar build app.jar -o app --opt speed
 ```
 
 A failed build prints one error on stderr, creates no output file and leaves an existing one
-unchanged. The same JAR, zjar and toolchain give byte-identical executables.
+unchanged. The same JAR, ownership file, zjar and toolchain give byte-identical executables.
 
 ## From a JAR to a running program
 

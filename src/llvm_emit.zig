@@ -43,6 +43,8 @@ const object_code =
     \\declare noalias ptr @zjar_new_arrays(ptr, i32, ...) nounwind
     \\declare noalias ptr @zjar_new_object(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
+    \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
+    \\declare void @zjar_store_weak(ptr, ptr) nounwind
     \\declare void @zjar_uncaught_null(ptr) noreturn nounwind cold
     \\declare void @zjar_uncaught_index(i32, i32) noreturn nounwind cold
     \\declare void @zjar_uncaught_cast(ptr, ptr) noreturn nounwind cold
@@ -192,9 +194,9 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 }
 
 /// In a format string.
-const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr, i64, ptr }}";
+const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr, i64, ptr, i64 }}";
 /// Its size. The methods of a class follow (`program.Class.table`).
-const type_size = 64;
+const type_size = 72;
 
 /// The types of the objects that the program makes, as `struct type` in
 /// runtime.c, and those that they lead to.
@@ -202,11 +204,14 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     for (ir.classes, 0..) |class, i| {
         try w.print("@zjar_cn{d} = private constant [{d} x i8] ", .{ i, class.name.len + 1 });
         try writeText(w, class.name);
-        try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, class.references.len });
-        for (class.references, 0..) |offset, n| try w.print("{s}i32 {d}", .{ if (n == 0) "" else ", ", offset });
+        try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, class.references.len + class.weak.len });
+        for ([_][]const u32{ class.references, class.weak }, 0..) |offsets, list| for (offsets, 0..) |offset, n| {
+            const first = n == 0 and (list == 0 or class.references.len == 0);
+            try w.print("{s}i32 {d}", .{ if (first) "" else ", ", offset });
+        };
         try w.print("]\n@zjar_c{d} = internal constant {{ " ++ type_ty ++ ", [{d} x ptr] }} {{ " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, class.table.len, i, class.size });
         if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
-        try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d}, ptr null }}, [{d} x ptr] [", .{ class.references.len, i, i, class.table.len });
+        try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d}, ptr null, i64 {d} }}, [{d} x ptr] [", .{ class.references.len, i, i, class.weak.len, class.table.len });
         for (class.table, 0..) |func, n| {
             if (n != 0) try w.writeAll(", ");
             if (func) |at| try w.print("ptr @zjar_f{d}", .{at}) else try w.writeAll("ptr null");
@@ -221,7 +226,11 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (array.component) |component| try w.print("@zjar_t{d}", .{component}) else try w.writeAll("null");
         try w.print(", ptr null, i64 0, ptr null, i64 {d}, ptr ", .{ir.classes.len + i});
         if (array.holds) |check| try w.print("@zjar_xs{d}", .{check}) else try w.writeAll("null");
-        try w.writeAll(" }\n");
+        try w.writeAll(", i64 0 }\n");
+    }
+    for (ir.weak, 0..) |name, i| {
+        try w.print("@zjar_w{d} = private constant [{d} x i8] ", .{ i, name.len + 1 });
+        try writeText(w, name);
     }
     try w.writeAll("\n");
 }
@@ -487,6 +496,16 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
             .field_store => |a| {
                 try emitField(w, f, index, a);
                 try emitStore(w, f, a);
+            },
+            .weak_load => |a| {
+                try emitField(w, f, index, a);
+                try w.print("  %v{d} = call ptr @zjar_load_weak(ptr %e{d}, ptr @zjar_w{d})\n", .{ a.dst, a.message, a.field });
+            },
+            .weak_store => |a| {
+                try emitField(w, f, index, a);
+                try w.print("  call void @zjar_store_weak(ptr %e{d}, ptr ", .{a.message});
+                try writeVal(w, f, a.arg);
+                try w.writeAll(")\n");
             },
             .println => |p| {
                 try w.print("  call void @zjar_println_{s}({s} ", .{ @tagName(p.ty), tyName(p.ty) });

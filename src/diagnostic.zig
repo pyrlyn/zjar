@@ -80,6 +80,12 @@ pub fn kindOf(err: anyerror) Kind {
         error.SizeMismatch,
         error.CorruptDeflate,
         error.CrcMismatch,
+        // Ownership file (program.zig)
+        error.BadDeclaration,
+        error.NoSuchClass,
+        error.NoSuchField,
+        error.StaticField,
+        error.PrimitiveField,
         // Manifest (manifest.zig)
         error.InvalidHeader,
         error.InvalidHeaderName,
@@ -184,7 +190,9 @@ pub fn kindOf(err: anyerror) Kind {
 /// Where in the input. Slices are owned by whoever filled it in.
 pub const Location = struct {
     entry: ?[]const u8 = null,
-    /// 1-based line, for the manifest.
+    /// `entry` is a file next to the archive, not in it.
+    outside: bool = false,
+    /// 1-based line, for the manifest and the ownership file.
     line: ?usize = null,
     class_name: ?[]const u8 = null,
     member_name: ?[]const u8 = null,

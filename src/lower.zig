@@ -107,6 +107,10 @@ pub const Effect = union(enum) {
     /// As for arrays, but at `offset` bytes in an object.
     field_load: struct { dst: Value, elem: bytecode.Elem, object: Value, offset: u32, message: usize },
     field_store: struct { elem: bytecode.Elem, object: Value, offset: u32, arg: Value, message: usize, old: ?Value = null },
+    /// The same for a weak field. `dst` has a count of its own, and the field
+    /// takes none from `arg`. `field` is an index into `Ir.weak`.
+    weak_load: struct { dst: Value, object: Value, offset: u32, message: usize, field: usize },
+    weak_store: struct { object: Value, offset: u32, arg: Value, message: usize },
 };
 
 pub const Target = union(enum) {
@@ -181,6 +185,8 @@ pub const Ir = struct {
     classes: []const program.Class = &.{},
     arrays: []const program.Array = &.{},
     tests: []const program.Test = &.{},
+    /// Names of weak fields.
+    weak: []const []const u8 = &.{},
     inits: []const program.ClassInit = &.{},
     /// Runs before `main_func`.
     main_init: ?usize = null,
@@ -201,6 +207,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .classes = loaded.classes,
         .arrays = loaded.arrays,
         .tests = loaded.tests,
+        .weak = loaded.weak,
         .inits = loaded.inits,
         .main_init = loaded.main_init,
     };
@@ -356,6 +363,13 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const elem = field.elem();
                     const object = try popSlot(&stack);
                     const dst = try addVal(&vals, arena, .inst);
+                    if (field.weak) |weak| {
+                        try effects[bi].append(arena, .{ .weak_load = .{ .dst = dst, .object = object.v.?, .offset = field.offset, .message = messages.items.len, .field = weak } });
+                        try messages.append(arena, field.message);
+                        try stack.append(arena, .{ .v = dst, .count = .own });
+                        try counts.drop(object);
+                        continue;
+                    }
                     try effects[bi].append(arena, .{ .field_load = .{ .dst = dst, .elem = elem, .object = object.v.?, .offset = field.offset, .message = messages.items.len } });
                     try messages.append(arena, field.message);
                     try counts.pushLoaded(elem, dst);
@@ -363,6 +377,15 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                 },
                 .put_field => |field| {
                     const elem = field.elem();
+                    if (field.weak != null) {
+                        const held = try popSlot(&stack);
+                        const object = try popSlot(&stack);
+                        try effects[bi].append(arena, .{ .weak_store = .{ .object = object.v.?, .offset = field.offset, .arg = held.v orelse 0, .message = messages.items.len } });
+                        try messages.append(arena, field.message);
+                        try counts.drop(held);
+                        try counts.drop(object);
+                        continue;
+                    }
                     const arg = try counts.popStored(&vals, elem);
                     const old: ?Value = if (elem == .ref) try addVal(&vals, arena, .inst) else null;
                     const object = try popSlot(&stack);
