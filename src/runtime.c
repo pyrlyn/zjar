@@ -1187,6 +1187,23 @@ struct array *zjar_string_of_part(const struct array *chars, int32_t offset, int
     return string_from((const uint16_t *)chars->elements + offset, (size_t)count);
 }
 
+// The first of these numbers that is no character, or -1.
+int32_t zjar_no_character_at(const struct array *characters, int32_t offset, int32_t count) {
+    for (int32_t i = offset; i < offset + count; i++) {
+        if ((uint32_t)((const int32_t *)characters->elements)[i] > 0x10FFFF) return i;
+    }
+    return -1;
+}
+
+struct array *zjar_string_of_characters(const struct array *characters, int32_t offset, int32_t count) {
+    struct text text = {0};
+    for (int32_t i = offset; i < offset + count; i++) {
+        uint16_t units[2];
+        put(&text, units, (size_t)units_for(((const int32_t *)characters->elements)[i], units));
+    }
+    return string_of(&text);
+}
+
 bool zjar_joins_null(const struct array *delimiter, const struct array *strings) {
     for (int32_t i = 0; i < strings->length; i++) {
         if (((struct array **)strings->elements)[i] == NULL) return true;
@@ -1390,6 +1407,10 @@ struct builder *zjar_builder_append_float(struct builder *builder, float v) {
 struct builder *zjar_builder_append_double(struct builder *builder, double v) {
     zjar_text_double(v);
     return append_written(builder);
+}
+
+struct array *zjar_string_of_builder(const struct builder *builder) {
+    return string_from(units_in(builder), (size_t)builder->count);
 }
 
 struct array *zjar_builder_cut(const struct builder *builder, int32_t start, int32_t end, struct array *empty) {

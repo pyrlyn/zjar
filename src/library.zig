@@ -170,6 +170,8 @@ const starts: Op = static("-starts", "(Ljava/lang/String;Ljava/lang/String;I)Z")
 const index_of: Op = static("-index", "(Ljava/lang/String;Ljava/lang/String;I)I");
 const last_index_of: Op = static("-last", "(Ljava/lang/String;Ljava/lang/String;I)I");
 const begin_end: Op = static("-begin-end", "(III)V");
+const copy: Op = static("-copy", "(Ljava/lang/String;)Ljava/lang/String;");
+const no_character: Op = static("-no-character", "([III)I");
 const offset_count: Op = static("-offset-count", "(III)V");
 
 const missing: Native = .{ .fails = .{ .check = "zjar_is_nothing", .throw = "missing" } };
@@ -255,6 +257,21 @@ const search_methods = [_]Method{
         need(aload_3, "Cannot read the array length because \"dst\"") ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, aload_3 } ++ iload_4 ++
         [_]Op{ static("-copy", "(Ljava/lang/String;II[CI)V"), @"return" }) } },
     helper("-copy", "(Ljava/lang/String;II[CI)V", .{ .symbol = "zjar_string_copy" }),
+    // The constructors, as `Call.made` in bytecode.zig says. Each makes a new
+    // string, also an empty one.
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ empty, copy, areturn } } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "(Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot read field \"value\" because \"original\"") ++ [_]Op{ copy, areturn }) } },
+    helper("-copy", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_of_chars" }),
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([C)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, static("valueOf", "([C)Ljava/lang/String;"), areturn } } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("valueOf", "([CII)Ljava/lang/String;"), areturn } } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([III)Ljava/lang/String;", .body = .{ .code = [_]Op{ iload_1, iload_2 } ++
+        need(aload_0, "Cannot read the array length because \"codePoints\"") ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, no_character, branch(iflt, 0) } ++
+        new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ aload_0, aload_0, iload_1, iload_2, no_character, iaload, valueOfInt }) ++
+        [_]Op{ athrow, target(0), aload_0, iload_1, iload_2, static("-characters", "([III)Ljava/lang/String;"), areturn } } },
+    helper("-no-character", "([III)I", .{ .symbol = "zjar_no_character_at" }),
+    helper("-characters", "([III)Ljava/lang/String;", .{ .symbol = "zjar_string_of_characters" }),
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "(Ljava/lang/StringBuilder;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.AbstractStringBuilder.getValue()\" because \"asb\"") ++ [_]Op{ static("-built", "(Ljava/lang/StringBuilder;)Ljava/lang/String;"), areturn }) } },
+    helper("-built", "(Ljava/lang/StringBuilder;)Ljava/lang/String;", .{ .symbol = "zjar_string_of_builder" }),
     .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([C)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, static("valueOf", "([C)Ljava/lang/String;"), areturn } } },
     .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("valueOf", "([CII)Ljava/lang/String;"), areturn } } },
     .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_1, iload_2 } ++
@@ -289,6 +306,9 @@ const sequence_methods = [_]Method{
         aload_0, .{ .interface = .{ .class = sequence, .name = "length", .descriptor = "()I" } }, branch(ifne, 0), iconst_1, ireturn, target(0), iconst_0, ireturn,
     } } },
 };
+
+/// Makes the string for a constructor of `String`.
+pub const make_string = "-new";
 
 /// The units are a string that no program sees, with room for more than the
 /// count. runtime.c changes both.
@@ -754,6 +774,7 @@ const iload_4: [2]Op = .{ .{ .byte = 0x15 }, .{ .byte = 4 } };
 const astore_0: Op = .{ .byte = 0x4b };
 const aaload: Op = .{ .byte = 0x32 };
 const aastore: Op = .{ .byte = 0x53 };
+const iaload: Op = .{ .byte = 0x2e };
 const iadd: Op = .{ .byte = 0x60 };
 const castore: Op = .{ .byte = 0x55 };
 const istore_2: Op = .{ .byte = 0x3d };

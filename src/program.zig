@@ -1601,6 +1601,11 @@ fn findMethod(world: *const Classes, start: usize, name: []const u8, descriptor:
 /// superclass or an interface of the named class, unless it is a constructor,
 /// and both must be accessible to the caller.
 fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
+    if (call.made != null) {
+        const arguments = call.descriptor[0 .. call.descriptor.len - 1];
+        const descriptor = try std.mem.concat(world.arena, u8, &.{ arguments, "Ljava/lang/String;" });
+        return findMethod(world, world.find(library.string).?, library.make_string, descriptor) orelse error.UnsupportedInvoke;
+    }
     const caller = &world.list[caller_index].cf;
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;

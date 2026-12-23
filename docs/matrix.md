@@ -93,7 +93,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `CharSequence` and `Comparable` | tested | [[support#Strings]]. Without `chars` and `codePoints` |
 | `+` with a string | tested | [[support#Text of values]]. Of primitive types, `String` and other objects |
 | `StringBuilder` | tested | [[support#StringBuilder]]. Without the code point methods. `StringBuffer` is unsupported |
-| Constructors of `String`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
+| Constructors of `String` from text, `char[]`, code points and `StringBuilder` | tested | [[support#Strings]] |
+| Constructors of `String` from `byte[]`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `getClass`, `clone`, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |

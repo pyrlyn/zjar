@@ -453,7 +453,9 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
 
-Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split` and `format`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 #### StringBuilder
 

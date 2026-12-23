@@ -445,6 +445,13 @@ pub const Call = struct {
     init: ?Init = null,
     /// As in `Access`. Not for a static method or a constructor.
     message: []const u8 = "",
+    /// Only for a constructor of `String`.
+    made: ?Made = null,
+
+    /// A string cannot change, and its size depends on the arguments. So `new`
+    /// pushes null, and a static method of library.zig makes the string for
+    /// the constructor. These locals and stack slots get it.
+    pub const Made = struct { locals: []const usize, stack: []const usize };
 
     /// The object is below the arguments, except for a static method.
     /// `special` is `invokespecial` of a method.
@@ -1399,7 +1406,12 @@ fn exec(
         0x99...0xa6, 0xc6, 0xc7 => {
             const cond = condOf(in.op);
             for (0..cond.pops()) |_| {
-                if (cond.ofRefs()) _ = try w.popReference() else try w.popInt();
+                if (!cond.ofRefs()) {
+                    try w.popInt();
+                    continue;
+                }
+                // `Call.made`: the program would see the null.
+                if (isNewString(cf, code, try w.popReference())) return mark(spot, code, in, error.UnsupportedType);
             }
             return .{ .branch = .{ .cond = cond, .target = in.target orelse return mark(spot, code, in, error.BadBranchTarget) } };
         },
@@ -1478,6 +1490,7 @@ fn exec(
                 if (std.meta.eql(ty.*, made)) ty.* = .top;
             }
             try w.push(made);
+            if (isNewString(cf, code, made)) return .null;
             return .{ .new_object = .{ .class_name = name } };
         },
         0xc0, 0xc1 => {
@@ -1521,15 +1534,19 @@ fn exec(
                 },
                 else => return mark(spot, code, in, error.BadStack),
             };
-            for ([_][]Ty{ locals, stack[0..depth.*] }) |types| for (types) |*ty| {
-                if (std.meta.eql(ty.*, object)) ty.* = .{ .object = made };
+            const is_string = isNewString(cf, code, object);
+            var slots: [2]std.ArrayList(usize) = .{ .empty, .empty };
+            for ([_][]Ty{ locals, stack[0..depth.*] }, &slots) |types, *found| for (types, 0..) |*ty, slot| {
+                if (!std.meta.eql(ty.*, object)) continue;
+                ty.* = .{ .object = made };
+                if (is_string) try found.append(arena, slot);
             };
             // The constructor of `Object` does nothing.
             if (std.mem.eql(u8, m.class_name, "java/lang/Object")) {
                 if (!std.mem.eql(u8, m.descriptor, "()V")) return mark(spot, code, in, error.UnresolvedMethod);
                 return .{ .shuffle = .pop };
             }
-            return .{ .call = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = .constructor } };
+            return .{ .call = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = .constructor, .made = if (is_string) .{ .locals = slots[0].items, .stack = slots[1].items } else null } };
         },
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
@@ -1868,6 +1885,12 @@ fn intConstant(
         .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
         else => mark(spot, code, in, error.BadConstant),
     };
+}
+
+/// Whether this is what `new` of `String` pushed, before the constructor ran.
+fn isNewString(cf: *const classfile.ClassFile, code: classfile.Code, ty: Ty) bool {
+    if (ty != .uninit) return false;
+    return std.mem.eql(u8, classNameAt(cf, std.mem.readInt(u16, code.code[ty.uninit + 1 ..][0..2], .big)) orelse "", "java/lang/String");
 }
 
 fn classNameAt(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
