@@ -5,7 +5,8 @@ public final class Main {
     static final String COMMA = ",";
     static final String[] TEXTS = {
         "", ",", ",,", "a", "ab", "a,b", ",a,,b,,", " a , b;c  ", "a.b|c\\d", "aab ab b", "x\ty\nz\r\n\u000b\f", "12+3*-4/x",
-        "[a]{b}", "caf\u00e9 \u00fc\u00e8", "\u20ac1 \ud83d\ude00b", "a\ude00\ud83d,\u2028\u0085", "one two  three", "c-a-b^&|(", "aaaa"
+        "[a]{b}", "caf\u00e9 \u00fc\u00e8", "\u20ac1 \ud83d\ude00b", "a\ude00\ud83d,\u2028\u0085", "one two  three", "c-a-b^&|(", "aaaa",
+        "0 9\u0000A\u0003Z az_/:@[`{"
     };
 
     static void text(String s, String x) {
@@ -249,6 +250,12 @@ public final class Main {
         text(s, s.replaceAll("[a&b|(]", "<>"));
         text(s, s.replaceAll("[a&b|(]", ""));
         text(s, s.replaceFirst("[a&b|(]", "\u00e9"));
+        System.out.println("[0-5] " + s.matches("[\u0000-\u0005]"));
+        parts(s, s.split("[\u0000-\u0005]"));
+        parts(s, s.split("[\u0000-\u0005]", limit));
+        text(s, s.replaceAll("[\u0000-\u0005]", "<>"));
+        text(s, s.replaceAll("[\u0000-\u0005]", ""));
+        text(s, s.replaceFirst("[\u0000-\u0005]", "\u00e9"));
     }
 
     static int calls;
