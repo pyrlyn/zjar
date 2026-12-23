@@ -778,13 +778,17 @@ head -c 200 "$jars/first.jar" >"$jars/broken.jar"
 perl -0777 -pe 's/seen in first/seen in third/' "$jars/first.jar" >"$jars/bad-crc.jar"
 head -c 40 "$paths/first/lib/Answer.class" >"$paths/bad-classes/lib/Answer.class"
 library_jar bad-class.jar "$paths/bad-classes"
+# As javac wrote them for Java 8. For Java 6 only the version differs.
+# shellcheck disable=SC2046
+javac --release 8 -d "$paths/java-8" $(find "$sources/first" -name '*.java')
+library_jar java-8.jar "$paths/java-8"
 cp -R "$paths/first" "$paths/old"
-perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/first/lib/Answer.class" >"$paths/old/lib/Answer.class"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/Answer.class" >"$paths/old/lib/Answer.class"
 library_jar old.jar "$paths/old"
 library_jar sealed-own.jar "$paths/own" 'Sealed: true'
 library_jar sealed-app.jar "$paths/app" 'Main-Class: com.example.Main' 'Sealed: true'
 cp -R "$paths/first" "$paths/old-named"
-perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/first/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
 library_jar old-named.jar "$paths/old-named"
 cp -R "$paths/first" "$paths/wrong/lib"
 cp "$paths/first/lib/More.class" "$paths/wrong/lib/Answer.class"
@@ -851,7 +855,7 @@ EOF
     fi
 }
 set --
-for name in $(sed -n 's/^\([a-z-]*\)|.*/\1/p' "$sources/cases.txt"); do
+for name in $(sed -n 's/^\([^#|]*\)|.*/\1/p' "$sources/cases.txt"); do
     mkdir "$paths/case-$name"
     set -- "$@" "$paths/case-$name"
 done
