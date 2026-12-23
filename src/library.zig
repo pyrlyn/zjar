@@ -52,9 +52,6 @@ const Method = struct {
         code: []const Op,
         abstract,
     },
-    /// Where the branches in the code lead, in order: with locals of the types
-    /// at the start and an empty stack.
-    frames: []const u8 = &.{},
     /// A call that can only reach this method does this instead, and so does
     /// not count its arguments.
     direct: ?Native = null,
@@ -68,7 +65,11 @@ const Op = union(enum) {
     /// Of the class with this name, or of this one.
     field: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     class: struct { opcode: u8, name: []const u8 },
-    branch: struct { opcode: u8, offset: i16 },
+    /// To the target with this number. There the locals have the types that
+    /// they had at the start, and the stack is empty.
+    branch: struct { opcode: u8, to: u8 },
+    /// Of branches. No instruction.
+    target: u8,
     /// Of the class with this name, or of this one.
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     /// `invokeinterface` of a method without arguments.
@@ -150,13 +151,12 @@ const string_methods = wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aloa
         .flags = acc.public | acc.static,
         .name = "valueOf",
         .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;",
-        .frames = &.{8},
         .body = .{
             .code = &.{
-                aload_0,               .{ .branch = .{ .opcode = 0xc7, .offset = 7 } }, // ifnonnull
-                .{ .string = "null" }, areturn,
-                aload_0,               .{ .call = .{ .opcode = 0xb6, .class = object, .name = "toString", .descriptor = "()Ljava/lang/String;" } },
-                areturn,
+                aload_0,                                                                                                     branch(ifnonnull, 0),
+                .{ .string = "null" },                                                                                       areturn,
+                target(0),                                                                                                   aload_0,
+                .{ .call = .{ .opcode = 0xb6, .class = object, .name = "toString", .descriptor = "()Ljava/lang/String;" } }, areturn,
             },
         },
     },
@@ -207,7 +207,7 @@ const search_methods = [_]Method{
     .{ .name = "isBlank", .descriptor = "()Z", .body = .{ .native = .{ .symbol = "zjar_string_is_blank" } } },
 
     .{ .name = "startsWith", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"String.length()\" because \"prefix\"") ++ [_]Op{ iconst_0, starts, ireturn }) } },
-    .{ .name = "startsWith", .descriptor = "(Ljava/lang/String;I)Z", .frames = &.{6}, .body = .{ .code = &([_]Op{ iload_2, branch(ifge, 5), iconst_0, ireturn, aload_0 } ++ need(aload_1, "Cannot invoke \"String.length()\" because \"prefix\"") ++ [_]Op{ iload_2, starts, ireturn }) } },
+    .{ .name = "startsWith", .descriptor = "(Ljava/lang/String;I)Z", .body = .{ .code = &([_]Op{ iload_2, branch(ifge, 0), iconst_0, ireturn, target(0), aload_0 } ++ need(aload_1, "Cannot invoke \"String.length()\" because \"prefix\"") ++ [_]Op{ iload_2, starts, ireturn }) } },
     .{ .name = "endsWith", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"String.length()\" because \"suffix\"") ++ [_]Op{ aload_0, length, aload_1, length, isub, starts, ireturn }) } },
     helper("-starts", "(Ljava/lang/String;Ljava/lang/String;I)Z", .{ .symbol = "zjar_string_starts" }),
     .{ .name = "regionMatches", .descriptor = "(ILjava/lang/String;II)Z", .body = .{ .code = &([_]Op{ aload_0, iload_1 } ++ need(aload_2, "Cannot read field \"value\" because \"other\"") ++ [_]Op{iload_3} ++ iload_4 ++ [_]Op{ static("-matches", "(Ljava/lang/String;ILjava/lang/String;II)Z"), ireturn }) } },
@@ -225,8 +225,8 @@ const search_methods = [_]Method{
     .{ .name = "lastIndexOf", .descriptor = "(Ljava/lang/String;)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"tgtStr\"") ++ [_]Op{ aload_0, length, last_index_of, ireturn }) } },
     .{ .name = "lastIndexOf", .descriptor = "(Ljava/lang/String;I)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"tgtStr\"") ++ [_]Op{ iload_2, last_index_of, ireturn }) } },
     helper("-last", "(Ljava/lang/String;Ljava/lang/String;I)I", .{ .symbol = "zjar_string_last_index" }),
-    .{ .name = "contains", .descriptor = "(Ljava/lang/CharSequence;)Z", .frames = &.{22}, .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"s\"") ++ [_]Op{
-        sequence_text, .{ .call = .{ .opcode = 0xb6, .name = "indexOf", .descriptor = "(Ljava/lang/String;)I" } }, branch(iflt, 5), iconst_1, ireturn, iconst_0, ireturn,
+    .{ .name = "contains", .descriptor = "(Ljava/lang/CharSequence;)Z", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"s\"") ++ [_]Op{
+        sequence_text, .{ .call = .{ .opcode = 0xb6, .name = "indexOf", .descriptor = "(Ljava/lang/String;)I" } }, branch(iflt, 0), iconst_1, ireturn, target(0), iconst_0, ireturn,
     }) } },
 
     .{ .name = "replace", .descriptor = "(CC)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_replace_char" } } },
@@ -241,9 +241,9 @@ const search_methods = [_]Method{
         empty, static("-replaced", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn,
     }) } },
     helper("-replaced", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_replace" }),
-    .{ .name = "repeat", .descriptor = "(I)Ljava/lang/String;", .frames = &.{22}, .body = .{ .code = [_]Op{ iload_1, branch(ifge, 21) } ++
+    .{ .name = "repeat", .descriptor = "(I)Ljava/lang/String;", .body = .{ .code = [_]Op{ iload_1, branch(ifge, 0) } ++
         new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ .{ .string = "count is negative: " }, iload_1, valueOfInt, .{ .call = .{ .opcode = 0xb6, .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;" } } }) ++ [_]Op{
-        athrow, aload_0, iload_1, empty, static("-repeated", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;"), areturn,
+        athrow, target(0), aload_0, iload_1, empty, static("-repeated", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;"), areturn,
     } } },
     helper("-repeated", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_repeat" }),
 
@@ -266,10 +266,10 @@ const search_methods = [_]Method{
         areturn,
     }) } },
     // The texts of the elements from this index on.
-    .{ .flags = acc.private | acc.static, .name = "-texts", .descriptor = "([Ljava/lang/String;[Ljava/lang/CharSequence;I)[Ljava/lang/String;", .frames = &.{ 0, 8 }, .body = .{ .code = &.{
-        iload_2, aload_1, arraylength, branch(if_icmplt, 5), aload_0,           areturn,
-        aload_0, iload_2, aload_1,     iload_2,              aaload,            .{ .call = .{ .opcode = 0xb8, .name = "valueOf", .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;" } },
-        aastore, iinc,    slot_2,      by_1,                 branch(goto, -20),
+    .{ .flags = acc.private | acc.static, .name = "-texts", .descriptor = "([Ljava/lang/String;[Ljava/lang/CharSequence;I)[Ljava/lang/String;", .body = .{ .code = &.{
+        target(0), iload_2, aload_1,         arraylength, branch(if_icmplt, 1), aload_0,                                                                                                     areturn, target(1),
+        aload_0,   iload_2, aload_1,         iload_2,     aaload,               .{ .call = .{ .opcode = 0xb8, .name = "valueOf", .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;" } }, aastore, iinc,
+        slot_2,    by_1,    branch(goto, 0),
     } } },
     helper("-join", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_join", .fails = .{ .check = "zjar_joins_null", .throw = "join" } }),
 };
@@ -283,8 +283,8 @@ const sequence_methods = [_]Method{
     .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
     .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .abstract },
-    .{ .name = "isEmpty", .descriptor = "()Z", .frames = &.{11}, .body = .{ .code = &.{
-        aload_0, .{ .interface = .{ .class = sequence, .name = "length", .descriptor = "()I" } }, branch(ifne, 5), iconst_1, ireturn, iconst_0, ireturn,
+    .{ .name = "isEmpty", .descriptor = "()Z", .body = .{ .code = &.{
+        aload_0, .{ .interface = .{ .class = sequence, .name = "length", .descriptor = "()I" } }, branch(ifne, 0), iconst_1, ireturn, target(0), iconst_0, ireturn,
     } } },
 };
 
@@ -369,13 +369,12 @@ const throwable_methods = [_]Method{
         .flags = acc.private | acc.static,
         .name = "-describe",
         .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;",
-        .frames = &.{6},
         .body = .{
             .code = &.{
-                aload_0,     .{ .branch = .{ .opcode = 0xc7, .offset = 5 } }, // ifnonnull
-                aconst_null, areturn,
-                aload_0,     .{ .call = .{ .opcode = 0xb6, .name = "toString", .descriptor = "()Ljava/lang/String;" } },
-                areturn,
+                aload_0,                                                                                    branch(ifnonnull, 0),
+                aconst_null,                                                                                areturn,
+                target(0),                                                                                  aload_0,
+                .{ .call = .{ .opcode = 0xb6, .name = "toString", .descriptor = "()Ljava/lang/String;" } }, areturn,
             },
         },
     },
@@ -396,39 +395,39 @@ const throwable_methods = [_]Method{
         aload_1,                                                                                                                     static("-cause", "(Ljava/lang/Throwable;Ljava/lang/String;)V"),
         @"return",
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-each", .descriptor = "(L" ++ suppressed ++ ";Ljava/lang/String;)V", .frames = &.{ 0, 5 }, .body = .{ .code = &.{
-        aload_0,                  branch(ifnonnull, 4),          @"return",
-        aload_0,                  ofSuppressed(0xb4, exception), .{ .string = "Suppressed: " },
-        aload_1,                  enclosed,                      aload_0,
-        ofSuppressed(0xb4, next), astore_0,                      branch(goto, -21),
+    .{ .flags = acc.private | acc.static, .name = "-each", .descriptor = "(L" ++ suppressed ++ ";Ljava/lang/String;)V", .body = .{ .code = &.{
+        target(0), aload_0,         branch(ifnonnull, 1),          @"return",
+        target(1), aload_0,         ofSuppressed(0xb4, exception), .{ .string = "Suppressed: " },
+        aload_1,   enclosed,        aload_0,                       ofSuppressed(0xb4, next),
+        astore_0,  branch(goto, 0),
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-cause", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;)V", .frames = &.{5}, .body = .{ .code = &.{
-        aload_0,  branch(ifnonnull, 4),         @"return",
-        aload_0,  .{ .string = "Caused by: " }, aload_1,
-        enclosed, @"return",
+    .{ .flags = acc.private | acc.static, .name = "-cause", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;)V", .body = .{ .code = &.{
+        aload_0,   branch(ifnonnull, 0), @"return",
+        target(0), aload_0,              .{ .string = "Caused by: " },
+        aload_1,   enclosed,             @"return",
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-enclosed", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", .frames = &.{23}, .body = .{ .code = &.{
-        aload_0,    seen,      branch(ifeq, 19),
-        iconst_1,   aload_2,   aload_1,
-        aload_0,    text_of,   iconst_1,
-        line,       iconst_1,  write_text,
-        @"return",  iconst_1,  aload_2,
-        aload_1,    aload_0,   text_of,
-        iconst_0,   line,      iconst_1,
-        write_text, aload_0,   aload_2,
-        rest,       @"return",
+    .{ .flags = acc.private | acc.static, .name = "-enclosed", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", .body = .{ .code = &.{
+        aload_0,   seen,       branch(ifeq, 0),
+        iconst_1,  aload_2,    aload_1,
+        aload_0,   text_of,    iconst_1,
+        line,      iconst_1,   write_text,
+        @"return", target(0),  iconst_1,
+        aload_2,   aload_1,    aload_0,
+        text_of,   iconst_0,   line,
+        iconst_1,  write_text, aload_0,
+        aload_2,   rest,       @"return",
     } } },
     // Whether this was called with the exception before.
     helper("-seen", "(Ljava/lang/Throwable;)Z", .{ .symbol = "zjar_seen" }),
     helper("-line", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;", .{ .symbol = "zjar_report_line" }),
-    .{ .name = "initCause", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .frames = &.{ 13, 26 }, .body = .{ .code = &.{
-        aload_0,               field(0xb4, has_cause),                        branch(ifeq, 9),
-        aload_0,               aload_1,                                       static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
-        athrow,                aload_1,                                       aload_0,
-        branch(if_acmpne, 11), .{ .string = "Self-causation not permitted" }, aload_0,
-        itself,                athrow,                                        aload_0,
-        aload_1,               set_cause,                                     aload_0,
-        areturn,
+    .{ .name = "initCause", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .body = .{ .code = &.{
+        aload_0,   field(0xb4, has_cause), branch(ifeq, 0),
+        aload_0,   aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
+        athrow,    target(0),              aload_1,
+        aload_0,   branch(if_acmpne, 1),   .{ .string = "Self-causation not permitted" },
+        aload_0,   itself,                 athrow,
+        target(1), aload_0,                aload_1,
+        set_cause, aload_0,                areturn,
     } } },
     // The cause, which only a constructor or `initCause` sets.
     .{ .flags = acc.private, .name = "-set", .descriptor = "(Ljava/lang/Throwable;)V", .body = .{ .code = &.{
@@ -436,39 +435,43 @@ const throwable_methods = [_]Method{
         aload_0,   iconst_1, field(0xb5, has_cause),
         @"return",
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .frames = &.{9}, .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 8) } ++ fill ++ [_]Op{@"return"}) } },
+    .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 0) } ++ fill ++ [_]Op{ target(0), @"return" }) } },
     .{ .flags = acc.private | acc.static, .name = "-overwritten", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;", .body = .{
         .code = new("java/lang/IllegalStateException", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &.{ aload_1, static("-said", "(Ljava/lang/Throwable;)Ljava/lang/String;"), static("-overwrite", "(Ljava/lang/String;)Ljava/lang/String;"), aload_0 }) ++ [_]Op{areturn},
     } },
-    .{ .flags = acc.private | acc.static, .name = "-said", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;", .frames = &.{8}, .body = .{ .code = &.{
-        aload_0, branch(ifnonnull, 7), .{ .string = "a null" }, areturn,
+    .{ .flags = acc.private | acc.static, .name = "-said", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, branch(ifnonnull, 0), .{ .string = "a null" }, areturn, target(0),
         aload_0, text_of,              areturn,
     } } },
     helper("-overwrite", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_overwrite" }),
     .{ .flags = acc.private | acc.static, .name = "-itself", .descriptor = "(Ljava/lang/String;Ljava/lang/Throwable;)Ljava/lang/IllegalArgumentException;", .body = .{
         .code = new("java/lang/IllegalArgumentException", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &.{ aload_0, aload_1 }) ++ [_]Op{areturn},
     } },
-    .{ .flags = acc.public | acc.final, .name = "addSuppressed", .descriptor = "(Ljava/lang/Throwable;)V", .frames = &.{ 13, 28, 36 }, .body = .{
+    .{ .flags = acc.public | acc.final, .name = "addSuppressed", .descriptor = "(Ljava/lang/Throwable;)V", .body = .{
         .code = [_]Op{
-            aload_1,                                         aload_0, branch(if_acmpne, 11),
-            .{ .string = "Self-suppression not permitted" }, aload_1, itself,
-            athrow,                                          aload_1, branch(ifnonnull, 14),
+            aload_1,                                         aload_0,   branch(if_acmpne, 0),
+            .{ .string = "Self-suppression not permitted" }, aload_1,   itself,
+            athrow,                                          target(0), aload_1,
+            branch(ifnonnull, 1),
         } ++ new("java/lang/NullPointerException", "(Ljava/lang/String;)V", &.{.{ .string = "Cannot suppress a null exception." }}) ++ [_]Op{
             athrow,
+            target(1),
             aload_0,
             field(0xb4, unsuppressing),
-            branch(ifeq, 4),
+            branch(ifeq, 2),
             @"return",
+            target(2),
             aload_0,
         } ++ new(suppressed, "(Ljava/lang/Throwable;)V", &.{aload_1}) ++ [_]Op{ static("-link", "(Ljava/lang/Throwable;L" ++ suppressed ++ ";)V"), @"return" },
     } },
-    .{ .flags = acc.private | acc.static, .name = "-link", .descriptor = "(Ljava/lang/Throwable;L" ++ suppressed ++ ";)V", .frames = &.{18}, .body = .{ .code = &.{
-        aload_0,   field(0xb4, first),       branch(ifnonnull, 14),
-        aload_0,   aload_1,                  field(0xb5, first),
-        aload_0,   aload_1,                  field(0xb5, last),
-        @"return", aload_0,                  field(0xb4, last),
-        aload_1,   ofSuppressed(0xb5, next), aload_0,
-        aload_1,   field(0xb5, last),        @"return",
+    .{ .flags = acc.private | acc.static, .name = "-link", .descriptor = "(Ljava/lang/Throwable;L" ++ suppressed ++ ";)V", .body = .{ .code = &.{
+        aload_0,           field(0xb4, first), branch(ifnonnull, 0),
+        aload_0,           aload_1,            field(0xb5, first),
+        aload_0,           aload_1,            field(0xb5, last),
+        @"return",         target(0),          aload_0,
+        field(0xb4, last), aload_1,            ofSuppressed(0xb5, next),
+        aload_0,           aload_1,            field(0xb5, last),
+        @"return",
     } } },
     .{ .flags = acc.public | acc.final, .name = "getSuppressed", .descriptor = "()[Ljava/lang/Throwable;", .body = .{ .code = &.{
         aload_0, static("-count", "(Ljava/lang/Throwable;)I"),                                             .{ .class = .{ .opcode = 0xbd, .name = throwable } },
@@ -525,8 +528,12 @@ fn new(comptime class_name: []const u8, comptime descriptor: []const u8, comptim
     return [_]Op{ .{ .class = .{ .opcode = 0xbb, .name = class_name } }, dup } ++ args ++ [_]Op{.{ .call = .{ .opcode = 0xb7, .class = class_name, .name = "<init>", .descriptor = descriptor } }};
 }
 
-fn branch(opcode: u8, offset: i16) Op {
-    return .{ .branch = .{ .opcode = opcode, .offset = offset } };
+fn branch(opcode: u8, to: u8) Op {
+    return .{ .branch = .{ .opcode = opcode, .to = to } };
+}
+
+fn target(number: u8) Op {
+    return .{ .target = number };
 }
 const ifeq = 0x99;
 const ifne = 0x9a;
@@ -632,10 +639,11 @@ const assertion_methods = [_]Method{
         static("-cause", "(Ljava/lang/Throwable;Ljava/lang/Object;)V"),
         @"return",
     } } },
-    .{ .flags = acc.private | acc.static, .name = "-cause", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Object;)V", .frames = &.{16}, .body = .{ .code = &.{
-        aload_1,    .{ .class = .{ .opcode = 0xc1, .name = throwable } }, branch(ifeq, 12),
+    .{ .flags = acc.private | acc.static, .name = "-cause", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Object;)V", .body = .{ .code = &.{
+        aload_1,    .{ .class = .{ .opcode = 0xc1, .name = throwable } }, branch(ifeq, 0),
         aload_0,    aload_1,                                              .{ .class = .{ .opcode = 0xc0, .name = throwable } },
-        init_cause, pop,                                                  @"return",
+        init_cause, pop,                                                  target(0),
+        @"return",
     } } },
 } ++ assertionOf("Z", iload_1) ++ assertionOf("C", iload_1) ++ assertionOf("I", iload_1) ++ assertionOf("J", lload_1) ++ assertionOf("F", fload_1) ++ assertionOf("D", dload_1);
 
@@ -766,29 +774,18 @@ const Writer = struct {
             .attributes = &.{},
             .code = switch (m.body) {
                 .native, .abstract => null,
-                .code => |ops| .{
-                    .max_stack = 6,
-                    .max_locals = @intCast(slots),
-                    .code = try w.instructions(ops),
-                    .code_offset = 0,
-                    .exception_table = &.{},
-                    .attributes = &.{},
-                    .stack_map_table = if (m.frames.len != 0) try w.frames(m.frames) else null,
-                },
+                .code => |ops| try w.code(ops, @intCast(slots)),
             },
         };
     }
 
-    fn frames(w: *Writer, at: []const u8) ![]const u8 {
-        const out = try w.arena.alloc(u8, 2 + at.len);
-        out[0..2].* = .{ 0, @intCast(at.len) };
-        for (at, out[2..], 0..) |offset, *delta, i| delta.* = if (i == 0) offset else offset - at[i - 1] - 1;
-        for (out[2..]) |delta| std.debug.assert(delta < 64); // same_frame
-        return out;
-    }
-
-    fn instructions(w: *Writer, ops: []const Op) ![]const u8 {
+    fn code(w: *Writer, ops: []const Op, slots: u16) !classfile.Code {
         var out: std.ArrayList(u8) = .empty;
+        var targets: [8]usize = undefined;
+        var branches: std.ArrayList(struct { at: usize, to: u8 }) = .empty;
+        var frames: std.ArrayList(u8) = .empty;
+        var frame_count: u16 = 0;
+        var after_frame: usize = 0;
         for (ops) |op| {
             const opcode, const constant = switch (op) {
                 .byte => |byte| {
@@ -798,8 +795,18 @@ const Writer = struct {
                 .string => |text| .{ 0x13, classfile.Constant{ .string = try w.add(.{ .utf8 = text }) } },
                 .class => |c| .{ c.opcode, classfile.Constant{ .class = try w.add(.{ .utf8 = c.name }) } },
                 .branch => |b| {
-                    const offset: u16 = @bitCast(b.offset);
-                    try out.appendSlice(w.arena, &.{ b.opcode, @intCast(offset >> 8), @truncate(offset) });
+                    try branches.append(w.arena, .{ .at = out.items.len, .to = b.to });
+                    try out.appendSlice(w.arena, &.{ b.opcode, 0, 0 });
+                    continue;
+                },
+                .target => |number| {
+                    const at = out.items.len;
+                    targets[number] = at;
+                    // `same_frame` or `same_frame_extended`.
+                    const delta: u16 = @intCast(at - after_frame);
+                    if (delta < 64) try frames.append(w.arena, @intCast(delta)) else try frames.appendSlice(w.arena, &.{ 251, @intCast(delta >> 8), @truncate(delta) });
+                    frame_count += 1;
+                    after_frame = at + 1;
                     continue;
                 },
                 .field => |f| .{ f.opcode, classfile.Constant{ .fieldref = try w.member(f.class orelse w.name, f.name, f.descriptor) } },
@@ -813,7 +820,20 @@ const Writer = struct {
             const index = try w.add(constant);
             try out.appendSlice(w.arena, &.{ opcode, @intCast(index >> 8), @truncate(index) });
         }
-        return out.items;
+        for (branches.items) |b| {
+            const offset = @as(i64, @intCast(targets[b.to])) - @as(i64, @intCast(b.at));
+            std.mem.writeInt(i16, out.items[b.at + 1 ..][0..2], @intCast(offset), .big);
+        }
+        const count: [2]u8 = .{ @intCast(frame_count >> 8), @truncate(frame_count) };
+        return .{
+            .max_stack = 6,
+            .max_locals = slots,
+            .code = out.items,
+            .code_offset = 0,
+            .exception_table = &.{},
+            .attributes = &.{},
+            .stack_map_table = if (frame_count != 0) try std.mem.concat(w.arena, u8, &.{ &count, frames.items }) else null,
+        };
     }
 
     fn member(w: *Writer, class_name: []const u8, name: []const u8, descriptor: []const u8) !classfile.MemberRef {
