@@ -515,6 +515,7 @@ These are refused:
 
 - An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
 - Methods of JDK classes that this page does not name, and [some of `java/lang/Object`](#methods-of-object) (`UnsupportedInvoke`).
+- A call that names an exception class of the program and finds only a default method of an interface of the program (`UnsupportedInvoke`): `Throwable` could have a method that zjar does not know, and Java would call that one. A call that names the interface works.
 - A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
 The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
@@ -651,6 +652,20 @@ The tests of the other methods are the fixtures [`library/characters`](../fixtur
 `java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. `deepEquals` compares arrays as [`Arrays.deepEquals`](#methods-for-arrays) does.
 
 The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusal `objects-hash` in [fixtures/negative](../fixtures/negative/).
+
+### Random numbers
+
+`java/util/Random` gives the numbers that Java gives for the same seed: `nextInt` and `nextLong` without and with a bound or a range, `nextBoolean`, `nextFloat`, `nextDouble`, `nextGaussian` and `nextBytes`. A subclass can override each of them, and also `setSeed` and `next`, which the others call as often and in the same order as in Java. `Random()` takes its seed from the random numbers of macOS.
+
+`java/util/random/RandomGenerator` is the interface with the methods for bounds and ranges. A class or a lambda that gives `nextLong` gets the others from it.
+
+These are refused:
+
+- `ints`, `longs` and `doubles`, because there are no streams.
+- `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
+- `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
+
+The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
 ### Methods for arrays
 

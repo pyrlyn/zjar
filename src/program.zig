@@ -1857,11 +1857,13 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
         // Java has more of them than library.zig, which has all that an
         // interface inherits.
         const misses = missesMethods(world, class_index, call.how == .constructor);
-        if (misses and !call.interface) return error.UnsupportedInvoke;
-        if (call.how == .constructor) return error.UnresolvedMethod;
+        if (call.how == .constructor) return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
         if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
         const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
-        break :found above.only orelse above.any orelse return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
+        const inherited = above.only orelse above.any orelse return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
+        // A test in library.zig says which classes do not have their own one.
+        if (misses and !call.interface and !world.list[inherited.class_index].library) return error.UnsupportedInvoke;
+        break :found inherited;
     };
     if (call.how == .constructor and found.class_index != class_index) return error.UnresolvedMethod;
     const cf = &world.list[found.class_index].cf;
