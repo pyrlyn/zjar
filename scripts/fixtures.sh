@@ -231,7 +231,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -639,7 +639,7 @@ BadDeclaration|com/example/Main$Node.previous:Lcom/example/Main$Node;
 BadDeclaration|acyclic [Lcom/example/Main$Node
 NoSuchClass|com/example/Gone.previous:Lcom/example/Main$Node; weak
 NoSuchClass|acyclic java/lang/Object
-NoSuchClass|acyclic [Ljava/lang/Integer;
+NoSuchClass|acyclic [Ljava/lang/Runtime;
 NoSuchField|com/example/Main$Node.previous:Lcom/example/Main$Tree; weak
 NoSuchField|com/example/Main$Root.parent:Lcom/example/Main$Tree; weak
 StaticField|com/example/Main.kept:Lcom/example/Main$Tree; weak

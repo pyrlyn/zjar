@@ -82,10 +82,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
 | Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static and instance fields | tested | Of primitive types, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
-| Arrays | tested | [[support#Arrays]]. Of primitive types, `String` and classes in the JAR. `Object[]` is refused: it could hold itself |
+| Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
+| Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` is refused: it could hold itself |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
-| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String` and arrays of them and of primitive types |
+| Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String`, wrapper classes and arrays of them and of primitive types |
 | String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
 | Methods of `String` that search, cut, join and replace, `switch` on a string | tested | [[support#Strings]] lists them |
 | `CharSequence` and `Comparable` | tested | [[support#Strings]]. Without `chars` and `codePoints` |
@@ -96,6 +96,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `switch` and `compareTo` | tested | [[support#Enums]]. `valueOf` and `getDeclaringClass` are unsupported |
+| Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
+| Letters, upper and lower case and other classes of characters in `Character` | unsupported | plan.md section 3.5 |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `getClass`, `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |

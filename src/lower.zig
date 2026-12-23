@@ -715,7 +715,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     };
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .text = .{ .dst = dst, .parts = parts } });
-                    for (popped, text.args) |slot, kind| if (kind == .string) try counts.drop(slot);
+                    for (popped, text.args) |slot, kind| if (kind.prim() == .ref) try counts.drop(slot);
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .call => |c| {

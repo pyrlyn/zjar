@@ -281,7 +281,7 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Integer`, is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Runtime`, is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
@@ -302,7 +302,7 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String` and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Integer[1][2]`. An array has the [methods of `Object`](#methods-of-object).
+Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String`, of the [wrapper classes](#wrapper-classes) and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Runtime[1][2]`. An array has the [methods of `Object`](#methods-of-object).
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
@@ -426,9 +426,24 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 
 The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), and the refusals `enum-*`, `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
 
+### Wrapper classes
+
+`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`, `Character`, `Boolean` and their superclass `Number` are there. `javac` writes boxing as a call of `valueOf`, and unboxing as one of `intValue` and so on (JLS 5.1.7, 5.1.8), so a null that is unboxed throws a `NullPointerException` with Java's message.
+
+- `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
+- All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
+- `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
+- `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit`, `isDigit` and `isWhitespace`, with the characters of Unicode 13 as in Java 17.
+- A string that is not a number throws a `NumberFormatException` with Java's message.
+- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.isLetter`, `Character.toUpperCase` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnresolvedField`).
+- They implement `Comparable`, but not `Serializable`, `Constable` or `ConstantDesc`.
+
+The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-letter`](../fixtures/negative/character-letter/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+
 ### Casts and instanceof
 
-`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String` or an [array](#arrays) that zjar supports.
+`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String`, another class of the JDK that zjar has or an [array](#arrays) that zjar supports.
 
 - Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
 - An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
@@ -438,7 +453,7 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to a class that is not in the JAR, as `Integer`, `Integer[]` or `Cloneable`, is refused (`UnsupportedType`).
+- A cast to any other class, as `Runtime`, `Runtime[]` or `Cloneable`, is refused (`UnsupportedType`).
 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
@@ -502,7 +517,7 @@ A constant is part of the program's data and is never freed. Its reference count
 
 #### Text of values
 
-`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands are of the eight primitive types and `String`. For any other object `javac` calls `String.valueOf(Object)` first, which calls its [`toString`](#methods-of-object):
+`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands are of the eight primitive types, their [wrapper classes](#wrapper-classes) and `String`. For any other object `javac` calls `String.valueOf(Object)` first, which calls its [`toString`](#methods-of-object):
 
 - Each has the text that `String.valueOf` gives in Java 17, and null is `null`.
 - The result is always a new string, as in Java, also for `"" + s`.

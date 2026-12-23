@@ -1,6 +1,7 @@
 // C code that link.zig compiles into every executable: `main`, the text
 // of values, uncaught exceptions, and the arrays.
 
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -1318,9 +1319,318 @@ struct array *zjar_string_of_char(int32_t v) {
     return zjar_text_end();
 }
 
-struct array *zjar_string_of_boolean(int32_t v) {
-    zjar_text_boolean(v);
-    return zjar_text_end();
+// The characters that are digits in some radix up to 36: the first, how many,
+// and the digit that the first one is. As in Java 17, which has Unicode 13.
+static const struct { int32_t first, count, digit; } digits[] = {
+{0x30, 10, 0}, {0x41, 26, 10}, {0x61, 26, 10}, {0x660, 10, 0}, {0x6F0, 10, 0}, {0x7C0, 10, 0},
+    {0x966, 10, 0}, {0x9E6, 10, 0}, {0xA66, 10, 0}, {0xAE6, 10, 0}, {0xB66, 10, 0}, {0xBE6, 10, 0},
+    {0xC66, 10, 0}, {0xCE6, 10, 0}, {0xD66, 10, 0}, {0xDE6, 10, 0}, {0xE50, 10, 0}, {0xED0, 10, 0},
+    {0xF20, 10, 0}, {0x1040, 10, 0}, {0x1090, 10, 0}, {0x17E0, 10, 0}, {0x1810, 10, 0}, {0x1946, 10,
+    0}, {0x19D0, 10, 0}, {0x1A80, 10, 0}, {0x1A90, 10, 0}, {0x1B50, 10, 0}, {0x1BB0, 10, 0}, {0x1C40,
+    10, 0}, {0x1C50, 10, 0}, {0xA620, 10, 0}, {0xA8D0, 10, 0}, {0xA900, 10, 0}, {0xA9D0, 10, 0},
+    {0xA9F0, 10, 0}, {0xAA50, 10, 0}, {0xABF0, 10, 0}, {0xFF10, 10, 0}, {0xFF21, 26, 10}, {0xFF41, 26,
+    10}, {0x104A0, 10, 0}, {0x10D30, 10, 0}, {0x11066, 10, 0}, {0x110F0, 10, 0}, {0x11136, 10, 0},
+    {0x111D0, 10, 0}, {0x112F0, 10, 0}, {0x11450, 10, 0}, {0x114D0, 10, 0}, {0x11650, 10, 0}, {0x116C0,
+    10, 0}, {0x11730, 10, 0}, {0x118E0, 10, 0}, {0x11950, 10, 0}, {0x11C50, 10, 0}, {0x11D50, 10, 0},
+    {0x11DA0, 10, 0}, {0x16A60, 10, 0}, {0x16B50, 10, 0}, {0x1D7CE, 10, 0}, {0x1D7D8, 10, 0}, {0x1D7E2,
+    10, 0}, {0x1D7EC, 10, 0}, {0x1D7F6, 10, 0}, {0x1E140, 10, 0}, {0x1E2F0, 10, 0}, {0x1E950, 10, 0},
+    {0x1FBF0, 10, 0},
+};
+
+int32_t zjar_digit(int32_t character, int32_t radix) {
+    if (radix < 2 || radix > 36) return -1;
+    for (size_t i = 0; i < sizeof digits / sizeof *digits && digits[i].first <= character; i++) {
+        int32_t digit = character - digits[i].first;
+        if (digit < digits[i].count) return digit + digits[i].digit < radix ? digit + digits[i].digit : -1;
+    }
+    return -1;
+}
+
+int32_t zjar_is_digit(int32_t character) {
+    return zjar_digit(character, 10) >= 0;
+}
+
+int32_t zjar_for_digit(int32_t digit, int32_t radix) {
+    if (radix < 2 || radix > 36 || digit < 0 || digit >= radix) return 0;
+    return digit < 10 ? '0' + digit : 'a' + digit - 10;
+}
+
+int32_t zjar_is_space(int32_t character) {
+    return character >= 0 && character <= 0xFFFF && is_space((uint16_t)character);
+}
+
+// Every box holds only its value.
+void zjar_text_box(const struct object *box) {
+    if (box == NULL) {
+        put_text(&written, "null");
+        return;
+    }
+    const void *value = box + 1;
+    switch (box->type->name[strlen("java/lang/")]) {
+        case 'B': // Byte or Boolean
+            if (box->type->name[strlen("java/lang/B")] == 'y') zjar_text_int(*(const int8_t *)value);
+            else zjar_text_boolean(*(const int8_t *)value);
+            break;
+        case 'S': zjar_text_int(*(const int16_t *)value); break;
+        case 'I': zjar_text_int(*(const int32_t *)value); break;
+        case 'L': zjar_text_long(*(const int64_t *)value); break;
+        case 'F': zjar_text_float(*(const float *)value); break;
+        case 'D': zjar_text_double(*(const double *)value); break;
+        case 'C': zjar_text_char(*(const uint16_t *)value); break;
+    }
+}
+
+void zjar_fill(struct array *boxes, const struct object *box_like, int32_t first) {
+    const struct type *type = box_like->type;
+    size_t size = type->size - sizeof(struct object);
+    for (int32_t i = 0; i < boxes->length; i++) {
+        int64_t value = first + i;
+        struct object *box = zjar_new_object(type);
+        memcpy(box + 1, &value, size < sizeof value ? size : sizeof value);
+        ((struct object **)boxes->elements)[i] = box;
+    }
+}
+
+// The value goes to `value` if the string is one.
+static bool parse(const struct array *string, int32_t radix, int64_t *value) {
+    if (string == NULL || radix < 2 || radix > 36) return false;
+    const uint16_t *units = units_of(string);
+    bool negative = string->length != 0 && units[0] == '-';
+    int32_t i = negative || (string->length != 0 && units[0] == '+');
+    if (i == string->length) return false;
+    // Below zero there is one more.
+    int64_t result = 0;
+    for (; i < string->length; i++) {
+        int32_t digit = zjar_digit(units[i], radix);
+        if (digit < 0 || __builtin_mul_overflow(result, radix, &result) || __builtin_sub_overflow(result, digit, &result)) return false;
+    }
+    if (!negative && result == INT64_MIN) return false;
+    *value = negative ? result : -result;
+    return true;
+}
+
+int32_t zjar_is_long(const struct array *string, int32_t radix) {
+    int64_t value;
+    return parse(string, radix, &value);
+}
+
+int32_t zjar_is_int(const struct array *string, int32_t radix) {
+    int64_t value;
+    return parse(string, radix, &value) && value == (int32_t)value;
+}
+
+int64_t zjar_parse_long(const struct array *string, int32_t radix) {
+    int64_t value = 0;
+    parse(string, radix, &value);
+    return value;
+}
+
+int32_t zjar_parse_int(const struct array *string, int32_t radix) {
+    return (int32_t)zjar_parse_long(string, radix);
+}
+
+struct array *zjar_unparsed(const struct array *string, int32_t radix) {
+    struct text text = {0};
+    if (string == NULL) {
+        put_text(&text, "Cannot parse null string");
+    } else if (radix < 2 || radix > 36) {
+        put_text(&text, "radix ");
+        put_long(&text, radix);
+        put_text(&text, radix < 2 ? " less than Character.MIN_RADIX" : " greater than Character.MAX_RADIX");
+    } else {
+        put_text(&text, "For input string: \"");
+        put_string(&text, string);
+        put_text(&text, "\"");
+        if (radix != 10) {
+            put_text(&text, " under radix ");
+            put_long(&text, radix);
+        }
+    }
+    return string_of(&text);
+}
+
+struct array *zjar_outside(const struct array *string, int32_t radix) {
+    struct text text = {0};
+    put_text(&text, "Value out of range. Value:\"");
+    put_string(&text, string);
+    put_text(&text, "\" Radix:");
+    put_long(&text, radix);
+    return string_of(&text);
+}
+
+static struct array *in_radix(bool negative, uint64_t rest, int32_t radix) {
+    char digit[66];
+    size_t at = sizeof digit - 1;
+    digit[at] = 0;
+    if (radix < 2 || radix > 36) radix = 10;
+    do digit[--at] = (char)zjar_for_digit((int32_t)(rest % (uint64_t)radix), radix);
+    while ((rest /= (uint64_t)radix) != 0);
+    if (negative) digit[--at] = '-';
+    struct text text = {0};
+    put_text(&text, digit + at);
+    return string_of(&text);
+}
+
+struct array *zjar_in_radix(int64_t v, int32_t radix) {
+    return in_radix(v < 0, v < 0 ? -(uint64_t)v : (uint64_t)v, radix);
+}
+
+struct array *zjar_unsigned_in_radix(int64_t v, int32_t radix) {
+    return in_radix(false, (uint64_t)v, radix);
+}
+
+int32_t zjar_compare_unsigned(int64_t a, int64_t b) {
+    return a == b ? 0 : (uint64_t)a < (uint64_t)b ? -1 : 1;
+}
+
+int64_t zjar_divide_unsigned(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a / (uint64_t)b);
+}
+
+int64_t zjar_remainder_unsigned(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a % (uint64_t)b);
+}
+
+// `clz` and `ctz` are not defined for 0.
+#define BITS(name, type, unsigned_type, size, end) \
+    int32_t zjar_bit_count_##name(type v) { return __builtin_popcount##end((unsigned_type)v); } \
+    int32_t zjar_leading_zeros_##name(type v) { return v == 0 ? size : __builtin_clz##end((unsigned_type)v); } \
+    int32_t zjar_trailing_zeros_##name(type v) { return v == 0 ? size : __builtin_ctz##end((unsigned_type)v); } \
+    type zjar_highest_bit_##name(type v) { return v == 0 ? 0 : (type)((unsigned_type)1 << (size - 1 - __builtin_clz##end((unsigned_type)v))); } \
+    type zjar_lowest_bit_##name(type v) { return (type)((unsigned_type)v & -(unsigned_type)v); } \
+    type zjar_reverse_##name(type v) { return (type)__builtin_bitreverse##size((unsigned_type)v); } \
+    type zjar_reverse_bytes_##name(type v) { return (type)__builtin_bswap##size((unsigned_type)v); } \
+    type zjar_rotate_left_##name(type v, int32_t by) { return (type)((unsigned_type)v << (by & (size - 1)) | (unsigned_type)v >> (-by & (size - 1))); } \
+    type zjar_rotate_right_##name(type v, int32_t by) { return zjar_rotate_left_##name(v, -(by & (size - 1))); }
+BITS(int, int32_t, uint32_t, 32, )
+BITS(long, int64_t, uint64_t, 64, ll)
+
+// Java has one NaN here, and orders all values: -0.0 is below 0.0, and NaN is
+// above infinity.
+#define FLOATING(name, integer, nan) \
+    integer zjar_raw_##name##_bits(name v) { \
+        integer number; \
+        memcpy(&number, &v, sizeof number); \
+        return number; \
+    } \
+    integer zjar_##name##_bits(name v) { return v != v ? nan : zjar_raw_##name##_bits(v); } \
+    name zjar_##name##_of_bits(integer v) { \
+        name number; \
+        memcpy(&number, &v, sizeof number); \
+        return number; \
+    } \
+    int32_t zjar_compare_##name(name a, name b) { \
+        if (a < b) return -1; \
+        if (a > b) return 1; \
+        integer left = zjar_##name##_bits(a), right = zjar_##name##_bits(b); \
+        return left == right ? 0 : left < right ? -1 : 1; \
+    } \
+    int32_t zjar_is_infinite_##name(name v) { return v == INFINITY || v == -INFINITY; } \
+    int32_t zjar_is_finite_##name(name v) { return v - v == 0; } \
+    name zjar_max_##name(name a, name b) { return a != a ? a : b != b ? b : zjar_compare_##name(a, b) > 0 ? a : b; } \
+    name zjar_min_##name(name a, name b) { return a != a ? a : b != b ? b : zjar_compare_##name(a, b) < 0 ? a : b; }
+FLOATING(double, int64_t, 0x7FF8000000000000)
+FLOATING(float, int32_t, 0x7FC00000)
+
+static bool is_ascii_digit(uint16_t unit) {
+    return unit >= '0' && unit <= '9';
+}
+
+static bool is_hex_digit(uint16_t unit) {
+    return is_ascii_digit(unit) || ((unit | 0x20) >= 'a' && (unit | 0x20) <= 'f');
+}
+
+enum literal { is_decimal, is_empty, two_points, no_decimal };
+
+// Whether the string is a FloatingPointLiteral as `Double.valueOf` describes
+// it. `begin` and `end` get what is left without spaces at the ends. strtod
+// takes more texts, and gives the same value for these.
+static enum literal decimal_in(const struct array *string, int32_t *begin, int32_t *end) {
+    const uint16_t *units = units_of(string);
+    int32_t i = 0, last = string->length;
+    while (i < last && units[i] <= ' ') i++;
+    while (i < last && units[last - 1] <= ' ') last--;
+    *begin = i;
+    *end = last;
+    if (i == last) return is_empty;
+    if (units[i] == '+' || units[i] == '-') i++;
+    static const char *const names[] = {"NaN", "Infinity"};
+    for (int32_t n = 0; n < 2; n++) {
+        int32_t length = (int32_t)strlen(names[n]), same = 0;
+        if (last - i != length) continue;
+        while (same < length && units[i + same] == (unsigned char)names[n][same]) same++;
+        if (same == length) return is_decimal;
+    }
+    bool hex = last - i > 1 && units[i] == '0' && (units[i + 1] | 0x20) == 'x';
+    if (hex) i += 2;
+    int32_t count = 0, points = 0;
+    for (; i < last && (units[i] == '.' || (hex ? is_hex_digit(units[i]) : is_ascii_digit(units[i]))); i++) {
+        if (units[i] != '.') count++; else if (points++ != 0) return hex ? no_decimal : two_points;
+    }
+    if (count == 0) return no_decimal;
+    if (i < last && (units[i] | 0x20) == (hex ? 'p' : 'e')) {
+        i++;
+        if (i < last && (units[i] == '+' || units[i] == '-')) i++;
+        int32_t first = i;
+        while (i < last && is_ascii_digit(units[i])) i++;
+        if (i == first) return no_decimal;
+    } else if (hex) {
+        return no_decimal;
+    }
+    if (i < last && ((units[i] | 0x20) == 'f' || (units[i] | 0x20) == 'd')) i++;
+    return i == last ? is_decimal : no_decimal;
+}
+
+int32_t zjar_is_decimal(const struct array *string) {
+    int32_t begin, end;
+    return decimal_in(string, &begin, &end) == is_decimal;
+}
+
+struct array *zjar_no_decimal(const struct array *string) {
+    int32_t begin, end;
+    struct text text = {0};
+    enum literal which = decimal_in(string, &begin, &end);
+    if (which == is_empty) {
+        put_text(&text, "empty String");
+    } else if (which == two_points) {
+        put_text(&text, "multiple points");
+    } else {
+        put_text(&text, "For input string: \"");
+        put(&text, units_of(string) + begin, (size_t)(end - begin));
+        put_text(&text, "\"");
+    }
+    return string_of(&text);
+}
+
+// All of it is ASCII.
+static char *decimal_text(const struct array *string) {
+    int32_t begin, end;
+    decimal_in(string, &begin, &end);
+    char *text = malloc((size_t)(end - begin) + 1);
+    if (text == NULL) out_of_memory();
+    for (int32_t i = begin; i < end; i++) text[i - begin] = (char)units_of(string)[i];
+    text[end - begin] = 0;
+    return text;
+}
+
+double zjar_parse_double(const struct array *string) {
+    char *text = decimal_text(string);
+    double value = strtod(text, NULL);
+    free(text);
+    return value;
+}
+
+float zjar_parse_float(const struct array *string) {
+    char *text = decimal_text(string);
+    float value = strtof(text, NULL);
+    free(text);
+    return value;
+}
+
+int32_t zjar_parse_boolean(const struct array *string) {
+    if (string == NULL || string->length != 4) return false;
+    for (int32_t i = 0; i < 4; i++) if ((units_of(string)[i] | 0x20) != "true"[i]) return false;
+    return true;
 }
 
 int32_t zjar_is_range(int32_t start, int32_t end, int32_t length) {

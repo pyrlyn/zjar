@@ -153,7 +153,8 @@ const string_methods = wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aloa
     valueOf("F", "float"),
     valueOf("D", "double"),
     valueOf("C", "char"),
-    valueOf("Z", "boolean"),
+    // Java returns these constants too.
+    .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "(Z)Ljava/lang/String;", .body = .{ .code = &.{ iload_0, branch(ifeq, 0), .{ .string = "true" }, areturn, target(0), .{ .string = "false" }, areturn } } },
     .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "([C)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_of_chars", .fails = .{ .check = "zjar_is_null", .throw = "no_value" } } } },
     .{
         .flags = acc.public | acc.static,
@@ -768,6 +769,28 @@ const iconst_0: Op = .{ .byte = 0x03 };
 const iconst_1: Op = .{ .byte = 0x04 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
+const lload_0: Op = .{ .byte = 0x1e };
+const iconst_m1: Op = .{ .byte = 0x02 };
+const i2l: Op = .{ .byte = 0x85 };
+const l2i: Op = .{ .byte = 0x88 };
+const i2c: Op = .{ .byte = 0x92 };
+const i2b: Op = .{ .byte = 0x91 };
+const i2s: Op = .{ .byte = 0x93 };
+const ldiv: Op = .{ .byte = 0x6d };
+const ishl: Op = .{ .byte = 0x78 };
+const lushr: Op = .{ .byte = 0x7d };
+const iand: Op = .{ .byte = 0x7e };
+const land: Op = .{ .byte = 0x7f };
+const ior: Op = .{ .byte = 0x80 };
+const lxor: Op = .{ .byte = 0x83 };
+const lcmp: Op = .{ .byte = 0x94 };
+const pop2: Op = .{ .byte = 0x58 };
+const lreturn: Op = .{ .byte = 0xad };
+const ifgt = 0x9d;
+const if_icmpeq = 0x9f;
+const if_icmpne = 0xa0;
+const if_icmpge = 0xa2;
+const if_icmpgt = 0xa3;
 const iload_0: Op = .{ .byte = 0x1a };
 const iload_1: Op = .{ .byte = 0x1b };
 const iload_2: Op = .{ .byte = 0x1c };
@@ -840,6 +863,312 @@ const enum_methods = [_]Method{
     helper("-same", "(Ljava/lang/Enum;Ljava/lang/Enum;)Z", .{ .symbol = "zjar_same_enum" }),
 };
 
+const any_number = "java/lang/Number";
+const integer = "java/lang/Integer";
+const long = "java/lang/Long";
+const no_number = "java/lang/NumberFormatException";
+
+const number_methods = [_]Method{
+    .{ .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } },
+    .{ .name = "intValue", .descriptor = "()I", .body = .abstract },
+    .{ .name = "longValue", .descriptor = "()J", .body = .abstract },
+    .{ .name = "floatValue", .descriptor = "()F", .body = .abstract },
+    .{ .name = "doubleValue", .descriptor = "()D", .body = .abstract },
+    .{ .name = "byteValue", .descriptor = "()B", .body = .{ .code = &.{ aload_0, call("intValue", "()I"), i2b, ireturn } } },
+    .{ .name = "shortValue", .descriptor = "()S", .body = .{ .code = &.{ aload_0, call("intValue", "()I"), i2s, ireturn } } },
+};
+
+/// The class for the values of a primitive type.
+fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Method) Entry {
+    const is_number = of != 'C' and of != 'Z';
+    return .{
+        .name = name,
+        .super = if (is_number) any_number else object,
+        .fields = &([_]classfile.Field{hidden("value", &.{of})} ++ switch (of) {
+            'F', 'D' => [_]classfile.Field{},
+            'Z' => [_]classfile.Field{ box_named(name, "TRUE"), box_named(name, "FALSE") },
+            else => [_]classfile.Field{cache(name)},
+        }),
+        .methods = wrapperMethods(of, name) ++ own,
+        .interfaces = &.{"java/lang/Comparable"},
+        .flags = acc.public | acc.super | acc.final,
+    };
+}
+
+/// Whether the type is that of a class for a primitive type.
+pub fn isBox(descriptor: []const u8) bool {
+    const names = [_][]const u8{ "Byte", "Short", "Integer", "Long", "Float", "Double", "Character", "Boolean" };
+    for (names) |name| if (std.mem.startsWith(u8, descriptor, "Ljava/lang/") and std.mem.eql(u8, descriptor["Ljava/lang/".len .. descriptor.len - 1], name)) return true;
+    return false;
+}
+
+/// The boxes that `valueOf` returns again and again.
+fn cache(comptime name: []const u8) classfile.Field {
+    return .{ .access_flags = acc.private | acc.static | acc.final, .name = "-cache", .descriptor = "[L" ++ name ++ ";", .attributes = &.{} };
+}
+
+fn box_named(comptime name: []const u8, comptime of: []const u8) classfile.Field {
+    return .{ .access_flags = acc.public | acc.static | acc.final, .name = of, .descriptor = "L" ++ name ++ ";", .attributes = &.{} };
+}
+
+fn wrapperMethods(comptime of: u8, comptime name: []const u8) []const Method {
+    @setEvalBranchQuota(20000);
+    const p: []const u8 = &.{of};
+    const box = "L" ++ name ++ ";";
+    const int = of != 'J' and of != 'F' and of != 'D';
+    const load_0: Op = .{ .byte = switch (of) {
+        'J' => 0x1e,
+        'F' => 0x22,
+        'D' => 0x26,
+        else => 0x1a,
+    } };
+    const load_1: Op = .{ .byte = load_0.byte + 1 };
+    // The second argument of the same type.
+    const load_next = if (of == 'J' or of == 'D') Op{ .byte = load_0.byte + 2 } else load_1;
+    const return_it: Op = .{ .byte = switch (of) {
+        'J' => 0xad,
+        'F' => 0xae,
+        'D' => 0xaf,
+        else => 0xac,
+    } };
+    const value = field(0xb4, hidden("value", p));
+    const compare = static("compare", "(" ++ p ++ p ++ ")I");
+    const short_name = name["java/lang/".len..];
+    const primitive = switch (of) {
+        'I' => "int",
+        'C' => "char",
+        else => .{std.ascii.toLower(short_name[0])} ++ short_name[1..],
+    };
+    const shown = if (of == 'B' or of == 'S') "I" else p;
+    const make = new(name, "(" ++ p ++ ")V", &.{load_0}) ++ [_]Op{areturn};
+
+    var methods: []const Method = &.{
+        .{ .name = "<init>", .descriptor = "(" ++ p ++ ")V", .body = .{ .code = &.{
+            aload_0,                         .{ .call = .{ .opcode = 0xb7, .class = if (of == 'C' or of == 'Z') object else any_number, .name = "<init>", .descriptor = "()V" } },
+            aload_0,                         load_1,
+            field(0xb5, hidden("value", p)), @"return",
+        } } },
+        .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &([_]Op{ aload_1, is(name), branch(ifeq, 0), aload_0, value, aload_1, as(name), value } ++
+            (if (int) [_]Op{branch(if_icmpne, 0)} else [_]Op{ compare, branch(ifne, 0) }) ++ [_]Op{ iconst_1, ireturn, target(0), iconst_0, ireturn }) } },
+        .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, value, static("hashCode", "(" ++ p ++ ")I"), ireturn } } },
+        .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, value, static("toString", "(" ++ p ++ ")Ljava/lang/String;"), areturn } } },
+        .{ .name = "compareTo", .descriptor = "(" ++ box ++ ")I", .body = .{ .code = &([_]Op{ aload_0, value } ++
+            need(aload_1, "Cannot read field \"value\" because \"" ++ (if (of == 'Z') "b" else "another" ++ short_name) ++ "\"") ++ [_]Op{ value, compare, ireturn }) } },
+        .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .code = &.{ aload_0, aload_1, as(name), call("compareTo", "(" ++ box ++ ")I"), ireturn } } },
+        helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
+        .{ .flags = acc.public | acc.static, .name = "toString", .descriptor = "(" ++ p ++ ")Ljava/lang/String;", .body = .{ .code = &.{ load_0, .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valueOf", .descriptor = "(" ++ shown ++ ")Ljava/lang/String;" } }, areturn } } },
+        .{ .flags = acc.public | acc.static, .name = "compare", .descriptor = "(" ++ p ++ p ++ ")I", .body = switch (of) {
+            'I' => .{ .code = &.{ iload_0, iload_1, branch(if_icmpge, 0), iconst_m1, ireturn, target(0), iload_0, iload_1, branch(if_icmple, 1), iconst_1, ireturn, target(1), iconst_0, ireturn } },
+            'J' => .{ .code = &.{ load_0, load_next, lcmp, ireturn } },
+            'F' => .{ .native = .{ .symbol = "zjar_compare_float" } },
+            'D' => .{ .native = .{ .symbol = "zjar_compare_double" } },
+            else => .{ .code = &.{ iload_0, iload_1, isub, ireturn } },
+        } },
+        .{ .flags = acc.public | acc.static, .name = "hashCode", .descriptor = "(" ++ p ++ ")I", .body = .{ .code = switch (of) {
+            'J' => &.{ load_0, load_0, bipush, .{ .byte = 32 }, lushr, lxor, l2i, ireturn },
+            'F' => &.{ load_0, static("floatToIntBits", "(F)I"), ireturn },
+            'D' => &.{ load_0, static("doubleToLongBits", "(D)J"), .{ .call = .{ .opcode = 0xb8, .class = long, .name = "hashCode", .descriptor = "(J)I" } }, ireturn },
+            'Z' => &([_]Op{ iload_0, branch(ifeq, 0) } ++ sipush(1231) ++ [_]Op{ ireturn, target(0) } ++ sipush(1237) ++ [_]Op{ireturn}),
+            else => &.{ iload_0, ireturn },
+        } } },
+        .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "(" ++ p ++ ")" ++ box, .body = .{ .code = switch (of) {
+            'F', 'D' => make,
+            'Z' => &.{ iload_0, branch(ifeq, 0), field(0xb2, box_named(name, "TRUE")), areturn, target(0), field(0xb2, box_named(name, "FALSE")), areturn },
+            'C' => [_]Op{ iload_0, bipush, .{ .byte = 127 }, branch(if_icmpgt, 0), field(0xb2, cache(name)), iload_0, aaload, areturn, target(0) } ++ make,
+            'J' => [_]Op{ load_0, l2i, i2b, i2l, load_0, lcmp, branch(ifne, 0), field(0xb2, cache(name)), load_0, l2i } ++ sipush(128) ++ [_]Op{ iadd, aaload, areturn, target(0) } ++ make,
+            else => [_]Op{ iload_0, i2b, iload_0, branch(if_icmpne, 0), field(0xb2, cache(name)), iload_0 } ++ sipush(128) ++ [_]Op{ iadd, aaload, areturn, target(0) } ++ make,
+        } } },
+    };
+    if (of == 'C' or of == 'Z') {
+        methods = methods ++ [_]Method{.{ .name = primitive ++ "Value", .descriptor = "()" ++ p, .body = .{ .code = &.{ aload_0, value, return_it } } }};
+    } else for ([_][]const u8{ "byte", "short", "int", "long", "float", "double" }, "BSIJFD", 0..) |to, d, i| {
+        const kind: usize = switch (of) {
+            'J' => 1,
+            'F' => 2,
+            'D' => 3,
+            else => 0,
+        };
+        const to_kind = if (i < 2) 0 else i - 2;
+        // Each type has the conversions to the other three, in this order.
+        var convert: []const Op = if (kind == to_kind) &.{} else &.{.{ .byte = 0x85 + 3 * kind + to_kind - @intFromBool(to_kind > kind) }};
+        if (i < 2 and of != d and !(of == 'B')) convert = convert ++ &[_]Op{if (i == 0) i2b else i2s};
+        methods = methods ++ [_]Method{.{ .name = to ++ "Value", .descriptor = "()" ++ &[_]u8{d}, .body = .{ .code = [_]Op{ aload_0, value } ++ convert ++ [_]Op{.{ .byte = 0xac + to_kind }} } }};
+    }
+    const takes = "([Ljava/lang/Object;Ljava/lang/Object;I)V";
+    const start: []const Op = switch (of) {
+        'F', 'D' => return methods,
+        'Z' => new(name, "(Z)V", &.{iconst_1}) ++ [_]Op{field(0xb3, box_named(name, "TRUE"))} ++ new(name, "(Z)V", &.{iconst_0}) ++ [_]Op{ field(0xb3, box_named(name, "FALSE")), @"return" },
+        else => sipush(if (of == 'C') 128 else 256) ++ [_]Op{ .{ .class = .{ .opcode = 0xbd, .name = name } }, dup } ++
+            new(name, "(" ++ p ++ ")V", &.{if (of == 'J') .{ .byte = 0x09 } else iconst_0}) ++ sipush(if (of == 'C') 0 else -128) ++
+            [_]Op{ static("-fill", takes), field(0xb3, cache(name)), @"return" },
+    };
+    if (of != 'Z') methods = methods ++ [_]Method{helper("-fill", takes, .{ .symbol = "zjar_fill" })};
+    return methods ++ [_]Method{.{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = start } }};
+}
+
+fn sipush(comptime v: i16) [3]Op {
+    const pattern: u16 = @bitCast(v);
+    return .{ .{ .byte = 0x11 }, .{ .byte = pattern >> 8 }, .{ .byte = pattern & 0xFF } };
+}
+
+/// A static method of any class.
+fn staticOf(class_name: []const u8, name: []const u8, descriptor: []const u8) Op {
+    return .{ .call = .{ .opcode = 0xb8, .class = class_name, .name = name, .descriptor = descriptor } };
+}
+
+fn function(comptime name: []const u8, comptime descriptor: []const u8, comptime symbol: []const u8) Method {
+    return .{ .flags = acc.public | acc.static, .name = name, .descriptor = descriptor, .body = .{ .native = .{ .symbol = symbol } } };
+}
+
+fn computed(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
+    return .{ .flags = acc.public | acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = ops } };
+}
+
+const ten = [_]Op{ bipush, .{ .byte = 10 } };
+
+/// Integers from text. A short type takes what `int` takes and then checks it.
+fn parses(comptime of: u8, comptime name: []const u8, comptime parse: []const u8) []const Method {
+    const p: []const u8 = &.{of};
+    const radix = "(Ljava/lang/String;I)" ++ p;
+    const return_it: Op = if (of == 'J') .{ .byte = 0xad } else ireturn;
+    const with_radix = static(parse, radix);
+    const box = static("valueOf", "(" ++ p ++ ")L" ++ name ++ ";");
+    const bad = "(Ljava/lang/String;I)Ljava/lang/String;";
+    return &(.{
+        computed(parse, "(Ljava/lang/String;)" ++ p, &([_]Op{aload_0} ++ ten ++ [_]Op{ with_radix, return_it })),
+        computed("valueOf", "(Ljava/lang/String;)L" ++ name ++ ";", &([_]Op{aload_0} ++ ten ++ [_]Op{ with_radix, box, areturn })),
+        computed("valueOf", "(Ljava/lang/String;I)L" ++ name ++ ";", &.{ aload_0, iload_1, with_radix, box, areturn }),
+    } ++ if (of == 'I' or of == 'J') .{
+        computed(parse, radix, [_]Op{ aload_0, iload_1, static("-is", "(Ljava/lang/String;I)Z"), branch(ifne, 0) } ++
+            new(no_number, "(Ljava/lang/String;)V", &.{ aload_0, iload_1, static("-unparsed", bad) }) ++
+            [_]Op{ athrow, target(0), aload_0, iload_1, static("-parsed", radix), return_it }),
+        helper("-is", "(Ljava/lang/String;I)Z", .{ .symbol = if (of == 'I') "zjar_is_int" else "zjar_is_long" }),
+        helper("-parsed", radix, .{ .symbol = if (of == 'I') "zjar_parse_int" else "zjar_parse_long" }),
+        helper("-unparsed", bad, .{ .symbol = "zjar_unparsed" }),
+    } else .{
+        computed(parse, radix, [_]Op{ aload_0, iload_1, parse_int, if (of == 'B') i2b else i2s, aload_0, iload_1, parse_int, branch(if_icmpeq, 0) } ++
+            new(no_number, "(Ljava/lang/String;)V", &.{ aload_0, iload_1, static("-outside", bad) }) ++
+            [_]Op{ athrow, target(0), aload_0, iload_1, parse_int, if (of == 'B') i2b else i2s, ireturn }),
+        helper("-outside", bad, .{ .symbol = "zjar_outside" }),
+        computed("toUnsignedInt", "(" ++ p ++ ")I", if (of == 'B') &([_]Op{iload_0} ++ sipush(0xFF) ++ [_]Op{ iand, ireturn }) else &.{ iload_0, i2c, ireturn }),
+        computed("toUnsignedLong", "(" ++ p ++ ")J", &.{ iload_0, static("toUnsignedInt", "(" ++ p ++ ")I"), i2l, .{ .byte = 0xad } }),
+    });
+}
+const parse_int = staticOf(integer, "parseInt", "(Ljava/lang/String;I)I");
+
+const integer_methods = parses('I', integer, "parseInt") ++ bits('I') ++ [_]Method{
+    computed("sum", "(II)I", &.{ iload_0, iload_1, iadd, ireturn }),
+    computed("max", "(II)I", &.{ iload_0, iload_1, branch(if_icmplt, 0), iload_0, ireturn, target(0), iload_1, ireturn }),
+    computed("min", "(II)I", &.{ iload_0, iload_1, branch(if_icmpgt, 0), iload_0, ireturn, target(0), iload_1, ireturn }),
+    computed("signum", "(I)I", &.{ iload_0, iconst_0, static("compare", "(II)I"), ireturn }),
+    computed("toUnsignedLong", "(I)J", &.{ iload_0, i2l, iconst_m1, i2l, bipush, .{ .byte = 32 }, lushr, land, lreturn }),
+    computed("compareUnsigned", "(II)I", &.{ iload_0, unsigned, iload_1, unsigned, lcmp, ireturn }),
+    computed("divideUnsigned", "(II)I", &.{ iload_0, unsigned, iload_1, unsigned, ldiv, l2i, ireturn }),
+    computed("remainderUnsigned", "(II)I", &.{ iload_0, unsigned, iload_1, unsigned, .{ .byte = 0x71 }, l2i, ireturn }),
+    computed("toString", "(II)Ljava/lang/String;", &.{ iload_0, i2l, iload_1, staticOf(long, "toString", "(JI)Ljava/lang/String;"), areturn }),
+    computed("toUnsignedString", "(II)Ljava/lang/String;", &.{ iload_0, unsigned, iload_1, unsigned_text, areturn }),
+    computed("toUnsignedString", "(I)Ljava/lang/String;", &([_]Op{ iload_0, unsigned } ++ ten ++ [_]Op{ unsigned_text, areturn })),
+    computed("toHexString", "(I)Ljava/lang/String;", &.{ iload_0, unsigned, bipush, sixteen, unsigned_text, areturn }),
+    computed("toOctalString", "(I)Ljava/lang/String;", &.{ iload_0, unsigned, bipush, .{ .byte = 8 }, unsigned_text, areturn }),
+    computed("toBinaryString", "(I)Ljava/lang/String;", &.{ iload_0, unsigned, iconst_2, unsigned_text, areturn }),
+};
+const unsigned = static("toUnsignedLong", "(I)J");
+const unsigned_text = staticOf(long, "toUnsignedString", "(JI)Ljava/lang/String;");
+
+const long_methods = parses('J', long, "parseLong") ++ bits('J') ++ [_]Method{
+    computed("sum", "(JJ)J", &.{ lload_0, lload_2, .{ .byte = 0x61 }, lreturn }),
+    computed("max", "(JJ)J", &.{ lload_0, lload_2, lcmp, branch(iflt, 0), lload_0, lreturn, target(0), lload_2, lreturn }),
+    computed("min", "(JJ)J", &.{ lload_0, lload_2, lcmp, branch(ifgt, 0), lload_0, lreturn, target(0), lload_2, lreturn }),
+    computed("signum", "(J)I", &.{ lload_0, iconst_0, i2l, lcmp, ireturn }),
+    function("compareUnsigned", "(JJ)I", "zjar_compare_unsigned"),
+    // The first division throws if the divisor is 0.
+    computed("divideUnsigned", "(JJ)J", &.{ lload_0, lload_2, ldiv, pop2, lload_0, lload_2, static("-divide", "(JJ)J"), lreturn }),
+    computed("remainderUnsigned", "(JJ)J", &.{ lload_0, lload_2, ldiv, pop2, lload_0, lload_2, static("-remainder", "(JJ)J"), lreturn }),
+    helper("-divide", "(JJ)J", .{ .symbol = "zjar_divide_unsigned" }),
+    helper("-remainder", "(JJ)J", .{ .symbol = "zjar_remainder_unsigned" }),
+    function("toString", "(JI)Ljava/lang/String;", "zjar_in_radix"),
+    function("toUnsignedString", "(JI)Ljava/lang/String;", "zjar_unsigned_in_radix"),
+    computed("toUnsignedString", "(J)Ljava/lang/String;", &([_]Op{lload_0} ++ ten ++ [_]Op{ unsigned_text, areturn })),
+    computed("toHexString", "(J)Ljava/lang/String;", &.{ lload_0, bipush, sixteen, unsigned_text, areturn }),
+    computed("toOctalString", "(J)Ljava/lang/String;", &.{ lload_0, bipush, .{ .byte = 8 }, unsigned_text, areturn }),
+    computed("toBinaryString", "(J)Ljava/lang/String;", &.{ lload_0, iconst_2, unsigned_text, areturn }),
+};
+
+fn bits(comptime of: u8) [9]Method {
+    const p: []const u8 = &.{of};
+    const end = if (of == 'I') "_int" else "_long";
+    return .{
+        function("bitCount", "(" ++ p ++ ")I", "zjar_bit_count" ++ end),
+        function("numberOfLeadingZeros", "(" ++ p ++ ")I", "zjar_leading_zeros" ++ end),
+        function("numberOfTrailingZeros", "(" ++ p ++ ")I", "zjar_trailing_zeros" ++ end),
+        function("highestOneBit", "(" ++ p ++ ")" ++ p, "zjar_highest_bit" ++ end),
+        function("lowestOneBit", "(" ++ p ++ ")" ++ p, "zjar_lowest_bit" ++ end),
+        function("reverse", "(" ++ p ++ ")" ++ p, "zjar_reverse" ++ end),
+        function("reverseBytes", "(" ++ p ++ ")" ++ p, "zjar_reverse_bytes" ++ end),
+        function("rotateLeft", "(" ++ p ++ "I)" ++ p, "zjar_rotate_left" ++ end),
+        function("rotateRight", "(" ++ p ++ "I)" ++ p, "zjar_rotate_right" ++ end),
+    };
+}
+
+/// What `Double` and `Float` have besides.
+fn floating(comptime of: u8, comptime name: []const u8, comptime primitive: []const u8, comptime raw: []const Method) []const Method {
+    const p: []const u8 = &.{of};
+    const load: Op = .{ .byte = if (of == 'F') 0x22 else 0x26 };
+    const load_next: Op = .{ .byte = if (of == 'F') 0x23 else 0x28 };
+    const return_it: Op = .{ .byte = if (of == 'F') 0xae else 0xaf };
+    const parse = "parse" ++ .{std.ascii.toUpper(primitive[0])} ++ primitive[1..];
+    const from_text = "(Ljava/lang/String;)" ++ p;
+    const test_it = "(" ++ p ++ ")Z";
+    const value = field(0xb4, hidden("value", p));
+    return raw ++ [_]Method{
+        computed(parse, from_text, need(aload_0, "Cannot invoke \"String.trim()\" because \"in\"") ++ [_]Op{ static("-is", "(Ljava/lang/String;)Z"), branch(ifne, 0) } ++
+            new(no_number, "(Ljava/lang/String;)V", &.{ aload_0, static("-unparsed", "(Ljava/lang/String;)Ljava/lang/String;") }) ++
+            [_]Op{ athrow, target(0), aload_0, static("-parsed", from_text), return_it }),
+        helper("-is", "(Ljava/lang/String;)Z", .{ .symbol = "zjar_is_decimal" }),
+        helper("-parsed", from_text, .{ .symbol = "zjar_parse_" ++ primitive }),
+        helper("-unparsed", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_no_decimal" }),
+        computed("valueOf", "(Ljava/lang/String;)L" ++ name ++ ";", &.{ aload_0, static(parse, from_text), static("valueOf", "(" ++ p ++ ")L" ++ name ++ ";"), areturn }),
+        // Only NaN is not equal to itself.
+        computed("isNaN", test_it, &.{ load, load, .{ .byte = if (of == 'F') 0x95 else 0x97 }, branch(ifne, 0), iconst_0, ireturn, target(0), iconst_1, ireturn }),
+        function("isInfinite", test_it, "zjar_is_infinite_" ++ primitive),
+        function("isFinite", test_it, "zjar_is_finite_" ++ primitive),
+        .{ .name = "isNaN", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isNaN", test_it), ireturn } } },
+        .{ .name = "isInfinite", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isInfinite", test_it), ireturn } } },
+        computed("sum", "(" ++ p ++ p ++ ")" ++ p, &.{ load, load_next, .{ .byte = if (of == 'F') 0x62 else 0x63 }, return_it }),
+        function("max", "(" ++ p ++ p ++ ")" ++ p, "zjar_max_" ++ primitive),
+        function("min", "(" ++ p ++ p ++ ")" ++ p, "zjar_min_" ++ primitive),
+    };
+}
+
+const double_methods = floating('D', "java/lang/Double", "double", &.{
+    function("doubleToLongBits", "(D)J", "zjar_double_bits"),
+    function("doubleToRawLongBits", "(D)J", "zjar_raw_double_bits"),
+    function("longBitsToDouble", "(J)D", "zjar_double_of_bits"),
+});
+const float_methods = floating('F', "java/lang/Float", "float", &.{
+    function("floatToIntBits", "(F)I", "zjar_float_bits"),
+    function("floatToRawIntBits", "(F)I", "zjar_raw_float_bits"),
+    function("intBitsToFloat", "(I)F", "zjar_float_of_bits"),
+});
+
+const boolean_methods = [_]Method{
+    function("parseBoolean", "(Ljava/lang/String;)Z", "zjar_parse_boolean"),
+    computed("valueOf", "(Ljava/lang/String;)Ljava/lang/Boolean;", &.{ aload_0, static("parseBoolean", "(Ljava/lang/String;)Z"), static("valueOf", "(Z)Ljava/lang/Boolean;"), areturn }),
+    computed("logicalAnd", "(ZZ)Z", &.{ iload_0, iload_1, iand, ireturn }),
+    computed("logicalOr", "(ZZ)Z", &.{ iload_0, iload_1, ior, ireturn }),
+    computed("logicalXor", "(ZZ)Z", &.{ iload_0, iload_1, ixor, ireturn }),
+};
+
+const character_methods = [_]Method{
+    function("digit", "(CI)I", "zjar_digit"),
+    function("digit", "(II)I", "zjar_digit"),
+    function("isDigit", "(C)Z", "zjar_is_digit"),
+    function("isDigit", "(I)Z", "zjar_is_digit"),
+    function("isWhitespace", "(C)Z", "zjar_is_space"),
+    function("isWhitespace", "(I)Z", "zjar_is_space"),
+    function("forDigit", "(II)C", "zjar_for_digit"),
+};
+
 fn indexMessage(descriptor: []const u8, symbol: []const u8) Method {
     return .{ .flags = acc.private | acc.static, .name = "-message", .descriptor = descriptor, .body = .{ .native = .{ .symbol = symbol } } };
 }
@@ -853,6 +1182,15 @@ const entries = [_]Entry{
     .{ .name = builder, .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = any_number, .methods = &number_methods, .flags = acc.public | acc.super | acc.abstract },
+    wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
+    wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort")),
+    wrapper('I', integer, integer_methods),
+    wrapper('J', long, long_methods),
+    wrapper('F', "java/lang/Float", float_methods),
+    wrapper('D', "java/lang/Double", double_methods),
+    wrapper('C', "java/lang/Character", &character_methods),
+    wrapper('Z', "java/lang/Boolean", &boolean_methods),
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },

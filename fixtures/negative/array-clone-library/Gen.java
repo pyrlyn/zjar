@@ -12,7 +12,7 @@ public final class Gen implements Opcodes {
         MethodVisitor m = cw.visitMethod(ACC_STATIC, "call", "()I", null, null);
         m.visitCode();
         m.visitInsn(ACONST_NULL);
-        m.visitMethodInsn(INVOKEVIRTUAL, "[Ljava/lang/Integer;", "clone", "()Ljava/lang/Object;", false);
+        m.visitMethodInsn(INVOKEVIRTUAL, "[Ljava/lang/Runtime;", "clone", "()Ljava/lang/Object;", false);
         m.visitInsn(POP);
         m.visitInsn(ICONST_0);
         m.visitInsn(IRETURN);
