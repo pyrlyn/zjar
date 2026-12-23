@@ -46,6 +46,21 @@ public final class Main {
         }
     }
 
+    /** Points for `nextGaussian`. */
+    static class Points extends Random {
+        final double[] values;
+        int at;
+
+        Points(double... values) {
+            this.values = values;
+        }
+
+        @Override
+        public double nextDouble() {
+            return values[at++ % values.length];
+        }
+    }
+
     static String hex(byte[] bytes) {
         StringBuilder out = new StringBuilder();
         for (byte b : bytes) out.append(b).append(' ');
@@ -106,6 +121,10 @@ public final class Main {
         System.out.println(given.nextInt(3) + " " + given.at + " " + given.nextInt((1 << 30) + 1) + " " + given.at);
         given = new Given(-1, 5 << 5);
         System.out.println(given.nextInt(1 << 20) + " " + given.nextDouble() + " " + given.nextFloat() + " " + given.nextLong());
+
+        // The middle and the edge of the circle do not count, and NaN does.
+        Points points = new Points(0.5, 0.5, 1, 0.5, 0.75, 0.625, Double.NaN, 0.5);
+        for (int i = 0; i < 5; i++) System.out.println(points.nextGaussian() + " " + points.at);
 
         Random r = new Random(1);
         refused(() -> r.nextInt(0));
