@@ -31,6 +31,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
+const library = @import("library.zig");
 const program = @import("program.zig");
 const Prim = bytecode.Prim;
 
@@ -84,6 +85,9 @@ pub const Effect = union(enum) {
     /// `Func.messages`.
     check_null: struct { object: Value, message: usize },
     call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value },
+    /// A function that is not in `Ir.funcs`. It takes no counts away. Throws
+    /// if `native.fails` says so.
+    native: struct { dst: Value, native: library.Native, result: Prim, types: []const Prim, args: []const Value },
     /// Runs `Ir.inits` with this index, unless it has started before.
     init: usize,
     /// `field` is an index into `Ir.fields`.
@@ -130,6 +134,7 @@ pub const Effect = union(enum) {
         return switch (e) {
             .bin, .check_null, .call, .init, .array_load, .array_length, .check_cast, .field_load, .field_store, .weak_load, .weak_store => 1,
             .array_store => |a| if (a.check) 2 else 1,
+            .native => |n| @intFromBool(n.native.fails != null),
             .new_array => |n| n.sizes.len,
             else => 0,
         };
@@ -229,7 +234,9 @@ pub const Func = struct {
     params: []const Prim,
     result: ?Prim,
     vals: []Val,
+    /// None if nothing calls it like this, because it is `native`.
     blocks: []Block,
+    native: ?library.Native = null,
     /// Of `NullPointerException`s.
     messages: []const []const u8 = &.{},
     /// Released before the first block, whose frame drops them.
@@ -259,9 +266,10 @@ pub const Ir = struct {
 /// What `lowerFunc` needs to know about the rest of the program.
 const Context = struct {
     selectors: []const program.Selector = &.{},
+    methods: []const program.VerifiedMethod = &.{},
     catches: bool = false,
     /// Whether each method and each of `Program.inits` can throw.
-    methods: []const bool = &.{},
+    throwing: []const bool = &.{},
     inits: []const bool = &.{},
 
     /// Whether the initialization still has to run or may have failed.
@@ -272,7 +280,7 @@ const Context = struct {
 
     fn callThrows(c: Context, target: Target) bool {
         return switch (target) {
-            .func => |func| c.methods[func],
+            .func => |func| c.throwing[func],
             .slot => true,
         };
     }
@@ -309,12 +317,12 @@ fn divides(bin: anytype) bool {
 }
 
 fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Context {
-    if (!loaded.catches) return .{ .selectors = loaded.selectors };
+    if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods };
     const methods = try arena.alloc(bool, loaded.methods.len);
     const inits = try arena.alloc(bool, loaded.inits.len);
-    @memset(methods, false);
+    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else false;
     @memset(inits, false);
-    const context: Context = .{ .selectors = loaded.selectors, .catches = true, .methods = methods, .inits = inits };
+    const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits };
     var changed = true;
     while (changed) {
         changed = false;
@@ -363,6 +371,16 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
 
 fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context) LowerError!Func {
     const insts = method.insts;
+    if (method.native) |native| return .{
+        .class_name = method.class_name,
+        .method_name = method.method_name,
+        .descriptor = method.descriptor,
+        .params = try paramsOf(arena, method.receiver, method.descriptor),
+        .result = bytecode.resultOf(method.descriptor),
+        .vals = &.{},
+        .blocks = &.{},
+        .native = native,
+    };
     if (insts.len == 0) return error.BadIr;
     const nlocals = insts[0].locals.len;
 
@@ -700,6 +718,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                 },
                 .call => |c| {
                     const types = try paramsOf(arena, c.receiver(), c.descriptor);
+                    const target = context.targetOf(c);
+                    const native = if (target == .func) context.methods[target.func].native else null;
                     const args = try arena.alloc(Value, types.len);
                     const popped = try arena.alloc(Slot, types.len);
                     var n = types.len;
@@ -707,7 +727,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         n -= 1;
                         if (types[n] == .ref) {
                             var arg = try popSlot(&stack);
-                            args[n] = try counts.own(&arg);
+                            args[n] = if (native == null) try counts.own(&arg) else arg.v.?;
                             popped[n] = arg;
                         } else {
                             args[n] = try popPrim(&stack, types[n]);
@@ -717,14 +737,19 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     if (context.needs(c.init)) |init| try ways.init(context, init, popped);
                     const result = bytecode.resultOf(c.descriptor);
                     const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
-                    const target = context.targetOf(c);
                     if (c.throws()) {
                         try effects[bi].append(arena, .{ .check_null = .{ .object = args[0], .message = messages.items.len } });
                         try ways.exit(popped);
                         try messages.append(arena, c.message);
                     }
-                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args } });
-                    if (context.catches and context.callThrows(target)) try ways.exit(&.{});
+                    if (native) |it| {
+                        try effects[bi].append(arena, .{ .native = .{ .dst = dst.?, .native = it, .result = result.?, .types = types, .args = args } });
+                        if (it.fails != null) try ways.exit(popped);
+                        for (popped) |slot| try counts.drop(slot);
+                    } else {
+                        try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args } });
+                        if (context.catches and context.callThrows(target)) try ways.exit(&.{});
+                    }
                     if (result) |ty| {
                         if (ty == .ref) try stack.append(arena, .{ .v = dst, .count = .own }) else try pushPrim(&stack, arena, ty, dst.?);
                     }
@@ -1559,4 +1584,29 @@ test "a phi after a division names the block part that branches" {
     const phi_line = text[join..][0 .. std.mem.indexOfScalar(u8, text[join + 4 ..], '\n').? + 4];
     try t.expect(std.mem.indexOf(u8, phi_line, "%b0.k0 ]") != null);
     try t.expect(std.mem.indexOf(u8, phi_line, "%b0 ]") == null);
+}
+
+test "a native method is declared unless the IR defines it" {
+    for ([_]struct { []const u8, []const u8, []const u8, usize }{
+        .{ "length", "()I", "define internal i32 @zjar_length(ptr ", 1 },
+        .{ "length", "()I", "declare i32 @zjar_length(", 0 },
+        .{ "concat", "(Ljava/lang/String;)Ljava/lang/String;", "declare ptr @zjar_string_concat(ptr, ptr) nounwind\n", 1 },
+    }) |case| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var out: std.Io.Writer.Allocating = .init(t.allocator);
+        defer out.deinit();
+        const text = try emitOne(arena.allocator(), .{
+            .entry_name = "String.class",
+            .class_name = library.string,
+            .method_name = case[0],
+            .descriptor = case[1],
+            .receiver = true,
+            .insts = &.{},
+            .native = library.native(library.string, case[0], case[1]).?,
+        }, &out);
+        try t.expectEqual(case[3], std.mem.count(u8, text, case[2]));
+        // No function of its own.
+        try t.expect(std.mem.indexOf(u8, text, "@zjar_f0(ptr %a0") == null);
+    }
 }

@@ -28,7 +28,8 @@ struct object **const zjar_roots[] = {NULL};
 const int64_t zjar_root_count = 0;
 
 // Nothing here throws.
-const struct type *const zjar_thrown_types[8] = {NULL};
+const struct type *const zjar_thrown_types[9] = {NULL};
+const struct type *const zjar_string_type = NULL;
 
 static const struct type type = {
     .name = "Node", .size = sizeof(struct node), .reference_count = 2, .references = (const int32_t[]){16, 24, 32}, .weak_count = 1};

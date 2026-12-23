@@ -472,28 +472,34 @@ static void each_weak(struct object *object, void (*with)(struct object *)) {
 #endif
 
 // Writes UTF-8. A surrogate that is not in a pair becomes a question mark.
-void zjar_println_string(const struct array *string) {
-    if (string == NULL) {
-        puts("null");
-        fflush(stdout);
-        return;
-    }
-    const uint16_t *units = (const uint16_t *)string->elements;
-    for (int32_t i = 0; i < string->length; i++) {
+static void write_units(FILE *file, const uint16_t *units, size_t length) {
+    for (size_t i = 0; i < length; i++) {
         uint32_t c = units[i];
         if (c >= 0xD800 && c < 0xE000) {
-            bool pair = c < 0xDC00 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00;
+            bool pair = c < 0xDC00 && i + 1 < length && (units[i + 1] & 0xFC00) == 0xDC00;
             c = pair ? 0x10000 + ((c & 0x3FF) << 10 | (units[++i] & 0x3FF)) : '?';
         }
         if (c < 0x80) {
-            putchar_unlocked((int)c);
+            putc_unlocked((int)c, file);
             continue;
         }
         int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-        putchar_unlocked((int)((0xFF00 >> (more + 1) & 0xFF) | c >> 6 * more));
-        while (more-- > 0) putchar_unlocked((int)(0x80 | (c >> 6 * more & 0x3F)));
+        putc_unlocked((int)((0xFF00 >> (more + 1) & 0xFF) | c >> 6 * more), file);
+        while (more-- > 0) putc_unlocked((int)(0x80 | (c >> 6 * more & 0x3F)), file);
     }
-    putchar_unlocked('\n');
+}
+
+static const uint16_t *units_of(const struct array *string) {
+    return (const uint16_t *)string->elements;
+}
+
+void zjar_println_string(const struct array *string) {
+    if (string == NULL) {
+        puts("null");
+    } else {
+        write_units(stdout, units_of(string), (size_t)string->length);
+        putchar_unlocked('\n');
+    }
     fflush(stdout);
 }
 
@@ -529,12 +535,16 @@ void zjar_free(struct object *object) {
 int32_t zjar_initializing;
 
 // Java throws this one like any other, but here nothing can catch it.
-static void *allocate_or_exit(size_t size) {
-    void *memory = allocate(size);
-    if (memory != NULL) return memory;
+__attribute__((noreturn)) static void out_of_memory(void) {
     fflush(stdout);
     fputs("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n", stderr);
     exit(1);
+}
+
+static void *allocate_or_exit(size_t size) {
+    void *memory = allocate(size);
+    if (memory == NULL) out_of_memory();
+    return memory;
 }
 
 struct object *zjar_new_object(const struct type *type) {
@@ -552,10 +562,13 @@ struct array *zjar_new_array(const struct type *type, int32_t length) {
     return array;
 }
 
+extern const struct type *const zjar_string_type;
+
 // A string is laid out as an array of char, but its type is a class.
-static struct array *new_string(const struct type *type, size_t length) {
+static struct array *new_string(size_t length) {
+    if (length > INT32_MAX) out_of_memory();
     struct array *string = allocate_or_exit(sizeof(struct array) + length * sizeof(uint16_t));
-    string->object.type = type;
+    string->object.type = zjar_string_type;
     string->object.count = 1;
     string->length = (int32_t)length;
     return string;
@@ -582,11 +595,20 @@ struct array *zjar_new_arrays(const struct type *type, int32_t count, ...) {
 }
 
 // What the runtime throws, in the order of `library.Thrown`.
-enum thrown { arithmetic, null_pointer, array_index, array_store, class_cast, negative_size, initializer, no_class };
+enum thrown {
+    arithmetic,
+    null_pointer,
+    array_index,
+    string_index,
+    array_store,
+    class_cast,
+    negative_size,
+    initializer,
+    no_class,
+};
 extern const struct type *const zjar_thrown_types[];
 
-// The fields that library.zig gives to java.lang.Throwable. The cause is there
-// only for an ExceptionInInitializerError and a NoClassDefFoundError.
+// The fields that library.zig gives to java.lang.Throwable.
 struct throwable {
     struct object object;
     struct array *message;
@@ -600,43 +622,53 @@ static bool is_a(const struct object *object, const char *class_name) {
     return false;
 }
 
-static struct throwable *cause_of(const struct throwable *exception) {
-    bool has = is_a(&exception->object, "java/lang/ExceptionInInitializerError") ||
-               is_a(&exception->object, "java/lang/NoClassDefFoundError");
-    return has ? exception->cause : NULL;
-}
-
-// Text that grows. A name in it is written as Java prints one.
+// Text that grows, in UTF-16.
 struct text {
-    char *bytes;
+    uint16_t *units;
     size_t length, room;
 };
 
-static void put(struct text *text, const char *bytes, size_t length) {
+static void put(struct text *text, const uint16_t *units, size_t length) {
     if (text->room - text->length < length) {
         text->room = 2 * text->room + length;
-        text->bytes = realloc(text->bytes, text->room);
-        if (text->bytes == NULL) abort();
+        text->units = realloc(text->units, text->room * sizeof *units);
+        if (text->units == NULL) abort();
     }
-    memcpy(text->bytes + text->length, bytes, length);
+    if (length != 0) memcpy(text->units + text->length, units, length * sizeof *units);
     text->length += length;
 }
 
-static void put_text(struct text *text, const char *string) {
-    put(text, string, strlen(string));
+static void put_string(struct text *text, const struct array *string) {
+    put(text, units_of(string), (size_t)string->length);
 }
 
+// Of a class file, so in modified UTF-8 (JVMS 4.4.7), or ASCII.
+static void put_text(struct text *text, const char *string) {
+    const unsigned char *in = (const unsigned char *)string;
+    while (*in != 0) {
+        uint16_t unit = *in++;
+        if (unit >= 0xE0) {
+            unit = (uint16_t)(unit << 12 | (in[0] & 0x3F) << 6 | (in[1] & 0x3F));
+            in += 2;
+        } else if (unit >= 0x80) {
+            unit = (uint16_t)((unit & 0x1F) << 6 | (*in++ & 0x3F));
+        }
+        put(text, &unit, 1);
+    }
+}
+
+// As Java prints the name of a class.
 static void put_name(struct text *text, const char *name) {
     size_t from = text->length;
     put_text(text, name);
     for (; from < text->length; from++) {
-        if (text->bytes[from] == '/') text->bytes[from] = '.';
+        if (text->units[from] == '/') text->units[from] = '.';
     }
 }
 
-static void put_int(struct text *text, int32_t v) {
-    char digits[16];
-    snprintf(digits, sizeof digits, "%d", (int)v);
+static void put_long(struct text *text, int64_t v) {
+    char digits[24];
+    snprintf(digits, sizeof digits, "%lld", (long long)v);
     put_text(text, digits);
 }
 
@@ -645,17 +677,21 @@ static void put_exception(struct text *text, const struct throwable *exception) 
     put_name(text, exception->object.type->name);
     if (exception->message == NULL) return;
     put_text(text, ": ");
-    put(text, exception->message->elements, (size_t)exception->message->length);
+    put_string(text, exception->message);
 }
 
-// Makes one, with a count of one. Frees the message.
+// Makes a string with a count of one. Frees the text.
+static struct array *string_of(struct text *text) {
+    struct array *string = new_string(text->length);
+    if (text->length != 0) memcpy(string->elements, text->units, text->length * sizeof *text->units);
+    free(text->units);
+    return string;
+}
+
+// The same for an exception with this message.
 static struct throwable *made(enum thrown which, struct text *message) {
-    // No code can get at the array, so nothing asks for its number.
-    static const struct type bytes = {.name = "[B", .size = 1};
     struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
-    exception->message = zjar_new_array(&bytes, (int32_t)message->length);
-    memcpy(exception->message->elements, message->bytes, message->length);
-    free(message->bytes);
+    exception->message = string_of(message);
     return exception;
 }
 
@@ -675,15 +711,15 @@ struct throwable *zjar_throw_element(const struct array *array, int32_t index, c
     if (array == NULL) return zjar_throw_null(message);
     struct text text = {0};
     put_text(&text, "Index ");
-    put_int(&text, index);
+    put_long(&text, index);
     put_text(&text, " out of bounds for length ");
-    put_int(&text, array->length);
+    put_long(&text, array->length);
     return made(array_index, &text);
 }
 
 struct throwable *zjar_throw_size(int32_t size) {
     struct text text = {0};
-    put_int(&text, size);
+    put_long(&text, size);
     return made(negative_size, &text);
 }
 
@@ -730,29 +766,119 @@ struct throwable *zjar_throw_cast(const struct object *object, const char *targe
     return made(class_cast, &text);
 }
 
+// Java names the index in another way when it keeps the characters of the
+// string in two bytes each, which it does if one of them needs that.
+struct throwable *zjar_throw_char_at(const struct array *string, int32_t index) {
+    bool wide = false;
+    for (int32_t i = 0; i < string->length; i++) wide |= units_of(string)[i] > 0xFF;
+    struct text text = {0};
+    put_text(&text, wide ? "index " : "String index out of range: ");
+    put_long(&text, index);
+    if (wide) {
+        put_text(&text, ", length ");
+        put_long(&text, string->length);
+    }
+    return made(string_index, &text);
+}
+
+// The null is the argument. The message names a variable of the Java library.
+struct throwable *zjar_throw_compare(const struct array *string, const struct array *other) {
+    (void)string, (void)other;
+    return zjar_throw_null("Cannot read field \"value\" because \"anotherString\" is null");
+}
+
+struct throwable *zjar_throw_concat(const struct array *string, const struct array *other) {
+    (void)string, (void)other;
+    return zjar_throw_null("Cannot invoke \"String.isEmpty()\" because \"str\" is null");
+}
+
+// The methods of library.zig that are not bytecode. They borrow their
+// arguments, and a result that is an object has a count for the caller.
+
+int32_t zjar_string_equals(const struct array *string, const struct array *other) {
+    if (other == NULL || other->object.type != string->object.type || other->length != string->length) return 0;
+    return memcmp(string->elements, other->elements, (size_t)string->length * sizeof(uint16_t)) == 0;
+}
+
+int32_t zjar_string_hash(const struct array *string) {
+    uint32_t hash = 0;
+    for (int32_t i = 0; i < string->length; i++) hash = 31 * hash + units_of(string)[i];
+    return (int32_t)hash;
+}
+
+int32_t zjar_string_compare(const struct array *string, const struct array *other) {
+    int32_t shorter = string->length < other->length ? string->length : other->length;
+    for (int32_t i = 0; i < shorter; i++) {
+        int32_t difference = units_of(string)[i] - units_of(other)[i];
+        if (difference != 0) return difference;
+    }
+    return string->length - other->length;
+}
+
+struct array *zjar_string_concat(struct array *string, const struct array *other) {
+    if (other->length == 0) {
+        string->object.count++;
+        return string;
+    }
+    struct array *both = new_string((size_t)string->length + (size_t)other->length);
+    memcpy(both->elements, string->elements, (size_t)string->length * sizeof(uint16_t));
+    memcpy(both->elements + (size_t)string->length * sizeof(uint16_t), other->elements, (size_t)other->length * sizeof(uint16_t));
+    return both;
+}
+
+struct array *zjar_describe(const struct throwable *exception) {
+    if (exception == NULL) return NULL;
+    struct text text = {0};
+    put_exception(&text, exception);
+    return string_of(&text);
+}
+
+static struct array *index_message(const char *start, int64_t index) {
+    struct text text = {0};
+    put_text(&text, start);
+    put_long(&text, index);
+    return string_of(&text);
+}
+
+struct array *zjar_index_message(int32_t index) {
+    return index_message("Index out of range: ", index);
+}
+
+struct array *zjar_long_index_message(int64_t index) {
+    return index_message("Index out of range: ", index);
+}
+
+struct array *zjar_array_index_message(int32_t index) {
+    return index_message("Array index out of range: ", index);
+}
+
+struct array *zjar_string_index_message(int32_t index) {
+    return index_message("String index out of range: ", index);
+}
+
 // The initializer of a class, or of one that it needs first, threw this. The
 // class can never be used after that, and `*failure` keeps what to say then. An
 // exception becomes the cause of an ExceptionInInitializerError, but a
 // java.lang.Error goes on as it is (JVMS 5.5). What a superclass has failed
 // with is always one.
-struct throwable *zjar_failed(struct throwable *exception, char **failure) {
-    struct text text = {0};
-    put_text(&text, "Exception ");
-    put_exception(&text, exception);
-    put_text(&text, " [in thread \"main\"]");
-    put(&text, "", 1);
-    *failure = text.bytes;
+struct throwable *zjar_failed(struct throwable *exception, struct text **failure) {
+    struct text *text = calloc(1, sizeof *text);
+    if (text == NULL) abort();
+    put_text(text, "Exception ");
+    put_exception(text, exception);
+    put_text(text, " [in thread \"main\"]");
+    *failure = text;
     if (is_a(&exception->object, "java/lang/Error")) return exception;
     struct throwable *wrapper = (struct throwable *)zjar_new_object(zjar_thrown_types[initializer]);
     wrapper->cause = exception;
     return wrapper;
 }
 
-struct throwable *zjar_throw_no_class(const char *name, const char *failure) {
+struct throwable *zjar_throw_no_class(const char *name, const struct text *failure) {
     struct text text = {0}, why = {0};
     put_text(&text, "Could not initialize class ");
     put_name(&text, name);
-    put_text(&why, failure);
+    put(&why, failure->units, failure->length);
     struct throwable *exception = made(no_class, &text);
     exception->cause = made(initializer, &why);
     return exception;
@@ -766,13 +892,13 @@ __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) 
         put_text(&text, "java.lang.ExceptionInInitializerError\nCaused by: ");
     }
     put_exception(&text, exception);
-    for (const struct throwable *cause = exception; (cause = cause_of(cause)) != NULL;) {
+    while ((exception = exception->cause) != NULL) {
         put_text(&text, "\nCaused by: ");
-        put_exception(&text, cause);
+        put_exception(&text, exception);
     }
     put_text(&text, "\n");
     fflush(stdout);
-    fwrite(text.bytes, 1, text.length, stderr);
+    write_units(stderr, text.units, text.length);
     exit(1);
 }
 
@@ -803,14 +929,14 @@ static int argument_count;
 static char **arguments;
 
 // The argument of `main`: what follows the name of the program.
-struct array *zjar_arguments(const struct type *array_type, const struct type *string_type) {
+struct array *zjar_arguments(const struct type *array_type) {
     int count = argument_count > 1 ? argument_count - 1 : 0;
     struct array *all = zjar_new_array(array_type, count);
     for (int i = 0; i < count; i++) {
         const unsigned char *text = (const unsigned char *)arguments[i + 1];
         size_t length = 0;
         for (const unsigned char *at = text; *at != 0;) length += next_character(&at) > 0xFFFF ? 2 : 1;
-        struct array *string = new_string(string_type, length);
+        struct array *string = new_string(length);
         uint16_t *units = (uint16_t *)string->elements;
         for (const unsigned char *at = text; *at != 0;) {
             uint32_t character = next_character(&at);

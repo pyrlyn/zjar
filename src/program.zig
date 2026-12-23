@@ -77,7 +77,9 @@ pub const VerifiedMethod = struct {
     descriptor: []const u8,
     /// Has `this` as a parameter before those in the descriptor.
     receiver: bool = false,
+    /// None if it is `native`.
     insts: []const bytecode.Inst,
+    native: ?library.Native = null,
 };
 
 /// A class that the program makes objects of, or a superclass of one.
@@ -742,13 +744,20 @@ fn loadInner(
     // inherits main.
     try initialize(gpa, diag, &world, &plan, entry_index);
     var methods: std.ArrayList(VerifiedMethod) = .empty;
+    var thrown: Thrown = undefined;
     var ji: usize = 0;
-    while (ji < plan.jobs.items.len) : (ji += 1) {
+    while (true) : (ji += 1) {
+        if (ji == plan.jobs.items.len) {
+            // The program may call methods of these.
+            thrown = try plan.addThrown(&world);
+            if (ji == plan.jobs.items.len) break;
+        }
         const job = plan.jobs.items[ji];
         const class = &loaded[job.class_index];
         const method = &class.cf.methods[job.method_index];
+        const native = nativeOf(&world, job);
         var spot: bytecode.Spot = .{};
-        const insts = bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
+        const insts: []bytecode.Inst = if (native != null) &.{} else bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
                 .entry = class.entry_name,
                 .class_name = class.cf.thisName(),
@@ -767,6 +776,7 @@ fn loadInner(
             .descriptor = method.descriptor,
             .receiver = method.access_flags & classfile.acc.static == 0,
             .insts = insts,
+            .native = native,
         });
         for (insts) |*in| {
             if (in.handlers.len != 0) plan.catches = true;
@@ -829,7 +839,6 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
-    const thrown = try plan.addThrown(&world);
     if (try possibleCycle(&world, &plan)) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
@@ -913,7 +922,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
                     return .{ .class_index = found.class_index };
                 },
             };
-            if (world.list[ran.class_index].cf.methods[ran.method_index].code == null) return error.MissingCode;
+            if (withCode(world, ran) == null) return error.MissingCode;
             call.target = .{ .method = try plan.addMethod(ran) };
             return .{ .class_index = found.class_index };
         },
@@ -1180,7 +1189,7 @@ const Graph = struct {
         return known.value_ptr.*;
     }
 
-    /// The same for the type of a field.
+    /// The same for the type of a field of the JAR.
     fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
         const field = &class.cf.fields[index];
         const desc = field.descriptor;
@@ -1194,6 +1203,10 @@ const Graph = struct {
 
     /// The cause that the runtime gives to an exception of this class. It
     /// never wraps an `Error` that an initializer throws.
+    ///
+    /// A cause is there before the exception and never changes, so causes alone
+    /// make no cycle. Only a field of the JAR can close one, and that one is
+    /// named.
     fn connectCause(g: *Graph, from: usize, name: []const u8) !void {
         if (std.mem.eql(u8, name, library.Thrown.no_class.className())) {
             return g.connect(from, g.world.find(library.Thrown.initializer.className()).?);
@@ -1225,6 +1238,10 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     const n = world.list.len;
     var graph: Graph = .{ .world = world };
     try graph.edges.appendNTimes(arena, .empty, 2 * n + 1 + plan.arrays.items.len);
+    const throwable = world.find(library.throwable).?;
+    const gives_cause = for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (library.setsCause(method.name, method.descriptor) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
+    } else false;
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
         try graph.connect(graph.any(), i);
@@ -1235,6 +1252,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
             if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
             if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
+            if (ty == throwable and gives_cause) try graph.connect(i, n + throwable);
             for (0..world.list[ty].cf.fields.len) |field| {
                 if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
             }
@@ -1422,7 +1440,13 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
 }
 
 fn withCode(world: *const Classes, job: Job) ?Job {
-    return if (world.list[job.class_index].cf.methods[job.method_index].code != null) job else null;
+    return if (world.list[job.class_index].cf.methods[job.method_index].code != null or nativeOf(world, job) != null) job else null;
+}
+
+fn nativeOf(world: *const Classes, job: Job) ?library.Native {
+    const class = &world.list[job.class_index];
+    const method = &class.cf.methods[job.method_index];
+    return if (class.library) library.native(class.cf.thisName(), method.name, method.descriptor) else null;
 }
 
 /// The same for a method of a class.

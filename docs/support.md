@@ -430,20 +430,24 @@ A program can use string constants and the arguments of `main` as values of type
 - `println(String)` writes UTF-8, `null` for null and `?` for half of a pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8.
 - `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
 
-Every method and constructor of `String` is refused (`UnsupportedInvoke`), and so is `+` with something that is not a constant, for which `javac` writes `invokedynamic` (`UnsupportedOpcode`). A `switch` on a string calls `hashCode` and `equals`. The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat` and `toString`. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+
+Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), and so is `+` with something that is not a constant, for which `javac` writes `invokedynamic` (`UnsupportedOpcode`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string` and `null-string-call` in [the failing programs](../fixtures/throws/) and the refusals `string-*` and `switch-string` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 
 `try`, `catch`, `finally` and `throw` work as in JVMS 2.10 and 6.5 (`athrow`), for the exceptions of a `throw` and for those that instructions throw. The first entry of the method's table that covers the instruction and matches the class wins. If none does, the frame's references are released and the exception goes to the caller.
 
-A program can throw and catch its own subclasses and these classes of `java.base`, each with its constructor without parameters:
+A program can throw and catch its own subclasses and these classes of `java.base`:
 
-- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
+
+They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
 The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
 
@@ -456,14 +460,14 @@ Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.Arithmetic
 
 These are refused:
 
-- Every other method and constructor of the exception classes, such as `getMessage()`, `addSuppressed` and `RuntimeException(String)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
+- Every other method and constructor of the exception classes, such as `printStackTrace()`, `initCause`, `addSuppressed`, `AssertionError(Object)` and `RuntimeException(String, Throwable, boolean, boolean)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
 - A subclass that overrides a method that Java itself calls to make or report an exception: `fillInStackTrace`, `getCause`, `getLocalizedMessage`, `getMessage`, `printStackTrace(PrintStream)` and `toString` (`UnsupportedThrowableMethod`).
 - A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
 
 There are no landing pads. If no reachable method has a handler, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
 
-The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `catch-*`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
+The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `assertion-message`, `catch-*`, `cause-cycle`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
 
 ## Division
 

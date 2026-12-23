@@ -46,7 +46,7 @@ since.
 ## What is not there
 
 These are refused today: objects that could
-form a cycle that no ownership file answers, the methods of strings, exception messages, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
+form a cycle that no ownership file answers, most methods of strings, stack traces, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
 and threads. [[support#Input]] lists the refusals precisely.
 
 ## Planned
