@@ -1249,7 +1249,10 @@ struct throwable *zjar_throw_store(const struct object *object) {
 }
 
 extern const int64_t zjar_package_count;
-extern const struct { const char *name, *module; } zjar_packages[];
+struct package {
+    const char *name, *module;
+};
+extern const struct package zjar_packages[];
 
 // The module of the class, or of what an array holds. Null is the unnamed one.
 static const char *module_of(const char *name) {
