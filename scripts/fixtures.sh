@@ -919,6 +919,9 @@ jar --create --file "$files/other.jar" --date "$jar_date" -C "$files/other" .
 # jar refuses to update such a JAR for a version it does not know, but not to make one.
 jar --create --no-compress --file "$files/multi.jar" --date "$jar_date" --manifest "$files/manifest.txt" -C "$files/multi" .
 
+# Here the files for a version come after the others.
+jar --create --file "$files/late.jar" --date "$jar_date" --manifest "$files/manifest.txt" -C "$files/multi" top -C "$files/multi" com -C "$files/multi" META-INF/versions
+
 # read_resources <JAR> <--class-path or nothing> <name>... The label is the
 # place in the list below.
 read_resources() {
@@ -944,13 +947,14 @@ set -f
     read_resources deflated app.jar '' $names /META-INF/MANIFEST.MF sub sub/ /com '' / '/a b%20#é' ./text.txt sub//text.txt sub/../text.txt
     read_resources stored stored.jar '' $names /META-INF/MANIFEST.MF sub sub/ /com '' / '/a b%20#é' ./text.txt sub//text.txt sub/../text.txt
     read_resources first app.jar other.jar:multi.jar $names /META-INF/MANIFEST.MF
+    read_resources late classes.jar late.jar $names
     read_resources last classes.jar multi.jar:other.jar:app.jar $names new new/ /META-INF/versions/9/ /META-INF/versions/13/com
 }
 names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
 # shellcheck disable=SC2086
 {
     read_resources directory classes.jar app $names '/a b%20#é'
-    read_resources mixed classes.jar other:app.jar:multi $names
+    read_resources mixed classes.jar other:app.jar:multi $names sub sub/
 }
 set +f
 # stop_resource <what> <binary> <argument> <name from the root> is for what Java finds and zjar does
