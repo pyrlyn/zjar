@@ -537,6 +537,14 @@ static void each_weak(struct object *object, void (*with)(struct object *)) {
 }
 #endif
 
+// Returns how many bytes it puts.
+static int put_utf_8(unsigned char *bytes, uint32_t character) {
+    int more = character < 0x80 ? 0 : character < 0x800 ? 1 : character < 0x10000 ? 2 : 3;
+    bytes[0] = (unsigned char)(more == 0 ? character : (0xFF00 >> (more + 1) & 0xFF) | character >> 6 * more);
+    for (int i = 1; i <= more; i++) bytes[i] = 0x80 | (character >> 6 * (more - i) & 0x3F);
+    return more + 1;
+}
+
 // Writes UTF-8. A surrogate that is not in a pair becomes a question mark.
 static void write_units(FILE *file, const uint16_t *units, size_t length) {
     for (size_t i = 0; i < length; i++) {
@@ -545,13 +553,9 @@ static void write_units(FILE *file, const uint16_t *units, size_t length) {
             bool pair = c < 0xDC00 && i + 1 < length && (units[i + 1] & 0xFC00) == 0xDC00;
             c = pair ? 0x10000 + ((c & 0x3FF) << 10 | (units[++i] & 0x3FF)) : '?';
         }
-        if (c < 0x80) {
-            putc_unlocked((int)c, file);
-            continue;
-        }
-        int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-        putc_unlocked((int)((0xFF00 >> (more + 1) & 0xFF) | c >> 6 * more), file);
-        while (more-- > 0) putc_unlocked((int)(0x80 | (c >> 6 * more & 0x3F)), file);
+        unsigned char bytes[4];
+        int size = put_utf_8(bytes, c);
+        for (int at = 0; at < size; at++) putc_unlocked(bytes[at], file);
     }
 }
 
@@ -2226,7 +2230,7 @@ __attribute__((noreturn)) void zjar_reported(const struct throwable *exception) 
 // Reads one character of UTF-8 and moves `*at` past it. What is not UTF-8
 // gives U+FFFD, as often as in Java: for a surrogate and for a character that
 // the text ends in once, else once for each byte that cannot go on.
-static uint32_t next_character(const unsigned char **at) {
+static uint32_t next_character(const unsigned char **at, const unsigned char *end) {
     const unsigned char *in = *at;
     uint32_t first = in[0];
     *at += 1;
@@ -2236,14 +2240,108 @@ static uint32_t next_character(const unsigned char **at) {
     uint32_t character = first & (0x3F >> more);
     for (int i = 1; i <= more; i++) {
         // The second byte is where a longer form than needed, and what is above
-        // U+10FFFF, show. A byte 0 ends the text.
-        bool goes_on = (in[i] & 0xC0) == 0x80 && !(i == 1 && ((first == 0xE0 && in[i] < 0xA0) ||
+        // U+10FFFF, show.
+        bool goes_on = in + i < end && (in[i] & 0xC0) == 0x80 && !(i == 1 && ((first == 0xE0 && in[i] < 0xA0) ||
                        (first == 0xF0 && in[i] < 0x90) || (first == 0xF4 && in[i] >= 0x90)));
         if (!goes_on) return 0xFFFD;
         character = character << 6 | (in[i] & 0x3F);
         *at += 1;
     }
     return character >= 0xD800 && character < 0xE000 ? 0xFFFD : character;
+}
+
+// As `charsets` in library.zig.
+enum charset { us_ascii, iso_8859_1, utf_8, utf_16be, utf_16le, utf_16 };
+
+// A half of a surrogate pair without the other half gives U+FFFD, and so does
+// what the text ends in. In Java the first half takes what follows it along.
+static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end, bool little) {
+    const unsigned char *in = *at;
+    uint32_t units[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        *at = end;
+        if (end - in < 2 * i + 2) return 0xFFFD;
+        units[i] = little ? in[2 * i] | (uint32_t)in[2 * i + 1] << 8 : (uint32_t)in[2 * i] << 8 | in[2 * i + 1];
+        *at = in + 2 * i + 2;
+        if (i == 0 && (units[0] & 0xFC00) != 0xD800) return (units[0] & 0xFC00) == 0xDC00 ? 0xFFFD : units[0];
+    }
+    return (units[1] & 0xFC00) == 0xDC00 ? 0x10000 + ((units[0] & 0x3FF) << 10 | (units[1] & 0x3FF)) : 0xFFFD;
+}
+
+static uint32_t next_of(const unsigned char **at, const unsigned char *end, enum charset charset) {
+    if (charset == utf_8) return next_character(at, end);
+    if (charset > utf_8) return next_of_pairs(at, end, charset == utf_16le);
+    uint32_t byte = *(*at)++;
+    return charset == us_ascii && byte > 0x7F ? 0xFFFD : byte;
+}
+
+static struct array *decode(const unsigned char *text, const unsigned char *end, enum charset charset) {
+    // The mark for the order of the bytes is part of the text for the others.
+    if (charset == utf_16 && end - text >= 2) {
+        if (text[0] == 0xFF && text[1] == 0xFE) charset = utf_16le;
+        if (charset == utf_16le || (text[0] == 0xFE && text[1] == 0xFF)) text += 2;
+    }
+    size_t length = 0;
+    for (const unsigned char *at = text; at < end;) length += next_of(&at, end, charset) > 0xFFFF ? 2 : 1;
+    struct array *string = new_string(length);
+    uint16_t *units = (uint16_t *)string->elements;
+    for (const unsigned char *at = text; at < end;) {
+        uint32_t character = next_of(&at, end, charset);
+        if (character > 0xFFFF) {
+            *units++ = (uint16_t)(0xD7C0 + (character >> 10));
+            character = 0xDC00 | (character & 0x3FF);
+        }
+        *units++ = (uint16_t)character;
+    }
+    return string;
+}
+
+struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t count, int32_t charset) {
+    const unsigned char *text = (const unsigned char *)bytes->elements + offset;
+    return decode(text, text + count, (enum charset)charset);
+}
+
+// Counts the bytes, and puts them if there is a place for them.
+static int64_t encode(const struct array *string, enum charset charset, unsigned char *bytes) {
+    const uint16_t *units = units_of(string);
+    int64_t size = 0;
+    if (charset == utf_16 && string->length > 0) {
+        if (bytes != NULL) memcpy(bytes, "\xFE\xFF", 2);
+        size = 2;
+    }
+    for (int32_t i = 0; i < string->length; i++) {
+        uint32_t character = units[i];
+        unsigned char put[4];
+        int count = 1;
+        if ((character & 0xF800) == 0xD800) {
+            bool pair = character < 0xDC00 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00;
+            if (pair) character = 0x10000 + ((character & 0x3FF) << 10 | (units[++i] & 0x3FF));
+            else character = charset > utf_8 ? 0xFFFD : '?';
+        }
+        if (charset == utf_8) {
+            count = put_utf_8(put, character);
+        } else if (charset < utf_8) {
+            put[0] = (unsigned char)(character > (charset == us_ascii ? 0x7F : 0xFF) ? '?' : character);
+        } else {
+            uint32_t both = character > 0xFFFF ? (0xD7C0 + (character >> 10)) << 16 | 0xDC00 | (character & 0x3FF) : character;
+            count = character > 0xFFFF ? 4 : 2;
+            for (int at = 0; at < count; at++) put[at ^ (charset == utf_16le)] = (unsigned char)(both >> 8 * (count - 1 - at));
+        }
+        if (bytes != NULL) memcpy(bytes + size, put, (size_t)count);
+        size += count;
+    }
+    return size;
+}
+
+// Negative, so that no array is made, if no array can have that many.
+int32_t zjar_encoded_size(const struct array *string, int32_t charset) {
+    int64_t size = encode(string, (enum charset)charset, NULL);
+    return size > INT32_MAX ? -1 : (int32_t)size;
+}
+
+struct array *zjar_encode(const struct array *string, struct array *bytes, int32_t charset) {
+    encode(string, (enum charset)charset, (unsigned char *)bytes->elements);
+    return kept(bytes);
 }
 
 static int argument_count;
@@ -2255,19 +2353,7 @@ struct array *zjar_arguments(const struct type *array_type) {
     struct array *all = zjar_new_array(array_type, count);
     for (int i = 0; i < count; i++) {
         const unsigned char *text = (const unsigned char *)arguments[i + 1];
-        size_t length = 0;
-        for (const unsigned char *at = text; *at != 0;) length += next_character(&at) > 0xFFFF ? 2 : 1;
-        struct array *string = new_string(length);
-        uint16_t *units = (uint16_t *)string->elements;
-        for (const unsigned char *at = text; *at != 0;) {
-            uint32_t character = next_character(&at);
-            if (character > 0xFFFF) {
-                *units++ = (uint16_t)(0xD7C0 + (character >> 10));
-                character = 0xDC00 | (character & 0x3FF);
-            }
-            *units++ = (uint16_t)character;
-        }
-        ((struct array **)all->elements)[i] = string;
+        ((struct array **)all->elements)[i] = decode(text, text + strlen(arguments[i + 1]), utf_8);
     }
     return all;
 }

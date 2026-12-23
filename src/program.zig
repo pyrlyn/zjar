@@ -1196,7 +1196,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .new_object => |new| {
             const index = world.find(new.class_name).?; // the verifier found it
             const cf = &world.list[index].cf;
-            if (!classAccessible(&world.list[user.class_index].cf, cf)) return error.IllegalAccess;
+            if (!comesWithZjar(world, user.class_index) and !classAccessible(&world.list[user.class_index].cf, cf)) return error.IllegalAccess;
             if (cf.access_flags & (classfile.acc.abstract | classfile.acc.interface) != 0) return error.AbstractClass;
             return .{ .class_index = index };
         },
@@ -1839,7 +1839,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     const caller = &world.list[caller_index].cf;
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;
-    if (!classAccessible(caller, named)) return error.IllegalAccess;
+    const trusted = comesWithZjar(world, caller_index);
+    if (!trusted and !classAccessible(caller, named)) return error.IllegalAccess;
     if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
     const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
         // Java has more of them than library.zig, which has all that an
@@ -1855,8 +1856,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     const cf = &world.list[found.class_index].cf;
     const flags = cf.methods[found.method_index].access_flags;
     // Java does not have the helpers in library.zig.
-    if (call.method_name[0] == '-' and world.list[found.class_index].library and !comesWithZjar(world, caller_index)) return error.UnsupportedInvoke;
-    if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
+    if (call.method_name[0] == '-' and world.list[found.class_index].library and !trusted) return error.UnsupportedInvoke;
+    if (!trusted and !memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
     if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     return found;
 }

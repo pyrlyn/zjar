@@ -432,6 +432,24 @@ const search_methods = [_]Method{
         need(aload_0, "Cannot read the array length because \"value\"") ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, static("-part", "([CII)Ljava/lang/String;"), areturn }) } },
     helper("-part", "([CII)Ljava/lang/String;", .{ .symbol = "zjar_string_of_part" }),
 
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([B)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++ [_]Op{ iconst_0, aload_0, arraylength, static(make_string, "([BII)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
+        [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/nio/charset/Charset;)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_1, iload_2 } ++
+        need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, bipush, utf_8, decoded, areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_3, branch(ifnonnull, 0) } ++
+        new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), iload_1, iload_2 } ++
+        need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, aload_3, kind_of, decoded, areturn } } },
+    .{ .name = "getBytes", .descriptor = "()[B", .body = .{ .code = &.{ aload_0, bipush, utf_8, encoded, areturn } } },
+    .{ .name = "getBytes", .descriptor = "(Ljava/nio/charset/Charset;)[B", .body = .{ .code = [_]Op{ aload_1, branch(ifnonnull, 0) } ++
+        new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), aload_0, aload_1, kind_of, encoded, areturn } } },
+    helper("-decoded", "([BIII)Ljava/lang/String;", .{ .symbol = "zjar_decode" }),
+    .{ .flags = acc.private | acc.static, .name = "-encoded", .descriptor = "(Ljava/lang/String;I)[B", .body = .{ .code = &.{
+        aload_0, aload_0, iload_1, static("-size", "(Ljava/lang/String;I)I"), newarray, .{ .byte = 8 }, iload_1, static("-encode", "(Ljava/lang/String;[BI)[B"), areturn,
+    } } },
+    helper("-size", "(Ljava/lang/String;I)I", .{ .symbol = "zjar_encoded_size" }),
+    helper("-encode", "(Ljava/lang/String;[BI)[B", .{ .symbol = "zjar_encode" }),
+
     .{ .flags = acc.public | acc.static | acc.varargs, .name = "join", .descriptor = "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"delimiter\"") ++ [_]Op{sequence_text} ++
         need(aload_1, "Cannot read the array length because \"elements\"") ++ [_]Op{
         arraylength, .{ .class = .{ .opcode = 0xbd, .name = string } },                                      aload_1,
@@ -446,6 +464,10 @@ const search_methods = [_]Method{
     } } },
     helper("-join", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_join", .fails = .{ .check = "zjar_joins_null", .throw = "join" } }),
 };
+const no_bytes = "Cannot read the array length because \"bytes\"";
+const decoded: Op = static("-decoded", "([BIII)Ljava/lang/String;");
+const encoded: Op = static("-encoded", "(Ljava/lang/String;I)[B");
+const kind_of: Op = .{ .call = .{ .opcode = 0xb6, .class = charset, .name = "-kind", .descriptor = "()I" } };
 const sequence = "java/lang/CharSequence";
 const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
 const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
@@ -1570,6 +1592,76 @@ fn ofString(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb6, .class = string, .name = name, .descriptor = descriptor } };
 }
 
+const charset = "java/nio/charset/Charset";
+const charset_name = hidden("-name", "Ljava/lang/String;");
+const charset_kind = hidden("-kind", "I");
+/// The class in `sun/nio/cs` and the constant in `StandardCharsets` have the
+/// same name. The place here is the number that runtime.c knows.
+const charsets = [_]struct { class: []const u8, name: []const u8, super: []const u8 = "sun/nio/cs/Unicode" }{
+    .{ .class = "US_ASCII", .name = "US-ASCII", .super = charset },
+    .{ .class = "ISO_8859_1", .name = "ISO-8859-1", .super = charset },
+    .{ .class = "UTF_8", .name = "UTF-8" },
+    .{ .class = "UTF_16BE", .name = "UTF-16BE" },
+    .{ .class = "UTF_16LE", .name = "UTF-16LE" },
+    .{ .class = "UTF_16", .name = "UTF-16" },
+};
+const utf_8: Op = .{ .byte = 2 };
+const charset_constructor = "(Ljava/lang/String;I)V";
+
+fn charsetNamed(name: []const u8) classfile.Field {
+    return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "Ljava/nio/charset/Charset;", .attributes = &.{} };
+}
+
+/// Java knows many more charsets by name, so nothing here finds one by name.
+const charset_methods = [_]Method{
+    .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, charset_name), aload_0, iload_2, field(0xb5, charset_kind), @"return" } } },
+    .{ .name = "-kind", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), ireturn } } },
+    // The strings of zjar programs are UTF-8 everywhere.
+    .{ .flags = acc.public | acc.static, .name = "defaultCharset", .descriptor = "()Ljava/nio/charset/Charset;", .body = .{ .code = &.{ .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = "Ljava/nio/charset/Charset;" } }, areturn } } },
+    .{ .name = "name", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
+    .{ .name = "displayName", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
+    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
+    .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), ofString("hashCode", "()I"), ireturn } } },
+    .{ .name = "canEncode", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
+    .{ .name = "isRegistered", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
+    .{ .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, charset_name) } ++
+        need(aload_1, "Cannot invoke \"java.nio.charset.Charset.name()\" because \"that\"") ++ [_]Op{ field(0xb4, charset_name), ofString("compareToIgnoreCase", "(Ljava/lang/String;)I"), ireturn }) } },
+    .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .code = &.{
+        aload_0, aload_1, .{ .class = .{ .opcode = 0xc0, .name = charset } }, .{ .call = .{ .opcode = 0xb6, .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I" } }, ireturn,
+    } } },
+    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
+};
+
+/// Java exports the package of these classes to no program, so they are not
+/// public here.
+const charset_entries = entries: {
+    var all: [charsets.len + 3]Entry = undefined;
+    var fields: [charsets.len]classfile.Field = undefined;
+    var make: []const Op = &.{};
+    for (charsets, 0..) |it, i| {
+        const class_name = "sun/nio/cs/" ++ it.class;
+        fields[i] = charsetNamed(it.class);
+        make = make ++ new(class_name, "()V", &.{}) ++ [_]Op{field(0xb3, fields[i])};
+        all[i + 2] = .{ .name = class_name, .super = it.super, .flags = acc.super | (if (i == 2) acc.final else 0), .methods = &.{
+            .{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, .{ .string = it.name }, bipush, .{ .byte = i }, charsetConstructor(it.super), @"return" } } },
+        } };
+    }
+    all[0] = .{ .name = charset, .fields = &.{ charset_name, charset_kind }, .methods = &charset_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract };
+    all[1] = .{ .name = "sun/nio/cs/Unicode", .super = charset, .flags = acc.super | acc.abstract, .methods = &.{
+        .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, aload_1, iload_2, charsetConstructor(charset), @"return" } } },
+    } };
+    const standard_fields = fields;
+    const code = make ++ [_]Op{@"return"};
+    all[all.len - 1] = .{ .name = "java/nio/charset/StandardCharsets", .fields = &standard_fields, .flags = acc.public | acc.super | acc.final, .methods = &.{
+        .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = code } },
+    } };
+    break :entries all;
+};
+
+fn charsetConstructor(comptime of: []const u8) Op {
+    return .{ .call = .{ .opcode = 0xb7, .class = of, .name = "<init>", .descriptor = charset_constructor } };
+}
+
 const arithmetic = "java/lang/ArithmeticException";
 const math_class = "java/lang/Math";
 
@@ -1813,7 +1905,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{

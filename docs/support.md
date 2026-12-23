@@ -672,11 +672,23 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
 
-These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder` or `StringBuffer`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`, `format` and the constructors from a `byte[]`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split` and `format`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
+
+#### Bytes and charsets
+
+`getBytes` and the constructors of `String` from a `byte[]` take one of the six constants of `java/nio/charset/StandardCharsets`, or no charset. Without one they use UTF-8, as Java 17 does on macOS unless the locale or `file.encoding` says otherwise. The results are those of Java 17 also for what is not valid:
+
+- Half of a surrogate pair, and a character that the charset does not have, become `?`, or U+FFFD in the three forms of UTF-16. A whole pair becomes one `?`.
+- Bytes that are not valid give U+FFFD, once or more often as in Java.
+- `UTF_16` writes the mark for the order of the bytes (FE FF) in front, except for an empty string, and reads both orders. `UTF_16BE` and `UTF_16LE` take the mark as text.
+
+`java/nio/charset/Charset` has `name`, `displayName`, `toString`, `hashCode`, `equals`, `compareTo`, `canEncode`, `isRegistered` and `defaultCharset`.
+
+A charset with a name that is known only when the program runs is refused (`UnsupportedInvoke`), also `UTF-8`: `Charset.forName`, `getBytes(String)` and `new String(byte[], String)`. Java has many more charsets, and zjar could not tell a name that Java lacks from one that only zjar lacks. Encoders, decoders and buffers are refused too.
 
 #### StringBuilder
 
