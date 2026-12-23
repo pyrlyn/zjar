@@ -377,6 +377,8 @@ struct object {
 struct array {
     struct object object;
     int32_t length;
+    // Of a string that `intern` made the one with its text.
+    bool interned;
     _Alignas(8) char elements[];
 };
 _Static_assert(sizeof(struct object) == 16, "program.zig");
@@ -609,6 +611,31 @@ static void release(struct object *object) {
     dying = object;
 }
 
+extern const struct type *const zjar_string_type;
+
+// The strings that `intern` can return: the constants, and those that it
+// returned before. The latter stay until the program lets go of them.
+struct interned {
+    struct interned *next;
+    struct array *string;
+};
+static struct interned **pool;
+static size_t pool_size, pooled;
+int32_t zjar_string_hash(const struct array *string);
+
+static struct interned **place_in_pool(const struct array *string) {
+    return &pool[(uint32_t)zjar_string_hash(string) % pool_size];
+}
+
+static void leave_pool(const struct array *string) {
+    struct interned **at = place_in_pool(string);
+    while ((*at)->string != string) at = &(*at)->next;
+    struct interned *entry = *at;
+    *at = entry->next;
+    free(entry);
+    pooled--;
+}
+
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
     object->next = NULL;
@@ -616,6 +643,7 @@ void zjar_free(struct object *object) {
     while (dying != NULL) {
         object = dying;
         dying = object->next;
+        if (object->type == zjar_string_type && ((struct array *)object)->interned) leave_pool((struct array *)object);
         each_reference(object, release);
 #ifdef ZJAR_WEAK_FIELDS
         each_weak(object, release_weak);
@@ -651,8 +679,6 @@ struct array *zjar_new_array(const struct type *type, int32_t length) {
     array->length = length;
     return array;
 }
-
-extern const struct type *const zjar_string_type;
 
 // A string is laid out as an array of char, but its type is a class.
 static struct array *new_string(size_t length) {
@@ -710,7 +736,7 @@ struct throwable {
     struct suppressed *first, *last;
 };
 
-// A `StringBuilder`. The string is no other object's, and longer than `count`
+// A `StringBuilder` or `StringBuffer`. The string is no other object's, and longer than `count`
 // if there is room for more.
 struct builder {
     struct object object;
@@ -1089,6 +1115,47 @@ struct array *zjar_string_concat(struct array *string, const struct array *other
 static struct array *kept(struct array *string) {
     string->object.count++;
     return string;
+}
+
+static void enter_pool(struct array *string) {
+    if (pooled == pool_size) {
+        struct interned **old = pool;
+        size_t old_size = pool_size;
+        pool_size = pool_size == 0 ? 64 : 2 * pool_size;
+        pool = calloc(pool_size, sizeof(struct interned *));
+        if (pool == NULL) out_of_memory();
+        for (size_t i = 0; i < old_size; i++) {
+            while (old[i] != NULL) {
+                struct interned *entry = old[i];
+                old[i] = entry->next;
+                struct interned **at = place_in_pool(entry->string);
+                entry->next = *at;
+                *at = entry;
+            }
+        }
+        free(old);
+    }
+    struct interned *entry = malloc(sizeof *entry);
+    if (entry == NULL) out_of_memory();
+    struct interned **at = place_in_pool(string);
+    *entry = (struct interned){.next = *at, .string = string};
+    *at = entry;
+    pooled++;
+}
+
+extern struct array *const zjar_constants[];
+extern const int64_t zjar_constant_strings;
+
+struct array *zjar_string_intern(struct array *string) {
+    if (pool == NULL) {
+        for (int64_t i = 0; i < zjar_constant_strings; i++) enter_pool(zjar_constants[i]);
+    }
+    for (struct interned *entry = pool == NULL ? NULL : *place_in_pool(string); entry != NULL; entry = entry->next) {
+        if (zjar_string_equals(entry->string, string)) return kept(entry->string);
+    }
+    enter_pool(string);
+    string->interned = true;
+    return kept(string);
 }
 
 static struct array *string_from(const uint16_t *units, size_t length) {

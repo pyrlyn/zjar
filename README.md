@@ -111,7 +111,7 @@ The [milestone 1 decisions](plan.md#12-ownership-and-decision-log) still apply t
 
 - `build` requires Java 17 class-file version 61.0 for every class in the JAR. `inspect` can report other readable versions.
 - The host and target are macOS arm64. There is no `--target` option.
-- [Strings](docs/support.md#strings) are constants and the arguments of `main`. They can be stored, passed, compared with `==`, cast, printed and put together with `+`. Many [methods of `String`](docs/support.md#strings) work, as `substring`, `indexOf`, `replace` and `join`, and so do `switch` and [`StringBuilder`](docs/support.md#stringbuilder). So do the constructors of `String` that do not take a `byte[]`. Other methods are not supported yet.
+- [Strings](docs/support.md#strings) are constants and the arguments of `main`. They can be stored, passed, compared with `==`, cast, printed and put together with `+`. Many [methods of `String`](docs/support.md#strings) work, as `substring`, `indexOf`, `replace` and `join`, and so do `switch` and [`StringBuilder` and `StringBuffer`](docs/support.md#stringbuilder). So do the constructors of `String` that do not take a `byte[]`. Other methods are not supported yet.
 - An [`enum`](docs/support.md#enums) works, but not its `valueOf`.
 - [`Integer` and the other wrapper classes](docs/support.md#wrapper-classes) work, with boxing and with the methods that read and write numbers.
 - [Upper and lower case and the classes of characters](docs/support.md#characters) work, as in Java without the rules of one language.

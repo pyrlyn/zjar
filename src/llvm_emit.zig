@@ -419,6 +419,9 @@ fn emitStrings(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void 
         }
         try w.writeAll("\" }\n");
     }
+    try w.print("@zjar_constant_strings = constant i64 {d}\n@zjar_constants = constant [{d} x ptr] [", .{ ir.strings.len, ir.strings.len });
+    for (0..ir.strings.len) |i| try w.print("{s}ptr @zjar_l{d}", .{ if (i == 0) "" else ", ", i });
+    try w.writeAll("]\n");
 }
 
 fn writeClassObject(w: *std.Io.Writer, index: ?usize) std.Io.Writer.Error!void {

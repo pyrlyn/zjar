@@ -411,6 +411,21 @@ const search_methods = [_]Method{
     helper("-characters", "([III)Ljava/lang/String;", .{ .symbol = "zjar_string_of_characters" }),
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "(Ljava/lang/StringBuilder;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.AbstractStringBuilder.getValue()\" because \"asb\"") ++ [_]Op{ static("-built", "(Ljava/lang/StringBuilder;)Ljava/lang/String;"), areturn }) } },
     helper("-built", "(Ljava/lang/StringBuilder;)Ljava/lang/String;", .{ .symbol = "zjar_string_of_builder" }),
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "(Ljava/lang/StringBuffer;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.StringBuffer.toString()\" because \"buffer\"") ++ [_]Op{ .{ .call = .{ .opcode = 0xb6, .class = buffer, .name = "toString", .descriptor = "()Ljava/lang/String;" } }, areturn }) } },
+    .{ .name = "intern", .descriptor = "()Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_intern" } } },
+    .{ .name = "contentEquals", .descriptor = "(Ljava/lang/StringBuffer;)Z", .body = .{ .code = &.{ aload_0, aload_1, call("contentEquals", "(Ljava/lang/CharSequence;)Z"), ireturn } } },
+    .{ .name = "contentEquals", .descriptor = "(Ljava/lang/CharSequence;)Z", .body = .{ .code = &(need(aload_1, "Cannot invoke \"java.lang.CharSequence.length()\" because \"cs\"") ++ [_]Op{
+        sequence_length, aload_0,   length,   branch(if_icmpne, 0), aload_0, aload_1, iconst_0, static("-same", "(Ljava/lang/String;Ljava/lang/CharSequence;I)Z"),
+        ireturn,         target(0), iconst_0, ireturn,
+    }) } },
+    // From this index on. The lengths are the same.
+    .{ .flags = acc.private | acc.static, .name = "-same", .descriptor = "(Ljava/lang/String;Ljava/lang/CharSequence;I)Z", .body = .{ .code = &.{
+        target(0),              iload_2, aload_0,   length,                                                                           branch(if_icmplt, 1),
+        iconst_1,               ireturn, target(1), aload_0,                                                                          iload_2,
+        call("charAt", "(I)C"), aload_1, iload_2,   .{ .interface = .{ .class = sequence, .name = "charAt", .descriptor = "(I)C" } }, branch(if_icmpne, 2),
+        iinc,                   slot_2,  by_1,      branch(goto, 0),                                                                  target(2),
+        iconst_0,               ireturn,
+    } } },
     .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([C)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, static("valueOf", "([C)Ljava/lang/String;"), areturn } } },
     .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("valueOf", "([CII)Ljava/lang/String;"), areturn } } },
     .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_1, iload_2 } ++
@@ -537,6 +552,7 @@ const builder_methods = [_]Method{
         sequence_length, call("append", "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;"),
         areturn,
     } } },
+    .{ .name = "append", .descriptor = "(Ljava/lang/StringBuffer;)Ljava/lang/StringBuilder;", .body = .{ .code = &.{ aload_0, aload_1, call("append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;"), areturn } } },
     .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;", .body = .{ .code = &.{
         aload_1, branch(ifnonnull, 0), .{ .string = "null" }, astore_1,        target(0),
         iload_2, iload_3,              aload_1,               sequence_length, range,
@@ -593,6 +609,42 @@ const builder_methods = [_]Method{
     }) } },
 } ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/StringBuilder;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_builder_char_at", .in_ir = true, .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } });
+
+/// `StringBuffer` has the methods of `StringBuilder`. Its locks change nothing
+/// in one thread.
+const buffer = "java/lang/StringBuffer";
+const buffer_methods = methods: {
+    @setEvalBranchQuota(1_000_000);
+    var all: [builder_methods.len]Method = undefined;
+    for (&all, builder_methods) |*to, from| {
+        to.* = from;
+        to.descriptor = ofBuffer(from.descriptor);
+        const code = switch (from.body) {
+            .code => |code| code,
+            else => continue,
+        };
+        var ops: [code.len]Op = undefined;
+        @memcpy(&ops, code);
+        for (&ops) |*op| switch (op.*) {
+            .field => |*x| x.descriptor = ofBuffer(x.descriptor),
+            .class => |*x| x.name = ofBuffer(x.name),
+            .call => |*x| x.descriptor = ofBuffer(x.descriptor),
+            else => {},
+        };
+        const done = ops;
+        to.body = .{ .code = &done };
+    }
+    break :methods all;
+};
+
+/// The descriptor or name with `StringBuffer` for each `StringBuilder`.
+fn ofBuffer(comptime text: []const u8) []const u8 {
+    const size_after = std.mem.replacementSize(u8, text, builder, buffer);
+    var out: [size_after]u8 = undefined;
+    _ = std.mem.replace(u8, text, builder, buffer, &out);
+    const done = out;
+    return &done;
+}
 
 fn appendNative(comptime descriptor: []const u8, comptime name: []const u8) Method {
     return .{ .name = "append", .descriptor = "(" ++ descriptor ++ ")Ljava/lang/StringBuilder;", .body = .{ .native = .{ .symbol = "zjar_builder_append_" ++ name } } };
@@ -1693,6 +1745,7 @@ const entries = [_]Entry{
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
     .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },

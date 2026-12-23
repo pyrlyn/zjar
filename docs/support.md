@@ -613,7 +613,7 @@ A program can use string constants and the arguments of `main` as values of type
 These methods of `String` are there, with the results and exceptions of Java 17:
 
 - `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
-- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains` and `regionMatches`
+- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains`, `contentEquals` and `regionMatches`
 - `toUpperCase`, `toLowerCase`, `equalsIgnoreCase` and `compareToIgnoreCase` ([characters](#characters))
 - `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
 - `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
@@ -624,22 +624,28 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
 
-These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder` or `StringBuffer`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`, `format` and the constructors from a `byte[]`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+
+`intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
 
 #### StringBuilder
 
-`java/lang/StringBuilder` has its constructors and these methods, with the results and exceptions of Java 17:
+`java/lang/StringBuilder` and `java/lang/StringBuffer` have their constructors and these methods, with the results and exceptions of Java 17:
 
-- `append` and `insert` in every form except `append(StringBuffer)`, `appendCodePoint`
+- `append` and `insert` in every form, `appendCodePoint`
 - `delete`, `deleteCharAt`, `replace`, `reverse`, `setCharAt`, `setLength`
 - `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
 - `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
 
-It implements `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`), and so is `java/lang/StringBuffer` (`UnsupportedType`).
+They implement `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`). The methods of `StringBuffer` are `synchronized` in Java, which changes nothing here: there is one thread.
 
-One thing differs. When a program's own `CharSequence` is appended or inserted, zjar calls `charAt` once for each character before it changes the builder. Java changes it while it reads, and can read a character above U+00FF twice. A program sees this only if `charAt` throws in the middle of an `insert`, changes the same builder or counts its calls.
+These things differ:
+
+- When a program's own `CharSequence` is appended or inserted, zjar calls `charAt` once for each character before it changes the builder. Java changes it while it reads, and can read a character above U+00FF twice. A program sees this only if `charAt` throws in the middle of an `insert`, changes the same builder or counts its calls.
+- `StringBuffer.toString` in Java keeps its result until the buffer changes. Appending or inserting an object whose `toString` calls the one of the same buffer, as `b.append((Object) b)` does, makes Java 17 forget the change: the next `toString` returns the old text. zjar returns the new one, which is what the documentation of `append` says.
+- For an empty `StringBuffer`, each `toString` returns the constant `""`. In Java only the first one after a change does, and later ones return new strings.
 
 #### Memory of strings
 
