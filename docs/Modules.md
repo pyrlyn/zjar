@@ -39,7 +39,7 @@ are refused. The entry points are `parse` and `Manifest.get`.
 
 [src/classfile.zig](../src/classfile.zig) is the class-file reader. `parse` checks the format:
 bounded reads, constant-pool references checked for range and kind, modified UTF-8, names,
-descriptors, access flags and attribute lengths. It does not decode instructions. `findMain`
+descriptors, access flags, attribute lengths and the contents of the standard attributes. It does not decode instructions. `findMain`
 selects `public static void main(String[])`, and `entryForBinaryName` maps a main class name to
 its JAR entry. The file also holds a class builder used by tests.
 

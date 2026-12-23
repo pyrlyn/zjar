@@ -104,6 +104,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadBootstrapMethod,
         error.BadAccessFlags,
         error.BadAttributeLength,
+        error.BadAttribute,
         error.DuplicateAttribute,
         error.MissingCodeAttribute,
         error.UnexpectedCodeAttribute,
@@ -124,6 +125,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadStackMap,
         error.BadReturn,
         error.BadConstant,
+        error.BadVariableRange,
         // Linkage between classes (program.zig)
         error.IllegalAccess,
         error.BadMethodRef,

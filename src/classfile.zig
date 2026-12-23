@@ -59,6 +59,7 @@ pub const FormatError = error{
     BadBootstrapMethod,
     BadAccessFlags,
     BadAttributeLength,
+    BadAttribute,
     DuplicateAttribute,
     MissingCodeAttribute,
     UnexpectedCodeAttribute,
@@ -530,7 +531,170 @@ const Parser = struct {
         if (mh.kind >= 5 and mh.kind != 8 and (is_init or is_clinit)) return error.BadMethodHandle;
     }
 
-    fn attributes(p: *Parser, r: *Reader) Error![]Attribute {
+    /// The structure that has the attributes, with what their checks need.
+    const Place = union(enum) {
+        class,
+        field: struct { is_static: bool, descriptor: []const u8 },
+        method,
+        code: struct { len: usize, max_locals: u16 },
+        record_component,
+    };
+
+    /// The attributes that are checked here (JVMS 4.7).
+    const Known = enum {
+        ConstantValue,
+        Exceptions,
+        MethodParameters,
+        InnerClasses,
+        EnclosingMethod,
+        SourceFile,
+        Signature,
+        LineNumberTable,
+        LocalVariableTable,
+        LocalVariableTypeTable,
+        Deprecated,
+        Synthetic,
+        NestHost,
+        NestMembers,
+        PermittedSubclasses,
+        Record,
+
+        /// JVMS table 4.7-B and 4.7-C: an attribute of a later version or in
+        /// another place has no meaning and is ignored.
+        fn applies(k: Known, place: Place, major: u16) bool {
+            const since: u16 = switch (k) {
+                .Signature, .EnclosingMethod, .LocalVariableTypeTable => 49,
+                .NestHost, .NestMembers => 55,
+                .MethodParameters => 52,
+                .Record => 60,
+                .PermittedSubclasses => 61,
+                else => 45,
+            };
+            if (major < since) return false;
+            return switch (k) {
+                .ConstantValue => place == .field and place.field.is_static,
+                .Exceptions, .MethodParameters => place == .method,
+                .LineNumberTable, .LocalVariableTable, .LocalVariableTypeTable => place == .code,
+                .Deprecated, .Synthetic => place == .class or place == .field or place == .method,
+                .Signature => place != .code,
+                else => place == .class,
+            };
+        }
+
+        /// These may be split over several attributes of one Code attribute.
+        fn mayRepeat(k: Known) bool {
+            return switch (k) {
+                .LineNumberTable, .LocalVariableTable, .LocalVariableTypeTable => true,
+                else => false,
+            };
+        }
+    };
+
+    fn checkAttribute(p: *Parser, outer: *const Reader, a: *const Attribute, known: Known, place: Place) Error!void {
+        var r = subReader(outer, a);
+        const fixed: ?usize = switch (known) {
+            .Deprecated, .Synthetic => 0,
+            .ConstantValue, .SourceFile, .Signature, .NestHost => 2,
+            .EnclosingMethod => 4,
+            else => null,
+        };
+        const entry_size: usize = switch (known) {
+            .Exceptions, .NestMembers, .PermittedSubclasses => 2,
+            .LineNumberTable => 4,
+            .InnerClasses => 8,
+            .LocalVariableTable, .LocalVariableTypeTable => 10,
+            else => 0,
+        };
+        if (fixed) |len| {
+            if (a.data.len != len) return error.BadAttributeLength;
+        }
+        switch (known) {
+            .Deprecated, .Synthetic => return,
+            .ConstantValue => {
+                const value = try p.entry(try r.int(u16));
+                const matches = switch (place.field.descriptor[0]) {
+                    'B', 'C', 'I', 'S', 'Z' => value == .integer,
+                    'J' => value == .long,
+                    'F' => value == .float,
+                    'D' => value == .double,
+                    else => value == .string and std.mem.eql(u8, place.field.descriptor, "Ljava/lang/String;"),
+                };
+                if (!matches) return error.WrongConstantKind;
+                return;
+            },
+            .SourceFile, .Signature => {
+                _ = try p.utf8At(try r.int(u16));
+                return;
+            },
+            .NestHost => {
+                _ = try p.classAt(try r.int(u16));
+                return;
+            },
+            .EnclosingMethod => {
+                _ = try p.classAt(try r.int(u16));
+                const enclosing = try r.int(u16);
+                if (enclosing != 0) _ = try p.nameAndTypeAt(enclosing);
+                return;
+            },
+            .MethodParameters => {
+                const n = try r.int(u8);
+                // Only reflection reads the entries, so the JVM checks them
+                // there and not when it defines the class.
+                if (a.data.len != 1 + 4 * @as(usize, n)) return error.BadAttributeLength;
+                return;
+            },
+            else => {},
+        }
+
+        const count = try r.int(u16);
+        if (known == .Record) {
+            for (0..count) |_| {
+                p.mark(r.pos);
+                if (!isUnqualifiedName(try p.utf8At(try r.int(u16)))) return error.BadMemberName;
+                if (!isFieldDescriptor(try p.utf8At(try r.int(u16)))) return error.BadFieldDescriptor;
+                _ = try p.attributes(&r, .record_component);
+            }
+            p.mark(a.offset);
+            if (r.pos != r.end) return error.BadAttributeLength;
+            return;
+        }
+        if (a.data.len != 2 + @as(usize, count) * entry_size) return error.BadAttributeLength;
+        for (0..count) |_| {
+            p.mark(r.pos);
+            switch (known) {
+                .Exceptions, .NestMembers, .PermittedSubclasses => _ = try p.classAt(try r.int(u16)),
+                .InnerClasses => {
+                    _ = try p.classAt(try r.int(u16));
+                    const outer_class = try r.int(u16);
+                    if (outer_class != 0) _ = try p.classAt(outer_class);
+                    const name = try r.int(u16);
+                    if (name != 0) _ = try p.utf8At(name);
+                    var flags = try r.int(u16) & ~acc.module;
+                    // Compilers before Java 6 left ACC_ABSTRACT out.
+                    if (p.major < 50 and flags & acc.interface != 0) flags |= acc.abstract;
+                    try checkClassFlags(flags);
+                },
+                .LineNumberTable => {
+                    if (try r.int(u16) >= place.code.len) return error.BadAttribute;
+                    _ = try r.int(u16);
+                },
+                .LocalVariableTable, .LocalVariableTypeTable => {
+                    const start: usize = try r.int(u16);
+                    const len = try r.int(u16);
+                    if (start >= place.code.len or start + len > place.code.len) return error.BadAttribute;
+                    if (!isUnqualifiedName(try p.utf8At(try r.int(u16)))) return error.BadMemberName;
+                    const ty = try p.utf8At(try r.int(u16));
+                    if (known == .LocalVariableTable and !isFieldDescriptor(ty)) return error.BadFieldDescriptor;
+                    const wide = std.mem.eql(u8, ty, "J") or std.mem.eql(u8, ty, "D");
+                    if (@as(usize, try r.int(u16)) + @intFromBool(wide) >= place.code.max_locals) return error.BadAttribute;
+                },
+                else => unreachable,
+            }
+        }
+    }
+
+    fn attributes(p: *Parser, r: *Reader, place: Place) Error![]Attribute {
+        var seen: std.EnumSet(Known) = .empty;
         p.mark(r.pos);
         const count = try r.int(u16);
         try r.needItems(count, 6);
@@ -541,6 +705,11 @@ const Parser = struct {
             const name = try p.utf8At(try r.int(u16));
             const data = try r.take(try r.int(u32));
             a.* = .{ .name = name, .data = data, .offset = offset };
+            const known = std.meta.stringToEnum(Known, name) orelse continue;
+            if (!known.applies(place, p.major)) continue;
+            if (seen.contains(known) and !known.mayRepeat()) return error.DuplicateAttribute;
+            seen.insert(known);
+            try p.checkAttribute(r, a, known, place);
         }
         return out;
     }
@@ -589,7 +758,7 @@ const Parser = struct {
             if (h.catch_type != 0) _ = try p.classAt(h.catch_type);
         }
 
-        const attrs = try p.attributes(&r);
+        const attrs = try p.attributes(&r, .{ .code = .{ .len = len, .max_locals = max_locals } });
         if (r.pos != r.end) {
             p.mark(a.offset);
             return error.BadAttributeLength;
@@ -634,8 +803,7 @@ const Parser = struct {
         return out;
     }
 
-    fn checkClassFlags(p: *Parser) FormatError!void {
-        const f = p.access_flags;
+    fn checkClassFlags(f: u16) FormatError!void {
         if (f & acc.module != 0) {
             if (f != acc.module) return error.BadAccessFlags;
         } else if (f & acc.interface != 0) {
@@ -705,7 +873,8 @@ const Parser = struct {
         if (!isUnqualifiedName(name)) return error.BadMemberName;
         if (!isFieldDescriptor(descriptor)) return error.BadFieldDescriptor;
         try p.checkFieldFlags(flags);
-        return .{ .access_flags = flags, .name = name, .descriptor = descriptor, .attributes = try p.attributes(r) };
+        const attrs = try p.attributes(r, .{ .field = .{ .is_static = flags & acc.static != 0, .descriptor = descriptor } });
+        return .{ .access_flags = flags, .name = name, .descriptor = descriptor, .attributes = attrs };
     }
 
     fn method(p: *Parser, r: *Reader) Error!Method {
@@ -734,7 +903,7 @@ const Parser = struct {
         const arg_slots = slots + @intFromBool(flags & acc.static == 0);
         if (arg_slots > 255) return error.TooManyArgumentSlots;
 
-        const attrs = try p.attributes(r);
+        const attrs = try p.attributes(r, .method);
         const code_attr = try p.single(attrs, "Code");
         const has_body = is_clinit or flags & (acc.abstract | acc.native) == 0;
         if (has_body and code_attr == null) {
@@ -789,7 +958,7 @@ const Parser = struct {
         p.access_flags = try r.int(u16);
         const this_class = try r.int(u16);
         const super_class = try r.int(u16);
-        try p.checkClassFlags();
+        try checkClassFlags(p.access_flags);
         const this_name = try p.classAt(this_class);
         if (this_name.len > 0 and this_name[0] == '[') return error.BadClassName;
         if (p.access_flags & acc.module != 0 and !std.mem.eql(u8, this_name, "module-info"))
@@ -844,7 +1013,7 @@ const Parser = struct {
         p.diag.member_name = null;
         p.diag.member_descriptor = null;
 
-        const attrs = try p.attributes(&r);
+        const attrs = try p.attributes(&r, .class);
         if (r.pos != r.end) {
             p.mark(r.pos);
             return error.TrailingClassBytes;
@@ -1710,4 +1879,108 @@ fn fuzzParse(_: void, smith: *std.testing.Smith) !void {
         error.OutOfMemory => return err,
         else => try t.expect(diag.offset.? <= bytes.len),
     }
+}
+
+test "attribute contents" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The base pool ends at 21; 22 is the attribute's name, 23 on are extras.
+    const Place = enum { class, field, method, code };
+    const Case = struct { ?anyerror, Place, []const u8, []const u8 };
+    const cases = [_]Case{
+        .{ null, .class, "SourceFile", "\x00\x05" },
+        .{ error.WrongConstantKind, .class, "SourceFile", "\x00\x02" },
+        .{ error.BadConstantIndex, .class, "SourceFile", "\x00\x00" },
+        .{ error.BadAttributeLength, .class, "SourceFile", "\x00\x05\x00" },
+        // In a place where it has no meaning an attribute is ignored.
+        .{ null, .method, "SourceFile", "" },
+        .{ null, .class, "LineNumberTable", "" },
+        .{ null, .class, "Unknown", "\xff" },
+        .{ null, .field, "Signature", "\x00\x05" },
+        .{ error.WrongConstantKind, .method, "Signature", "\x00\x02" },
+        .{ null, .class, "Deprecated", "" },
+        .{ error.BadAttributeLength, .field, "Deprecated", "\x00" },
+        .{ error.BadAttributeLength, .method, "Synthetic", "\x00" },
+        // The field `count` is a static int; 16 is an int and 17 a long.
+        .{ null, .field, "ConstantValue", "\x00\x10" },
+        .{ error.WrongConstantKind, .field, "ConstantValue", "\x00\x11" },
+        .{ error.BadAttributeLength, .field, "ConstantValue", "\x00" },
+        .{ null, .method, "Exceptions", "\x00\x01\x00\x04" },
+        .{ error.WrongConstantKind, .method, "Exceptions", "\x00\x01\x00\x05" },
+        .{ error.BadAttributeLength, .method, "Exceptions", "\x00\x02\x00\x04" },
+        .{ null, .method, "MethodParameters", "\x01\x00\x00\x00\x10" },
+        .{ null, .method, "MethodParameters", "\x01\xff\xff\x00\x10" },
+        .{ error.BadAttributeLength, .method, "MethodParameters", "\x02\x00\x05\x00\x10" },
+        .{ null, .class, "InnerClasses", "\x00\x01\x00\x02\x00\x00\x00\x05\x06\x08" },
+        .{ error.BadAccessFlags, .class, "InnerClasses", "\x00\x01\x00\x02\x00\x00\x00\x05\x02\x08" },
+        .{ error.WrongConstantKind, .class, "InnerClasses", "\x00\x01\x00\x02\x00\x05\x00\x05\x00\x08" },
+        .{ error.BadAttributeLength, .class, "InnerClasses", "\x00\x02\x00\x02\x00\x00\x00\x05\x06\x08" },
+        .{ null, .class, "EnclosingMethod", "\x00\x04\x00\x0a" },
+        .{ error.WrongConstantKind, .class, "EnclosingMethod", "\x00\x04\x00\x05" },
+        .{ null, .class, "NestHost", "\x00\x04" },
+        .{ error.WrongConstantKind, .class, "NestHost", "\x00\x05" },
+        .{ error.WrongConstantKind, .class, "NestMembers", "\x00\x01\x00\x05" },
+        .{ error.WrongConstantKind, .class, "PermittedSubclasses", "\x00\x01\x00\x05" },
+        // One component `count` of type int without attributes.
+        .{ null, .class, "Record", "\x00\x01\x00\x15\x00\x14\x00\x00" },
+        .{ error.BadFieldDescriptor, .class, "Record", "\x00\x01\x00\x15\x00\x15\x00\x00" },
+        .{ error.BadAttributeLength, .class, "Record", "\x00\x01\x00\x15\x00\x14\x00\x00\x00" },
+        // The code of `helper` has four bytes and three locals.
+        .{ null, .code, "LineNumberTable", "\x00\x01\x00\x03\x00\x09" },
+        .{ error.BadAttribute, .code, "LineNumberTable", "\x00\x01\x00\x04\x00\x09" },
+        .{ error.BadAttributeLength, .code, "LineNumberTable", "\x00\x01\x00\x03\x00" },
+        .{ null, .code, "LocalVariableTable", "\x00\x01\x00\x00\x00\x04\x00\x15\x00\x14\x00\x02" },
+        .{ error.BadAttribute, .code, "LocalVariableTable", "\x00\x01\x00\x01\x00\x04\x00\x15\x00\x14\x00\x02" },
+        .{ error.BadAttribute, .code, "LocalVariableTable", "\x00\x01\x00\x00\x00\x04\x00\x15\x00\x14\x00\x03" },
+        .{ error.BadFieldDescriptor, .code, "LocalVariableTable", "\x00\x01\x00\x00\x00\x04\x00\x15\x00\x15\x00\x02" },
+        // The type table holds signatures, not descriptors.
+        .{ null, .code, "LocalVariableTypeTable", "\x00\x01\x00\x00\x00\x04\x00\x15\x00\x15\x00\x02" },
+    };
+    for (cases) |case| {
+        const expected, const place, const name, const data = case;
+        errdefer std.debug.print("{s} {x}\n", .{ name, data });
+        var s = f.spec();
+        s.constants = try std.mem.concat(a, []const u8, &.{ &base_cp, &.{try utf8Entry(a, name)} });
+        const extra = [_]T.AttrSpec{.{ .name = 22, .data = data }};
+        var methods = f.methods;
+        s.methods = &methods;
+        const body = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{}, &extra);
+        const code_attr = [_]T.AttrSpec{.{ .name = cp_code, .data = body }};
+        const both = f.helper_attrs ++ extra;
+        const field = [_]T.MemberSpec{.{ .access = acc.static, .name = cp_field, .descriptor = cp_int_desc, .attributes = &extra }};
+        switch (place) {
+            .class => s.attributes = &extra,
+            .field => s.fields = &field,
+            .method => methods[2].attributes = &both,
+            .code => methods[2].attributes = &code_attr,
+        }
+        if (expected) |err| {
+            try expectSpecError(err, s);
+        } else {
+            var diag: Diagnostic = .{};
+            _ = try parseSpec(&arena, s, &diag);
+        }
+    }
+
+    // A second SourceFile is refused, a second LineNumberTable is not.
+    var s = f.spec();
+    s.constants = &(base_cp ++ .{ T.utf8("SourceFile"), T.utf8("LineNumberTable") });
+    s.attributes = &.{ .{ .name = 22, .data = "\x00\x05" }, .{ .name = 22, .data = "\x00\x05" } };
+    try expectSpecError(error.DuplicateAttribute, s);
+    s.attributes = &.{};
+    var methods = f.methods;
+    s.methods = &methods;
+    const lines: T.AttrSpec = .{ .name = 23, .data = "\x00\x01\x00\x00\x00\x01" };
+    const attrs = [_]T.AttrSpec{.{ .name = cp_code, .data = try T.code(a, 2, 3, "\x1a\x04\x60\xac", &.{}, &.{ lines, lines }) }};
+    methods[2].attributes = &attrs;
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+}
+
+fn utf8Entry(a: Allocator, s: []const u8) ![]const u8 {
+    return std.mem.concat(a, u8, &.{ &.{ 1, 0, @intCast(s.len) }, s });
 }
