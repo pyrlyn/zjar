@@ -889,6 +889,8 @@ const has_cause = hidden("-has-cause", "Z");
 const unsuppressing = hidden("-unsuppressing", "Z");
 /// The exception never gets a trace.
 pub const untraced = hidden("-untraced", "Z");
+/// Java makes the message only when asked, so the field has none.
+const message_computed = hidden("-computed", "Z");
 /// The suppressed exceptions, with the first one first.
 pub const first = hidden("-first", "L" ++ suppressed ++ ";");
 const last = hidden("-last", "L" ++ suppressed ++ ";");
@@ -1849,7 +1851,7 @@ const entries = [_]Entry{
     writers.filter_output,
     writers.print_stream,
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .interfaces = &.{streams.system_in.name}, .flags = acc.public | acc.super | acc.final },
-    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, untraced, first, last, trace, traces.elements }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
+    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, untraced, message_computed, first, last, trace, traces.elements }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception", .constructors = two },

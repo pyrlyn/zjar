@@ -126,16 +126,20 @@ pub const Code = struct {
     stack_map_table: ?[]const u8,
 
     /// The line of the instruction at `pc`, found as HotSpot does: entries may
-    /// be in any order and in several attributes (JVMS 4.7.12).
+    /// be in any order and in several attributes (JVMS 4.7.12). Its packed table
+    /// cannot start with line 0 at 0, so it skips that.
     pub fn line(c: *const Code, pc: u16) ?u16 {
         var best: ?u16 = null;
         var best_pc: u16 = 0;
+        var first = true;
         for (c.attributes) |a| {
             if (!std.mem.eql(u8, a.name, "LineNumberTable")) continue;
             var at: usize = 2;
             while (at < a.data.len) : (at += 4) {
                 const start = std.mem.readInt(u16, a.data[at..][0..2], .big);
                 const number = std.mem.readInt(u16, a.data[at + 2 ..][0..2], .big);
+                if (first and start == 0 and number == 0) continue;
+                first = false;
                 if (start == pc) return number;
                 if (start < pc and start >= best_pc) {
                     best = number;
@@ -2074,6 +2078,30 @@ test "attribute contents" {
     methods[2].attributes = &attrs;
     var diag: Diagnostic = .{};
     _ = try parseSpec(&arena, s, &diag);
+}
+
+test "the line of an instruction" {
+    const Case = struct { tables: []const []const u8, pc: u16, line: ?u16 };
+    for ([_]Case{
+        .{ .tables = &.{}, .pc = 2, .line = null },
+        .{ .tables = &.{"\x00\x00"}, .pc = 2, .line = null },
+        .{ .tables = &.{"\x00\x01\x00\x03\x00\x05"}, .pc = 2, .line = null },
+        // In any order the nearest one before, of equal ones the last.
+        .{ .tables = &.{"\x00\x02\x00\x01\x00\x09\x00\x00\x00\x05"}, .pc = 2, .line = 9 },
+        .{ .tables = &.{"\x00\x02\x00\x01\x00\x05\x00\x01\x00\x06"}, .pc = 2, .line = 6 },
+        .{ .tables = &.{ "\x00\x01\x00\x01\x00\x05", "\x00\x01\x00\x01\x00\x06" }, .pc = 2, .line = 6 },
+        // Of those at the instruction the first.
+        .{ .tables = &.{"\x00\x02\x00\x02\x00\x05\x00\x02\x00\x06"}, .pc = 2, .line = 5 },
+        .{ .tables = &.{"\x00\x01\x00\x00\x00\x00"}, .pc = 0, .line = null },
+        .{ .tables = &.{"\x00\x02\x00\x00\x00\x00\x00\x01\xff\xff"}, .pc = 1, .line = 65535 },
+        .{ .tables = &.{"\x00\x01\x00\x01\x00\x00"}, .pc = 1, .line = 0 },
+    }) |case| {
+        var attributes: [3]Attribute = undefined;
+        for (case.tables, 0..) |table, i| attributes[i] = .{ .name = "LineNumberTable", .data = table, .offset = 0 };
+        attributes[case.tables.len] = .{ .name = "LocalVariableTable", .data = "\x00\x01\x00\x02\x00\x07", .offset = 0 };
+        const code: Code = .{ .max_stack = 0, .max_locals = 0, .code = "", .code_offset = 0, .exception_table = &.{}, .attributes = attributes[0 .. case.tables.len + 1], .stack_map_table = null };
+        try std.testing.expectEqual(case.line, code.line(case.pc));
+    }
 }
 
 test "docs/matrix.md lists the attributes with a check as such" {

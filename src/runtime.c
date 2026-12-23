@@ -858,6 +858,8 @@ struct throwable {
     bool unsuppressing;
     // It never gets a trace.
     bool untraced;
+    // Java makes the message only for those who ask.
+    bool computed;
     struct suppressed *first, *last;
     // Where `fillInStackTrace` ran last: for each method the index into
     // `zjar_frames` above the 32 bits of the line, which is -1 if unknown.
@@ -1177,7 +1179,9 @@ struct throwable *zjar_throw_null(const char *message) {
     struct text text = {0};
     put_text(&text, message);
     // The generated code of a lambda has no message to give.
-    return made(null_pointer, *message == '\0' ? NULL : &text);
+    struct throwable *exception = made(null_pointer, *message == '\0' ? NULL : &text);
+    exception->computed = true;
+    return exception;
 }
 
 struct throwable *zjar_throw_element(const struct array *array, int32_t index, const char *message) {
@@ -1364,7 +1368,9 @@ struct throwable *zjar_throw_missing(const struct object *argument, const struct
     (void)argument;
     struct text text = {0};
     put_string(&text, message);
-    return made(null_pointer, &text);
+    struct throwable *exception = made(null_pointer, &text);
+    exception->computed = true;
+    return exception;
 }
 
 struct throwable *zjar_throw_join(const struct array *delimiter, const struct array *strings) {
@@ -2468,7 +2474,8 @@ struct throwable *zjar_failed(struct throwable *exception, struct failure **know
     struct failure *failure = calloc(1, sizeof *failure);
     if (failure == NULL) out_of_memory();
     put_text(&failure->text, "Exception ");
-    put_exception(&failure->text, exception);
+    if (exception->computed) put_name(&failure->text, exception->object.type->name);
+    else put_exception(&failure->text, exception);
     put_text(&failure->text, " [in thread \"main\"]");
     retain((struct object *)(failure->trace = exception->trace));
     retain((struct object *)(failure->elements = exception->elements));

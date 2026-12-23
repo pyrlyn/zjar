@@ -1575,6 +1575,9 @@ fn expectCounts(descriptor: []const u8, insts: []const bytecode.Inst, want: []co
 test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
     const long4 = [_]bytecode.Ty{ .long, .long2, .long, .long2 };
     const w = bytecode.Ty.long2;
+    const code: classfile.Code = .{ .max_stack = 4, .max_locals = 4, .code = "", .code_offset = 0, .exception_table = &.{}, .stack_map_table = null, .attributes = &.{
+        .{ .name = "LineNumberTable", .data = "\x00\x03\x00\x00\x00\x07\x00\x02\x00\x09\x00\x03\x00\x0a", .offset = 0 },
+    } };
     for ([_]bytecode.Bin{ .div, .rem }) |op| {
         const insts = [_]bytecode.Inst{
             .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .long } }, .locals = &long4, .stack = &.{}, .leader = true },
@@ -1592,6 +1595,7 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
             .method_name = "d",
             .descriptor = "(JJ)J",
             .insts = &insts,
+            .trace = .{ .code = &code, .file = "T.java" },
         }, &out);
         const name = if (op == .div) "sdiv" else "srem";
         const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v1, 0").?;
@@ -1600,8 +1604,8 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
         const instr = std.mem.indexOf(u8, text, name).?;
         try t.expect(zero < branch and branch < divisor and divisor < instr);
         try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v0, %v2.d", .{name})) != null);
-        try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero()\n  br label %b65536\nb0.k0:\n") != null);
-        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3)\n  unreachable\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero() [ \"deopt\"(i32 0, i32 9) ]\n  br label %b65536\nb0.k0:\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3) [ \"deopt\"(i32 0, i32 -1) ]\n  unreachable\n") != null);
         try t.expect(std.mem.indexOf(u8, text, "noreturn") != null);
     }
 }

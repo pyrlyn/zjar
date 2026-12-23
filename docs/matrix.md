@@ -44,9 +44,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `Synthetic` | checked | No effect at run time |
 | `Signature` | checked | The constant index is checked, the signature syntax is not. Read only by reflection |
-| `SourceFile` | checked | Would name the file in a stack trace. zjar prints none |
+| `SourceFile` | used | The file in [[support#Stack traces|stack traces]] |
 | `SourceDebugExtension` | ignored | No meaning for the JVM (JVMS 4.7.11) |
-| `LineNumberTable` | checked | Would give the line in a stack trace. zjar prints none |
+| `LineNumberTable` | used | The lines in [[support#Stack traces|stack traces]] |
 | `LocalVariableTable` | checked | For debuggers. The ranges are checked in reachable methods |
 | `LocalVariableTypeTable` | checked | For debuggers. That each entry matches one in `LocalVariableTable` is not checked |
 | `Deprecated` | checked | No effect at run time |
@@ -76,11 +76,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
-| Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
+| Uncaught exceptions | tested | The message, the stack trace, the causes and exit code 1. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
 | Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 28 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
-| Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
+| Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
 | Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
@@ -116,7 +116,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets, no `BufferedReader.lines` |
-| `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut` | tested | [[support#Writers and print streams]]. No `setErr` |
+| `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
