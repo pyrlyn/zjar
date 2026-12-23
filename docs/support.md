@@ -456,9 +456,19 @@ One thing differs. Without a `Locale`, Java takes the language of the user, and 
 
 `java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnresolvedField`), so none has other rules.
 
-The methods for pairs of a character above U+FFFF, as `codePointAt` and `toChars`, are refused (`UnsupportedInvoke`), and so are `getName` and `codePointOf`.
+`getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
-The tests are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
+#### Code points
+
+A character above U+FFFF is a pair of two `char`s in a string.
+
+- `String` and `StringBuilder` have `codePointAt`, `codePointBefore`, `codePointCount` and `offsetByCodePoints`, and `StringBuilder` has `appendCodePoint`.
+- `Character` has the same four for a `CharSequence`, a `char[]` and a part of a `char[]`.
+- `Character` also has `toChars`, `toString(int)`, `charCount`, `toCodePoint`, `highSurrogate`, `lowSurrogate`, `isValidCodePoint`, `isBmpCodePoint`, `isSupplementaryCodePoint`, `isSurrogate`, `isHighSurrogate`, `isLowSurrogate` and `isSurrogatePair`.
+
+`Character.codePointCount` and `Character.offsetByCodePoints` read a `CharSequence` of the program once from its start to its end, or the asked part, where Java reads only the characters it needs, some of them twice. The test is [`strings/code-points`](../fixtures/strings/code-points/src/com/example/Main.java).
+
+The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
 
 ### Math and Objects
 
@@ -532,7 +542,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `codePointAt`, `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 #### StringBuilder
 
@@ -543,7 +553,7 @@ Every other method and constructor of `String` is refused (`UnsupportedInvoke`),
 - `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
 - `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
 
-It implements `CharSequence` and `Comparable`. The other methods, as `codePointAt` and `chars`, are refused (`UnsupportedInvoke`), and so is `java/lang/StringBuffer` (`UnsupportedType`).
+It implements `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`), and so is `java/lang/StringBuffer` (`UnsupportedType`).
 
 One thing differs. When a program's own `CharSequence` is appended or inserted, zjar calls `charAt` once for each character before it changes the builder. Java changes it while it reads, and can read a character above U+00FF twice. A program sees this only if `charAt` throws in the middle of an `insert`, changes the same builder or counts its calls.
 

@@ -70,6 +70,7 @@ const object_code =
     \\declare ptr @zjar_throw_join(ptr, ptr) nounwind cold
     \\declare ptr @zjar_throw_start(i32, i32, i32) nounwind cold
     \\declare ptr @zjar_throw_place(i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_at(i32, i32) nounwind cold
     \\declare ptr @zjar_throw_index(ptr, i32) nounwind cold
     \\declare ptr @zjar_throw_not_locked(ptr) nounwind cold
     \\declare zeroext i1 @zjar_is_not_locked(ptr) nounwind

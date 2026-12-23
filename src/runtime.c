@@ -979,13 +979,21 @@ struct throwable *zjar_throw_place(int32_t offset, int32_t length) {
     return made(string_index, &text);
 }
 
-struct throwable *zjar_throw_index(const struct builder *builder, int32_t index) {
+int32_t zjar_has_no_index(int32_t index, int32_t length) {
+    return index < 0 || index >= length;
+}
+
+struct throwable *zjar_throw_at(int32_t index, int32_t length) {
     struct text text = {0};
     put_text(&text, "index ");
     put_long(&text, index);
     put_text(&text, ", length ");
-    put_long(&text, builder->count);
+    put_long(&text, length);
     return made(string_index, &text);
+}
+
+struct throwable *zjar_throw_index(const struct builder *builder, int32_t index) {
+    return zjar_throw_at(index, builder->count);
 }
 
 struct throwable *zjar_throw_part(int32_t offset, int32_t count, int32_t length) {
@@ -1130,6 +1138,96 @@ int32_t zjar_string_starts(const struct array *string, const struct array *prefi
     return zjar_string_matches(string, at, prefix, 0, prefix->length);
 }
 
+static bool is_high(int32_t unit) {
+    return (unit & 0xFC00) == 0xD800;
+}
+
+static bool is_low(int32_t unit) {
+    return (unit & 0xFC00) == 0xDC00;
+}
+
+static int32_t both_of(int32_t high, int32_t low) {
+    return 0x10000 + ((high & 0x3FF) << 10) + (low & 0x3FF);
+}
+
+// The character that starts, or that ends before, this index.
+static int32_t character_at(const uint16_t *units, int32_t at, int32_t end) {
+    return is_high(units[at]) && at + 1 < end && is_low(units[at + 1]) ? both_of(units[at], units[at + 1]) : units[at];
+}
+
+static int32_t character_before(const uint16_t *units, int32_t at, int32_t begin) {
+    return is_low(units[at - 1]) && at - 1 > begin && is_high(units[at - 2]) ? both_of(units[at - 2], units[at - 1]) : units[at - 1];
+}
+
+static int32_t size_of(int32_t character) {
+    return character > 0xFFFF ? 2 : 1;
+}
+
+// The next four are for a string, the units of a builder and an array.
+int32_t zjar_character_from(const struct array *units, int32_t at, int32_t end) {
+    return character_at(units_of(units), at, end);
+}
+
+int32_t zjar_character_until(const struct array *units, int32_t at, int32_t begin) {
+    return character_before(units_of(units), at, begin);
+}
+
+int32_t zjar_count_characters(const struct array *units, int32_t begin, int32_t end) {
+    int32_t count = 0;
+    for (int32_t i = begin; i < end; i += size_of(character_at(units_of(units), i, end))) count++;
+    return count;
+}
+
+// The place that is so many characters after this one, or before it if the
+// number is negative. -1 if there are not so many.
+int32_t zjar_move_characters(const struct array *units, int32_t begin, int32_t end, int32_t at, int32_t by) {
+    for (; by > 0 && at < end; by--) at += size_of(character_at(units_of(units), at, end));
+    for (; by < 0 && at > begin; by++) at -= size_of(character_before(units_of(units), at, begin));
+    return by == 0 ? at : -1;
+}
+
+int32_t zjar_is_high(int32_t unit) {
+    return is_high(unit);
+}
+
+int32_t zjar_is_low(int32_t unit) {
+    return is_low(unit);
+}
+
+int32_t zjar_is_half(int32_t unit) {
+    return is_high(unit) || is_low(unit);
+}
+
+int32_t zjar_is_pair(int32_t high, int32_t low) {
+    return is_high(high) && is_low(low);
+}
+
+// Java asks for no pair here, so units that are none give a number too.
+int32_t zjar_both_of(int32_t high, int32_t low) {
+    return (high << 10) + low + 0x10000 - (0xD800 << 10) - 0xDC00;
+}
+
+int32_t zjar_size_of(int32_t character) {
+    return size_of(character);
+}
+
+int32_t zjar_is_one_unit(int32_t character) {
+    return (uint32_t)character <= 0xFFFF;
+}
+
+int32_t zjar_is_two_units(int32_t character) {
+    return character > 0xFFFF && character <= 0x10FFFF;
+}
+
+// As in Java, any number gives some unit.
+int32_t zjar_high_of(int32_t character) {
+    return (uint16_t)(((uint32_t)character >> 10) + 0xD800 - (0x10000 >> 10));
+}
+
+int32_t zjar_low_of(int32_t character) {
+    return 0xDC00 | (character & 0x3FF);
+}
+
 // A character above U+FFFF is a pair of units. Any other number is in no string.
 static int32_t units_for(int32_t character, uint16_t units[2]) {
     if (character < 0 || character > 0x10FFFF) return 0;
@@ -1137,8 +1235,8 @@ static int32_t units_for(int32_t character, uint16_t units[2]) {
         units[0] = (uint16_t)character;
         return 1;
     }
-    units[0] = (uint16_t)(0xD800 + ((character - 0x10000) >> 10));
-    units[1] = (uint16_t)(0xDC00 + ((character - 0x10000) & 0x3FF));
+    units[0] = (uint16_t)zjar_high_of(character);
+    units[1] = (uint16_t)zjar_low_of(character);
     return 2;
 }
 

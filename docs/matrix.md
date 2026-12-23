@@ -90,7 +90,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Methods of `String` that search, cut, join and replace, `switch` on a string | tested | [[support#Strings]] lists them |
 | `CharSequence` and `Comparable` | tested | [[support#Strings]]. Without `chars` and `codePoints` |
 | `+` with a string | tested | [[support#Text of values]]. Of primitive types, `String` and other objects |
-| `StringBuilder` | tested | [[support#StringBuilder]]. Without the code point methods. `StringBuffer` is unsupported |
+| `StringBuilder` | tested | [[support#StringBuilder]]. `StringBuffer` is unsupported |
 | Constructors of `String` from text, `char[]`, code points and `StringBuilder` | tested | [[support#Strings]] |
 | Constructors of `String` from `byte[]`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
@@ -99,7 +99,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
-| Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | unsupported | plan.md section 3.5 |
+| Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]]. Without the streams of `chars` and `codePoints` |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `getClass`, `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |

@@ -147,31 +147,6 @@ int32_t zjar_character_value(int32_t character) {
     return run->value < 0 ? run->value : run->value + (character - run->first);
 }
 
-static bool is_high(int32_t unit) {
-    return (unit & 0xFC00) == 0xD800;
-}
-
-static bool is_low(int32_t unit) {
-    return (unit & 0xFC00) == 0xDC00;
-}
-
-static int32_t both_of(int32_t high, int32_t low) {
-    return 0x10000 + ((high & 0x3FF) << 10) + (low & 0x3FF);
-}
-
-// The character that starts, or that ends before, this index.
-static int32_t character_at(const uint16_t *units, int32_t at, int32_t end) {
-    return is_high(units[at]) && at + 1 < end && is_low(units[at + 1]) ? both_of(units[at], units[at + 1]) : units[at];
-}
-
-static int32_t character_before(const uint16_t *units, int32_t at) {
-    return is_low(units[at - 1]) && at > 1 && is_high(units[at - 2]) ? both_of(units[at - 2], units[at - 1]) : units[at - 1];
-}
-
-static int32_t size_of(int32_t character) {
-    return character > 0xFFFF ? 2 : 1;
-}
-
 static void put_character(struct text *text, int32_t character) {
     uint16_t units[2] = {(uint16_t)character};
     if (character > 0xFFFF) {
@@ -235,7 +210,7 @@ static bool has_case_beside(const uint16_t *units, int32_t at, int32_t end, bool
     enum role last = LETTER, since = SKIPPED;
     bool found = false, closed = false;
     for (int32_t i = after ? at + 1 : at; after ? i < end : i > 0;) {
-        int32_t character = after ? character_at(units, i, end) : character_before(units, i);
+        int32_t character = after ? character_at(units, i, end) : character_before(units, i, 0);
         bool pair = character > 0xFFFF;
         i += after ? size_of(character) : -size_of(character);
         if (pair && !after && i > 0) closed = true;

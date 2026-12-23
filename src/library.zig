@@ -137,7 +137,7 @@ fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
     wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
     wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
@@ -364,7 +364,7 @@ const builder_methods = [_]Method{
     // The same with another exception.
     .{ .flags = acc.private | acc.static, .name = "-range", .descriptor = "(III)V", .body = .{ .code = [_]Op{ iload_0, iload_1, iload_2, static("-is-range", "(III)Z"), branch(ifne, 0) } ++
         new("java/lang/IndexOutOfBoundsException", "(Ljava/lang/String;)V", &.{ iload_0, iload_1, iload_2, static("-range-text", "(III)Ljava/lang/String;") }) ++ [_]Op{ athrow, target(0), @"return" } } },
-    helper("-is-range", "(III)Z", .{ .symbol = "zjar_is_range" }),
+    forPackage(helper("-is-range", "(III)Z", .{ .symbol = "zjar_is_range" })),
     helper("-range-text", "(III)Ljava/lang/String;", .{ .symbol = "zjar_range_text" }),
     helper("-place", "(II)V", .{ .fails = .{ .check = "zjar_is_no_place", .throw = "place" } }),
     helper("-index", "(Ljava/lang/StringBuilder;I)V", .{ .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } }),
@@ -438,7 +438,7 @@ const builder_methods = [_]Method{
     .{ .name = "appendCodePoint", .descriptor = "(I)Ljava/lang/StringBuilder;", .body = .{ .code = [_]Op{ iload_1, static("-is-character", "(I)Z"), branch(ifne, 0) } ++
         new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ iload_1, static("-no-character", "(I)Ljava/lang/String;") }) ++ [_]Op{ athrow, target(0), aload_0, iload_1, static("-character", "(Ljava/lang/StringBuilder;I)Ljava/lang/StringBuilder;"), areturn } } },
     helper("-is-character", "(I)Z", .{ .symbol = "zjar_is_character" }),
-    helper("-no-character", "(I)Ljava/lang/String;", .{ .symbol = "zjar_no_character" }),
+    forPackage(helper("-no-character", "(I)Ljava/lang/String;", .{ .symbol = "zjar_no_character" })),
     helper("-character", "(Ljava/lang/StringBuilder;I)Ljava/lang/StringBuilder;", .{ .symbol = "zjar_builder_append_character" }),
 
     .{ .name = "insert", .descriptor = "(ILjava/lang/String;)Ljava/lang/StringBuilder;", .body = .{ .code = &.{ iload_1, aload_0, size, place, aload_0, iload_1, iload_1, aload_2, splice, areturn } } },
@@ -472,7 +472,7 @@ const builder_methods = [_]Method{
     helper("-insert", "(Ljava/lang/StringBuilder;I[CII)Ljava/lang/StringBuilder;", .{ .symbol = "zjar_builder_insert" }),
     helper("-insert", "(Ljava/lang/StringBuilder;ILjava/lang/String;II)Ljava/lang/StringBuilder;", .{ .symbol = "zjar_builder_insert" }),
     helper("-insert", "(Ljava/lang/StringBuilder;ILjava/lang/StringBuilder;II)Ljava/lang/StringBuilder;", .{ .symbol = "zjar_builder_insert_builder" }),
-    .{ .flags = acc.private | acc.static, .name = "-read", .descriptor = "(Ljava/lang/CharSequence;II)[C", .body = .{ .code = &.{
+    .{ .flags = acc.static, .name = "-read", .descriptor = "(Ljava/lang/CharSequence;II)[C", .body = .{ .code = &.{
         aload_0, iload_1, iload_2, iload_2, iload_1, isub, newarray, char, iconst_0, static("-read", "(Ljava/lang/CharSequence;II[CI)[C"), areturn,
     } } },
     // From here to there, the rest from this index of the array on.
@@ -483,7 +483,7 @@ const builder_methods = [_]Method{
         iinc,    slot_1,  by_1,                                                                             iinc,
         slot_4,  by_1,    branch(goto, 0),
     }) } },
-} ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
+} ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/StringBuilder;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_builder_char_at", .in_ir = true, .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } });
 
 fn appendNative(comptime descriptor: []const u8, comptime name: []const u8) Method {
@@ -831,6 +831,7 @@ const astore_0: Op = .{ .byte = 0x4b };
 const aaload: Op = .{ .byte = 0x32 };
 const aastore: Op = .{ .byte = 0x53 };
 const iaload: Op = .{ .byte = 0x2e };
+const caload: Op = .{ .byte = 0x34 };
 const iadd: Op = .{ .byte = 0x60 };
 const castore: Op = .{ .byte = 0x55 };
 const istore_2: Op = .{ .byte = 0x3d };
@@ -1184,7 +1185,115 @@ const boolean_methods = [_]Method{
     computed("logicalXor", "(ZZ)Z", &.{ iload_0, iload_1, ixor, ireturn }),
 };
 
-const character_methods = [_]Method{
+const no_place = new("java/lang/IndexOutOfBoundsException", "()V", &.{}) ++ [_]Op{athrow};
+// From here to there, of this length.
+const within: Op = staticOf(character, "-within", "(III)V");
+// Of units, from here, up to there.
+const character_from: Op = static("-from", "([CII)I");
+const character_until: Op = static("-until", "([CII)I");
+const char_at: Op = .{ .interface = .{ .class = sequence, .name = "charAt", .descriptor = "(I)C" } };
+const read_sequence: Op = staticOf(builder, "-read", "(Ljava/lang/CharSequence;II)[C");
+
+/// The methods of `String` and `StringBuilder` for characters that can be a
+/// pair of units.
+fn pairs(comptime load_units: []const Op, comptime load_length: []const Op) [4]Method {
+    const in_string = "(Ljava/lang/String;II)I";
+    return .{
+        .{ .name = "codePointAt", .descriptor = "(I)I", .body = .{ .code = [_]Op{iload_1} ++ load_length ++ [_]Op{staticOf(character, "-index", "(II)V")} ++
+            load_units ++ [_]Op{iload_1} ++ load_length ++ [_]Op{ staticOf(character, "-from", in_string), ireturn } } },
+        .{ .name = "codePointBefore", .descriptor = "(I)I", .body = .{ .code = [_]Op{ iload_1, iconst_1, isub } ++ load_length ++ [_]Op{ staticOf(character, "-has-no", "(II)Z"), branch(ifeq, 0) } ++
+            new("java/lang/StringIndexOutOfBoundsException", "(I)V", &.{iload_1}) ++ [_]Op{ athrow, target(0) } ++ load_units ++ [_]Op{ iload_1, iconst_0, staticOf(character, "-until", in_string), ireturn } } },
+        .{ .name = "codePointCount", .descriptor = "(II)I", .body = .{ .code = [_]Op{ iload_1, iload_2 } ++ load_length ++ [_]Op{within} ++
+            load_units ++ [_]Op{ iload_1, iload_2, staticOf(character, "-count", in_string), ireturn } } },
+        .{ .name = "offsetByCodePoints", .descriptor = "(II)I", .body = .{ .code = [_]Op{ iload_1, iload_1 } ++ load_length ++ [_]Op{within} ++
+            load_units ++ [_]Op{iconst_0} ++ load_length ++ [_]Op{ iload_1, iload_2, staticOf(character, "-move", "(Ljava/lang/String;IIII)I"), staticOf(character, "-found", "(I)I"), ireturn } } },
+    };
+}
+
+const pair_methods = [_]Method{
+    function("isValidCodePoint", "(I)Z", "zjar_is_character"),
+    function("isBmpCodePoint", "(I)Z", "zjar_is_one_unit"),
+    function("isSupplementaryCodePoint", "(I)Z", "zjar_is_two_units"),
+    function("isHighSurrogate", "(C)Z", "zjar_is_high"),
+    function("isLowSurrogate", "(C)Z", "zjar_is_low"),
+    function("isSurrogate", "(C)Z", "zjar_is_half"),
+    function("isSurrogatePair", "(CC)Z", "zjar_is_pair"),
+    function("charCount", "(I)I", "zjar_size_of"),
+    function("toCodePoint", "(CC)I", "zjar_both_of"),
+    function("highSurrogate", "(I)C", "zjar_high_of"),
+    function("lowSurrogate", "(I)C", "zjar_low_of"),
+
+    helper("-from", "([CII)I", .{ .symbol = "zjar_character_from" }),
+    forPackage(helper("-from", "(Ljava/lang/String;II)I", .{ .symbol = "zjar_character_from" })),
+    helper("-until", "([CII)I", .{ .symbol = "zjar_character_until" }),
+    forPackage(helper("-until", "(Ljava/lang/String;II)I", .{ .symbol = "zjar_character_until" })),
+    helper("-count", "([CII)I", .{ .symbol = "zjar_count_characters" }),
+    forPackage(helper("-count", "(Ljava/lang/String;II)I", .{ .symbol = "zjar_count_characters" })),
+    helper("-move", "([CIIII)I", .{ .symbol = "zjar_move_characters" }),
+    forPackage(helper("-move", "(Ljava/lang/String;IIII)I", .{ .symbol = "zjar_move_characters" })),
+    forPackage(helper("-has-no", "(II)Z", .{ .symbol = "zjar_has_no_index" })),
+    forPackage(helper("-index", "(II)V", .{ .fails = .{ .check = "zjar_has_no_index", .throw = "at" } })),
+    forPackage(hiddenMethod("-within", "(III)V", [_]Op{ iload_0, iload_1, iload_2, staticOf(builder, "-is-range", "(III)Z"), branch(ifne, 0) } ++ no_place ++ [_]Op{ target(0), @"return" })),
+    forPackage(hiddenMethod("-found", "(I)I", [_]Op{ iload_0, branch(ifge, 0) } ++ no_place ++ [_]Op{ target(0), iload_0, ireturn })),
+
+    computed("codePointAt", "([CI)I", &(need(aload_0, "Cannot read the array length because \"a\"") ++ [_]Op{ pop, aload_0, iload_1, caload, pop, aload_0, iload_1, aload_0, arraylength, character_from, ireturn })),
+    computed("codePointAt", "([CII)I", [_]Op{ iload_1, iload_2, branch(if_icmpge, 0), iload_2, branch(iflt, 0), iload_2 } ++ need(aload_0, "Cannot read the array length because \"a\"") ++
+        [_]Op{ arraylength, branch(if_icmpgt, 0), aload_0, iload_1, caload, pop, aload_0, iload_1, iload_2, character_from, ireturn, target(0) } ++ no_place),
+    computed("codePointBefore", "([CI)I", &(need(aload_0, "Cannot load from char array because \"a\"") ++ [_]Op{ iload_1, iconst_1, isub, caload, pop, aload_0, iload_1, iconst_0, character_until, ireturn })),
+    computed("codePointBefore", "([CII)I", [_]Op{ iload_1, iload_2, branch(if_icmple, 0), iload_2, branch(iflt, 0), iload_2 } ++ need(aload_0, "Cannot read the array length because \"a\"") ++
+        [_]Op{ arraylength, branch(if_icmpge, 0), aload_0, iload_1, iconst_1, isub, caload, pop, aload_0, iload_1, iload_2, character_until, ireturn, target(0) } ++ no_place),
+    computed("codePointCount", "([CII)I", &([_]Op{ iload_1, iload_1, iload_2, iadd } ++ need(aload_0, "Cannot read the array length because \"a\"") ++
+        [_]Op{ arraylength, within, aload_0, iload_1, iload_1, iload_2, iadd, static("-count", "([CII)I"), ireturn })),
+    computed("offsetByCodePoints", "([CIIII)I", &([_]Op{ iload_1, iload_1, iload_2, iadd } ++ need(aload_0, "Cannot read the array length because \"a\"") ++
+        [_]Op{ arraylength, within, iload_1, iload_3, iload_1, iload_2, iadd, within, aload_0, iload_1, iload_1, iload_2, iadd, iload_3 } ++ iload_4 ++
+        [_]Op{ static("-move", "([CIIII)I"), static("-found", "(I)I"), ireturn })),
+
+    computed("codePointAt", "(Ljava/lang/CharSequence;I)I", &([_]Op{ aload_0, iload_1 } ++ need(aload_0, "Cannot invoke \"java.lang.CharSequence.charAt(int)\" because \"seq\"") ++
+        [_]Op{ iload_1, char_at, static("-from", "(Ljava/lang/CharSequence;IC)I"), ireturn })),
+    hiddenMethod("-from", "(Ljava/lang/CharSequence;IC)I", &.{
+        iload_2, static("isHighSurrogate", "(C)Z"), branch(ifeq, 0), iinc,    slot_1,  by_1,                        iload_1, aload_0,   sequence_length, branch(if_icmpge, 0),
+        iload_2, aload_0,                           iload_1,         char_at, iload_2, static("-joined", "(CCC)I"), ireturn, target(0), iload_2,         ireturn,
+    }),
+    computed("codePointBefore", "(Ljava/lang/CharSequence;I)I", &([_]Op{ aload_0, iload_1 } ++ need(aload_0, "Cannot invoke \"java.lang.CharSequence.charAt(int)\" because \"seq\"") ++
+        [_]Op{ iload_1, iconst_1, isub, char_at, static("-until", "(Ljava/lang/CharSequence;IC)I"), ireturn })),
+    hiddenMethod("-until", "(Ljava/lang/CharSequence;IC)I", &.{
+        iload_2, static("isLowSurrogate", "(C)Z"), branch(ifeq, 0), iload_1,   iconst_2, branch(if_icmplt, 0),
+        aload_0, iload_1,                          iconst_2,        isub,      char_at,  iload_2,
+        iload_2, static("-joined", "(CCC)I"),      ireturn,         target(0), iload_2,  ireturn,
+    }),
+    // Both if they are a pair, or else the third.
+    hiddenMethod("-joined", "(CCC)I", &.{ iload_0, iload_1, static("isSurrogatePair", "(CC)Z"), branch(ifeq, 0), iload_0, iload_1, static("toCodePoint", "(CC)I"), ireturn, target(0), iload_2, ireturn }),
+    // The next two read a sequence once, so that it cannot change on the way.
+    computed("codePointCount", "(Ljava/lang/CharSequence;II)I", &([_]Op{ iload_1, iload_2 } ++ need(aload_0, "Cannot invoke \"java.lang.CharSequence.length()\" because \"seq\"") ++
+        [_]Op{ sequence_length, within, aload_0, iload_1, iload_2, read_sequence, iconst_0, iload_2, iload_1, isub, static("-count", "([CII)I"), ireturn })),
+    computed("offsetByCodePoints", "(Ljava/lang/CharSequence;II)I", &([_]Op{ aload_0, iconst_0 } ++ need(aload_0, "Cannot invoke \"java.lang.CharSequence.length()\" because \"seq\"") ++
+        [_]Op{ sequence_length, read_sequence, iload_1, iload_2, static("-move", "([CII)I"), ireturn })),
+    hiddenMethod("-move", "([CII)I", &.{ iload_1, iload_1, aload_0, arraylength, within, aload_0, iconst_0, aload_0, arraylength, iload_1, iload_2, static("-move", "([CIIII)I"), static("-found", "(I)I"), ireturn }),
+
+    hiddenMethod("-valid", "(I)V", [_]Op{ iload_0, static("isValidCodePoint", "(I)Z"), branch(ifne, 0) } ++
+        new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ iload_0, staticOf(builder, "-no-character", "(I)Ljava/lang/String;") }) ++ [_]Op{ athrow, target(0), @"return" }),
+    computed("toString", "(I)Ljava/lang/String;", &.{ iload_0, static("toChars", "(I)[C"), staticOf(string, "valueOf", "([C)Ljava/lang/String;"), areturn }),
+    computed("toChars", "(I)[C", &.{ iload_0, static("-valid", "(I)V"), iload_0, static("charCount", "(I)I"), newarray, char, iload_0, static("-chars", "([CI)[C"), areturn }),
+    hiddenMethod("-chars", "([CI)[C", &.{ iload_1, aload_0, iconst_0, static("toChars", "(I[CI)I"), pop, aload_0, areturn }),
+    computed("toChars", "(I[CI)I", &([_]Op{ iload_0, static("-valid", "(I)V"), iload_0, static("charCount", "(I)I"), iconst_2, branch(if_icmpeq, 0) } ++ to_store ++
+        [_]Op{ iload_2, iload_0, i2c, castore, iconst_1, ireturn, target(0) } ++ to_store ++
+        [_]Op{ iload_2, iconst_1, iadd, iload_0, static("lowSurrogate", "(I)C"), castore, aload_1, iload_2, iload_0, static("highSurrogate", "(I)C"), castore, iconst_2, ireturn })),
+};
+/// Other classes of its package can call it.
+fn forPackage(comptime method: Method) Method {
+    var open_method = method;
+    open_method.flags &= ~acc.private;
+    return open_method;
+}
+
+const to_store = need(aload_1, "Cannot store to char array because \"dst\"");
+
+fn hiddenMethod(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
+    return .{ .flags = acc.private | acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = ops } };
+}
+
+const character = "java/lang/Character";
+const character_methods = pair_methods ++ [_]Method{
     function("digit", "(CI)I", "zjar_digit"),
     function("digit", "(II)I", "zjar_digit"),
     function("isDigit", "(C)Z", "zjar_is_digit"),
@@ -1415,7 +1524,7 @@ const entries = [_]Entry{
     wrapper('J', long, long_methods),
     wrapper('F', "java/lang/Float", float_methods),
     wrapper('D', "java/lang/Double", double_methods),
-    wrapper('C', "java/lang/Character", &character_methods),
+    wrapper('C', character, &character_methods),
     wrapper('Z', "java/lang/Boolean", &boolean_methods),
     .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
