@@ -1,10 +1,10 @@
 //! The classes of `java/io` that read bytes or characters, those that write
-//! bytes to an array, and `System.in`. `PrintStream` is in library.zig. What
-//! reads the standard input and decodes characters is C, in runtime.c. The rest
-//! is bytecode. The calls of the methods that a program can override are those
-//! that Java makes.
+//! bytes to an array, and `System.in`. The others that write are in
+//! writers.zig. What reads the standard input and decodes characters is C, in
+//! runtime.c. The rest is bytecode. The calls of the methods that a program can
+//! override are those that Java makes.
 
-const arrays = @import("arrays.zig");
+pub const arrays = @import("arrays.zig");
 const acc = classfile.acc;
 const classfile = @import("classfile.zig");
 const library = @import("library.zig");
@@ -13,7 +13,7 @@ const Method = library.Method;
 const Op = library.Op;
 
 const input_name = "java/io/InputStream";
-const output_name = "java/io/OutputStream";
+pub const output_name = "java/io/OutputStream";
 const filter_name = "java/io/FilterInputStream";
 const buffered_name = "java/io/BufferedInputStream";
 const file_name = "java/io/FileInputStream";
@@ -23,16 +23,16 @@ const reader_name = "java/io/Reader";
 const decoding_name = "java/io/InputStreamReader";
 const lines_name = "java/io/BufferedReader";
 const from_string_name = "java/io/StringReader";
-const writer_name = "java/io/Writer";
+pub const writer_name = "java/io/Writer";
 const system_name = "java/lang/System$-in";
 const resource_name = "sun/net/www/protocol/jar/JarURLConnection$JarURLInputStream";
-const io_exception = "java/io/IOException";
-const illegal = "java/lang/IllegalArgumentException";
+pub const io_exception = "java/io/IOException";
+pub const illegal = "java/lang/IllegalArgumentException";
 const I = "L" ++ input_name ++ ";";
-const O = "L" ++ output_name ++ ";";
-const S = "Ljava/lang/String;";
+pub const O = "L" ++ output_name ++ ";";
+pub const S = "Ljava/lang/String;";
 const R = "L" ++ reader_name ++ ";";
-const C = "Ljava/nio/charset/Charset;";
+pub const C = "Ljava/nio/charset/Charset;";
 const range = "([BII)I";
 const char_range = "([CII)I";
 
@@ -309,7 +309,7 @@ const buffered: Entry = .{
         };
     },
 };
-const closed = "Stream closed";
+pub const closed = "Stream closed";
 /// The next byte of the buffer on the stack, for a class with `pos`.
 const next = [_]Op{ a(0), dup, take(buffered_name, pos), dup_x1, iconst_1, iadd, put(buffered_name, pos), baload, sipush, slot(0), slot(255), iand };
 
@@ -491,6 +491,8 @@ pub const system_in: Entry = .{ .name = system_name, .fields = &.{standard}, .fl
 } };
 const standard: classfile.Field = .{ .access_flags = acc.public | acc.static | acc.final, .name = "in", .descriptor = I, .attributes = &.{} };
 
+pub const put_in: Op = .{ .field = .{ .opcode = 0xb3, .class = system_name, .name = standard.name, .descriptor = I } };
+
 /// Java has a field `lock` too, but nothing here has more than one thread.
 const lock_constructor = constructorOf(library.object, "()V", "(Ljava/lang/Object;)V", acc.protected, &.{}, flat(.{ a(1), branch(ifnonnull, 0), new("java/lang/NullPointerException", "()V", &.{}), athrow, target(0) }));
 
@@ -655,7 +657,7 @@ const decoding: Entry = .{
         };
     },
 };
-const from = library.hidden("-in", I);
+pub const from = library.hidden("-in", I);
 const bytes = library.hidden("-bytes", "[B");
 const used = library.hidden("-used", "I");
 const filled_to = library.hidden("-to", "I");
@@ -784,7 +786,7 @@ const lines: Entry = .{
 };
 const read_from = library.hidden("-in", R);
 const chars = library.hidden("-chars", "[C");
-const to = library.hidden("-to", "I");
+pub const to = library.hidden("-to", "I");
 const at = library.hidden("-at", "I");
 const marked = library.hidden("-marked", "I");
 const limit = library.hidden("-limit", "I");
@@ -836,8 +838,8 @@ const text = library.hidden("-text", S);
 /// The part of the characters that Java writes at a time.
 const written = library.hidden("-written", "[C");
 const one_k = [_]Op{ sipush, slot(0x04), slot(0) };
-const W = "L" ++ writer_name ++ ";";
-const CS = "Ljava/lang/CharSequence;";
+pub const W = "L" ++ writer_name ++ ";";
+pub const CS = "Ljava/lang/CharSequence;";
 
 const writer: Entry = .{
     .name = writer_name,
@@ -870,166 +872,166 @@ pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, fil
 const read_all_of_it = needed(1, "b") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(input_name, "read", range), ireturn };
 
 /// Throws Java's exception if the parameter is a null array.
-fn needed(comptime number: u8, comptime name: []const u8) []const Op {
+pub fn needed(comptime number: u8, comptime name: []const u8) []const Op {
     return &.{ a(number), .{ .string = "Cannot read the array length because \"" ++ name ++ "\" is null" }, static("java/util/Arrays", "-need", "(Ljava/lang/Object;" ++ S ++ ")V") };
 }
 const needed_out = [_]Op{ a(1), .{ .string = "Cannot invoke \"java.io.OutputStream.write(byte[], int, int)\" because \"out\" is null" }, static("java/util/Arrays", "-need", "(Ljava/lang/Object;" ++ S ++ ")V") };
 
 /// All the parts one after the other: instructions and arrays of them.
-fn flat(comptime parts: anytype) []const Op {
+pub fn flat(comptime parts: anytype) []const Op {
     @setEvalBranchQuota(10_000);
     var all: []const Op = &.{};
     for (parts) |part| all = all ++ if (@TypeOf(part) == Op) [_]Op{part} else part;
     return all;
 }
 
-fn new(comptime class: []const u8, comptime descriptor: []const u8, comptime args: []const Op) []const Op {
+pub fn new(comptime class: []const u8, comptime descriptor: []const u8, comptime args: []const Op) []const Op {
     return [_]Op{ .{ .class = .{ .opcode = 0xbb, .name = class } }, dup } ++ args ++ [_]Op{special(class, "<init>", descriptor)};
 }
 
-fn throw(comptime class: []const u8, comptime message: []const u8) []const Op {
+pub fn throw(comptime class: []const u8, comptime message: []const u8) []const Op {
     return new(class, "(" ++ S ++ ")V", &.{.{ .string = message }}) ++ [_]Op{athrow};
 }
 
-fn code(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
+pub fn code(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
     return .{ .name = name, .descriptor = descriptor, .body = .{ .code = ops } };
 }
 
-fn private(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
+pub fn private(comptime name: []const u8, comptime descriptor: []const u8, comptime ops: []const Op) Method {
     return .{ .flags = acc.private, .name = name, .descriptor = descriptor, .body = .{ .code = ops } };
 }
 
-fn native(comptime name: []const u8, comptime descriptor: []const u8, comptime symbol: []const u8) Method {
+pub fn native(comptime name: []const u8, comptime descriptor: []const u8, comptime symbol: []const u8) Method {
     return .{ .flags = acc.private | acc.static, .name = name, .descriptor = descriptor, .body = .{ .native = .{ .symbol = symbol } } };
 }
 
-fn constructor(comptime descriptor: []const u8, comptime flags: u16, comptime ops: []const Op) Method {
+pub fn constructor(comptime descriptor: []const u8, comptime flags: u16, comptime ops: []const Op) Method {
     return constructorOf(library.object, "()V", descriptor, flags, &.{}, ops);
 }
 
-fn constructorOf(comptime super: []const u8, comptime above: []const u8, comptime descriptor: []const u8, comptime flags: u16, comptime args: []const Op, comptime ops: []const Op) Method {
+pub fn constructorOf(comptime super: []const u8, comptime above: []const u8, comptime descriptor: []const u8, comptime flags: u16, comptime args: []const Op, comptime ops: []const Op) Method {
     return .{ .flags = flags, .name = "<init>", .descriptor = descriptor, .body = .{ .code = [_]Op{a(0)} ++ args ++ [_]Op{special(super, "<init>", above)} ++ ops ++ [_]Op{@"return"} } };
 }
 
 /// The method with more locals.
-fn with(comptime locals: []const []const u8, comptime method: Method) Method {
+pub fn with(comptime locals: []const []const u8, comptime method: Method) Method {
     var out = method;
     out.locals = locals;
     return out;
 }
 
-fn guarded(comptime name: []const u8, comptime descriptor: []const u8) classfile.Field {
+pub fn guarded(comptime name: []const u8, comptime descriptor: []const u8) classfile.Field {
     return .{ .access_flags = acc.protected, .name = name, .descriptor = descriptor, .attributes = &.{} };
 }
 
-fn take(comptime class: []const u8, comptime field: classfile.Field) Op {
+pub fn take(comptime class: []const u8, comptime field: classfile.Field) Op {
     return .{ .field = .{ .opcode = 0xb4, .class = class, .name = field.name, .descriptor = field.descriptor } };
 }
 
-fn put(comptime class: []const u8, comptime field: classfile.Field) Op {
+pub fn put(comptime class: []const u8, comptime field: classfile.Field) Op {
     return .{ .field = .{ .opcode = 0xb5, .class = class, .name = field.name, .descriptor = field.descriptor } };
 }
 
-fn virtual(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
+pub fn virtual(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb6, .class = class, .name = name, .descriptor = descriptor } };
 }
 
-fn special(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
+pub fn special(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb7, .class = class, .name = name, .descriptor = descriptor } };
 }
 
-fn static(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
+pub fn static(comptime class: []const u8, comptime name: []const u8, comptime descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .class = class, .name = name, .descriptor = descriptor } };
 }
 
-fn slot(comptime number: u8) Op {
+pub fn slot(comptime number: u8) Op {
     return .{ .byte = number };
 }
 
-fn lstore(comptime number: u8) Op {
+pub fn lstore(comptime number: u8) Op {
     return .{ .local = .{ .opcode = 0x37, .slot = number } };
 }
 
-fn l(comptime number: u8) Op {
+pub fn l(comptime number: u8) Op {
     return arrays.get('J', number);
 }
 
 const read_one = virtual(input_name, "read", "()I");
 const available = virtual(input_name, "available", "()I");
 const check = static("java/util/Objects", "checkFromIndexSize", "(III)I");
-const there = static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;" ++ S ++ ")Ljava/lang/Object;");
-const copy = static("java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V");
+pub const there = static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;" ++ S ++ ")Ljava/lang/Object;");
+pub const copy = static("java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V");
 const copy_of = static("java/util/Arrays", "copyOf", "([BI)[B");
 const copy_part = static("java/util/Arrays", "copyOfRange", "([BII)[B");
-const smaller = static("java/lang/Math", "min", "(II)I");
+pub const smaller = static("java/lang/Math", "min", "(II)I");
 const smaller_long = static("java/lang/Math", "min", "(JJ)J");
 const larger_long = static("java/lang/Math", "max", "(JJ)J");
 const largest = [_]Op{ iconst_m1, iconst_1, iushr };
-const eight_k = [_]Op{ sipush, slot(0x20), slot(0) };
+pub const eight_k = [_]Op{ sipush, slot(0x20), slot(0) };
 const two_k = [_]Op{ sipush, slot(0x08), slot(0) };
 
 pub const a = arrays.a;
-const i = arrays.i;
-const istore = arrays.istore;
+pub const i = arrays.i;
+pub const istore = arrays.istore;
 pub const astore = arrays.astore;
-const branch = arrays.branch;
-const target = arrays.target;
-const aconst_null = arrays.aconst_null;
+pub const branch = arrays.branch;
+pub const target = arrays.target;
+pub const aconst_null = arrays.aconst_null;
 const iconst_m1 = arrays.iconst_m1;
-const iconst_0 = arrays.iconst_0;
-const iconst_1 = arrays.iconst_1;
+pub const iconst_0 = arrays.iconst_0;
+pub const iconst_1 = arrays.iconst_1;
 const iconst_2: Op = .{ .byte = 0x05 };
-const lconst_0: Op = .{ .byte = 0x09 };
+pub const lconst_0: Op = .{ .byte = 0x09 };
 const lconst_1: Op = .{ .byte = 0x0a };
-const bipush = arrays.bipush;
+pub const bipush = arrays.bipush;
 /// Then two bytes.
-const sipush: Op = .{ .byte = 0x11 };
-const baload: Op = .{ .byte = 0x33 };
-const bastore: Op = .{ .byte = 0x54 };
+pub const sipush: Op = .{ .byte = 0x11 };
+pub const baload: Op = .{ .byte = 0x33 };
+pub const bastore: Op = .{ .byte = 0x54 };
 const caload: Op = .{ .byte = 0x34 };
-const castore: Op = .{ .byte = 0x55 };
-const pop = arrays.pop;
-const dup = arrays.dup;
+pub const castore: Op = .{ .byte = 0x55 };
+pub const pop = arrays.pop;
+pub const dup = arrays.dup;
 const dup_x1: Op = .{ .byte = 0x5a };
-const iadd = arrays.iadd;
+pub const iadd = arrays.iadd;
 const ladd: Op = .{ .byte = 0x61 };
-const isub = arrays.isub;
+pub const isub = arrays.isub;
 const lsub: Op = .{ .byte = 0x65 };
 const lmul: Op = .{ .byte = 0x69 };
 const ishl: Op = .{ .byte = 0x78 };
-const lshr: Op = .{ .byte = 0x7b };
+pub const lshr: Op = .{ .byte = 0x7b };
 const ineg: Op = .{ .byte = 0x74 };
-const i2c: Op = .{ .byte = 0x92 };
+pub const i2c: Op = .{ .byte = 0x92 };
 const iushr: Op = .{ .byte = 0x7c };
-const iand = arrays.iand;
+pub const iand = arrays.iand;
 const ior: Op = .{ .byte = 0x80 };
-const iinc = arrays.iinc;
-const by_1 = arrays.by_1;
+pub const iinc = arrays.iinc;
+pub const by_1 = arrays.by_1;
 const i2l: Op = .{ .byte = 0x85 };
-const l2i: Op = .{ .byte = 0x88 };
+pub const l2i: Op = .{ .byte = 0x88 };
 const lcmp: Op = .{ .byte = 0x94 };
-const ireturn = arrays.ireturn;
+pub const ireturn = arrays.ireturn;
 const lreturn: Op = .{ .byte = 0xad };
-const areturn = arrays.areturn;
-const @"return" = arrays.@"return";
+pub const areturn = arrays.areturn;
+pub const @"return" = arrays.@"return";
 /// Then the type of the elements.
-const newarray: Op = .{ .byte = 0xbc };
+pub const newarray: Op = .{ .byte = 0xbc };
 const byte: Op = .{ .byte = 8 };
 const char: Op = .{ .byte = 5 };
-const arraylength = arrays.arraylength;
-const athrow: Op = .{ .byte = 0xbf };
-const ifeq = arrays.ifeq;
-const ifne = arrays.ifne;
-const iflt = 0x9b;
-const ifge = arrays.ifge;
-const ifgt = 0x9d;
-const ifle = 0x9e;
-const if_icmpeq = 0x9f;
-const if_icmpne = 0xa0;
-const if_icmplt = arrays.if_icmplt;
-const if_icmpge = arrays.if_icmpge;
-const if_icmpgt = arrays.if_icmpgt;
-const if_icmple = 0xa4;
-const goto = arrays.goto;
-const ifnull = arrays.ifnull;
-const ifnonnull = arrays.ifnonnull;
+pub const arraylength = arrays.arraylength;
+pub const athrow: Op = .{ .byte = 0xbf };
+pub const ifeq = arrays.ifeq;
+pub const ifne = arrays.ifne;
+pub const iflt = 0x9b;
+pub const ifge = arrays.ifge;
+pub const ifgt = 0x9d;
+pub const ifle = 0x9e;
+pub const if_icmpeq = 0x9f;
+pub const if_icmpne = 0xa0;
+pub const if_icmplt = arrays.if_icmplt;
+pub const if_icmpge = arrays.if_icmpge;
+pub const if_icmpgt = arrays.if_icmpgt;
+pub const if_icmple = 0xa4;
+pub const goto = arrays.goto;
+pub const ifnull = arrays.ifnull;
+pub const ifnonnull = arrays.ifnonnull;

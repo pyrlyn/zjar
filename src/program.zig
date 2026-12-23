@@ -1682,15 +1682,17 @@ fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) ?
 fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: []const u8, descriptor: []const u8, static: bool, put: bool) !FieldAt {
     const cf = &world.list[user.class_index].cf;
     const named = world.find(class_name) orelse return error.UnresolvedField;
-    if (!classAccessible(cf, &world.list[named].cf)) return error.IllegalAccess;
+    const trusted = comesWithZjar(world, user.class_index);
+    if (!trusted and !classAccessible(cf, &world.list[named].cf)) return error.IllegalAccess;
     // Java has more of them than library.zig.
     const found = (try findField(world, named, name, descriptor)) orelse return if (world.list[named].library) error.UnsupportedField else error.UnresolvedField;
     const owner = &world.list[found.class_index].cf;
     const flags = owner.fields[found.field_index].access_flags;
     if ((flags & classfile.acc.static != 0) != static) return error.BadFieldRef;
-    if (!memberAccessible(world, cf, owner, flags)) return error.IllegalAccess;
-    // Only the initializer of its own class can set a final field.
-    if (put and flags & classfile.acc.final != 0 and
+    if (!trusted and !memberAccessible(world, cf, owner, flags)) return error.IllegalAccess;
+    // Only the initializer of its own class can set a final field. Java's
+    // `System.setOut` is not bytecode.
+    if (!trusted and put and flags & classfile.acc.final != 0 and
         (found.class_index != user.class_index or !std.mem.eql(u8, cf.methods[user.method_index].name, if (static) "<clinit>" else "<init>")))
         return error.IllegalAccess;
     return found;

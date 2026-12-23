@@ -62,7 +62,7 @@ pub const entries = [_]Entry{
     },
 };
 
-pub const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = library.object, .name = "<init>", .descriptor = "()V" } };
+const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = library.object, .name = "<init>", .descriptor = "()V" } };
 
 fn array(opcode: u8) Op {
     return .{ .field = .{ .opcode = opcode, .class = path, .name = "array", .descriptor = objects } };
@@ -486,7 +486,7 @@ pub fn get(of: u8, number: u8) Op {
         'J' => 0x16,
         'F' => 0x17,
         'D' => 0x18,
-        'L' => 0x19,
+        'L', '[' => 0x19,
         else => 0x15,
     }, .slot = number } };
 }

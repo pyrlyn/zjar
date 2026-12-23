@@ -40,8 +40,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()`, `write`, `flush()` and `close()` | Every other method of `PrintStream`, as `printf`. `new PrintStream`, `setOut` and `setErr` |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner`, `setIn`, every `Writer` that Java has |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams) | `printf` and `format`, files, `setErr` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -749,7 +749,7 @@ Each other `invokedynamic`, except those of [records](#records) and [lambdas](#l
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are refused (`UnsupportedInvoke`). `System.setOut` puts [another stream](#writers-and-print-streams), or null, in place of `System.out`. `System.setErr` is refused, because Java writes the report of an uncaught exception to that stream.
 
 `write` writes bytes as they are, so the two are also [streams for bytes](#streams-of-bytes). As in Java, single bytes wait until there are 128 of them, or a line ends, or more text or an array of bytes comes, or `flush`. Those that still wait at the end of the program are never written.
 
@@ -757,7 +757,7 @@ A call on a null stream throws a `NullPointerException` with Java's message.
 
 The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call on the same stream, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written. One that waits in `System.err` when an exception is uncaught becomes `?` before the report.
 
-Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
+Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. `checkError` tells of it, and of text after `close`.
 
 The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
 
@@ -765,22 +765,24 @@ The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-
 
 These classes of `java.io` have the public and protected methods and fields of Java 17, apart from what is listed below:
 
-- `InputStream` and `OutputStream`, which a class of the program can extend, and `FilterInputStream`
-- `BufferedInputStream`, `ByteArrayInputStream` and `ByteArrayOutputStream`
+- `InputStream`, `OutputStream`, `FilterInputStream` and `FilterOutputStream`
+- `BufferedInputStream`, `BufferedOutputStream`, `ByteArrayInputStream` and `ByteArrayOutputStream`
 - `Closeable`, `Flushable`, `IOException` and `EOFException`
 
 They call the methods that a subclass can override as Java does: as often, in the same order and with the same arrays and lengths. So `read(byte[])` of a class that only has `read()` calls that for each byte, and an `IOException` after the first one ends the count instead of the call. `BufferedInputStream` reads as much at a time as in Java, and what `mark` keeps is the same.
 
-`System.in` is a `BufferedInputStream` for the standard input. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+A class of the program can extend each of the classes.
 
-The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later. `close` of a `BufferedInputStream` sets it to null, which does not count.
+`System.in` is a `BufferedInputStream` for the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+
+The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later, and so is `out` of a `FilterOutputStream`. `close` of a `BufferedInputStream` sets it to null, which does not count.
 
 These are refused:
 
 - `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with the name of a charset or a number (`UnsupportedInvoke`). `toString(Charset)` works for [the six charsets](#bytes-and-charsets).
-- A subclass of `FilterOutputStream` or `PrintStream`, and every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from the [readers](#readers).
+- Every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from [readers](#readers) and [writers](#writers-and-print-streams).
 
-The tests are the library fixtures `streams`, `stream-sequences` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
 
 #### Readers
 
@@ -795,9 +797,25 @@ These are refused:
 - `BufferedReader.lines` and everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
 - `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
-- `Reader.nullReader`, `Writer.nullWriter`, and the classes that extend `Writer` in Java, as `StringWriter` and `PrintWriter`.
+- `Reader.nullReader` and `Writer.nullWriter`.
 
 The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+
+#### Writers and print streams
+
+`OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter` and `PrintStream` have the public and protected methods and fields of Java 17, apart from what is listed below. A class of the program can extend them. What was said of the [streams of bytes](#streams-of-bytes) is true here too: a stream or writer of the program gets the same calls in the same order, with the same arrays, offsets and lengths, also after one of its methods throws an exception, and `checkError` gives the same answers.
+
+`OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
+
+A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
+
+These are refused:
+
+- `printf` and `format` (`UnsupportedInvoke`).
+- The constructors with the name of a file or of a charset, or with a `File`, and `getEncoding` (`UnsupportedInvoke`).
+- The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
+
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, and `standard-output` for `setOut` and `setIn`, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
 
 ### Exceptions
 

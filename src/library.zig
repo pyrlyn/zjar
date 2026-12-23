@@ -17,6 +17,7 @@ const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
+const writers = @import("writers.zig");
 const arrays = @import("arrays.zig");
 const acc = classfile.acc;
 
@@ -117,7 +118,7 @@ pub const unlock: Native = .{ .symbol = "zjar_unlock", .in_ir = true, .fails = .
 
 pub const object = "java/lang/Object";
 pub const string = "java/lang/String";
-const print_stream = "java/io/PrintStream";
+pub const print_stream = "java/io/PrintStream";
 
 const two: []const Constructor = &.{ .nothing, .message };
 const five: []const Constructor = &.{ .nothing, .message, .message_and_cause, .cause, .all };
@@ -744,6 +745,8 @@ const system_methods = [_]Method{
         iconst_1,  standard, field(0xb3, system_err),
         @"return",
     } } },
+    .{ .flags = acc.public | acc.static, .name = "setOut", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_out), @"return" } } },
+    .{ .flags = acc.public | acc.static, .name = "setIn", .descriptor = "(Ljava/io/InputStream;)V", .body = .{ .code = &.{ aload_0, streams.put_in, @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
     .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .native = .{ .symbol = "zjar_exit" } } },
     .{ .flags = acc.public | acc.static, .name = "nanoTime", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_nano_time" } } },
@@ -756,55 +759,10 @@ const system_methods = [_]Method{
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
 const system_out = stream("out");
 const system_err = stream("err");
-const is_error = hidden("-error", "Z");
 
 fn stream(name: []const u8) classfile.Field {
     return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "L" ++ print_stream ++ ";", .attributes = &.{} };
 }
-
-const stream_methods = [_]Method{
-    .{ .flags = acc.private, .name = "<init>", .descriptor = "(Z)V", .body = .{ .code = &.{
-        aload_0,   iconst_0, .{ .call = .{ .opcode = 0xb7, .class = "java/io/FilterOutputStream", .name = "<init>", .descriptor = hidden_constructor } },
-        aload_0,   iload_1,  field(0xb5, is_error),
-        @"return",
-    } } },
-    .{ .flags = acc.public | acc.static, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;", .body = .{ .code = &.{
-        .{ .class = .{ .opcode = 0xbb, .name = print_stream } },                  dup,     iload_0,
-        .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(Z)V" } }, areturn,
-    } } },
-    // With the end of a line or without.
-    .{ .flags = acc.public | acc.static, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V", .body = .{ .native = .{ .symbol = "zjar_write" } } },
-    .{ .name = "close", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), static("-close", "(Z)V"), @"return" } } },
-    helper("-close", "(Z)V", .{ .symbol = "zjar_close" }),
-    .{ .name = "flush", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), flush_bytes, @"return" } } },
-    helper("-flush", "(Z)V", .{ .symbol = "zjar_flush" }),
-    .{ .name = "write", .descriptor = "(I)V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), iload_1, static("-write", "(ZI)V"), @"return" } } },
-    helper("-write", "(ZI)V", .{ .symbol = "zjar_write_byte" }),
-    .{ .name = "write", .descriptor = "([B)V", .body = .{ .code = &(need(aload_1, "Cannot read the array length because \"buf\"") ++ [_]Op{ pop, aload_0, aload_1, iconst_0, aload_1, arraylength, call("write", "([BII)V"), @"return" }) } },
-    .{ .name = "writeBytes", .descriptor = "([B)V", .body = .{ .code = &(need(aload_1, "Cannot read the array length because \"buf\"") ++ [_]Op{ pop, aload_0, aload_1, iconst_0, aload_1, arraylength, call("write", "([BII)V"), @"return" }) } },
-    // Java has a buffer of 128 bytes. It copies less than that to the buffer,
-    // with the exceptions of `arraycopy`, and leaves more to the system.
-    .{ .name = "write", .descriptor = "([BII)V", .locals = &.{"[B"}, .body = .{
-        .code = [_]Op{ aconst_null, streams.astore(4), aload_0, field(0xb4, is_error), static("-is-closed", "(Z)Z"), branch(ifeq, 0), @"return", target(0), iload_3, bipush, .{ .byte = 127 }, branch(if_icmpgt, 1) } ++
-            [_]Op{ .{ .byte = 0x11 }, .{ .byte = 0 }, .{ .byte = 128 }, newarray, .{ .byte = 8 }, streams.astore(4), aload_1, iload_2, streams.a(4), iconst_0, iload_3, staticOf("java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V") } ++
-            [_]Op{ aload_0, field(0xb4, is_error), streams.a(4), iconst_0, iload_3, write_bytes, @"return", target(1), aload_0, field(0xb4, is_error), flush_bytes, aload_1, branch(ifnonnull, 2) } ++
-            new(no_null, "()V", &.{}) ++ [_]Op{ athrow, target(2), iload_2, branch(iflt, 3), iload_2, aload_1, arraylength, iload_3, isub, branch(if_icmpgt, 3), aload_0, field(0xb4, is_error), aload_1, iload_2, iload_3, write_bytes, @"return", target(3) } ++
-            new(no_index, "()V", &.{}) ++ [_]Op{athrow},
-    } },
-    helper("-is-closed", "(Z)Z", .{ .symbol = "zjar_is_closed" }),
-    helper("-write", "(Z[BII)V", .{ .symbol = "zjar_write_bytes" }),
-    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
-    .{ .name = "println", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), .{ .string = "" }, iconst_1, write, @"return" } } },
-} ++ prints("I", iload_1) ++ prints("J", lload_1) ++ prints("F", fload_1) ++ prints("D", dload_1) ++ prints("C", iload_1) ++ prints("Z", iload_1) ++ prints("Ljava/lang/String;", aload_1) ++ prints("Ljava/lang/Object;", aload_1) ++ prints("[C", aload_1) ++ [_]Method{
-    helper("-there", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_there", .fails = .{ .check = "zjar_is_null", .throw = "no_text" } }),
-    helper("-chars", "([C)Ljava/lang/String;", .{ .symbol = "zjar_string_of_chars", .fails = .{ .check = "zjar_is_null", .throw = "no_buffer" } }),
-    .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_0, aload_1, staticOf(string, "valueOf", "(Ljava/lang/Object;)Ljava/lang/String;"), call("print", "(Ljava/lang/String;)V"), aload_0, areturn } } },
-    .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;II)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_1, branch(ifnonnull, 0), .{ .string = "null" }, streams.astore(1), target(0), aload_0, aload_1, iload_2, iload_3, .{ .interface = .{ .class = sequence, .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;" } }, call("append", "(Ljava/lang/CharSequence;)Ljava/io/PrintStream;"), areturn } } },
-    .{ .name = "append", .descriptor = "(C)Ljava/io/PrintStream;", .body = .{ .code = &.{ aload_0, iload_1, call("print", "(C)V"), aload_0, areturn } } },
-} ++ appendable(print_stream);
-const flush_bytes: Op = static("-flush", "(Z)V");
-const write_bytes: Op = static("-write", "(Z[BII)V");
-const write: Op = .{ .call = .{ .opcode = 0xb8, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V" } };
 
 /// The methods of `Appendable`, which call those that return the class itself.
 pub fn appendable(comptime of: []const u8) [3]Method {
@@ -814,24 +772,6 @@ pub fn appendable(comptime of: []const u8) [3]Method {
         method.* = .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "append", .descriptor = takes ++ "Ljava/lang/Appendable;", .body = .{ .code = [_]Op{aload_0} ++ args ++ [_]Op{ own, areturn } } };
     }
     return out;
-}
-
-/// `print` and `println` of a value of this type.
-fn prints(comptime descriptor: []const u8, comptime load: Op) [2]Method {
-    const is_object = std.mem.eql(u8, descriptor, "Ljava/lang/Object;");
-    const text: []const Op = if (std.mem.eql(u8, descriptor, "Ljava/lang/String;"))
-        &.{load}
-    else if (descriptor[0] == '[')
-        &.{ load, static("-chars", "([C)Ljava/lang/String;") }
-    else
-        &.{ load, .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valueOf", .descriptor = "(" ++ descriptor ++ ")Ljava/lang/String;" } } };
-    const start: []const Op = [_]Op{ aload_0, field(0xb4, is_error) } ++ text;
-    // When `toString` returns null, `print` throws and `println` does not.
-    const there: []const Op = if (is_object) &.{static("-there", "(Ljava/lang/String;)Ljava/lang/String;")} else &.{};
-    return .{
-        .{ .name = "print", .descriptor = "(" ++ descriptor ++ ")V", .body = .{ .code = start ++ there ++ [_]Op{ iconst_0, write, @"return" } } },
-        .{ .name = "println", .descriptor = "(" ++ descriptor ++ ")V", .body = .{ .code = start ++ [_]Op{ iconst_1, write, @"return" } } },
-    };
 }
 
 const throwable_methods = [_]Method{
@@ -1041,7 +981,6 @@ const i2c: Op = .{ .byte = 0x92 };
 const i2b: Op = .{ .byte = 0x91 };
 const i2s: Op = .{ .byte = 0x93 };
 const ldiv: Op = .{ .byte = 0x6d };
-const ishl: Op = .{ .byte = 0x78 };
 const lushr: Op = .{ .byte = 0x7d };
 const iushr: Op = .{ .byte = 0x7c };
 const iand: Op = .{ .byte = 0x7e };
@@ -1936,9 +1875,8 @@ const entries = [_]Entry{
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Flushable", .methods = &.{.{ .name = "flush", .descriptor = "()V", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     streams.output,
-    // Only what `getSuperclass` finds.
-    .{ .name = "java/io/FilterOutputStream", .super = streams.output.name, .methods = &.{hiddenConstructor(streams.output.name, "()V", &.{})} },
-    .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{ "java/lang/Appendable", "java/io/Closeable" } },
+    writers.filter_output,
+    writers.print_stream,
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .interfaces = &.{streams.system_in.name}, .flags = acc.public | acc.super | acc.final },
     .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
@@ -1970,7 +1908,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -2016,14 +1954,6 @@ const initializer_methods = [_]Method{
         @"return",
     } } },
 };
-
-/// Java has no such constructor in the class, so the program cannot name it and
-/// cannot extend the class.
-const hidden_constructor = "(Z)V";
-
-fn hiddenConstructor(comptime super: []const u8, comptime descriptor: []const u8, comptime args: []const Op) Method {
-    return .{ .flags = 0, .name = "<init>", .descriptor = hidden_constructor, .body = .{ .code = [_]Op{aload_0} ++ args ++ [_]Op{ .{ .call = .{ .opcode = 0xb7, .class = super, .name = "<init>", .descriptor = descriptor } }, @"return" } } };
-}
 
 pub fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
     return .{ .access_flags = acc.private, .name = name, .descriptor = descriptor, .attributes = &.{} };
@@ -2169,6 +2099,8 @@ const Writer = struct {
                 .target => |number| {
                     const at = out.items.len;
                     targets[number] = at;
+                    // One frame for two targets at the same place.
+                    if (frame_count != 0 and after_frame == at + 1) continue;
                     const delta: u16 = @intCast(at - after_frame);
                     // `full_frame` the first time if there are more locals or a
                     // constructor has made its object, else `same_frame` or
@@ -2373,10 +2305,10 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 pub const throwable = "java/lang/Throwable";
 
 /// Whether the fields of this class can lead to an object of the program, as
-/// fields of the program do. `links` tells it of the exceptions, and `Class`
-/// leads only to other constants.
+/// fields of the program do. `links` tells it of the exceptions, `Class` leads
+/// only to other constants, and writers.zig tells of its class.
 pub fn holds(name: []const u8) bool {
-    for ([_][]const u8{ throwable, suppressed, class }) |other| if (std.mem.eql(u8, name, other)) return false;
+    for ([_][]const u8{ throwable, suppressed, class, writers.holds_nothing }) |other| if (std.mem.eql(u8, name, other)) return false;
     return true;
 }
 

@@ -581,6 +581,8 @@ void zjar_text_string(const struct array *string) {
 // line, more output or `flush`, and drops what is left when the program ends.
 static struct { unsigned char bytes[128]; size_t count; } kept_bytes[2];
 static bool closed[2];
+// More was written after that.
+static bool lost[2];
 
 void zjar_flush(int32_t is_error) {
     FILE *file = is_error != 0 ? stderr : stdout;
@@ -593,8 +595,25 @@ int32_t zjar_is_closed(int32_t is_error) {
     return closed[is_error];
 }
 
+void zjar_lost(int32_t is_error) {
+    lost[is_error] = true;
+}
+
+// Whether something could not be written.
+int32_t zjar_output_failed(int32_t is_error) {
+    zjar_flush(is_error);
+    return lost[is_error] || ferror(is_error != 0 ? stderr : stdout) != 0;
+}
+
+int32_t zjar_is_print_stream(const struct object *object) {
+    return strcmp(object->type->name, "java/io/PrintStream") == 0;
+}
+
 void zjar_write_byte(int32_t is_error, int32_t byte) {
-    if (closed[is_error]) return;
+    if (closed[is_error]) {
+        zjar_lost(is_error);
+        return;
+    }
     if (kept_bytes[is_error].count == sizeof kept_bytes[0].bytes) zjar_flush(is_error);
     kept_bytes[is_error].bytes[kept_bytes[is_error].count++] = (unsigned char)byte;
     if (byte == '\n') zjar_flush(is_error);
@@ -650,7 +669,10 @@ void zjar_close_input(void) {
 static struct text waiting[2];
 
 static void print(bool is_error, const uint16_t *units, size_t length) {
-    if (closed[is_error]) return;
+    if (closed[is_error]) {
+        zjar_lost(is_error);
+        return;
+    }
     struct text *text = &waiting[is_error];
     put(text, units, length);
     if (text->length == 0) return;
@@ -2421,6 +2443,25 @@ struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t cou
     return decode(text, text + count, (enum charset)charset);
 }
 
+// Puts the bytes of a character, and counts them. A half of a surrogate pair
+// gives what stands for a character that the charset does not have.
+static int put_character(unsigned char put[4], uint32_t character, enum charset charset) {
+    if ((character & 0xFFFFF800) == 0xD800) character = charset > utf_8 ? 0xFFFD : '?';
+    if (charset == utf_8) return put_utf_8(put, character);
+    if (charset < utf_8) {
+        put[0] = (unsigned char)(character > (charset == us_ascii ? 0x7F : 0xFF) ? '?' : character);
+        return 1;
+    }
+    uint32_t both = character > 0xFFFF ? (0xD7C0 + (character >> 10)) << 16 | 0xDC00 | (character & 0x3FF) : character;
+    int count = character > 0xFFFF ? 4 : 2;
+    for (int at = 0; at < count; at++) put[at ^ (charset == utf_16le)] = (unsigned char)(both >> 8 * (count - 1 - at));
+    return count;
+}
+
+static uint32_t pair_of(uint32_t first, uint32_t second) {
+    return 0x10000 + ((first & 0x3FF) << 10 | (second & 0x3FF));
+}
+
 // Counts the bytes, and puts them if there is a place for them.
 static int64_t encode(const struct array *string, enum charset charset, unsigned char *bytes) {
     const uint16_t *units = units_of(string);
@@ -2432,25 +2473,65 @@ static int64_t encode(const struct array *string, enum charset charset, unsigned
     for (int32_t i = 0; i < string->length; i++) {
         uint32_t character = units[i];
         unsigned char put[4];
-        int count = 1;
-        if ((character & 0xF800) == 0xD800) {
-            bool pair = character < 0xDC00 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00;
-            if (pair) character = 0x10000 + ((character & 0x3FF) << 10 | (units[++i] & 0x3FF));
-            else character = charset > utf_8 ? 0xFFFD : '?';
-        }
-        if (charset == utf_8) {
-            count = put_utf_8(put, character);
-        } else if (charset < utf_8) {
-            put[0] = (unsigned char)(character > (charset == us_ascii ? 0x7F : 0xFF) ? '?' : character);
-        } else {
-            uint32_t both = character > 0xFFFF ? (0xD7C0 + (character >> 10)) << 16 | 0xDC00 | (character & 0x3FF) : character;
-            count = character > 0xFFFF ? 4 : 2;
-            for (int at = 0; at < count; at++) put[at ^ (charset == utf_16le)] = (unsigned char)(both >> 8 * (count - 1 - at));
-        }
+        if ((character & 0xFC00) == 0xD800 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00) character = pair_of(character, units[++i]);
+        int count = put_character(put, character, charset);
         if (bytes != NULL) memcpy(bytes + size, put, (size_t)count);
         size += count;
     }
     return size;
+}
+
+// Encodes from a part of the characters to a part of the bytes, as much as fits.
+// `half` is 0 or the first half of a surrogate pair before them. Such a half at
+// the end stays, unless these are the last characters. The result has 16 bits
+// each with the number of characters, where the bytes end, the half that stays,
+// and the charset, which is another after the mark for the order of the bytes.
+//
+// If a write fails, Java has the half before the characters again, or the last
+// of those that follow it, until what comes after that is encoded too. Such a
+// half that is encoded already has the bit `encoded` here.
+int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t to, struct array *bytes, int32_t at, int32_t end, int32_t charset, int32_t half, int32_t last) {
+    enum { encoded = 0x400 };
+    const uint16_t *units = characters == NULL ? NULL : units_of(characters);
+    unsigned char *out = (unsigned char *)bytes->elements;
+    int32_t next = from;
+    enum charset now = (enum charset)charset;
+    bool waits = half != 0 && (half & encoded) == 0;
+    while (next < to || (last && waits)) {
+        // As in Java, before a half of a pair that stays.
+        if (now == utf_16) {
+            if (end - at < 2) break;
+            memcpy(out + at, "\xFE\xFF", 2);
+            at += 2;
+            now = utf_16be;
+        }
+        uint32_t character = waits ? (uint32_t)half : units[next];
+        int32_t after = next + !waits;
+        bool alone = false;
+        if ((character & 0xFC00) == 0xD800) {
+            if (after == to && !last) {
+                // Java looks for room first with this charset only.
+                if (now == iso_8859_1 && at == end) break;
+                half = (int32_t)character;
+                waits = true;
+                next = after;
+                break;
+            }
+            if (half != 0) half = (int32_t)character | (waits ? 0 : encoded);
+            alone = after == to || (units[after] & 0xFC00) != 0xDC00;
+            if (!alone) character = pair_of(character, units[after++]);
+        }
+        unsigned char put[4];
+        int count = put_character(put, character, now);
+        if (count > end - at) break;
+        memcpy(out + at, put, (size_t)count);
+        at += count;
+        next = after;
+        waits = false;
+        half = alone && half != 0 ? half | encoded : 0;
+    }
+    if (!waits && next == to) half = 0;
+    return (int64_t)now << 48 | (int64_t)half << 32 | (int64_t)at << 16 | (next - from);
 }
 
 // Negative, so that no array is made, if no array can have that many.
