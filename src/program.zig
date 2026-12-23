@@ -1971,7 +1971,7 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
             text.* = try std.mem.concat(arena, u8, &.{ it, "[]" });
         };
         texts[0] = full;
-        return .{ .texts = texts, .flags = library.array_flag | held.flags & 1 << library.program_bit };
+        return .{ .texts = texts, .flags = library.array_flag | (held.flags & 1 << library.program_bit) };
     }
     const class = &world.list[world.find(name).?];
     const cf = &class.cf;
