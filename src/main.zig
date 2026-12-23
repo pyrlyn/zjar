@@ -147,6 +147,8 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         return .usage_or_io;
     };
 
+    if (sameFile(io, jar_path, out_path)) return reportReplaced(stderr, jar_path);
+    if (ownership) |path| if (sameFile(io, path, out_path)) return reportReplaced(stderr, path);
     const text = if (ownership) |path| readOwnership(gpa, io, path) catch |err| return reportOwnershipError(stderr, path, err) else null;
     defer if (text) |t| gpa.free(t);
     const limits: zip.Limits = .{};
@@ -159,6 +161,10 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
     const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
+
+    for (path.elements[1..]) |*element| {
+        if (element.archive != null and sameFile(io, element.label, out_path)) return reportReplaced(stderr, element.label);
+    }
 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
@@ -178,6 +184,23 @@ fn readOwnership(gpa: std.mem.Allocator, io: Io, path: []const u8) Io.Dir.ReadFi
 
 fn reportOwnershipError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
     try stderr.print("zjar: error: {s}: I/O error: cannot read ownership file: {t}\n", .{ path, err });
+    return .usage_or_io;
+}
+
+/// Whether both paths lead to one name of one file, through symbolic links and
+/// whatever the case of the letters if the file system ignores that. Another
+/// hard link is another name, and writing to it keeps this one.
+fn sameFile(io: Io, a: []const u8, b: []const u8) bool {
+    var buffers: [2][Io.Dir.max_path_bytes]u8 = undefined;
+    const cwd = Io.Dir.cwd();
+    // An output that is not there yet replaces nothing.
+    const first = cwd.realPathFile(io, a, &buffers[0]) catch return false;
+    const second = cwd.realPathFile(io, b, &buffers[1]) catch return false;
+    return std.mem.eql(u8, buffers[0][0..first], buffers[1][0..second]);
+}
+
+fn reportReplaced(stderr: *Io.Writer, input: []const u8) !ExitCode {
+    try stderr.print("zjar: error: {s}: I/O error: the output would replace this input\n", .{input});
     return .usage_or_io;
 }
 
