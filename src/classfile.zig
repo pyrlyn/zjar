@@ -1758,6 +1758,25 @@ test "flags the format ignores do not reject a class" {
     _ = try parseSpec(&arena, s, &diag);
 }
 
+test "strictfp does not go with abstract below version 61" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+    s.access |= acc.abstract;
+    methods[2].access = acc.public | acc.abstract | acc.strict;
+    methods[2].attributes = &.{};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+    for ([_]u16{ 51, 60 }) |major| {
+        s.major = major;
+        try expectSpecError(error.BadAccessFlags, s);
+    }
+}
+
 test "an interface entry must name a class, not an array" {
     const f = try Fixture.create();
     defer f.destroy();
