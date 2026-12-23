@@ -778,7 +778,7 @@ These are refused:
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
 - `Reader.nullReader`, `Writer.nullWriter`, and the classes that extend `Writer` in Java, as `StringWriter` and `PrintWriter`.
 
-The tests are the library fixtures `readers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
 
 ### Exceptions
 
