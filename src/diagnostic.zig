@@ -133,6 +133,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadMethodRef,
         error.BadFieldRef,
         error.BadSuperclass,
+        error.OverriddenFinalMethod,
         error.AbstractClass,
         => .malformed,
 

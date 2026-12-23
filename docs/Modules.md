@@ -67,8 +67,9 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
 [src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
 `main`. `load` returns a `Program` with the verified methods, the static fields they use and what
-initializing each class runs (`ClassInit`), and the layout of the classes it makes objects of
-(`Class`). It resolves constructors, static methods and fields
+initializing each class runs (`ClassInit`), the layout and the method
+tables of the classes it makes objects of (`Class`), and where a virtual call finds its method
+(`Selector`, [[support#Method calls]]). It resolves methods and fields
 in the same JAR, checks access and superclasses, refuses classes whose objects could form a cycle ([[arc-weak-policy]]), and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
 `zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
@@ -149,7 +150,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
-| `fixtures/objects/` | Instance fields, constructors, and when each object is freed |
+| `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/runtime/` | A C program that leaks, to check the leak report of the runtime |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
