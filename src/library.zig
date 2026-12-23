@@ -693,13 +693,22 @@ fn valueOf(comptime descriptor: []const u8, comptime name: []const u8) Method {
     return .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "(" ++ descriptor ++ ")Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_of_" ++ name } } };
 }
 
-/// The static methods of `System` and `PrintStream` that give the two streams
-/// and write to one. Java has other fields, and a constructor that takes them.
-const system_methods = [_]Method{ .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
-    iconst_0,  standard, field(0xb3, system_out),
-    iconst_1,  standard, field(0xb3, system_err),
-    @"return",
-} } }, .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } } };
+/// Java also has the field `in`.
+const system_methods = [_]Method{
+    .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
+        iconst_0,  standard, field(0xb3, system_out),
+        iconst_1,  standard, field(0xb3, system_err),
+        @"return",
+    } } },
+    .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
+    .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .native = .{ .symbol = "zjar_exit" } } },
+    .{ .flags = acc.public | acc.static, .name = "nanoTime", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_nano_time" } } },
+    .{ .flags = acc.public | acc.static, .name = "currentTimeMillis", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_time" } } },
+    .{ .flags = acc.public | acc.static, .name = "identityHashCode", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .native = .{ .symbol = "zjar_identity_hash" } } },
+    .{ .flags = acc.public | acc.static, .name = "lineSeparator", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ .{ .string = "\n" }, areturn } } },
+    // Objects are freed when nothing refers to them, so there is nothing to do.
+    .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
+};
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
 const system_out = stream("out");
 const system_err = stream("err");

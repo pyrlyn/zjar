@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()` and `flush()` | Every other method of `PrintStream`, as `printf`. Streams that the program makes, and every other member of `System` |
+| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()` and `flush()` | Every other method of `PrintStream`, as `printf`. Streams that the program makes, `System.in`, `setOut` and `setErr` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -614,6 +614,18 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
+
+### System
+
+`java/lang/System` has `out`, `err`, [`arraycopy`](#methods-for-arrays) and these methods:
+
+- `exit` ends the program at once with the last eight bits of its argument as the exit code. As in Java, no `finally` block runs. Objects that are left then are not reported as leaks.
+- `nanoTime` counts from the start of the computer and stands still while it sleeps, as in Java on macOS. `currentTimeMillis` is the time of the system clock.
+- `identityHashCode` gives what `hashCode` of `Object` would, and 0 for null.
+- `lineSeparator` gives `"\n"`.
+- `gc` does nothing: an object is freed when the last reference to it goes.
+
+Every other method, as `getProperty` and `getenv`, is refused (`UnsupportedInvoke`), and so is `Runtime`.
 
 ### Arrays and marker interfaces
 
