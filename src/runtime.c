@@ -1,5 +1,5 @@
-// C code that link.zig compiles into every executable: `main`, the println
-// methods, uncaught exceptions, and the arrays.
+// C code that link.zig compiles into every executable: `main`, the text
+// of values, uncaught exceptions, and the arrays.
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -9,18 +9,52 @@
 #include <stdlib.h>
 #include <string.h>
 
-void zjar_println_int(int32_t v) {
-    printf("%d\n", (int)v);
+// Java throws this one like any other, but here nothing can catch it.
+__attribute__((noreturn)) static void out_of_memory(void) {
     fflush(stdout);
+    fputs("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n", stderr);
+    exit(1);
 }
 
-void zjar_println_long(int64_t v) {
-    printf("%lld\n", (long long)v);
-    fflush(stdout);
+// Text that grows, in UTF-16.
+struct text {
+    uint16_t *units;
+    size_t length, room;
+};
+
+static void put(struct text *text, const uint16_t *units, size_t length) {
+    if (text->room - text->length < length) {
+        text->room = 2 * text->room + length;
+        text->units = realloc(text->units, text->room * sizeof *units);
+        if (text->units == NULL) out_of_memory();
+    }
+    if (length != 0) memcpy(text->units + text->length, units, length * sizeof *units);
+    text->length += length;
 }
 
-// println(double) and println(float) print what Double.toString and
-// Float.toString of Java 17 return. That is not always the shortest decimal
+// Of a class file, so in modified UTF-8 (JVMS 4.4.7), or ASCII.
+static void put_text(struct text *text, const char *string) {
+    const unsigned char *in = (const unsigned char *)string;
+    while (*in != 0) {
+        uint16_t unit = *in++;
+        if (unit >= 0xE0) {
+            unit = (uint16_t)(unit << 12 | (in[0] & 0x3F) << 6 | (in[1] & 0x3F));
+            in += 2;
+        } else if (unit >= 0x80) {
+            unit = (uint16_t)((unit & 0x1F) << 6 | (*in++ & 0x3F));
+        }
+        put(text, &unit, 1);
+    }
+}
+
+static void put_long(struct text *text, int64_t v) {
+    char digits[24];
+    snprintf(digits, sizeof digits, "%lld", (long long)v);
+    put_text(text, digits);
+}
+
+// Text of a double and a float is what Double.toString and Float.toString of
+// Java 17 return. That is not always the shortest decimal
 // that reads back as the same value (Java 19 changed it), so neither printf
 // nor a shortest-digits algorithm gives the same text.
 
@@ -209,17 +243,18 @@ static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos)
     trim(d);
 }
 
-// Prints a value whose magnitude is fraction * 2^exponent. `precision` is
-// the number of bits in the significand of the type.
-static void println_finite(bool negative, uint64_t fraction, int exponent, int precision) {
+// Of a value whose magnitude is fraction * 2^exponent. `precision` is the
+// number of bits in the significand of the type.
+static void put_finite(struct text *text, bool negative, uint64_t fraction, int exponent, int precision) {
     const char *sign = negative ? "-" : "";
     if (fraction == 0) {
-        printf("%s0.0\n", sign);
+        put_text(text, negative ? "-0.0" : "0.0");
         return;
     }
     int zeros = __builtin_ctzll(fraction);
     int bits = 64 - __builtin_clzll(fraction) + exponent;
     struct decimal d;
+    char out[sizeof d.digits + 16];
     if (exponent + zeros >= 0 && bits <= 63) {
         whole(&d, fraction >> zeros << (exponent + zeros), bits - precision - 2);
     } else {
@@ -229,47 +264,67 @@ static void println_finite(bool negative, uint64_t fraction, int exponent, int p
         fractional(&d, fraction >> zeros, exponent + zeros, exponent - 1 - power_of_two);
     }
     if (d.exponent >= 7 || d.exponent < -3) {
-        printf("%s%c.%.*sE%d\n", sign, d.digits[0], d.count > 1 ? d.count - 1 : 1,
-               d.count > 1 ? d.digits + 1 : "0", d.exponent);
+        snprintf(out, sizeof out, "%s%c.%.*sE%d", sign, d.digits[0], d.count > 1 ? d.count - 1 : 1,
+                 d.count > 1 ? d.digits + 1 : "0", d.exponent);
     } else if (d.exponent < 0) {
-        printf("%s0.%.*s%.*s\n", sign, -d.exponent - 1, "00", d.count, d.digits);
+        snprintf(out, sizeof out, "%s0.%.*s%.*s", sign, -d.exponent - 1, "00", d.count, d.digits);
     } else {
         int before = d.exponent + 1;
         while (d.count <= before) d.digits[d.count++] = '0';
-        printf("%s%.*s.%.*s\n", sign, before, d.digits, d.count - before, d.digits + before);
+        snprintf(out, sizeof out, "%s%.*s.%.*s", sign, before, d.digits, d.count - before, d.digits + before);
     }
+    put_text(text, out);
 }
 
-void zjar_println_double(double v) {
+// What the program puts together to print it or to make a string. It never
+// runs code of the program before it is done with that.
+static struct text written;
+
+void zjar_text_int(int32_t v) {
+    put_long(&written, v);
+}
+
+void zjar_text_long(int64_t v) {
+    put_long(&written, v);
+}
+
+void zjar_text_char(int32_t v) {
+    uint16_t unit = (uint16_t)v;
+    put(&written, &unit, 1);
+}
+
+void zjar_text_boolean(int32_t v) {
+    put_text(&written, v != 0 ? "true" : "false");
+}
+
+void zjar_text_double(double v) {
     uint64_t bits;
     memcpy(&bits, &v, sizeof bits);
     int biased = (int)(bits >> 52) & 0x7ff;
     uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
     bool negative = bits >> 63 != 0;
     if (biased == 0x7ff) {
-        puts(fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
+        put_text(&written, fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
     } else if (biased == 0) {
-        println_finite(negative, fraction, -1074, 53);
+        put_finite(&written, negative, fraction, -1074, 53);
     } else {
-        println_finite(negative, fraction | UINT64_C(1) << 52, biased - 1075, 53);
+        put_finite(&written, negative, fraction | UINT64_C(1) << 52, biased - 1075, 53);
     }
-    fflush(stdout);
 }
 
-void zjar_println_float(float v) {
+void zjar_text_float(float v) {
     uint32_t bits;
     memcpy(&bits, &v, sizeof bits);
     int biased = (int)(bits >> 23) & 0xff;
     uint32_t fraction = bits & ((UINT32_C(1) << 23) - 1);
     bool negative = bits >> 31 != 0;
     if (biased == 0xff) {
-        puts(fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
+        put_text(&written, fraction != 0 ? "NaN" : negative ? "-Infinity" : "Infinity");
     } else if (biased == 0) {
-        println_finite(negative, fraction, -149, 24);
+        put_finite(&written, negative, fraction, -149, 24);
     } else {
-        println_finite(negative, fraction | UINT32_C(1) << 23, biased - 150, 24);
+        put_finite(&written, negative, fraction | UINT32_C(1) << 23, biased - 150, 24);
     }
-    fflush(stdout);
 }
 
 // The type of an array or another object. llvm_emit.zig writes these, and
@@ -493,14 +548,29 @@ static const uint16_t *units_of(const struct array *string) {
     return (const uint16_t *)string->elements;
 }
 
-void zjar_println_string(const struct array *string) {
-    if (string == NULL) {
-        puts("null");
-    } else {
-        write_units(stdout, units_of(string), (size_t)string->length);
-        putchar_unlocked('\n');
-    }
+static void put_string(struct text *text, const struct array *string) {
+    put(text, units_of(string), (size_t)string->length);
+}
+
+void zjar_text_string(const struct array *string) {
+    if (string == NULL) put_text(&written, "null");
+    else put_string(&written, string);
+}
+
+// Java waits for the other half when the text ends with the first half of a
+// surrogate pair. If the program ends without more text, it is never written.
+void zjar_text_print(bool line) {
+    static struct text out;
+    if (line) put_text(&written, "\n");
+    put(&out, written.units, written.length);
+    written.length = 0;
+    if (out.length == 0) return;
+    uint16_t last = out.units[out.length - 1];
+    bool half = last >= 0xD800 && last < 0xDC00;
+    write_units(stdout, out.units, out.length - half);
     fflush(stdout);
+    out.length = 0;
+    if (half) put(&out, &last, 1);
 }
 
 // Those without a count whose own references are not released yet.
@@ -533,13 +603,6 @@ void zjar_free(struct object *object) {
 // How many static initializers are running. Counted only if nothing can catch
 // what they throw.
 int32_t zjar_initializing;
-
-// Java throws this one like any other, but here nothing can catch it.
-__attribute__((noreturn)) static void out_of_memory(void) {
-    fflush(stdout);
-    fputs("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n", stderr);
-    exit(1);
-}
 
 static void *allocate_or_exit(size_t size) {
     void *memory = allocate(size);
@@ -622,41 +685,6 @@ static bool is_a(const struct object *object, const char *class_name) {
     return false;
 }
 
-// Text that grows, in UTF-16.
-struct text {
-    uint16_t *units;
-    size_t length, room;
-};
-
-static void put(struct text *text, const uint16_t *units, size_t length) {
-    if (text->room - text->length < length) {
-        text->room = 2 * text->room + length;
-        text->units = realloc(text->units, text->room * sizeof *units);
-        if (text->units == NULL) abort();
-    }
-    if (length != 0) memcpy(text->units + text->length, units, length * sizeof *units);
-    text->length += length;
-}
-
-static void put_string(struct text *text, const struct array *string) {
-    put(text, units_of(string), (size_t)string->length);
-}
-
-// Of a class file, so in modified UTF-8 (JVMS 4.4.7), or ASCII.
-static void put_text(struct text *text, const char *string) {
-    const unsigned char *in = (const unsigned char *)string;
-    while (*in != 0) {
-        uint16_t unit = *in++;
-        if (unit >= 0xE0) {
-            unit = (uint16_t)(unit << 12 | (in[0] & 0x3F) << 6 | (in[1] & 0x3F));
-            in += 2;
-        } else if (unit >= 0x80) {
-            unit = (uint16_t)((unit & 0x1F) << 6 | (*in++ & 0x3F));
-        }
-        put(text, &unit, 1);
-    }
-}
-
 // As Java prints the name of a class.
 static void put_name(struct text *text, const char *name) {
     size_t from = text->length;
@@ -664,12 +692,6 @@ static void put_name(struct text *text, const char *name) {
     for (; from < text->length; from++) {
         if (text->units[from] == '/') text->units[from] = '.';
     }
-}
-
-static void put_long(struct text *text, int64_t v) {
-    char digits[24];
-    snprintf(digits, sizeof digits, "%lld", (long long)v);
-    put_text(text, digits);
 }
 
 // As `Throwable.toString`.
@@ -824,6 +846,43 @@ struct array *zjar_string_concat(struct array *string, const struct array *other
     memcpy(both->elements, string->elements, (size_t)string->length * sizeof(uint16_t));
     memcpy(both->elements + (size_t)string->length * sizeof(uint16_t), other->elements, (size_t)other->length * sizeof(uint16_t));
     return both;
+}
+
+struct array *zjar_text_end(void) {
+    struct array *string = new_string(written.length);
+    if (written.length != 0) memcpy(string->elements, written.units, written.length * sizeof *written.units);
+    written.length = 0;
+    return string;
+}
+
+struct array *zjar_string_of_int(int32_t v) {
+    zjar_text_int(v);
+    return zjar_text_end();
+}
+
+struct array *zjar_string_of_long(int64_t v) {
+    zjar_text_long(v);
+    return zjar_text_end();
+}
+
+struct array *zjar_string_of_float(float v) {
+    zjar_text_float(v);
+    return zjar_text_end();
+}
+
+struct array *zjar_string_of_double(double v) {
+    zjar_text_double(v);
+    return zjar_text_end();
+}
+
+struct array *zjar_string_of_char(int32_t v) {
+    zjar_text_char(v);
+    return zjar_text_end();
+}
+
+struct array *zjar_string_of_boolean(int32_t v) {
+    zjar_text_boolean(v);
+    return zjar_text_end();
 }
 
 struct array *zjar_describe(const struct throwable *exception) {

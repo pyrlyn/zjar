@@ -35,7 +35,7 @@ since.
 - The subset covers `int`, `long`, `float` and `double` locals, arguments and results; integer
   and floating-point arithmetic; integer division and remainder with JVM semantics; shifts, bitwise
   operations, conversions, comparisons, branches, switches and loops; static calls inside the
-  same JAR; and `System.out.println` of an `int`, `long`, `float` or `double`. The full list is in
+  same JAR; strings with `+`; and `System.out.print` and `println` of these. The full list is in
   [[support#Instructions]].
 - Input outside the subset is refused with a diagnostic that names the JAR entry, class, method
   and bytecode offset. A failed build creates no output file and leaves an existing one
@@ -46,7 +46,7 @@ since.
 ## What is not there
 
 These are refused today: objects that could
-form a cycle that no ownership file answers, most methods of strings, stack traces, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
+form a cycle that no ownership file answers, most methods of strings, stack traces, lambdas, most library calls, JNI, reflection
 and threads. [[support#Input]] lists the refusals precisely.
 
 ## Planned

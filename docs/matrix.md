@@ -22,13 +22,12 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 195 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 7. All of them are decoded, so code that is not reachable may use them.
+The 196 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 6. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
 | `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
 | `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
@@ -89,12 +88,13 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String` and arrays of them and of primitive types |
 | String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
-| `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo`, `concat` and `toString` of `String`, `switch` on a string | tested | [[support#Strings]] |
-| Other methods and constructors of `String`, `+` | unsupported | plan.md section 3.3 |
+| `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo`, `concat`, `toString` and `valueOf` of `String`, `switch` on a string | tested | [[support#Strings]] |
+| `+` with a string | tested | [[support#Text of values]]. Of primitive types and `String`. Of other objects it is unsupported |
+| Other methods and constructors of `String` | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
-| Dynamic calls | unsupported | plan.md section 3.3 |
-| `System.out.println` of a number or a string | tested | `int`, `long`, `float`, `double` and `String` |
+| Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
+| `System.out.print` and `println` | tested | [[support#Printing]]. Of primitive types and `String` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | Threads, monitors, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |

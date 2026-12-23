@@ -71,6 +71,8 @@ pub const Phi = struct {
     incoming: []?Value,
 };
 
+pub const TextPart = struct { kind: bytecode.Text.Kind, arg: Value };
+
 pub const Effect = union(enum) {
     /// Both operands have the type `ty`, also in a shift.
     bin: struct { dst: Value, op: bytecode.Bin, ty: Prim, lhs: Value, rhs: Value },
@@ -94,7 +96,8 @@ pub const Effect = union(enum) {
     get_static: struct { dst: Value, ty: Prim, field: usize },
     put_static: struct { ty: Prim, field: usize, arg: Value },
     /// `ref` prints a string, or null.
-    println: struct { ty: Prim, arg: Value },
+    /// Writes these and then prints them, or makes a string if there is `dst`.
+    text: struct { dst: ?Value, parts: []const TextPart, line: bool },
     /// Adds one to the count of an object. Nothing for null.
     retain: Value,
     /// Takes one away, and frees the object after the last. Nothing for null.
@@ -704,17 +707,24 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     if (context.needs(field.init)) |init| try ways.init(context, init, &.{});
                     try effects[bi].append(arena, .{ .put_static = .{ .ty = field.prim(), .field = field.index, .arg = arg } });
                 },
-                .println => |ty| {
-                    if (ty == .ref) {
-                        const string = try popSlot(&stack);
-                        _ = try pop(&stack);
-                        try effects[bi].append(arena, .{ .println = .{ .ty = ty, .arg = string.v.? } });
-                        try counts.drop(string);
-                        continue;
+                .text => |text| {
+                    const popped = try arena.alloc(Slot, text.args.len);
+                    var n = popped.len;
+                    while (n > 0) {
+                        n -= 1;
+                        const ty = text.args[n].prim();
+                        popped[n] = if (ty == .ref) try popSlot(&stack) else .{ .v = try popPrim(&stack, ty) };
                     }
-                    const v = try popPrim(&stack, ty);
-                    _ = try pop(&stack);
-                    try effects[bi].append(arena, .{ .println = .{ .ty = ty, .arg = v } });
+                    if (text.to != .string) _ = try pop(&stack);
+                    const parts = try arena.alloc(TextPart, text.parts.len);
+                    for (text.parts, parts) |part, *out| out.* = switch (part) {
+                        .arg => |arg| .{ .kind = text.args[arg], .arg = popped[arg].v.? },
+                        .constant => |constant| .{ .kind = .string, .arg = try addVal(&vals, arena, .{ .string = constant.index }) },
+                    };
+                    const dst: ?Value = if (text.to == .string) try addVal(&vals, arena, .inst) else null;
+                    try effects[bi].append(arena, .{ .text = .{ .dst = dst, .parts = parts, .line = text.to == .out_line } });
+                    for (popped, text.args) |slot, kind| if (kind == .string) try counts.drop(slot);
+                    if (dst != null) try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .call => |c| {
                     const types = try paramsOf(arena, c.receiver(), c.descriptor);

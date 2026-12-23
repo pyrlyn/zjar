@@ -238,7 +238,10 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
         .ret_value => |ty| pops = ty.slots(),
         .get_static => |f| pushes = f.prim().slots(),
         .put_static => |f| pops = f.prim().slots(),
-        .println => |ty| pops = @as(usize, ty.slots()) + 1,
+        .text => |text| {
+            pops = text.slots();
+            pushes = @intFromBool(text.to == .string);
+        },
         .call => |c| {
             pops = @intFromBool(c.receiver()) + try argumentSlots(arena, c);
             if (bytecode.resultOf(c.descriptor)) |ty| pushes = ty.slots();

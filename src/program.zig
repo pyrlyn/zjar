@@ -943,6 +943,12 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
             string.index = try plan.addString(string.text);
             return null;
         },
+        .text => |text| {
+            for (text.parts) |*part| if (part.* == .constant) {
+                part.constant.index = try plan.addString(part.constant.text);
+            };
+            return null;
+        },
         .new_array => |*new| {
             new.index = try plan.addArray(new.class_name, new.sizes, user);
             return namedClass(world, user, new.class_name);

@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | `System.out.println` of an `int`, `long`, `float`, `double` or [`String`](#strings) | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(Object)` |
+| Output | [`System.out.print` and `println`](#printing) of a primitive type or a [`String`](#strings), and `println()` | Every other method of `System.out`, also `println(Object)` and `println(char[])` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -105,7 +105,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
 | `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [other fields](#static-fields-and-initialization) |
-| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V`, `(D)V` or `(Ljava/lang/String;)V` |
+| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and [`print` and `println`](#printing) |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -217,6 +217,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb5` | `putfield` | see [Objects](#objects) |
 | `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
 | `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
+| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values) |
 | `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
@@ -262,7 +263,7 @@ The stack instructions work on `int`, `long`, `float`, `double` and references i
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Fields and arrays can hold both.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `print` and `println` print both. Fields and arrays can hold both.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -272,7 +273,7 @@ A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only ther
 
 `d2i`, `d2l`, `f2i` and `f2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range. `l2f` is one LLVM `sitofp`, so the `long` is rounded once and not through a `double`. `d2f` is `fptrunc` and `f2d` is `fpext`. A `float` constant reaches LLVM as its 32 bits.
 
-`println(double)` and `println(float)` print what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
+`println`, `String.valueOf` and `+` write what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
 
 Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
 
@@ -423,20 +424,37 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 
 ### Strings
 
-A program can use string constants and the arguments of `main` as values of type `java/lang/String`: in locals, arguments, results, fields and arrays, with `==`, casts and `instanceof`, and in `println(String)`.
+A program can use string constants and the arguments of `main` as values of type `java/lang/String`: in locals, arguments, results, fields and arrays, with `==`, casts and `instanceof`, with `+` and in `println(String)`.
 
 - `ldc` and `ldc_w` of the same characters give the same object in every class (JVMS 5.1, `CONSTANT_String_info`), and so does a `ConstantValue` attribute (JVMS 4.7.2).
 - A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
-- `println(String)` writes UTF-8, `null` for null and `?` for half of a pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8.
 - `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
 
-These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat` and `toString`. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat`, `toString` and [`valueOf`](#text-of-values) of a primitive type. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
 
-Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), and so is `+` with something that is not a constant, for which `javac` writes `invokedynamic` (`UnsupportedOpcode`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+Every other method and every constructor of `String` is refused (`UnsupportedInvoke`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*` in [fixtures/negative](../fixtures/negative/).
+#### Text of values
+
+`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands can be of the eight primitive types and `String`:
+
+- Each has the text that `String.valueOf` gives in Java 17, and null is `null`.
+- The result is always a new string, as in Java, also for `"" + s`.
+- The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
+
+`+` with an array or an object of another class needs its `toString()` and is refused: `javac` calls `String.valueOf(Object)` for it (`UnsupportedInvoke`). Lambdas, method references and each other `invokedynamic` are refused too (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+
+#### Printing
+
+`System.out.print` and `println` take a primitive type or a `String`, and `println` also nothing. `println(Object)`, `println(char[])` and the other methods, as `printf`, are refused (`UnsupportedInvoke`).
+
+The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written.
+
+Each call writes its text to the output before the program continues.
+
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `println-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 

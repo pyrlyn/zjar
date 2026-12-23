@@ -178,7 +178,8 @@ const object_code =
 pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
-    try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\ndeclare void @zjar_println_string(ptr)\n");
+    for (std.enums.values(bytecode.Text.Kind)) |kind| try w.print("declare void @zjar_text_{s}({s}) nounwind\n", .{ @tagName(kind), tyName(kind.prim()) });
+    try w.writeAll("declare void @zjar_text_print(i1 zeroext) nounwind\ndeclare noalias nonnull ptr @zjar_text_end() nounwind\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.fields, 0..) |f, i| {
@@ -769,10 +770,16 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func, catches: bool) std.I
                 try writeVal(w, f, a.arg);
                 try w.writeAll(")\n");
             },
-            .println => |p| {
-                try w.print("  call void @zjar_println_{s}({s} ", .{ if (p.ty == .ref) "string" else @tagName(p.ty), tyName(p.ty) });
-                try writeVal(w, f, p.arg);
-                try w.writeAll(")\n");
+            .text => |text| {
+                for (text.parts) |part| {
+                    try w.print("  call void @zjar_text_{s}(", .{@tagName(part.kind)});
+                    try writeArgs(w, f, &.{part.arg}, &.{part.kind.prim()});
+                }
+                if (text.dst) |dst| {
+                    try w.print("  %v{d} = call ptr @zjar_text_end()\n", .{dst});
+                } else {
+                    try w.print("  call void @zjar_text_print(i1 zeroext {})\n", .{text.line});
+                }
             },
         };
         switch (b.term) {

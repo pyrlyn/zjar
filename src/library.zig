@@ -81,7 +81,17 @@ const string_methods = [_]Method{
     .{ .name = "compareTo", .descriptor = "(Ljava/lang/String;)I", .body = .{ .native = .{ .symbol = "zjar_string_compare", .fails = .{ .check = "zjar_is_not_there", .throw = "compare" } } } },
     .{ .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_concat", .fails = .{ .check = "zjar_is_not_there", .throw = "concat" } } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, areturn } } },
+    valueOf("I", "int"),
+    valueOf("J", "long"),
+    valueOf("F", "float"),
+    valueOf("D", "double"),
+    valueOf("C", "char"),
+    valueOf("Z", "boolean"),
 };
+
+fn valueOf(comptime descriptor: []const u8, comptime name: []const u8) Method {
+    return .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "(" ++ descriptor ++ ")Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_of_" ++ name } } };
+}
 
 const throwable_methods = [_]Method{
     .{ .name = "getMessage", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, message), areturn } } },

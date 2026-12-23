@@ -567,13 +567,68 @@ pub const InstOp = union(enum) {
     push_out,
     get_static: StaticField,
     put_static: StaticField,
-    /// `ref` prints a string.
-    println: Prim,
+    text: Text,
     call: Call,
     throw: struct {
         /// As in `Access`.
         message: []const u8 = "",
     },
+};
+
+/// Text that is made of values, one after the other: a call of `print` or
+/// `println`, or what `javac` writes for `+` with a string.
+pub const Text = struct {
+    /// What the instruction pops, without the stream.
+    args: []const Kind,
+    parts: []Part,
+    to: enum { string, out, out_line },
+
+    pub const Part = union(enum) {
+        /// Index into `args`.
+        arg: usize,
+        /// As `InstOp.string`.
+        constant: struct { text: []const u8, index: usize = 0 },
+    };
+
+    /// How Java writes a value.
+    pub const Kind = enum {
+        int,
+        long,
+        float,
+        double,
+        char,
+        boolean,
+        string,
+
+        pub fn ofDescriptor(desc: []const u8) ?Kind {
+            return switch (desc[0]) {
+                'I', 'S', 'B' => .int,
+                'J' => .long,
+                'F' => .float,
+                'D' => .double,
+                'C' => .char,
+                'Z' => .boolean,
+                else => if (std.mem.eql(u8, desc, "L" ++ library.string ++ ";")) .string else null,
+            };
+        }
+
+        pub fn prim(kind: Kind) Prim {
+            return switch (kind) {
+                .int, .char, .boolean => .int,
+                .long => .long,
+                .float => .float,
+                .double => .double,
+                .string => .ref,
+            };
+        }
+    };
+
+    /// How many slots of the stack the instruction pops.
+    pub fn slots(text: Text) usize {
+        var n: usize = @intFromBool(text.to != .string);
+        for (text.args) |kind| n += kind.prim().slots();
+        return n;
+    }
 };
 
 /// An entry of an exception table.
@@ -1495,28 +1550,40 @@ fn exec(
                 const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
                 return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
             }
-            if (!std.mem.eql(u8, m.class_name, print_stream) or
-                !std.mem.eql(u8, m.name, "println"))
+            const line = std.mem.eql(u8, m.name, "println");
+            if (!std.mem.eql(u8, m.class_name, print_stream) or !(line or std.mem.eql(u8, m.name, "print")) or resultOf(m.descriptor) != null)
                 return mark(spot, code, in, error.UnsupportedInvoke);
-            const ty: Prim = if (std.mem.eql(u8, m.descriptor, "(I)V"))
-                .int
-            else if (std.mem.eql(u8, m.descriptor, "(J)V"))
-                .long
-            else if (std.mem.eql(u8, m.descriptor, "(F)V"))
-                .float
-            else if (std.mem.eql(u8, m.descriptor, "(D)V"))
-                .double
-            else if (std.mem.eql(u8, m.descriptor, "(Ljava/lang/String;)V"))
-                .ref
-            else
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            if (ty == .ref) try w.popDescriptor("Ljava/lang/String;") else try w.popPrim(ty);
+            const takes = try paramDescriptors(arena, m.descriptor);
+            if (takes.len > 1 or !line and takes.len == 0) return mark(spot, code, in, error.UnsupportedInvoke);
+            const text = try w.textOf(takes) orelse return mark(spot, code, in, error.UnsupportedInvoke);
+            for (takes) |param| {
+                // There is no such method in Java.
+                if (param[0] == 'B' or param[0] == 'S') return mark(spot, code, in, error.UnsupportedInvoke);
+                try w.popDescriptor(param);
+            }
             switch (try w.pop()) {
                 .foreign => |name| if (!std.mem.eql(u8, name, print_stream)) return mark(spot, code, in, error.BadStack),
                 .null => return mark(spot, code, in, error.UnsupportedType),
                 else => return mark(spot, code, in, error.BadStack),
             }
-            return .{ .println = ty };
+            const parts = try arena.alloc(Text.Part, takes.len);
+            for (parts) |*part| part.* = .{ .arg = 0 };
+            return .{ .text = .{ .args = text, .parts = parts, .to = if (line) .out_line else .out } };
+        },
+        0xba => {
+            // The last two bytes are always zero.
+            if (code.code[in.at + 3] != 0 or code.code[in.at + 4] != 0) return mark(spot, code, in, error.BadConstant);
+            const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            if (cp == 0 or cp >= cf.constants.len or cf.constants[cp] != .invoke_dynamic) return mark(spot, code, in, error.BadConstant);
+            const dynamic = cf.constants[cp].invoke_dynamic;
+            const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
+            const takes = try paramDescriptors(arena, descriptor);
+            const args = try w.textOf(takes) orelse return mark(spot, code, in, error.UnsupportedOpcode);
+            const parts = try concatenation(arena, cf, dynamic, descriptor, args) orelse return mark(spot, code, in, error.UnsupportedOpcode);
+            var left = std.mem.reverseIterator(takes);
+            while (left.next()) |param| try w.popDescriptor(param);
+            try w.push(.{ .object = library.string });
+            return .{ .text = .{ .args = args, .parts = parts, .to = .string } };
         },
         0xb8 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
@@ -1548,6 +1615,52 @@ fn exec(
 }
 
 const print_stream = "java/io/PrintStream";
+
+/// What an `invokedynamic` puts together if its bootstrap method is
+/// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
+/// Null if it is another one, or if that one would refuse the call.
+fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef, descriptor: []const u8, args: []const Text.Kind) VerifyError!?[]Text.Part {
+    const bootstrap = cf.bootstrap_methods[dynamic.bootstrap];
+    const handle = cf.constants[bootstrap.method_ref].method_handle;
+    const invoke_static = 6;
+    if (handle.kind != invoke_static or cf.constants[handle.reference] != .methodref) return null;
+    const method = cf.constants[handle.reference].methodref;
+    const signature = cf.constants[method.name_and_type].name_and_type;
+    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, "java/lang/invoke/StringConcatFactory") or
+        !std.mem.eql(u8, cf.utf8(signature.name), "makeConcatWithConstants") or
+        !std.mem.eql(u8, cf.utf8(signature.descriptor), "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;") or
+        !std.mem.eql(u8, resultDescriptor(descriptor), "Ljava/lang/String;")) return null;
+    var constants = bootstrap.arguments;
+    if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
+    // Modified UTF-8 has these two characters as they are.
+    const recipe = cf.utf8(cf.constants[constants[0]].string);
+    constants = constants[1..];
+    var parts: std.ArrayList(Text.Part) = .empty;
+    var next: usize = 0;
+    var from: usize = 0;
+    while (from < recipe.len) {
+        const to = std.mem.indexOfAnyPos(u8, recipe, from, "\x01\x02") orelse recipe.len;
+        if (to != from) {
+            try parts.append(arena, .{ .constant = .{ .text = recipe[from..to] } });
+            from = to;
+            continue;
+        }
+        if (recipe[from] == 1) {
+            try parts.append(arena, .{ .arg = next });
+            next += 1;
+        } else {
+            if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
+            try parts.append(arena, .{ .constant = .{ .text = cf.utf8(cf.constants[constants[0]].string) } });
+            constants = constants[1..];
+        }
+        from += 1;
+    }
+    // The limit of the bootstrap method. `javac` splits what is longer.
+    const max_slots = 200;
+    const text: Text = .{ .args = args, .parts = parts.items, .to = .string };
+    if (next != args.len or text.slots() > max_slots or constants.len != 0) return null;
+    return parts.items;
+}
 
 fn declares(cf: *const classfile.ClassFile, field: Resolved) bool {
     for (cf.fields) |f| {
@@ -1617,6 +1730,13 @@ const Work = struct {
     fn pushDescriptor(w: Work, desc: []const u8) VerifyError!void {
         const ty = Prim.ofDescriptor(desc).?;
         if (ty == .ref) try w.push(tyOf(w.world, desc)) else try w.pushPrim(ty);
+    }
+
+    /// Null if there is a type whose text is not known here.
+    fn textOf(w: Work, takes: []const []const u8) VerifyError!?[]Text.Kind {
+        const kinds = try w.arena.alloc(Text.Kind, takes.len);
+        for (takes, kinds) |param, *kind| kind.* = Text.Kind.ofDescriptor(param) orelse return null;
+        return kinds;
     }
 
     fn popDescriptor(w: Work, desc: []const u8) VerifyError!void {
@@ -3051,6 +3171,120 @@ test "a constructor calls another one" {
         const result = verify(arena.allocator(), &no_classes, &cf, &method, &spot);
         if (expected) |err| try t.expectError(err, result) else _ = try result;
     }
+}
+
+const verifyMethod = verify;
+
+const Concat = struct {
+    descriptor: []const u8 = "(ILjava/lang/String;)Ljava/lang/String;",
+    kind: u8 = 6,
+    class_name: []const u8 = "java/lang/invoke/StringConcatFactory",
+    name: []const u8 = "makeConcatWithConstants",
+    bootstrap: []const u8 = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;",
+    recipe: []const u8 = "a\x01\x02\x01b",
+    /// Constant 20 is a string, and 21 an int.
+    arguments: []const u8 = "\x00\x13\x00\x14",
+    code: []const u8 = "\x04\x01\xba\x00\x12\x00\x00\x57\xb1",
+
+    fn verify(c: Concat, arena: *std.heap.ArenaAllocator, spot: *Spot) !Text {
+        const a = arena.allocator();
+        const cp = [_][]const u8{
+            CT.utf8("com/example/T"),
+            CT.class(1),
+            CT.utf8("java/lang/Object"),
+            CT.class(3),
+            CT.utf8("m"),
+            CT.utf8("()V"),
+            CT.utf8("Code"),
+            CT.utf8("BootstrapMethods"),
+            try utf8(a, c.class_name),
+            CT.class(9),
+            try utf8(a, c.name),
+            try utf8(a, c.bootstrap),
+            CT.nameAndType(11, 12),
+            CT.methodref(10, 13),
+            try std.mem.concat(a, u8, &.{ "\x0f", &.{c.kind}, "\x00\x0e" }), // 15: MethodHandle of 14
+            try utf8(a, c.descriptor),
+            CT.nameAndType(11, 16),
+            CT.ref2(18, 0, 17), // InvokeDynamic
+            CT.ref1(8, 21), // String
+            CT.ref1(8, 22),
+            try utf8(a, c.recipe),
+            CT.utf8("constant"),
+            CT.integer(5),
+        };
+        const body = try CT.code(a, 2, 0, c.code, &.{}, &.{});
+        const bytes = try CT.build(a, .{
+            .constants = &cp,
+            .this_class = 2,
+            .super_class = 4,
+            .methods = &.{.{ .access = classfile.acc.static, .name = 5, .descriptor = 6, .attributes = &.{.{ .name = 7, .data = body }} }},
+            .attributes = &.{.{ .name = 8, .data = try std.mem.concat(a, u8, &.{ "\x00\x01\x00\x0f\x00", &.{@intCast(c.arguments.len / 2)}, c.arguments }) }},
+        });
+        var diag: classfile.Diagnostic = .{};
+        const cf = try classfile.parse(a, bytes, &diag);
+        const insts = try verifyMethod(a, &no_classes, &cf, &cf.methods[0], spot);
+        return insts[2].op.text;
+    }
+
+    fn utf8(a: Allocator, text: []const u8) ![]const u8 {
+        return std.mem.concat(a, u8, &.{ &.{ 1, 0, @intCast(text.len) }, text });
+    }
+
+    fn expect(c: Concat, want: VerifyError) !void {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var spot: Spot = .{};
+        try t.expectError(want, c.verify(&arena, &spot));
+        try t.expectEqual(@as(?u16, 2), spot.bytecode_offset);
+    }
+};
+
+test "invokedynamic puts text together" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var spot: Spot = .{};
+    const text = try (Concat{}).verify(&arena, &spot);
+    try t.expectEqualSlices(Text.Kind, &.{ .int, .string }, text.args);
+    try t.expectEqual(5, text.parts.len);
+    try t.expectEqualStrings("a", text.parts[0].constant.text);
+    try t.expectEqual(0, text.parts[1].arg);
+    try t.expectEqualStrings("constant", text.parts[2].constant.text);
+    try t.expectEqual(1, text.parts[3].arg);
+    try t.expectEqualStrings("b", text.parts[4].constant.text);
+    try t.expectEqual(.string, text.to);
+}
+
+test "invokedynamic of another kind is refused" {
+    for ([_]Concat{
+        .{ .descriptor = "(ILjava/lang/Object;)Ljava/lang/String;" },
+        .{ .descriptor = "(I[C)Ljava/lang/String;" },
+        .{ .descriptor = "(ILjava/lang/String;)Ljava/lang/Object;" },
+        .{ .kind = 5 }, // REF_invokeVirtual
+        .{ .class_name = "com/example/StringConcatFactory" },
+        .{ .name = "makeConcat" },
+        .{ .bootstrap = "()Ljava/lang/invoke/CallSite;" },
+        .{ .recipe = "\x01\x02" },
+        .{ .recipe = "\x01\x02\x01\x01" },
+        .{ .recipe = "\x01\x01" },
+        .{ .recipe = "\x01\x02\x02\x01" },
+        .{ .arguments = "" },
+        .{ .arguments = "\x00\x17\x00\x14" },
+        .{ .arguments = "\x00\x13\x00\x17" },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        try c.expect(error.UnsupportedOpcode);
+    }
+}
+
+test "a damaged invokedynamic is malformed" {
+    try (Concat{ .code = "\x04\x01\xba\x00\x12\x00\x01\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x12\x01\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x0e\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x00\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x7f\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    // The int is below the string.
+    try (Concat{ .code = "\x01\x04\xba\x00\x12\x00\x00\x57\xb1" }).expect(error.BadStack);
 }
 
 test "fuzz verify" {

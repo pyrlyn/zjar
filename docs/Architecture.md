@@ -91,7 +91,7 @@ stdout when inspection fails.
 
 There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
 into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
-print functions behind `println`, with the digits of Java 17 for `float` and `double`, and the
+functions that write a value as text for `println` and `+`, with the digits of Java 17 for `float` and `double`, and the
 functions that make and free objects and arrays, that make the exceptions of failed checks, and
 that report an uncaught exception and exit with status 1.
 Counting references and checking an array access are small functions in the emitted LLVM IR, so
