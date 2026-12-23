@@ -2094,6 +2094,7 @@ test "the line of an instruction" {
         .{ .tables = &.{"\x00\x02\x00\x02\x00\x05\x00\x02\x00\x06"}, .pc = 2, .line = 5 },
         .{ .tables = &.{"\x00\x01\x00\x00\x00\x00"}, .pc = 0, .line = null },
         .{ .tables = &.{"\x00\x02\x00\x00\x00\x00\x00\x01\xff\xff"}, .pc = 1, .line = 65535 },
+        .{ .tables = &.{"\x00\x02\x00\x00\x00\x05\x00\x00\x00\x00"}, .pc = 1, .line = 0 },
         .{ .tables = &.{"\x00\x01\x00\x01\x00\x00"}, .pc = 1, .line = 0 },
     }) |case| {
         var attributes: [3]Attribute = undefined;
