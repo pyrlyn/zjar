@@ -217,7 +217,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb5` | `putfield` | see [Objects](#objects) |
 | `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
 | `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
-| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values) and [records](#records) |
+| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values), [records](#records) and [lambdas](#lambdas) |
 | `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
@@ -283,7 +283,7 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Runtime`, is refused (`UnsupportedField`).
 
-- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
+- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
 - A `ConstantValue` attribute gives the first value, a number narrowed in the same way or a string, also of a field that is not `final`. Every other field starts as zero or null.
 
@@ -449,6 +449,23 @@ The instruction is refused (`UnsupportedOpcode`) when its arguments are not what
 
 The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, `fixtures/negative/record-getter` and the unit tests in `src/dynamic.zig`.
 
+### Lambdas
+
+`javac` writes a lambda or a method reference as an `invokedynamic` of `java/lang/invoke/LambdaMetafactory` (JVMS 6.5, `invokedynamic`; 4.7.23), and the code of a lambda as a private method of the class around it. The JVM makes a class with the interface while the program runs. zjar writes that class when it compiles: a constructor and a field for each value that the lambda captures, and the method of the interface, which calls the one with the code. It does not run bootstrap methods.
+
+- `metafactory` and `altMetafactory` are there, with more interfaces and bridge methods. The method can be static, of an object, of an interface, a constructor or a private method of the same class (JVMS 4.4.8, reference kinds 5 to 9).
+- Arguments and results are converted as `LambdaMetafactory` specifies it: a primitive type to a wider one, into an object and out of it, and a cast to the type that the source gives. zjar refuses the types that Java refuses (`UnsupportedOpcode`), and also those for which Java makes a class that it can not run, as a `Boolean` that becomes a `long`.
+- A lambda that captures nothing is one object, made when the instruction first runs. Any other is a new object each time, counted [like others](#objects). Instructions of a class that share one constant share the class and that object. The specification leaves the identity of these objects open (JLS 15.27.4).
+- `getName` gives `com.example.Main$$Lambda.0`, with the number of the constant's class in `Main`, where Java puts other numbers that can change with each run. `isSynthetic` is true and `getCanonicalName` null. An error in the code of such a class names it, as `com/example/Main$$Lambda.0.apply`.
+- A `NullPointerException` for the object of `object::method` has no message where Java gives none.
+- A lambda that is `Serializable` is refused (`UnsupportedOpcode`). So is a method reference to a method that zjar does not have (`UnsupportedInvoke`), as `Integer::decode`.
+
+These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and `Collections.reverseOrder`. The JAR can have others.
+
+A lambda in a field can hold the object that has the field, when it uses `this` or a variable that leads there. That is a possible cycle, refused as `PossibleCycle` unless the [fields are set once](#fields-that-are-set-once) or the [ownership file](#ownership-file) answers it. The classes of lambdas have no names there, so the answer is a `weak` field of the JAR or, when no object of that interface ever leads back to itself, a line as `acyclic java/lang/Runnable`.
+
+The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*`, `comparator-cycle` and `function-cycle` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/dynamic.zig`. `conversions` has 506 combinations of types that together have each pair that Java takes.
+
 ### Class objects
 
 `Main.class`, `int[].class`, `int.class` (which is the field `Integer.TYPE`) and `getClass` give the object of `java/lang/Class` (JVMS 4.4.1, 5.1 and 6.5, `ldc`). There is one for each class, array type and primitive type, so `==` compares them. The compiler writes them into the program as constants, only those that the program can get, and they are never freed. Loading one does not initialize its class (JVMS 5.5).
@@ -473,7 +490,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
-- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnresolvedField`).
+- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
 - They implement `Comparable`, but not `Serializable`, `Constable` or `ConstantDesc`.
 
 The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
@@ -491,7 +508,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
 
-`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnresolvedField`), so none has other rules.
+`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
 
 `getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
@@ -519,7 +536,7 @@ The tests of the other methods are the fixtures [`library/characters`](../fixtur
 
 `Math` has the same results as `StrictMath`. Java allows `Math` an error of one or two units in the last place in the functions of the last point, and a JVM can use that: Temurin 17 on arm64 gives another last digit for `Math.sin` or `Math.cos` for about 7 in 100 numbers, never more than one unit away. The other functions gave the same results there. So a program that prints `Math.sin(x)` in full can print another last digit than on a JVM; `StrictMath.sin(x)` prints the same.
 
-`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message, `requireNonNullElse`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals`, `compare` and the methods that take a `Supplier` are refused.
+`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals` is refused.
 
 The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusals `objects-deep-equals` and `objects-hash` in [fixtures/negative](../fixtures/negative/).
 
@@ -606,7 +623,7 @@ A constant is part of the program's data and is never freed. Its reference count
 - The result is always a new string, as in Java, also for `"" + s`.
 - The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
 
-Lambdas, method references and each other `invokedynamic`, except that of [records](#records), are refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+Each other `invokedynamic`, except those of [records](#records) and [lambdas](#lambdas), is refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
 
 #### Printing
 
@@ -618,7 +635,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `stream-*`, `system-*` and `lambda` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Exceptions
 
