@@ -13,8 +13,10 @@ executable is `zig-out/bin/zjar`. It runs on macOS on Apple Silicon.
 ## Commands
 
 ```text
-usage: zjar inspect <app.jar> [--main-class <name>]
-       zjar build <app.jar> -o <output> [--main-class <name>] [--opt none|speed]
+usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
+                    [--class-path <file>:...]
+       zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
+                  [--class-path <file>:...] [--opt none|speed]
        zjar --version
        zjar --help
 ```
@@ -56,6 +58,8 @@ status 0 and does not guarantee a successful build.
 | --- | --- |
 | `-o <output>` | Path of the executable. Required. |
 | `--main-class <name>` | Entry class, overriding the manifest's `Main-Class`. |
+| `--ownership <file>` | Which fields are weak and which classes never form a cycle: [[support#Ownership file]]. |
+| `--class-path <list>` | JARs and directories with the classes that the JAR needs, with `:` between them, in the order of `java -cp`. They come after those that `Class-Path` in the manifest names: [[support#Class path]]. |
 | `--opt none` | No optimization. This is the default. |
 | `--opt speed` | Optimize with `-O2`. |
 
@@ -67,8 +71,12 @@ zjar build app.jar -o app
 zjar build app.jar -o app --opt speed
 ```
 
+```bash
+zjar build app.jar -o app --class-path lib/a.jar:lib/b.jar
+```
+
 A failed build prints one error on stderr, creates no output file and leaves an existing one
-unchanged. The same JAR, zjar and toolchain give byte-identical executables.
+unchanged. The same JAR, class path, ownership file, zjar and toolchain give byte-identical executables.
 
 ## From a JAR to a running program
 
@@ -86,13 +94,13 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR.
 
 ## What a JAR must look like
 
-The JAR must have a `Main-Class` (or be given `--main-class`), contain only Java 17 class files
-(version 61.0), and keep all code reachable from `public static void main(String[])` inside the
+The JAR must have a `Main-Class` (or be given `--main-class`), contain only class files of Java 7 to 17
+(versions 51 to 61), have its libraries on the class path, and keep all code reachable from `public static void main(String[])` inside the
 supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
 
-The compiled program differs from the JVM in three documented ways: it ignores its command-line
-arguments, a stack overflow does not raise `StackOverflowError`, and an uncaught
-`ArithmeticException` prints only the first line of the JVM's report.
+The compiled program differs from the JVM in three documented ways: it reads and writes
+strings as UTF-8 whatever the locale, neither a stack overflow nor a lack of memory can be caught, and an uncaught exception prints
+the JVM's report without the stack traces.
 
 ## Exit codes
 

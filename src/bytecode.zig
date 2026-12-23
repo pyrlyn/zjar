@@ -24,7 +24,12 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
+const dynamic_zig = @import("dynamic.zig");
+const npe = @import("npe.zig");
 const opcode = @import("opcode.zig");
+const program = @import("program.zig");
+const library = @import("library.zig");
+const throwable = library.throwable;
 
 pub const VerifyError = error{
     TruncatedInstruction,
@@ -42,6 +47,8 @@ pub const VerifyError = error{
     BadReturn,
     BadConstant,
     BadVariableRange,
+    BadArrayType,
+    BadExceptionHandler,
     UnsupportedOpcode,
     UnsupportedConstant,
     UnsupportedField,
@@ -49,6 +56,8 @@ pub const VerifyError = error{
     UnsupportedSignature,
     UnsupportedExceptionHandler,
     UnsupportedType,
+    UnresolvedMethod,
+    IllegalAccess,
     MethodTooLarge,
     OutOfMemory,
 };
@@ -72,10 +81,30 @@ pub const Ty = union(enum) {
     /// The second one. It always follows `double`.
     double2,
     float,
+    /// A class of the JAR, `Object` or an array that the program can have.
     object: []const u8,
-    /// Null or an uninitialized reference. The frame
-    /// parser records it so later frames stay aligned; reaching one is unsupported.
-    unsupported,
+    /// Another class or array, which only a frame can name. The compiled
+    /// program has no such object.
+    foreign: []const u8,
+    null,
+    /// `this` in a constructor that has not called another one yet.
+    uninit_this,
+    /// What the `new` at this offset made, before its constructor was called.
+    uninit: u16,
+
+    /// Whether a value of this type is a reference that the compiled program
+    /// holds.
+    pub fn isReference(ty: Ty) bool {
+        return switch (ty) {
+            .null, .object, .uninit_this, .uninit => true,
+            else => false,
+        };
+    }
+
+    /// Whether the value is an object that no constructor has seen.
+    fn isUninit(ty: Ty) bool {
+        return ty == .uninit_this or ty == .uninit;
+    }
 
     /// What the slot after this one holds, if the value takes two.
     fn second(ty: Ty) ?Ty {
@@ -98,22 +127,30 @@ pub const Prim = enum {
     long,
     double,
     float,
+    /// An object, or null.
+    ref,
 
     pub fn slots(p: Prim) u2 {
         return switch (p) {
-            .int, .float => 1,
+            .int, .float, .ref => 1,
             .long, .double => 2,
         };
     }
 
-    /// The type of its first slot.
+    /// The type of its first slot. Not for `ref`, where the class matters.
     fn first(p: Prim) Ty {
         return switch (p) {
             .int => .int,
             .long => .long,
             .double => .double,
             .float => .float,
+            .ref => unreachable,
         };
+    }
+
+    /// Null for void.
+    fn ofDescriptor(desc: []const u8) ?Prim {
+        return if (desc.len == 1) of(desc[0]) else .ref;
     }
 
     fn of(descriptor_char: u8) ?Prim {
@@ -124,6 +161,73 @@ pub const Prim = enum {
             'F' => .float,
             else => null,
         };
+    }
+};
+
+/// What an array holds. In the order of the `newarray` operand, which starts
+/// at 4 (JVMS 6.5 newarray).
+pub const Elem = enum {
+    boolean,
+    char,
+    float,
+    double,
+    byte,
+    short,
+    int,
+    long,
+    /// An object, such as another array.
+    ref,
+
+    /// Of a field with this type. A field is stored as an element is.
+    pub fn ofDescriptor(desc: []const u8) Elem {
+        if (desc.len > 1) return .ref;
+        return for (std.enums.values(Elem)) |e| {
+            if (e != .ref and e.arrayName()[1] == desc[0]) break e;
+        } else unreachable;
+    }
+
+    /// How many bytes it takes in an object.
+    pub fn size(e: Elem) u8 {
+        return switch (e) {
+            .boolean, .byte => 1,
+            .char, .short => 2,
+            .int, .float => 4,
+            .long, .double, .ref => 8,
+        };
+    }
+
+    /// Null for what is not an array. `name` is a class name or a descriptor;
+    /// they are the same for an array.
+    pub fn ofArray(name: []const u8) ?Elem {
+        const last = std.mem.trimStart(u8, name, "[");
+        const dimensions = name.len - last.len;
+        if (dimensions == 0 or last.len == 0) return null;
+        if (last.len > 2 and last[0] == 'L') return .ref;
+        if (last.len != 1 or Prim.of(last[0]) == null) return null;
+        if (dimensions > 1) return .ref;
+        return for (std.enums.values(Elem)) |e| {
+            if (std.mem.eql(u8, name, e.arrayName())) break e;
+        } else unreachable;
+    }
+
+    /// Of an array with elements of a primitive type.
+    pub fn arrayName(e: Elem) []const u8 {
+        return switch (e) {
+            .ref => unreachable,
+            .boolean => "[Z",
+            .char => "[C",
+            .float => "[F",
+            .double => "[D",
+            .byte => "[B",
+            .short => "[S",
+            .int => "[I",
+            .long => "[J",
+        };
+    }
+
+    /// The type of an element on the stack.
+    pub fn prim(e: Elem) Prim {
+        return if (e == .ref) .ref else Prim.of(e.arrayName()[1]).?;
     }
 };
 
@@ -140,10 +244,22 @@ pub const Cond = enum {
     icmpge,
     icmpgt,
     icmple,
+    isnull,
+    notnull,
+    acmpeq,
+    acmpne,
+
+    /// Of references, not of ints.
+    pub fn ofRefs(c: Cond) bool {
+        return switch (c) {
+            .isnull, .notnull, .acmpeq, .acmpne => true,
+            else => false,
+        };
+    }
 
     pub fn pops(c: Cond) u8 {
         return switch (c) {
-            .eq, .ne, .lt, .ge, .gt, .le => 1,
+            .eq, .ne, .lt, .ge, .gt, .le, .isnull, .notnull => 1,
             else => 2,
         };
     }
@@ -291,6 +407,7 @@ pub const Narrow = enum {
     /// (JVMS 6.5 ireturn), or null when the result is an int. `putstatic`
     /// does the same for a field.
     pub fn ofResult(desc: []const u8) ?Narrow {
+        if (desc.len > 1 and desc[desc.len - 2] == '[') return null;
         return switch (desc[desc.len - 1]) {
             'B' => .byte,
             'C' => .char,
@@ -308,16 +425,78 @@ pub const Switch = struct {
     targets: []const u16,
 };
 
+/// The initialization of a class that an instruction needs.
+pub const Init = struct {
+    /// Into `Program.inits`.
+    index: usize,
+    /// It has at least started when the instruction runs. It may have failed.
+    started: bool,
+};
+
 pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
     descriptor: []const u8,
-    /// Index into `Program.inits` of what may still have to run before the
-    /// call. Filled by the loader.
-    init: ?usize = null,
+    how: How = .static,
+    /// The instruction says that the class is an interface.
+    interface: bool = false,
+    /// What runs, and what may still have to run before it. Filled by the
+    /// loader.
+    target: Target = .{ .method = 0 },
+    init: ?Init = null,
+    /// As in `Access`. Not for a static method or a constructor.
+    message: []const u8 = "",
+    /// Only for a constructor of `String`.
+    made: ?Made = null,
+
+    /// A string cannot change, and its size depends on the arguments. So `new`
+    /// pushes null, and a static method of library.zig makes the string for
+    /// the constructor. These locals and stack slots get it.
+    pub const Made = struct { locals: []const usize, stack: []const usize };
+
+    /// The object is below the arguments, except for a static method.
+    /// `special` is `invokespecial` of a method.
+    pub const How = enum { static, constructor, special, virtual };
+
+    pub const Target = union(enum) {
+        /// Index into `Program.methods`.
+        method: usize,
+        /// Index into `Program.selectors`: the class of the object decides.
+        selector: usize,
+    };
+
+    pub fn receiver(c: Call) bool {
+        return c.how != .static;
+    }
+
+    /// Whether the object can be null.
+    pub fn throws(c: Call) bool {
+        return c.how == .special or c.how == .virtual;
+    }
 };
 
-/// A use of a static field of a primitive type.
+/// A field, as indices into `Classes.list` and the fields of that class.
+pub const FieldAt = struct { class_index: usize, field_index: usize };
+
+/// A use of a field of an object.
+pub const Field = struct {
+    class_name: []const u8,
+    name: []const u8,
+    descriptor: []const u8,
+    /// The loader fills this in, and `offset`: where it is in the object.
+    declared: FieldAt = .{ .class_index = 0, .field_index = 0 },
+    offset: u32 = 0,
+    /// Index into `Program.weak`, if the field is weak. Filled by the loader.
+    weak: ?usize = null,
+    /// As in `Access`.
+    message: []const u8 = "",
+
+    pub fn elem(f: Field) Elem {
+        return .ofDescriptor(f.descriptor);
+    }
+};
+
+/// A use of a static field.
 pub const StaticField = struct {
     class_name: []const u8,
     name: []const u8,
@@ -325,24 +504,70 @@ pub const StaticField = struct {
     /// Index into `Program.fields`. Filled by the loader.
     index: usize = 0,
     /// As in `Call`.
-    init: ?usize = null,
+    init: ?Init = null,
 
     pub fn prim(f: StaticField) Prim {
-        return Prim.of(f.descriptor[0]).?;
+        return Prim.ofDescriptor(f.descriptor).?;
     }
 };
 
 /// `slot` is the first one for a long or a double.
 pub const Var = struct { slot: u16, ty: Prim };
 
+/// An instruction that throws a `NullPointerException` without an array.
+pub const Access = struct {
+    elem: Elem,
+    /// Whether a store asks the array if it can hold the object.
+    check: bool = false,
+    /// The type of the elements of the array in which a reference is stored, as
+    /// the verifier knows it.
+    holds: []const u8 = library.object,
+    /// The message of that exception. Filled when the method is verified.
+    message: []const u8 = "",
+};
+
+pub const TypeTest = struct {
+    /// Of a class in the JAR, `Object` or an array.
+    class_name: []const u8,
+    /// Index into `Program.tests`, filled by the loader.
+    index: usize = 0,
+};
+
 pub const InstOp = union(enum) {
     nop,
+    null,
+    new_object: struct {
+        class_name: []const u8,
+        /// Index into `Program.classes`, and `init` as in `Call`. Filled by
+        /// the loader.
+        index: usize = 0,
+        init: ?Init = null,
+    },
+    get_field: Field,
+    put_field: Field,
+    check_cast: TypeTest,
+    instance_of: TypeTest,
+    /// `sizes` is how many lengths are on the stack: `multianewarray` makes the
+    /// arrays in the array too.
+    /// `index` is into `Program.arrays`, set when the array is resolved.
+    new_array: struct { class_name: []const u8, sizes: u8 = 1, index: usize = 0 },
+    array_load: Access,
+    array_store: Access,
+    /// The type of the elements does not matter.
+    array_length: Access,
     iconst: i32,
     lconst: i64,
     /// The bits, so that the sign of a zero and a NaN survive.
     dconst: u64,
     /// The bits, as for a double.
     fconst: u32,
+    /// The constant in modified UTF-8. `index` is into `Program.strings`,
+    /// filled by the loader.
+    string: struct { text: []const u8, index: usize = 0 },
+    /// The object of `java/lang/Class` for a class or an array, or for the
+    /// primitive type of `library.primitiveType`. `index` is into
+    /// `Program.class_objects`, filled by the loader.
+    class: struct { class_name: []const u8, index: usize = 0 },
     load: Var,
     store: Var,
     iinc: struct { local: u16, by: i16 },
@@ -358,11 +583,85 @@ pub const InstOp = union(enum) {
     @"switch": *const Switch,
     ret,
     ret_value: Prim,
-    push_out,
     get_static: StaticField,
     put_static: StaticField,
-    println: Prim,
+    text: Text,
     call: Call,
+    throw: struct {
+        /// As in `Access`.
+        message: []const u8 = "",
+    },
+    monitor: struct {
+        enter: bool,
+        /// As in `Access`.
+        message: []const u8 = "",
+    },
+};
+
+/// A string that is made of values, one after the other, as `javac` writes `+`.
+pub const Text = struct {
+    /// What the instruction pops.
+    args: []const Kind,
+    parts: []Part,
+
+    pub const Part = union(enum) {
+        /// Index into `args`.
+        arg: usize,
+        /// As `InstOp.string`.
+        constant: struct { text: []const u8, index: usize = 0 },
+    };
+
+    /// How Java writes a value.
+    pub const Kind = enum {
+        int,
+        long,
+        float,
+        double,
+        char,
+        boolean,
+        string,
+        /// An object of a class for a primitive type.
+        box,
+
+        pub fn ofDescriptor(desc: []const u8) ?Kind {
+            return switch (desc[0]) {
+                'I', 'S', 'B' => .int,
+                'J' => .long,
+                'F' => .float,
+                'D' => .double,
+                'C' => .char,
+                'Z' => .boolean,
+                else => if (std.mem.eql(u8, desc, "L" ++ library.string ++ ";")) .string else if (library.isBox(desc)) .box else null,
+            };
+        }
+
+        pub fn prim(kind: Kind) Prim {
+            return switch (kind) {
+                .int, .char, .boolean => .int,
+                .long => .long,
+                .float => .float,
+                .double => .double,
+                .string, .box => .ref,
+            };
+        }
+    };
+
+    /// How many slots of the stack the instruction pops.
+    pub fn slots(text: Text) usize {
+        var n: usize = 0;
+        for (text.args) |kind| n += kind.prim().slots();
+        return n;
+    }
+};
+
+/// An entry of an exception table.
+pub const Handler = struct {
+    /// Null if it catches everything.
+    class_name: ?[]const u8,
+    /// Where its code starts.
+    target: u16,
+    /// Index into `Program.tests`, for a class. Filled by the loader.
+    index: ?usize = null,
 };
 
 pub const Inst = struct {
@@ -373,38 +672,53 @@ pub const Inst = struct {
     leader: bool,
     locals: []const Ty = &.{},
     stack: []const Ty = &.{},
+    /// Those that cover it, in the order of the exception table. Other
+    /// instructions share the slice.
+    handlers: []const *Handler = &.{},
 };
 
-/// Arguments of type double, float, long, int or narrower, and such a result or void.
-/// `main(String[])` is not in this set; the loader admits it separately.
-pub fn acceptsDescriptor(desc: []const u8) bool {
+/// Whether the compiled program can have values of every type in the
+/// descriptor.
+fn acceptsDescriptor(world: *const program.Classes, desc: []const u8) bool {
     if (desc.len < 3 or desc[0] != '(') return false;
     var i: usize = 1;
-    while (i < desc.len and desc[i] != ')') : (i += 1) {
-        if (Prim.of(desc[i]) == null) return false;
+    while (i < desc.len and desc[i] != ')') {
+        const end = fieldEnd(desc, i) orelse return false;
+        if (tyOf(world, desc[i..end]) == .foreign) return false;
+        i = end;
     }
-    if (i >= desc.len or desc[i] != ')') return false;
-    if (i + 2 != desc.len) return false;
-    return desc[i + 1] == 'V' or Prim.of(desc[i + 1]) != null;
+    if (i >= desc.len) return false;
+    const result = desc[i + 1 ..];
+    return std.mem.eql(u8, result, "V") or tyOf(world, result) != .foreign;
 }
 
-/// The parameter types, first to last. Only for a descriptor that
-/// `acceptsDescriptor` admits.
+/// The parameter types, first to last. `desc` is well formed.
 pub fn params(arena: Allocator, desc: []const u8) error{OutOfMemory}![]const Prim {
-    const list = paramChars(desc);
+    const list = try paramDescriptors(arena, desc);
     const out = try arena.alloc(Prim, list.len);
-    for (out, list) |*ty, char| ty.* = Prim.of(char).?;
+    for (out, list) |*ty, param| ty.* = Prim.ofDescriptor(param).?;
     return out;
 }
 
-fn paramChars(desc: []const u8) []const u8 {
-    return desc[1..std.mem.indexOfScalar(u8, desc, ')').?];
+/// The descriptor of each parameter, first to last. `desc` is well formed.
+pub fn paramDescriptors(arena: Allocator, desc: []const u8) error{OutOfMemory}![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    var i: usize = 1;
+    while (desc[i] != ')') {
+        const end = fieldEnd(desc, i).?;
+        try list.append(arena, desc[i..end]);
+        i = end;
+    }
+    return list.items;
 }
 
-/// The type of the result, or null for void and for a reference.
+pub fn resultDescriptor(desc: []const u8) []const u8 {
+    return desc[std.mem.indexOfScalar(u8, desc, ')').? + 1 ..];
+}
+
+/// The type of the result, or null for void.
 pub fn resultOf(desc: []const u8) ?Prim {
-    if (std.mem.indexOfScalar(u8, desc, ')').? + 2 != desc.len) return null;
-    return Prim.of(desc[desc.len - 1]);
+    return Prim.ofDescriptor(resultDescriptor(desc));
 }
 
 test "a constant is narrowed as putstatic narrows a value" {
@@ -427,7 +741,13 @@ const Raw = struct {
     @"switch": ?*const Switch = null,
 };
 
-const State = struct { locals: []const Ty, stack: []const Ty };
+const State = struct {
+    locals: []const Ty,
+    stack: []const Ty,
+    /// The constructor has not called another one yet. It must before it
+    /// returns, also when no local holds `this` (JVMS 4.10.1.4).
+    this_uninit: bool = false,
+};
 
 /// Limit on the type-state cells one method may need. A method of the
 /// largest legal size with ordinary frames stays far below it.
@@ -450,6 +770,7 @@ const MapFrame = struct {
 
 pub fn verify(
     arena: Allocator,
+    world: *const program.Classes,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
     spot: *Spot,
@@ -458,16 +779,9 @@ pub fn verify(
         spot.bytecode_offset = 0;
         return error.FallOffCode;
     };
-    if (code.exception_table.len != 0) {
-        const pc = code.exception_table[0].start_pc;
-        spot.bytecode_offset = pc;
-        spot.class_file_offset = code.code_offset + pc;
-        return error.UnsupportedExceptionHandler;
-    }
-
     const raw, const starts = try decode(arena, code.code, code.code_offset, spot);
     try checkVariableRanges(code, starts, spot);
-    const prefix = try argumentPrefix(arena, cf, method, code.code_offset, spot);
+    const prefix = try argumentPrefix(arena, world, cf, method, code.code_offset, spot);
     const prefix_slots = try slotsOf(arena, prefix);
     if (prefix_slots.len > code.max_locals) {
         spot.bytecode_offset = 0;
@@ -475,7 +789,7 @@ pub fn verify(
         return error.BadLocalIndex;
     }
     var budget: Budget = .{};
-    const frames = parseStackMap(arena, cf, code, prefix, &budget, spot) catch |err| {
+    const frames = parseStackMap(arena, world, cf, code, prefix, &budget, spot) catch |err| {
         if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
         return err;
     };
@@ -493,26 +807,35 @@ pub fn verify(
             spot.opcode_name = "StackMapTable";
             return error.BadStackMap;
         }
+        for ([_][]const Ty{ f.locals, f.stack }) |types| for (types) |ty| {
+            if (ty != .uninit) continue;
+            if (ty.uninit < code.code.len) if (insn_at[ty.uninit]) |made| if (raw[made].op == 0xbb) continue;
+            return badMap(spot, code, f.at);
+        };
         frame_at[f.at] = @intCast(i);
     }
 
+    const covers = try coverage(arena, world, cf, code, raw, insn_at, &budget, spot);
     const entry = try arena.alloc(?State, raw.len);
     @memset(entry, null);
     const ops = try arena.alloc(?InstOp, raw.len);
     @memset(ops, null);
     var flow: Flow = .{
         .arena = arena,
+        .world = world,
         .spot = spot,
         .code = code,
         .insn_at = insn_at,
         .frames = frames,
         .frame_at = frame_at,
         .budget = &budget,
+        .covers = covers,
         .entry = entry,
     };
-    try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{} }, .fall);
+    try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{}, .this_uninit = prefix.len != 0 and prefix[0] == .uninit_this }, .fall);
 
     const walk: Walk = .{
+        .world = world,
         .cf = cf,
         .method = method,
         .raw = raw,
@@ -524,7 +847,7 @@ pub fn verify(
     try checkDeadCode(&flow, walk);
 
     var out: std.ArrayList(Inst) = .empty;
-    for (raw, ops, entry) |in, maybe_op, state| {
+    for (raw, ops, entry, covers) |in, maybe_op, state, handlers| {
         const op = maybe_op orelse continue; // unreachable
         try out.append(arena, .{
             .at = in.at,
@@ -532,12 +855,102 @@ pub fn verify(
             .leader = state != null,
             .locals = if (state) |st| st.locals else &.{},
             .stack = if (state) |st| st.stack else &.{},
+            .handlers = handlers,
         });
     }
+    // Java hides the methods of lambdas, and there it has no message.
+    if (cf.host == null) npe.addMessages(arena, cf, method, out.items) catch |err| {
+        if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
+        return err;
+    };
     return out.toOwnedSlice(arena);
 }
 
+/// The exception handlers that cover each instruction, in the order of the
+/// table (JVMS 2.10). Instructions next to each other share the slice.
+fn coverage(
+    arena: Allocator,
+    world: *const program.Classes,
+    cf: *const classfile.ClassFile,
+    code: classfile.Code,
+    raw: []const Raw,
+    insn_at: []const ?u32,
+    budget: *Budget,
+    spot: *Spot,
+) VerifyError![]const []const *Handler {
+    const out = try arena.alloc([]const *Handler, raw.len);
+    @memset(out, &.{});
+    const table = code.exception_table;
+    if (table.len == 0) return out;
+    const all = try arena.alloc(Handler, table.len);
+    const by_start = try arena.alloc(u16, table.len);
+    // Whether the handlers that cover an instruction differ from those of the
+    // one before.
+    const changes = try arena.alloc(bool, code.code.len + 1);
+    @memset(changes, false);
+    for (table, all, by_start, 0..) |in, *handler, *order, i| {
+        order.* = @intCast(i);
+        spot.bytecode_offset = in.handler_pc;
+        spot.class_file_offset = code.code_offset + in.handler_pc;
+        spot.opcode_name = "exception_table";
+        if (insn_at[in.start_pc] == null or insn_at[in.handler_pc] == null or
+            (in.end_pc != code.code.len and insn_at[in.end_pc] == null)) return error.BadExceptionHandler;
+        changes[in.start_pc] = true;
+        changes[in.end_pc] = true;
+        handler.* = .{ .class_name = null, .target = in.handler_pc };
+        if (in.catch_type == 0) continue;
+        const name = cf.className(in.catch_type);
+        handler.class_name = name;
+        const ty = classTy(world, name);
+        // An array is no exception, whatever it holds.
+        if (name[0] == '[') return error.BadExceptionHandler;
+        if (ty == .foreign) return error.UnsupportedType;
+        switch (try fits(world, ty, .{ .object = throwable })) {
+            .yes => {},
+            .no => return error.BadExceptionHandler,
+            .unknown => return error.UnsupportedType,
+        }
+    }
+    spot.* = .{};
+    std.mem.sort(u16, by_start, table, struct {
+        fn before(t_: []const classfile.ExceptionHandler, a: u16, b: u16) bool {
+            return t_[a].start_pc < t_[b].start_pc;
+        }
+    }.before);
+    var active: std.ArrayList(u16) = .empty;
+    var next: usize = 0;
+    var now: []const *Handler = &.{};
+    for (raw, out) |in, *covers| {
+        if (changes[in.at]) {
+            var kept: usize = 0;
+            for (active.items) |i| if (table[i].end_pc > in.at) {
+                active.items[kept] = i;
+                kept += 1;
+            };
+            active.shrinkRetainingCapacity(kept);
+            while (next < by_start.len and table[by_start[next]].start_pc == in.at) : (next += 1) try active.append(arena, by_start[next]);
+            std.mem.sort(u16, active.items, {}, std.sort.asc(u16));
+            budget.charge(active.items.len) catch |err| return mark(spot, code, in, err);
+            const list = try arena.alloc(*Handler, active.items.len);
+            for (active.items, list) |i, *handler| handler.* = &all[i];
+            now = list;
+        }
+        covers.* = now;
+    }
+    return out;
+}
+
+/// Whether the instruction can give a local another type.
+fn changesLocals(op: u8) bool {
+    return switch (op) {
+        // the stores, invokespecial and new
+        0x36...0x4e, 0xb7, 0xbb => true,
+        else => false,
+    };
+}
+
 const Walk = struct {
+    world: *const program.Classes,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
     raw: []const Raw,
@@ -553,14 +966,28 @@ const Walk = struct {
         // Frames deeper than max_stack are refused when they are parsed.
         @memcpy(w.stack[0..start.stack.len], start.stack);
         var depth: usize = start.stack.len;
+        var this_uninit = start.this_uninit;
         var idx: usize = first;
+        // The handlers that accept the types of the locals as they are.
+        var accepted: []const *Handler = &.{};
         while (true) {
             const in = w.raw[idx];
-            const op = try exec(w.cf, w.method, flow.code, in, w.locals, w.stack, &depth, flow.spot);
+            // The types before the instruction, with only the exception on the
+            // stack, reach each handler (JVMS 4.10.1.6).
+            const covers = flow.covers[idx];
+            if (covers.ptr != accepted.ptr or covers.len != accepted.len) for (covers) |handler| {
+                const caught: Ty = .{ .object = handler.class_name orelse throwable };
+                try flow.enter(handler.target, .{ .locals = w.locals, .stack = &.{caught}, .this_uninit = this_uninit }, .jump);
+            };
+            accepted = if (changesLocals(in.op)) &.{} else covers;
+            const was_uninit = this_uninit;
+            const op = try exec(flow.arena, w.world, w.cf, w.method, flow.code, in, w.locals, w.stack, &depth, &this_uninit, flow.spot);
+            // Valid only if no handler returns, which nothing here checks.
+            if (was_uninit and !this_uninit and covers.len != 0) return mark(flow.spot, flow.code, in, error.UnsupportedExceptionHandler);
             if (ops) |list| list[idx] = op;
-            const now: State = .{ .locals = w.locals, .stack = w.stack[0..depth] };
+            const now: State = .{ .locals = w.locals, .stack = w.stack[0..depth], .this_uninit = this_uninit };
             switch (op) {
-                .ret, .ret_value => return,
+                .ret, .ret_value, .throw => return,
                 .goto => |target| return flow.enter(target, now, .jump),
                 .@"switch" => |s| {
                     try flow.enter(s.default, now, .jump);
@@ -600,10 +1027,10 @@ fn checkDeadCode(flow: *Flow, walk: Walk) VerifyError!void {
     var done = flow.queue.items.len;
     for (flow.frames) |frame| {
         const idx = flow.insn_at[frame.at].?;
-        if (flow.entry[idx] != null or frameUnsupported(frame)) continue;
+        if (flow.entry[idx] != null) continue;
         const locals = try padLocals(flow.arena, frame.locals, flow.code.max_locals);
         flow.budget.charge(locals.len + frame.stack.len) catch |err| return flow.fail(frame.at, err);
-        flow.entry[idx] = .{ .locals = locals, .stack = frame.stack };
+        flow.entry[idx] = .{ .locals = locals, .stack = frame.stack, .this_uninit = holdsUninitThis(frame) };
         try flow.queue.append(flow.arena, idx);
         while (done < flow.queue.items.len) : (done += 1) {
             walk.block(flow, flow.queue.items[done], null) catch |err| switch (err) {
@@ -611,9 +1038,11 @@ fn checkDeadCode(flow: *Flow, walk: Walk) VerifyError!void {
                 error.UnsupportedOpcode,
                 error.UnsupportedConstant,
                 error.UnsupportedField,
+                error.UnsupportedExceptionHandler,
                 error.UnsupportedInvoke,
                 error.UnsupportedSignature,
                 error.UnsupportedType,
+                error.UnresolvedMethod,
                 => {},
                 else => return err,
             };
@@ -648,12 +1077,15 @@ fn neverFallsThrough(op: u8) bool {
 
 const Flow = struct {
     arena: Allocator,
+    world: *const program.Classes,
     spot: *Spot,
     code: classfile.Code,
     insn_at: []const ?u32,
     frames: []const MapFrame,
     frame_at: []const ?u32,
     budget: *Budget,
+    /// For each instruction.
+    covers: []const []const *Handler,
     /// Types on entry, for instructions that start a block.
     entry: []?State,
     queue: std.ArrayList(u32) = .empty,
@@ -666,18 +1098,21 @@ const Flow = struct {
         if (f.frame_at[target]) |fi| {
             const want: State = f.entry[idx] orelse blk: {
                 const frame = f.frames[fi];
-                if (frameUnsupported(frame)) return f.fail(target, error.UnsupportedType);
-                break :blk .{ .locals = try padLocals(f.arena, frame.locals, f.code.max_locals), .stack = frame.stack };
+                break :blk .{ .locals = try padLocals(f.arena, frame.locals, f.code.max_locals), .stack = frame.stack, .this_uninit = holdsUninitThis(frame) };
             };
-            if (!assignable(now.locals, now.stack, want.locals, want.stack))
-                return f.fail(target, if (onlyClassesDiffer(now, want)) error.UnsupportedType else error.InconsistentStackMap);
+            switch (try assignable(f.world, now, want)) {
+                .yes => {},
+                .no => return f.fail(target, error.InconsistentStackMap),
+                .unknown => return f.fail(target, error.UnsupportedType),
+            }
+            if (!keepsMarkers(now, want)) return f.fail(target, error.UnsupportedType);
             if (f.entry[idx] != null) return;
             f.entry[idx] = want;
         } else {
             if (how == .jump) return f.fail(target, error.MissingStackMap);
             // Without a frame the only way in is from the instruction before
             // (or the method entry), so this happens once.
-            f.entry[idx] = .{ .locals = try f.arena.dupe(Ty, now.locals), .stack = try f.arena.dupe(Ty, now.stack) };
+            f.entry[idx] = .{ .locals = try f.arena.dupe(Ty, now.locals), .stack = try f.arena.dupe(Ty, now.stack), .this_uninit = now.this_uninit };
         }
         try f.queue.append(f.arena, idx);
     }
@@ -691,6 +1126,8 @@ const Flow = struct {
 };
 
 fn exec(
+    arena: Allocator,
+    world: *const program.Classes,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
     code: classfile.Code,
@@ -698,11 +1135,14 @@ fn exec(
     locals: []Ty,
     stack: []Ty,
     depth: *usize,
+    this_uninit: *bool,
     spot: *Spot,
 ) VerifyError!InstOp {
     const info = opcode.describe(in.op);
     if (!info.supported) return mark(spot, code, in, error.UnsupportedOpcode);
     var w = Work{
+        .arena = arena,
+        .world = world,
         .locals = locals,
         .stack = stack,
         .depth = depth,
@@ -712,6 +1152,10 @@ fn exec(
     };
     switch (in.op) {
         0x00 => return .nop,
+        0x01 => {
+            try w.push(.null);
+            return .null;
+        },
         0x02...0x08 => {
             const v: i32 = @as(i32, in.op) - 3;
             try w.push(.int);
@@ -726,6 +1170,15 @@ fn exec(
             if (index != 0 and index < cf.constants.len and cf.constants[index] == .float) {
                 try w.pushPrim(.float);
                 return .{ .fconst = cf.constants[index].float };
+            }
+            if (index != 0 and index < cf.constants.len and cf.constants[index] == .string) {
+                try w.push(.{ .object = library.string });
+                return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
+            }
+            if (classNameAt(cf, index)) |name| {
+                if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
+                try w.push(.{ .object = library.class });
+                return .{ .class = .{ .class_name = name } };
             }
             const v = try intConstant(cf, index, spot, code, in);
             try w.push(.int);
@@ -771,6 +1224,88 @@ fn exec(
             if (!oneAssignable(locals[slot], ty.first())) return mark(spot, code, in, error.BadStack);
             try w.pushPrim(ty);
             return .{ .load = .{ .slot = slot, .ty = ty } };
+        },
+        0x19, 0x2a...0x2d => {
+            const slot = try w.localSlot(.ref);
+            try w.needReference(locals[slot]);
+            try w.push(locals[slot]);
+            return .{ .load = .{ .slot = slot, .ty = .ref } };
+        },
+        0x3a, 0x4b...0x4e => {
+            const ty = try w.popReference();
+            const slot = try w.localSlot(.ref);
+            w.overwrite(slot);
+            locals[slot] = ty;
+            return .{ .store = .{ .slot = slot, .ty = .ref } };
+        },
+        0x2e...0x31, 0x33...0x35 => {
+            try w.popInt();
+            const elem = try w.popArray(elemOf(in.op - 0x2e));
+            try w.pushPrim(elem.prim());
+            return .{ .array_load = .{ .elem = elem } };
+        },
+        0x4f...0x52, 0x54...0x56 => {
+            const named = elemOf(in.op - 0x4f);
+            try w.popPrim(named.prim());
+            try w.popInt();
+            return .{ .array_store = .{ .elem = try w.popArray(named) } };
+        },
+        0xbc => {
+            const code_of_type = in.local.?;
+            if (code_of_type < 4 or code_of_type > 11) return mark(spot, code, in, error.BadArrayType);
+            const elem = std.enums.values(Elem)[code_of_type - 4];
+            try w.popInt();
+            try w.push(.{ .object = elem.arrayName() });
+            return .{ .new_array = .{ .class_name = elem.arrayName() } };
+        },
+        0xbd => {
+            const component = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
+            // At most 255 dimensions (JVMS 4.9.1).
+            if (std.mem.startsWith(u8, component, &@as([255]u8, @splat('[')))) return mark(spot, code, in, error.BadArrayType);
+            const name = try std.mem.concat(arena, u8, if (component[0] == '[') &.{ "[", component } else &.{ "[L", component, ";" });
+            if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            try w.popInt();
+            try w.push(.{ .object = name });
+            return .{ .new_array = .{ .class_name = name } };
+        },
+        0xc5 => {
+            const name = classNameAt(cf, in.cp.?) orelse return mark(spot, code, in, error.BadConstant);
+            const dimensions = name.len - std.mem.trimStart(u8, name, "[").len;
+            if (in.imm == 0 or in.imm > dimensions) return mark(spot, code, in, error.BadArrayType);
+            if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            for (0..@intCast(in.imm)) |_| try w.popInt();
+            try w.push(.{ .object = name });
+            return .{ .new_array = .{ .class_name = name, .sizes = @intCast(in.imm) } };
+        },
+        0x32 => {
+            try w.popInt();
+            try w.push(try w.popOuterArray());
+            return .{ .array_load = .{ .elem = .ref } };
+        },
+        0x53 => {
+            const have = try w.popObject();
+            try w.popInt();
+            const want = try w.popOuterArray();
+            if (have == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            // The verifier accepts any reference, and the array may hold less
+            // than its type here says: `Object[] a = new Main[1]`. An array of
+            // arrays of a primitive type always is what it says.
+            const exact = want == .object and want.object[0] == '[' and want.object[want.object.len - 1] != ';';
+            return .{ .array_store = .{
+                .elem = .ref,
+                .check = have != .null and (!exact or try fits(world, have, want) != .yes),
+                .holds = if (want == .object) want.object else library.object,
+            } };
+        },
+        0xbe => {
+            const elem: Elem = switch (try w.pop()) {
+                .null => .int,
+                .object => |name| Elem.ofArray(name) orelse return mark(spot, code, in, error.BadStack),
+                .foreign => |name| return mark(spot, code, in, if (name[0] == '[') error.UnsupportedType else error.BadStack),
+                else => return mark(spot, code, in, error.BadStack),
+            };
+            try w.push(.int);
+            return .{ .array_length = .{ .elem = elem } };
         },
         0x36...0x39, 0x3b...0x4a => {
             const ty: Prim = switch (in.op) {
@@ -897,10 +1432,16 @@ fn exec(
                 else => .short,
             } };
         },
-        0x99...0xa4 => {
+        0x99...0xa6, 0xc6, 0xc7 => {
             const cond = condOf(in.op);
-            var n: u8 = 0;
-            while (n < cond.pops()) : (n += 1) try w.popInt();
+            for (0..cond.pops()) |_| {
+                if (!cond.ofRefs()) {
+                    try w.popInt();
+                    continue;
+                }
+                // `Call.made`: the program would see the null.
+                if (isNewString(cf, code, try w.popReference())) return mark(spot, code, in, error.UnsupportedType);
+            }
             return .{ .branch = .{ .cond = cond, .target = in.target orelse return mark(spot, code, in, error.BadBranchTarget) } };
         },
         0xa7, 0xc8 => return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) },
@@ -920,72 +1461,269 @@ fn exec(
             if (resultOf(method.descriptor) != ty) return mark(spot, code, in, error.BadReturn);
             return .{ .ret_value = ty };
         },
+        0xb0 => {
+            const ty = try w.popObject();
+            const want = resultDescriptor(method.descriptor);
+            if (want[0] != 'L' and want[0] != '[') return mark(spot, code, in, error.BadReturn);
+            try w.needAssignable(ty, tyOf(world, want));
+            return .{ .ret_value = .ref };
+        },
         0xb1 => {
-            if (!std.mem.endsWith(u8, method.descriptor, ")V")) return mark(spot, code, in, error.BadReturn);
+            if (!std.mem.endsWith(u8, method.descriptor, ")V") or this_uninit.*) return mark(spot, code, in, error.BadReturn);
             return .ret;
         },
         0xb2 => {
             const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
-            if (Prim.of(field.descriptor[0])) |ty| {
-                try w.pushPrim(ty);
-                return .{ .get_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
-            }
-            if (!std.mem.eql(u8, field.class_name, "java/lang/System") or
-                !std.mem.eql(u8, field.name, "out") or
-                !std.mem.eql(u8, field.descriptor, "Ljava/io/PrintStream;"))
-                return mark(spot, code, in, error.UnsupportedField);
-            try w.push(.{ .object = "java/io/PrintStream" });
-            return .push_out;
+            if (tyOf(world, field.descriptor) == .foreign) return mark(spot, code, in, error.UnsupportedField);
+            try w.pushDescriptor(field.descriptor);
+            return .{ .get_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
         },
         0xb3 => {
             const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
-            const ty = Prim.of(field.descriptor[0]) orelse return mark(spot, code, in, error.UnsupportedField);
-            try w.popPrim(ty);
+            if (tyOf(world, field.descriptor) == .foreign) return mark(spot, code, in, error.UnsupportedField);
+            try w.popDescriptor(field.descriptor);
             return .{ .put_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
+        },
+        0xb4, 0xb5 => {
+            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
+            if (!world.has(m.class_name) or tyOf(world, m.descriptor) == .foreign) return mark(spot, code, in, error.UnsupportedField);
+            const field: Field = .{ .class_name = m.class_name, .name = m.name, .descriptor = m.descriptor };
+            if (in.op == 0xb5) try w.popDescriptor(m.descriptor);
+            const object = try w.popReference();
+            // A constructor may set the fields of its class before it calls
+            // another one (JVMS 4.10.1.9.putfield). `javac` does so for the
+            // outer instance of an inner class.
+            const early = in.op == 0xb5 and object == .uninit_this and std.mem.eql(u8, m.class_name, cf.thisName()) and declares(cf, m);
+            if (!early) {
+                try w.needAssignable(object, .{ .object = m.class_name });
+                if (try world.onlyInOwn(cf, m.class_name, m.name, m.descriptor))
+                    try w.needAssignable(object, .{ .object = cf.thisName() });
+            }
+            if (in.op == 0xb5) return .{ .put_field = field };
+            try w.pushDescriptor(m.descriptor);
+            return .{ .get_field = field };
+        },
+        0xbf => {
+            try w.needAssignable(try w.popObject(), .{ .object = throwable });
+            return .{ .throw = .{} };
+        },
+        0xc2, 0xc3 => {
+            // `Call.made`: there is no object yet.
+            if (isNewString(cf, code, try w.popReference())) return mark(spot, code, in, error.UnsupportedType);
+            return .{ .monitor = .{ .enter = in.op == 0xc2 } };
+        },
+        0xbb => {
+            const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);
+            if (name[0] == '[') return mark(spot, code, in, error.BadConstant);
+            if (!world.has(name)) return mark(spot, code, in, error.UnsupportedType);
+            // What this instruction made before and is still not initialized
+            // would look the same (JVMS 4.10.1.9.new).
+            const made: Ty = .{ .uninit = in.at };
+            for (stack[0..depth.*]) |ty| if (std.meta.eql(ty, made)) return mark(spot, code, in, error.BadStack);
+            for (locals) |*ty| {
+                if (std.meta.eql(ty.*, made)) ty.* = .top;
+            }
+            try w.push(made);
+            if (isNewString(cf, code, made)) return .null;
+            return .{ .new_object = .{ .class_name = name } };
+        },
+        0xc0, 0xc1 => {
+            const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);
+            const ty = classTy(world, name);
+            if (try w.popObject() == .foreign or ty == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            if (in.op == 0xc1) {
+                try w.push(.int);
+                return .{ .instance_of = .{ .class_name = name } };
+            }
+            try w.push(ty);
+            return .{ .check_cast = .{ .class_name = name } };
+        },
+        0xb7 => {
+            const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            const m = try member(cf, cp, .any_method, spot, code, in);
+            if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
+            if (!std.mem.eql(u8, m.name, "<init>")) {
+                if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+                const above = if (m.interface) world.directInterface(cf, m.class_name) else world.superclass(cf, m.class_name) != null;
+                if (!above) return mark(spot, code, in, error.BadStack);
+                return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
+            }
+            if (m.interface) return mark(spot, code, in, error.BadConstant);
+            if (!acceptsDescriptor(world, m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+            var args = std.mem.reverseIterator(try paramDescriptors(arena, m.descriptor));
+            while (args.next()) |param| try w.popDescriptor(param);
+            const object = try w.popReference();
+            const made = switch (object) {
+                .uninit_this => made: {
+                    if (!std.mem.eql(u8, m.class_name, cf.thisName()) and !std.mem.eql(u8, m.class_name, cf.superName().?))
+                        return mark(spot, code, in, error.BadStack);
+                    this_uninit.* = false;
+                    break :made cf.thisName();
+                },
+                .uninit => |at| made: {
+                    if (!std.mem.eql(u8, m.class_name, classNameAt(cf, std.mem.readInt(u16, code.code[at + 1 ..][0..2], .big)) orelse ""))
+                        return mark(spot, code, in, error.BadStack);
+                    if (world.onlyByOwn(cf, m.class_name, m.descriptor)) return mark(spot, code, in, error.IllegalAccess);
+                    break :made m.class_name;
+                },
+                else => return mark(spot, code, in, error.BadStack),
+            };
+            const is_string = isNewString(cf, code, object);
+            var slots: [2]std.ArrayList(usize) = .{ .empty, .empty };
+            for ([_][]Ty{ locals, stack[0..depth.*] }, &slots) |types, *found| for (types, 0..) |*ty, slot| {
+                if (!std.meta.eql(ty.*, object)) continue;
+                ty.* = .{ .object = made };
+                if (is_string) try found.append(arena, slot);
+            };
+            // The constructor of `Object` does nothing.
+            if (std.mem.eql(u8, m.class_name, "java/lang/Object")) {
+                if (!std.mem.eql(u8, m.descriptor, "()V")) return mark(spot, code, in, error.UnresolvedMethod);
+                return .{ .shuffle = .pop };
+            }
+            return .{ .call = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = .constructor, .made = if (is_string) .{ .locals = slots[0].items, .stack = slots[1].items } else null } };
         },
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
-            if (!std.mem.eql(u8, m.class_name, "java/io/PrintStream") or
-                !std.mem.eql(u8, m.name, "println"))
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            const ty: Prim = if (std.mem.eql(u8, m.descriptor, "(I)V"))
-                .int
-            else if (std.mem.eql(u8, m.descriptor, "(J)V"))
-                .long
-            else if (std.mem.eql(u8, m.descriptor, "(F)V"))
-                .float
-            else if (std.mem.eql(u8, m.descriptor, "(D)V"))
-                .double
-            else
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            try w.popPrim(ty);
-            switch (try w.pop()) {
-                .object => |name| if (!std.mem.eql(u8, name, "java/io/PrintStream")) return mark(spot, code, in, error.BadStack),
-                else => return mark(spot, code, in, error.BadStack),
-            }
-            return .{ .println = ty };
+            if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            // `javac` names the array only for the method that every array has.
+            const clones = m.class_name[0] == '[' and std.mem.eql(u8, m.name, "clone") and std.mem.eql(u8, m.descriptor, "()Ljava/lang/Object;");
+            if (!(if (clones) tyOf(world, m.class_name) != .foreign else world.has(m.class_name))) return mark(spot, code, in, error.UnsupportedInvoke);
+            const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
+            return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
+        },
+        0xba => {
+            // The last two bytes are always zero.
+            if (code.code[in.at + 3] != 0 or code.code[in.at + 4] != 0) return mark(spot, code, in, error.BadConstant);
+            const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            if (cp == 0 or cp >= cf.constants.len or cf.constants[cp] != .invoke_dynamic) return mark(spot, code, in, error.BadConstant);
+            const dynamic = cf.constants[cp].invoke_dynamic;
+            const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
+            const takes = try paramDescriptors(arena, descriptor);
+            for (cf.calls) |call| if (call.constant == cp) {
+                if (!acceptsDescriptor(world, descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+                for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
+                for (call.fits) |pair| if (try fits(world, tyOf(world, pair[0]), tyOf(world, pair[1])) != .yes) return mark(spot, code, in, error.UnsupportedOpcode);
+                const made = &world.list[world.find(call.class_name).?].cf;
+                for (made.interfaces) |index| {
+                    const i = world.find(made.className(index)) orelse continue;
+                    if (world.list[i].cf.access_flags & classfile.acc.interface == 0) return mark(spot, code, in, error.UnsupportedOpcode);
+                }
+                var args = std.mem.reverseIterator(takes);
+                while (args.next()) |param| try w.popDescriptor(param);
+                if (resultOf(descriptor) != null) try w.pushDescriptor(resultDescriptor(descriptor));
+                return .{ .call = .{ .class_name = call.class_name, .method_name = dynamic_zig.method_name, .descriptor = descriptor, .interface = false } };
+            };
+            const args = try w.textOf(takes) orelse return mark(spot, code, in, error.UnsupportedOpcode);
+            const parts = try concatenation(arena, cf, dynamic, descriptor, args) orelse return mark(spot, code, in, error.UnsupportedOpcode);
+            var left = std.mem.reverseIterator(takes);
+            while (left.next()) |param| try w.popDescriptor(param);
+            try w.push(.{ .object = library.string });
+            return .{ .text = .{ .args = args, .parts = parts } };
         },
         0xb8 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
-            // A static interface method is valid Java 17, but outside the subset.
-            if (cp < cf.constants.len and cf.constants[cp] == .interface_methodref)
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            const m = try member(cf, cp, .method, spot, code, in);
-            if (!acceptsDescriptor(m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
-            var args = std.mem.reverseIterator(paramChars(m.descriptor));
-            while (args.next()) |char| try w.popPrim(Prim.of(char).?);
-            if (resultOf(m.descriptor)) |ty| try w.pushPrim(ty);
+            const m = try member(cf, cp, .any_method, spot, code, in);
+            if (!acceptsDescriptor(world, m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+            var args = std.mem.reverseIterator(try paramDescriptors(arena, m.descriptor));
+            while (args.next()) |param| try w.popDescriptor(param);
+            if (resultOf(m.descriptor) != null) try w.pushDescriptor(resultDescriptor(m.descriptor));
             return .{ .call = .{
                 .class_name = m.class_name,
                 .method_name = m.name,
                 .descriptor = m.descriptor,
+                .interface = m.interface,
             } };
+        },
+        0xb9 => {
+            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .interface_method, spot, code, in);
+            if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
+            const before = depth.*;
+            const call = try w.instanceCall(m, .virtual, m.class_name);
+            // The instruction repeats how many slots it pops, and ends with 0.
+            const slots = before + (if (resultOf(m.descriptor)) |ty| ty.slots() else 0) - depth.*;
+            if (code.code[in.at + 3] != slots or code.code[in.at + 4] != 0) return mark(spot, code, in, error.BadConstant);
+            return .{ .call = call };
         },
         else => return mark(spot, code, in, error.UnsupportedOpcode),
     }
 }
 
+pub const concat_class = "java/lang/invoke/StringConcatFactory";
+pub const concat_name = "makeConcatWithConstants";
+pub const concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
+
+/// What an `invokedynamic` puts together if its bootstrap method is
+/// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
+/// Null if it is another one, or if that one would refuse the call.
+fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef, descriptor: []const u8, args: []const Text.Kind) VerifyError!?[]Text.Part {
+    const bootstrap = cf.bootstrap_methods[dynamic.bootstrap];
+    const handle = cf.constants[bootstrap.method_ref].method_handle;
+    const invoke_static = 6;
+    if (handle.kind != invoke_static or cf.constants[handle.reference] != .methodref) return null;
+    const method = cf.constants[handle.reference].methodref;
+    const signature = cf.constants[method.name_and_type].name_and_type;
+    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or
+        !std.mem.eql(u8, cf.utf8(signature.name), concat_name) or
+        !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor) or
+        !std.mem.eql(u8, resultDescriptor(descriptor), "Ljava/lang/String;")) return null;
+    var constants = bootstrap.arguments;
+    if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
+    // Modified UTF-8 has these two characters as they are.
+    const recipe = cf.utf8(cf.constants[constants[0]].string);
+    constants = constants[1..];
+    var parts: std.ArrayList(Text.Part) = .empty;
+    var next: usize = 0;
+    var from: usize = 0;
+    while (from < recipe.len) {
+        const to = std.mem.indexOfAnyPos(u8, recipe, from, "\x01\x02") orelse recipe.len;
+        if (to != from) {
+            try parts.append(arena, .{ .constant = .{ .text = recipe[from..to] } });
+            from = to;
+            continue;
+        }
+        if (recipe[from] == 1) {
+            try parts.append(arena, .{ .arg = next });
+            next += 1;
+        } else {
+            if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
+            try parts.append(arena, .{ .constant = .{ .text = cf.utf8(cf.constants[constants[0]].string) } });
+            constants = constants[1..];
+        }
+        from += 1;
+    }
+    // The limit of the bootstrap method. `javac` splits what is longer.
+    const max_slots = 200;
+    const text: Text = .{ .args = args, .parts = parts.items };
+    if (next != args.len or text.slots() > max_slots or constants.len != 0) return null;
+    return parts.items;
+}
+
+fn declares(cf: *const classfile.ClassFile, field: Resolved) bool {
+    for (cf.fields) |f| {
+        if (std.mem.eql(u8, f.name, field.name) and std.mem.eql(u8, f.descriptor, field.descriptor)) return true;
+    }
+    return false;
+}
+
+/// What the array instruction at this distance from `iaload` or `iastore`
+/// works on. The same instruction is for bytes and for booleans.
+fn elemOf(distance: u8) Elem {
+    return switch (distance) {
+        0 => .int,
+        1 => .long,
+        2 => .float,
+        3 => .double,
+        5 => .byte,
+        6 => .char,
+        7 => .short,
+        else => unreachable,
+    };
+}
+
 const Work = struct {
+    arena: Allocator,
+    world: *const program.Classes,
     locals: []Ty,
     stack: []Ty,
     depth: *usize,
@@ -1023,6 +1761,82 @@ const Work = struct {
         const top = ty.first().second() orelse ty.first();
         if (!oneAssignable(try w.pop(), top)) return mark(w.spot, w.code, w.in, error.BadStack);
         if (ty.slots() == 2) _ = try w.pop();
+    }
+
+    /// Pushes a value of this type, which has a `Prim`.
+    fn pushDescriptor(w: Work, desc: []const u8) VerifyError!void {
+        const ty = Prim.ofDescriptor(desc).?;
+        if (ty == .ref) try w.push(tyOf(w.world, desc)) else try w.pushPrim(ty);
+    }
+
+    /// Null if there is a type whose text is not known here.
+    fn textOf(w: Work, takes: []const []const u8) VerifyError!?[]Text.Kind {
+        const kinds = try w.arena.alloc(Text.Kind, takes.len);
+        for (takes, kinds) |param, *kind| kind.* = Text.Kind.ofDescriptor(param) orelse return null;
+        return kinds;
+    }
+
+    fn popDescriptor(w: Work, desc: []const u8) VerifyError!void {
+        const ty = Prim.ofDescriptor(desc).?;
+        if (ty == .ref) try w.needAssignable(try w.popObject(), tyOf(w.world, desc)) else try w.popPrim(ty);
+    }
+
+    /// Also one that is not initialized.
+    fn popReference(w: Work) VerifyError!Ty {
+        const ty = try w.pop();
+        try w.needReference(ty);
+        return ty;
+    }
+
+    fn popObject(w: Work) VerifyError!Ty {
+        const ty = try w.popReference();
+        return if (ty.isUninit()) mark(w.spot, w.code, w.in, error.BadStack) else ty;
+    }
+
+    fn needReference(w: Work, ty: Ty) VerifyError!void {
+        if (ty.isReference()) return;
+        return mark(w.spot, w.code, w.in, switch (ty) {
+            .foreign => error.UnsupportedType,
+            else => error.BadStack,
+        });
+    }
+
+    fn needAssignable(w: Work, have: Ty, want: Ty) VerifyError!void {
+        switch (try fits(w.world, have, want)) {
+            .yes => {},
+            .no => return mark(w.spot, w.code, w.in, error.BadStack),
+            .unknown => return mark(w.spot, w.code, w.in, error.UnsupportedType),
+        }
+    }
+
+    /// Pops the arguments and an object of this class, and pushes the result.
+    fn instanceCall(w: Work, m: Resolved, how: Call.How, class_name: []const u8) VerifyError!Call {
+        if (!acceptsDescriptor(w.world, m.descriptor)) return mark(w.spot, w.code, w.in, error.UnsupportedSignature);
+        var args = std.mem.reverseIterator(try paramDescriptors(w.arena, m.descriptor));
+        while (args.next()) |param| try w.popDescriptor(param);
+        try w.needAssignable(try w.popReference(), .{ .object = class_name });
+        if (resultOf(m.descriptor) != null) try w.pushDescriptor(resultDescriptor(m.descriptor));
+        return .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = how, .interface = m.interface };
+    }
+
+    /// An array for an instruction that names this element type, or null.
+    fn popArray(w: Work, named: Elem) VerifyError!Elem {
+        const ty = try w.pop();
+        if (ty == .null) return named;
+        if (ty == .object) {
+            const elem = Elem.ofArray(ty.object);
+            if (elem == named or (named == .byte and elem == .boolean)) return elem.?;
+        }
+        return mark(w.spot, w.code, w.in, error.BadStack);
+    }
+
+    /// An array of arrays, or null. The result is the type of what it holds.
+    fn popOuterArray(w: Work) VerifyError!Ty {
+        const ty = try w.pop();
+        if (ty == .null) return .null;
+        if (ty == .foreign and ty.foreign[0] == '[') return mark(w.spot, w.code, w.in, error.UnsupportedType);
+        if (ty == .object) if (Elem.ofArray(ty.object) == .ref) return .{ .object = componentOf(ty.object) };
+        return mark(w.spot, w.code, w.in, error.BadStack);
     }
 
     /// The local this instruction names, when the whole value fits.
@@ -1065,12 +1879,14 @@ const Resolved = struct {
     class_name: []const u8,
     name: []const u8,
     descriptor: []const u8,
+    /// The constant is a `CONSTANT_InterfaceMethodref`.
+    interface: bool,
 };
 
 fn member(
     cf: *const classfile.ClassFile,
     index: u16,
-    want: enum { field, method },
+    want: enum { field, method, interface_method, any_method },
     spot: *Spot,
     code: classfile.Code,
     in: Raw,
@@ -1085,6 +1901,16 @@ fn member(
             .methodref => |r| r,
             else => return mark(spot, code, in, error.BadConstant),
         },
+        .interface_method => switch (cf.constants[index]) {
+            .interface_methodref => |r| r,
+            else => return mark(spot, code, in, error.BadConstant),
+        },
+        .any_method => switch (cf.constants[index]) {
+            .methodref => |r| r,
+            // JVMS 4.9.1
+            .interface_methodref => |r| if (cf.major >= 52) r else return mark(spot, code, in, error.BadConstant),
+            else => return mark(spot, code, in, error.BadConstant),
+        },
     };
     const class_name = classNameAt(cf, ref.class) orelse return mark(spot, code, in, error.BadConstant);
     if (ref.name_and_type == 0 or ref.name_and_type >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
@@ -1094,7 +1920,12 @@ fn member(
     };
     const name = resolvedName(cf, nt.name) orelse return mark(spot, code, in, error.BadConstant);
     const descriptor = resolvedName(cf, nt.descriptor) orelse return mark(spot, code, in, error.BadConstant);
-    return .{ .class_name = class_name, .name = name, .descriptor = descriptor };
+    return .{
+        .class_name = class_name,
+        .name = name,
+        .descriptor = descriptor,
+        .interface = cf.constants[index] == .interface_methodref,
+    };
 }
 
 fn intConstant(
@@ -1107,9 +1938,15 @@ fn intConstant(
     if (index == 0 or index >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
     return switch (cf.constants[index]) {
         .integer => |v| v,
-        .string, .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
+        .class, .method_handle, .method_type, .dynamic => mark(spot, code, in, error.UnsupportedConstant),
         else => mark(spot, code, in, error.BadConstant),
     };
+}
+
+/// Whether this is what `new` of `String` pushed, before the constructor ran.
+fn isNewString(cf: *const classfile.ClassFile, code: classfile.Code, ty: Ty) bool {
+    if (ty != .uninit) return false;
+    return std.mem.eql(u8, classNameAt(cf, std.mem.readInt(u16, code.code[ty.uninit + 1 ..][0..2], .big)) orelse "", "java/lang/String");
 }
 
 fn classNameAt(cf: *const classfile.ClassFile, index: u16) ?[]const u8 {
@@ -1147,6 +1984,10 @@ fn condOf(op: u8) Cond {
         0xa2 => .icmpge,
         0xa3 => .icmpgt,
         0xa4 => .icmple,
+        0xa5 => .acmpeq,
+        0xa6 => .acmpne,
+        0xc6 => .isnull,
+        0xc7 => .notnull,
         else => .eq,
     };
 }
@@ -1158,37 +1999,69 @@ fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyErro
     return err;
 }
 
-fn oneAssignable(have: Ty, want: Ty) bool {
-    return switch (want) {
-        .top => true,
-        .unsupported => false,
-        .int => have == .int,
-        .long => have == .long,
-        .long2 => have == .long2,
-        .double => have == .double,
-        .double2 => have == .double2,
-        .float => have == .float,
-        .object => |want_name| switch (have) {
-            .object => |have_name| std.mem.eql(u8, have_name, want_name) or std.mem.eql(u8, want_name, "java/lang/Object"),
-            else => false,
-        },
+/// Whether a value can be used where another type is expected. `unknown`
+/// when that depends on classes that are not in the JAR, or, for an
+/// interface, on what the program does.
+pub const Fit = enum { yes, no, unknown };
+
+pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory}!Fit {
+    const want_name = switch (want) {
+        .top => return .yes,
+        .object, .foreign => |name| name,
+        else => return if (std.meta.eql(have, want)) .yes else .no,
     };
+    const have_name = switch (have) {
+        .null => return .yes,
+        .object, .foreign => |name| name,
+        else => return .no,
+    };
+    // Arrays fit when what they hold does (JVMS 4.10.1.2).
+    var h = have_name;
+    var w = want_name;
+    while (h[0] == '[' and w[0] == '[') {
+        h = h[1..];
+        w = w[1..];
+    }
+    if (std.mem.eql(u8, h, w)) return .yes;
+    if (w.ptr != want_name.ptr) {
+        if (h.len == 1 or w.len == 1) return .no;
+        if (h[0] == 'L') h = h[1 .. h.len - 1];
+        if (w[0] == 'L') w = w[1 .. w.len - 1];
+    }
+    if (w[0] == '[') return .no;
+    if (std.mem.eql(u8, w, "java/lang/Object")) return .yes;
+    if (h[0] == '[') {
+        for (library.of_arrays) |name| if (std.mem.eql(u8, w, name)) return .yes;
+        return if (world.has(w)) .no else .unknown;
+    }
+    return world.fits(h, w);
 }
 
-fn assignable(have_l: []const Ty, have_s: []const Ty, want_l: []const Ty, want_s: []const Ty) bool {
-    if (have_l.len != want_l.len or have_s.len != want_s.len) return false;
-    for (have_l, want_l) |h, w| if (!oneAssignable(h, w)) return false;
-    for (have_s, want_s) |h, w| if (!oneAssignable(h, w)) return false;
-    return true;
+/// For types other than classes, which need no `Classes`.
+fn oneAssignable(have: Ty, want: Ty) bool {
+    return want == .top or std.meta.eql(have, want);
 }
 
-/// For types that are not assignable: whether they could be if one class is a
-/// superclass or an interface of another, which is not looked up here.
-fn onlyClassesDiffer(have: State, want: State) bool {
-    if (have.locals.len != want.locals.len or have.stack.len != want.stack.len) return false;
+fn assignable(world: *const program.Classes, have: State, want: State) error{OutOfMemory}!Fit {
+    if (have.locals.len != want.locals.len or have.stack.len != want.stack.len) return .no;
+    if (have.this_uninit and !want.this_uninit) return .no;
+    var result: Fit = .yes;
+    for ([_][2][]const Ty{ .{ have.locals, want.locals }, .{ have.stack, want.stack } }) |pair| {
+        for (pair[0], pair[1]) |h, w| switch (try fits(world, h, w)) {
+            .yes => {},
+            .no => return .no,
+            .unknown => result = .unknown,
+        };
+    }
+    return result;
+}
+
+/// Of assignable states: whether each reference stays one of a class that the
+/// program can have.
+fn keepsMarkers(have: State, want: State) bool {
     for ([_][2][]const Ty{ .{ have.locals, want.locals }, .{ have.stack, want.stack } }) |pair| {
         for (pair[0], pair[1]) |h, w| {
-            if (!oneAssignable(h, w) and !(h == .object and w == .object)) return false;
+            if (w == .foreign and h.isReference()) return false;
         }
     }
     return true;
@@ -1218,14 +2091,14 @@ fn padLocals(arena: Allocator, prefix: []const Ty, max_locals: u16) VerifyError!
     return out;
 }
 
-fn frameUnsupported(f: MapFrame) bool {
-    for (f.locals) |ty| if (ty == .unsupported) return true;
-    for (f.stack) |ty| if (ty == .unsupported) return true;
+fn holdsUninitThis(f: MapFrame) bool {
+    for (f.locals) |ty| if (ty == .uninit_this) return true;
     return false;
 }
 
 fn argumentPrefix(
     arena: Allocator,
+    world: *const program.Classes,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
     code_offset: usize,
@@ -1233,7 +2106,8 @@ fn argumentPrefix(
 ) VerifyError![]Ty {
     var list: std.ArrayList(Ty) = .empty;
     if (method.access_flags & classfile.acc.static == 0) {
-        try list.append(arena, .{ .object = cf.thisName() });
+        const constructs = std.mem.eql(u8, method.name, "<init>");
+        try list.append(arena, if (constructs) .uninit_this else .{ .object = cf.thisName() });
     }
     const desc = method.descriptor;
     if (desc.len < 3 or desc[0] != '(') {
@@ -1248,22 +2122,35 @@ fn argumentPrefix(
             spot.class_file_offset = code_offset;
             return error.BadStack;
         };
-        try list.append(arena, tyOf(desc[i..end]));
+        try list.append(arena, tyOf(world, desc[i..end]));
         i = end;
     }
     return list.toOwnedSlice(arena);
 }
 
-fn tyOf(ty: []const u8) Ty {
-    if (ty.len == 1) return switch (ty[0]) {
-        'B', 'C', 'I', 'S', 'Z' => .int,
-        'J' => .long,
-        'D' => .double,
-        'F' => .float,
-        else => .unsupported,
-    };
-    if (ty[0] == 'L' and ty[ty.len - 1] == ';') return .{ .object = ty[1 .. ty.len - 1] };
-    return .{ .object = ty };
+/// Of a value with this descriptor.
+fn tyOf(world: *const program.Classes, desc: []const u8) Ty {
+    if (Prim.of(desc[0])) |prim| return prim.first();
+    return classTy(world, if (desc[0] == 'L') desc[1 .. desc.len - 1] else desc);
+}
+
+/// Of an object of this class or array.
+fn classTy(world: *const program.Classes, name: []const u8) Ty {
+    const known = if (leafClass(name)) |leaf| world.has(leaf) else Elem.ofArray(name) != null;
+    return if (known) .{ .object = name } else .{ .foreign = name };
+}
+
+/// The class that an array holds objects of in its last dimension, or the
+/// class itself. Null for an array of a primitive type.
+pub fn leafClass(name: []const u8) ?[]const u8 {
+    if (name[0] != '[') return name;
+    const last = std.mem.trimStart(u8, name, "[");
+    return if (last.len > 2 and last[0] == 'L') last[1 .. last.len - 1] else null;
+}
+
+/// The class name of what an array of objects or arrays holds.
+pub fn componentOf(name: []const u8) []const u8 {
+    return if (name[1] == '[') name[1..] else name[2 .. name.len - 1];
 }
 
 fn fieldEnd(s: []const u8, start: usize) ?usize {
@@ -1282,6 +2169,7 @@ fn fieldEnd(s: []const u8, start: usize) ?usize {
 
 fn parseStackMap(
     arena: Allocator,
+    world: *const program.Classes,
     cf: *const classfile.ClassFile,
     code: classfile.Code,
     prefix: []const Ty,
@@ -1306,10 +2194,10 @@ fn parseStackMap(
             delta = kind;
         } else if (kind <= 127) {
             delta = kind - 64;
-            stack = try one(arena, try cur.vtype(cf, spot, code));
+            stack = try one(arena, try cur.vtype(world, cf, spot, code));
         } else if (kind == 247) {
             delta = try cur.half(spot, code);
-            stack = try one(arena, try cur.vtype(cf, spot, code));
+            stack = try one(arena, try cur.vtype(world, cf, spot, code));
         } else if (kind >= 248 and kind <= 250) {
             delta = try cur.half(spot, code);
             const k = @as(usize, 251) - @as(usize, kind);
@@ -1321,7 +2209,7 @@ fn parseStackMap(
             delta = try cur.half(spot, code);
             const k = @as(usize, kind) - 251;
             const added = try arena.alloc(Ty, k);
-            for (added) |*item| item.* = try cur.vtype(cf, spot, code);
+            for (added) |*item| item.* = try cur.vtype(world, cf, spot, code);
             try budget.charge(locals.len + k);
             const merged = try arena.alloc(Ty, locals.len + k);
             @memcpy(merged[0..locals.len], locals);
@@ -1333,11 +2221,11 @@ fn parseStackMap(
             // Every type takes at least one byte.
             try cur.need(nloc, spot, code);
             const locs = try arena.alloc(Ty, nloc);
-            for (locs) |*item| item.* = try cur.vtype(cf, spot, code);
+            for (locs) |*item| item.* = try cur.vtype(world, cf, spot, code);
             const nstk: usize = try cur.half(spot, code);
             try cur.need(nstk, spot, code);
             stack = try arena.alloc(Ty, nstk);
-            for (stack) |*item| item.* = try cur.vtype(cf, spot, code);
+            for (stack) |*item| item.* = try cur.vtype(world, cf, spot, code);
             next_locals = locs;
         } else return badMap(spot, code, prev);
 
@@ -1398,7 +2286,7 @@ const Cur = struct {
         return v;
     }
 
-    fn vtype(c: *Cur, cf: *const classfile.ClassFile, spot: *Spot, code: classfile.Code) VerifyError!Ty {
+    fn vtype(c: *Cur, world: *const program.Classes, cf: *const classfile.ClassFile, spot: *Spot, code: classfile.Code) VerifyError!Ty {
         const tag = try c.byte(spot, code);
         switch (tag) {
             0 => return .top,
@@ -1406,16 +2294,14 @@ const Cur = struct {
             2 => return .float,
             3 => return .double,
             4 => return .long,
-            5, 6 => return .unsupported,
+            5 => return .null,
+            6 => return .uninit_this,
             7 => {
                 const idx = try c.half(spot, code);
                 const name = classNameAt(cf, idx) orelse return badMap(spot, code, -1);
-                return .{ .object = name };
+                return classTy(world, name);
             },
-            8 => {
-                _ = try c.half(spot, code);
-                return .unsupported;
-            },
+            8 => return .{ .uninit = try c.half(spot, code) },
             else => return badMap(spot, code, -1),
         }
     }
@@ -1512,7 +2398,10 @@ fn fillFixed(
             item.target = try relTarget(code, code_offset, spot, at, 2);
         },
         0xb9, 0xba => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
-        0xc5 => item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big),
+        0xc5 => {
+            item.cp = std.mem.readInt(u16, code[at + 1 ..][0..2], .big);
+            item.imm = code[at + 3];
+        },
         0xc8, 0xc9 => item.target = try relTarget(code, code_offset, spot, at, 4),
         else => {},
     }
@@ -1631,6 +2520,7 @@ fn switchErr(spot: *Spot, code_offset: usize, at: usize, op: u8) VerifyError {
 // Tests
 
 const t = std.testing;
+const no_classes: program.Classes = .{ .arena = t.failing_allocator, .list = &.{} };
 const CT = classfile.testing;
 
 fn run(
@@ -1644,7 +2534,7 @@ fn run(
     errdefer arena.deinit();
     const cf = try buildClass(&arena, desc, bytecode, max_stack, max_locals, smt);
     var spot: Spot = .{};
-    const insts = try verify(arena.allocator(), &cf, &cf.methods[0], &spot);
+    const insts = try verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot);
     return .{ .insts = insts, .spot = spot, .arena = arena };
 }
 
@@ -1666,6 +2556,16 @@ fn buildClass(
         CT.utf8(desc),
         CT.utf8("Code"),
         CT.utf8("StackMapTable"),
+        CT.utf8("[[I"),
+        CT.class(9),
+        CT.utf8(@as([254]u8, @splat('[')) ++ "I"),
+        CT.class(11),
+        CT.utf8(@as([255]u8, @splat('[')) ++ "J"),
+        CT.class(13),
+        CT.utf8("<init>"),
+        CT.utf8("()V"),
+        CT.nameAndType(15, 16),
+        CT.methodref(4, 17), // of Object
     };
     // StackMapTable is nested inside Code, not a method attribute.
     var code_attrs: [1]CT.AttrSpec = undefined;
@@ -1768,9 +2668,9 @@ test "stack instructions do not cut a long or a double in two" {
             if (std.mem.endsWith(u8, values, top)) break true;
         } else false;
         if (valid) {
-            _ = try verify(arena.allocator(), &cf, &cf.methods[0], &spot);
+            _ = try verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot);
         } else {
-            try t.expectError(error.BadStack, verify(arena.allocator(), &cf, &cf.methods[0], &spot));
+            try t.expectError(error.BadStack, verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot));
         }
     };
 }
@@ -1886,8 +2786,14 @@ test "wide instructions use a two-byte index and increment" {
     try t.expectEqual(@as(i16, -300), got.insts[2].op.iinc.by);
     try t.expectEqual(@as(u16, 256), got.insts[3].op.load.slot);
     try expectFail(error.BadLocalIndex, "()V", "\xc4\x15\x01\x00\xb1", 1, 256, null, 0);
-    // wide aload is a real instruction; wide iadd is not.
-    try expectFail(error.UnsupportedOpcode, "()V", "\xc4\x19\x00\x00\xb1", 2, 2, null, 0);
+    // aconst_null; wide astore 256; wide aload 256; pop; return
+    const refs = try run("()V", "\x01\xc4\x3a\x01\x00\xc4\x19\x01\x00\x57\xb1", 1, 257, null);
+    defer refs.arena.deinit();
+    try t.expectEqual(@as(u16, 256), refs.insts[1].op.store.slot);
+    try t.expectEqual(@as(u16, 256), refs.insts[2].op.load.slot);
+    // wide aload is a real instruction, but not of a local without a
+    // reference; wide iadd is none.
+    try expectFail(error.BadStack, "()V", "\xc4\x19\x00\x00\xb1", 2, 2, null, 0);
     try expectFail(error.BadWide, "()V", "\xc4\x60\x00\x00\xb1", 2, 2, null, 0);
 }
 
@@ -1947,10 +2853,160 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "newarray is a real instruction this stage refuses" {
+test "anewarray makes an array of objects" {
+    // iconst_1 iconst_2 anewarray Object; pop; ireturn
+    const got = try run("()I", "\x04\x05\xbd\x00\x04\x57\xac", 2, 0, null);
+    defer got.arena.deinit();
+    try t.expectEqualStrings("[Ljava/lang/Object;", got.insts[2].op.new_array.class_name);
+}
+
+test "newarray makes an array of its element type" {
     // iconst_1 iconst_2 newarray int; pop; ireturn
-    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\xbc\x0a\x57\xac", 2, 0, null, 2);
-    try t.expectEqualStrings("newarray", opcode.describe(0xbc).name);
+    const got = try run("()I", "\x04\x05\xbc\x0a\x57\xac", 2, 0, null);
+    defer got.arena.deinit();
+    try t.expectEqualStrings("[I", got.insts[2].op.new_array.class_name);
+    // 4 to 11 are types.
+    try expectFail(error.BadArrayType, "()I", "\x04\x05\xbc\x03\x57\xac", 2, 0, null, 2);
+    try expectFail(error.BadArrayType, "()I", "\x04\x05\xbc\x0c\x57\xac", 2, 0, null, 2);
+    // The length is an int.
+    try expectFail(error.BadStack, "()I", "\x04\x01\xbc\x0a\x57\xac", 2, 0, null, 2);
+}
+
+test "array instructions take an array of their type" {
+    // aload_0 iconst_0 iaload ireturn, and the same with null
+    const ints = try run("([I)I", "\x2a\x03\x2e\xac", 2, 1, null);
+    defer ints.arena.deinit();
+    try t.expectEqual(Elem.int, ints.insts[2].op.array_load.elem);
+    const none = try run("()I", "\x01\x03\x2e\xac", 2, 0, null);
+    defer none.arena.deinit();
+    try t.expectEqual(Elem.int, none.insts[2].op.array_load.elem);
+    try t.expectEqualStrings("Cannot load from int array because \"null\" is null", none.insts[2].op.array_load.message);
+    // baload is for bytes and booleans.
+    const bools = try run("([Z)I", "\x2a\x03\x33\xac", 2, 1, null);
+    defer bools.arena.deinit();
+    try t.expectEqual(Elem.boolean, bools.insts[2].op.array_load.elem);
+    try expectFail(error.BadStack, "([F)I", "\x2a\x03\x2e\xac", 2, 1, null, 2);
+    try expectFail(error.BadStack, "([Z)I", "\x2a\x03\x34\xac", 2, 1, null, 2);
+    try expectFail(error.BadStack, "([S)I", "\x2a\x03\x34\xac", 2, 1, null, 2);
+    // aload_0 iconst_0 fconst_0 iastore return
+    try expectFail(error.BadStack, "([I)V", "\x2a\x03\x0b\x4f\xb1", 3, 1, null, 3);
+    // iconst_0 arraylength ireturn
+    try expectFail(error.BadStack, "()I", "\x03\xbe\xac", 1, 0, null, 1);
+    // aload_0 arraylength ireturn, of an array of references
+    try expectFail(error.UnsupportedType, "([Ljava/lang/String;)I", "\x2a\xbe\xac", 1, 1, null, 0);
+}
+
+test "aaload and aastore take an array of arrays" {
+    // aload_0 iconst_0 aaload areturn
+    const rows = try run("([[I)[I", "\x2a\x03\x32\xb0", 2, 1, null);
+    defer rows.arena.deinit();
+    try t.expectEqual(Elem.ref, rows.insts[2].op.array_load.elem);
+    try expectFail(error.BadStack, "([[I)[J", "\x2a\x03\x32\xb0", 2, 1, null, 3);
+    try expectFail(error.BadStack, "([I)[I", "\x2a\x03\x32\xb0", 2, 1, null, 2);
+    try expectFail(error.BadStack, "([[I)I", "\x2a\x03\x2e\xac", 2, 1, null, 2);
+    // Its elements are unknown here, but it is not malformed. Null has none.
+    try expectFail(error.UnsupportedType, "([Ljava/lang/String;)V", "\x2a\x03\x32\x57\xb1", 2, 1, null, 0);
+    const none = try run("()[I", "\x01\x03\x32\xb0", 2, 0, null);
+    defer none.arena.deinit();
+    try t.expectEqualStrings("Cannot load from object array because \"null\" is null", none.insts[2].op.array_load.message);
+    // aload_0 iconst_0 aload_1 aastore return
+    const store = "\x2a\x03\x2b\x53\xb1";
+    const same = try run("([[I[I)V", store, 3, 2, null);
+    defer same.arena.deinit();
+    try t.expectEqual(Elem.ref, same.insts[3].op.array_store.elem);
+    try t.expect(!same.insts[3].op.array_store.check);
+    // The array decides when these run.
+    inline for ([_][]const u8{ "([[I[J)V", "([[I[[I)V", "([Ljava/lang/Object;[I)V", "([[Ljava/lang/Object;[[I)V" }) |desc| {
+        const checked = try run(desc, store, 3, 2, null);
+        defer checked.arena.deinit();
+        try t.expect(checked.insts[3].op.array_store.check);
+    }
+    // aload_0 iconst_0 aaload areturn
+    const objects = try run("([Ljava/lang/Object;)Ljava/lang/Object;", "\x2a\x03\x32\xb0", 2, 1, null);
+    defer objects.arena.deinit();
+    try expectFail(error.UnsupportedType, "([Ljava/lang/Object;Ljava/lang/String;)V", store, 3, 2, null, 2);
+    try expectFail(error.BadStack, "([[II)V", "\x2a\x03\x1b\x53\xb1", 3, 2, null, 3);
+    try expectFail(error.BadStack, "([I[I)V", store, 3, 2, null, 3);
+}
+
+test "anewarray and multianewarray make arrays of arrays" {
+    // iconst_1 anewarray int[][]; areturn
+    const outer = try run("()[[[I", "\x04\xbd\x00\x0a\xb0", 1, 0, null);
+    defer outer.arena.deinit();
+    try t.expectEqualStrings("[[[I", outer.insts[1].op.new_array.class_name);
+    try expectFail(error.BadStack, "()[[I", "\x04\xbd\x00\x0a\xb0", 1, 0, null, 4);
+    // An array has at most 255 dimensions.
+    const deepest = try run("()V", "\x04\xbd\x00\x0c\x57\xb1", 1, 0, null);
+    defer deepest.arena.deinit();
+    try t.expectEqual(@as(usize, 256), deepest.insts[1].op.new_array.class_name.len);
+    try expectFail(error.BadArrayType, "()V", "\x04\xbd\x00\x0e\x57\xb1", 1, 0, null, 1);
+    try expectFail(error.BadStack, "()V", "\x09\xbd\x00\x0a\x57\xb1", 2, 0, null, 1);
+    // iconst_1 iconst_2 multianewarray int[][] 2; areturn
+    const both = try run("()[[I", "\x04\x05\xc5\x00\x0a\x02\xb0", 2, 0, null);
+    defer both.arena.deinit();
+    try t.expectEqual(@as(u8, 2), both.insts[2].op.new_array.sizes);
+    // One size leaves the other int on the stack.
+    const outermost = try run("()[[I", "\x04\x05\xc5\x00\x0a\x01\xb0", 2, 0, null);
+    defer outermost.arena.deinit();
+    // No size, more than there are dimensions, and a class that is no array
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x0a\x00\xb1", 2, 0, null, 2);
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x0a\x03\xb1", 2, 0, null, 2);
+    try expectFail(error.BadArrayType, "()V", "\x04\x05\xc5\x00\x02\x01\xb1", 2, 0, null, 2);
+    try expectFail(error.BadStack, "()V", "\x04\xc5\x00\x0a\x02\x57\xb1", 2, 0, null, 1);
+}
+
+test "the messages of a method have a limit" {
+    // aload_1, aload_0 n times, iconst_0, iaload n times, aaload, iconst_0,
+    // iaload, ireturn: q[a[a[...0]]][0], and the message names q[...]
+    for ([_]struct { u16, bool }{ .{ 200, true }, .{ 1100, false } }) |case| {
+        const n = case[0];
+        var code: std.ArrayList(u8) = .empty;
+        defer code.deinit(t.allocator);
+        try code.append(t.allocator, 0x2b);
+        try code.appendNTimes(t.allocator, 0x2a, n);
+        try code.append(t.allocator, 0x03);
+        try code.appendNTimes(t.allocator, 0x2e, n);
+        try code.appendSlice(t.allocator, "\x32\x03\x2e\xac");
+        if (case[1]) {
+            const got = try run("([I[[I)I", code.items, n + 2, 2, null);
+            got.arena.deinit();
+        } else try expectFail(error.MethodTooLarge, "([I[[I)I", code.items, n + 2, 2, null, 0);
+    }
+}
+
+test "names of arrays" {
+    for ([_]struct { []const u8, ?Elem }{
+        .{ "[I", .int },   .{ "[[Z", .ref }, .{ "[[[[J", .ref },           .{ "I", null },
+        .{ "[", null },    .{ "[[", null },  .{ "[[Ljava/lang/T;", .ref }, .{ "[V", null },
+        .{ "[[II", null }, .{ "", null },    .{ "T", null },
+    }) |case| try t.expectEqual(case[1], Elem.ofArray(case[0]));
+}
+
+test "a primitive array is only assignable to its own type" {
+    // aload_0 areturn
+    const same = try run("([I)[I", "\x2a\xb0", 1, 1, null);
+    defer same.arena.deinit();
+    try t.expectEqual(Prim.ref, same.insts[1].op.ret_value);
+    try expectFail(error.BadStack, "([J)[I", "\x2a\xb0", 1, 1, null, 1);
+    // Every array has these two interfaces, but no other class.
+    inline for ([_][]const u8{ "([I)Ljava/lang/Cloneable;", "([[J)Ljava/io/Serializable;", "([[J)[Ljava/io/Serializable;" }) |descriptor| {
+        const marked = try run(descriptor, "\x2a\xb0", 1, 1, null);
+        defer marked.arena.deinit();
+    }
+    try expectFail(error.BadStack, "([I)[Ljava/io/Serializable;", "\x2a\xb0", 1, 1, null, 1);
+    // aconst_null areturn, and an int for a reference and the other way round
+    const none = try run("()[I", "\x01\xb0", 1, 0, null);
+    defer none.arena.deinit();
+    try expectFail(error.BadStack, "()[I", "\x03\xb0", 1, 0, null, 1);
+    try expectFail(error.BadStack, "()I", "\x01\xac", 1, 0, null, 1);
+    try expectFail(error.BadReturn, "()I", "\x01\xb0", 1, 0, null, 1);
+    // aload_0 iload_0 if_acmpeq
+    try expectFail(error.BadStack, "(I[I)V", "\x2b\x1a\xa5\x00\x03\xb1", 2, 2, "\x00\x01\x05", 2);
+    // goto +3; return, with a frame that types the array as an Object
+    const wider = try run("([I)V", "\xa7\x00\x03\xb1", 0, 1, "\x00\x01\xff\x00\x03\x00\x01\x07\x00\x04\x00\x00");
+    defer wider.arena.deinit();
+    // The same frame when local 0 is an int
+    try expectFail(error.InconsistentStackMap, "(I)V", "\xa7\x00\x03\xb1", 0, 1, "\x00\x01\xff\x00\x03\x00\x01\x07\x00\x04\x00\x00", 3);
 }
 
 test "float and double remainder take two values of their type" {
@@ -2096,10 +3152,10 @@ test "type states are bounded" {
     defer arena.deinit();
     var spot: Spot = .{};
     const huge = try buildClass(&arena, "()V", code, 1, 65535, smt);
-    try t.expectError(error.MethodTooLarge, verify(arena.allocator(), &huge, &huge.methods[0], &spot));
+    try t.expectError(error.MethodTooLarge, verify(arena.allocator(), &no_classes, &huge, &huge.methods[0], &spot));
     try t.expect(spot.bytecode_offset != null);
     const normal = try buildClass(&arena, "()V", code, 1, 10, smt);
-    _ = try verify(arena.allocator(), &normal, &normal.methods[0], &spot);
+    _ = try verify(arena.allocator(), &no_classes, &normal, &normal.methods[0], &spot);
 }
 
 test "empty stack on ireturn is malformed" {
@@ -2119,8 +3175,168 @@ fn expectFail(
     defer arena.deinit();
     const cf = try buildClass(&arena, desc, bytecode, max_stack, max_locals, smt);
     var spot: Spot = .{};
-    try t.expectError(expected, verify(arena.allocator(), &cf, &cf.methods[0], &spot));
+    try t.expectError(expected, verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot));
     try t.expectEqual(offset, spot.bytecode_offset.?);
+}
+
+/// new #4 dup dup ifnull(9) nop invokespecial #18 pop iconst_1 ireturn, with
+/// two objects that are not initialized in the frame at 9.
+const object_code = "\xbb\x00\x04\x59\x59\xc6\x00\x04\x00\xb7\x00\x12\x57\x04\xac";
+const object_map = "\x00\x01\xff\x00\x09\x00\x01\x01\x00\x02\x08\x00\x00\x08\x00\x00";
+
+test "an object is initialized before it is used" {
+    const got = try run("(I)I", object_code, 3, 1, object_map);
+    defer got.arena.deinit();
+    try t.expectEqualStrings("java/lang/Object", got.insts[0].op.new_object.class_name);
+    try t.expectEqual(Ty{ .uninit = 0 }, got.insts[5].stack[1]);
+    // new #4 dup invokespecial #18 areturn
+    const made = try run("()Ljava/lang/Object;", "\xbb\x00\x04\x59\xb7\x00\x12\xb0", 2, 0, null);
+    defer made.arena.deinit();
+    // The frame at 9 names the dup at 3.
+    try expectFail(error.BadStackMap, "(I)I", object_code, 3, 1, "\x00\x01\xff\x00\x09\x00\x01\x01\x00\x02\x08\x00\x03\x08\x00\x00", 9);
+    // new #4 areturn
+    try expectFail(error.BadStack, "()Ljava/lang/Object;", "\xbb\x00\x04\xb0", 1, 0, null, 3);
+    // aload_0 invokespecial #18 return
+    try expectFail(error.BadStack, "(Ljava/lang/Object;)V", "\x2a\xb7\x00\x12\xb1", 1, 1, null, 1);
+    // new #10 pop return, of an array class, and new #2 of one not in the JAR
+    try expectFail(error.BadConstant, "()V", "\xbb\x00\x0a\x57\xb1", 1, 0, null, 0);
+    try expectFail(error.UnsupportedType, "()V", "\xbb\x00\x02\x57\xb1", 1, 0, null, 0);
+}
+
+test "a constructor calls another one" {
+    const cases = [_]struct { ?VerifyError, []const u8, ?[]const u8 }{
+        .{ null, "\x2a\xb7\x00\x12\xb1", null }, // aload_0 invokespecial #18 return
+        .{ error.BadReturn, "\xb1", null },
+        .{ error.BadReturn, "\x03\x3b\xb1", null }, // iconst_0 istore_0 return: `this` is gone
+        .{ error.BadStack, "\x2a\x59\xb7\x00\x12\xb7\x00\x12\xb1", null }, // twice
+        // iconst_0 ifeq(8) aload_0 invokespecial #18 return: called on one path only.
+        .{ error.InconsistentStackMap, "\x03\x99\x00\x07\x2a\xb7\x00\x12\xb1", "\x00\x01\xff\x00\x08\x00\x01\x00\x00\x00" },
+    };
+    for (cases) |case| {
+        const expected, const bytes, const map = case;
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const cf = try buildClass(&arena, "()V", bytes, 2, 1, map);
+        var method = cf.methods[0];
+        method.name = "<init>";
+        method.access_flags = 0;
+        var spot: Spot = .{};
+        const result = verify(arena.allocator(), &no_classes, &cf, &method, &spot);
+        if (expected) |err| try t.expectError(err, result) else _ = try result;
+    }
+}
+
+const verifyMethod = verify;
+
+const Concat = struct {
+    descriptor: []const u8 = "(ILjava/lang/String;)Ljava/lang/String;",
+    kind: u8 = 6,
+    class_name: []const u8 = "java/lang/invoke/StringConcatFactory",
+    name: []const u8 = "makeConcatWithConstants",
+    bootstrap: []const u8 = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;",
+    recipe: []const u8 = "a\x01\x02\x01b",
+    /// Constant 20 is a string, and 21 an int.
+    arguments: []const u8 = "\x00\x13\x00\x14",
+    code: []const u8 = "\x04\x01\xba\x00\x12\x00\x00\x57\xb1",
+
+    fn verify(c: Concat, arena: *std.heap.ArenaAllocator, spot: *Spot) !Text {
+        const a = arena.allocator();
+        const cp = [_][]const u8{
+            CT.utf8("com/example/T"),
+            CT.class(1),
+            CT.utf8("java/lang/Object"),
+            CT.class(3),
+            CT.utf8("m"),
+            CT.utf8("()V"),
+            CT.utf8("Code"),
+            CT.utf8("BootstrapMethods"),
+            try utf8(a, c.class_name),
+            CT.class(9),
+            try utf8(a, c.name),
+            try utf8(a, c.bootstrap),
+            CT.nameAndType(11, 12),
+            CT.methodref(10, 13),
+            try std.mem.concat(a, u8, &.{ "\x0f", &.{c.kind}, "\x00\x0e" }), // 15: MethodHandle of 14
+            try utf8(a, c.descriptor),
+            CT.nameAndType(11, 16),
+            CT.ref2(18, 0, 17), // InvokeDynamic
+            CT.ref1(8, 21), // String
+            CT.ref1(8, 22),
+            try utf8(a, c.recipe),
+            CT.utf8("constant"),
+            CT.integer(5),
+        };
+        const body = try CT.code(a, 2, 0, c.code, &.{}, &.{});
+        const bytes = try CT.build(a, .{
+            .constants = &cp,
+            .this_class = 2,
+            .super_class = 4,
+            .methods = &.{.{ .access = classfile.acc.static, .name = 5, .descriptor = 6, .attributes = &.{.{ .name = 7, .data = body }} }},
+            .attributes = &.{.{ .name = 8, .data = try std.mem.concat(a, u8, &.{ "\x00\x01\x00\x0f\x00", &.{@intCast(c.arguments.len / 2)}, c.arguments }) }},
+        });
+        var diag: classfile.Diagnostic = .{};
+        const cf = try classfile.parse(a, bytes, &diag);
+        const insts = try verifyMethod(a, &no_classes, &cf, &cf.methods[0], spot);
+        return insts[2].op.text;
+    }
+
+    fn utf8(a: Allocator, text: []const u8) ![]const u8 {
+        return std.mem.concat(a, u8, &.{ &.{ 1, 0, @intCast(text.len) }, text });
+    }
+
+    fn expect(c: Concat, want: VerifyError) !void {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var spot: Spot = .{};
+        try t.expectError(want, c.verify(&arena, &spot));
+        try t.expectEqual(@as(?u16, 2), spot.bytecode_offset);
+    }
+};
+
+test "invokedynamic puts text together" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var spot: Spot = .{};
+    const text = try (Concat{}).verify(&arena, &spot);
+    try t.expectEqualSlices(Text.Kind, &.{ .int, .string }, text.args);
+    try t.expectEqual(5, text.parts.len);
+    try t.expectEqualStrings("a", text.parts[0].constant.text);
+    try t.expectEqual(0, text.parts[1].arg);
+    try t.expectEqualStrings("constant", text.parts[2].constant.text);
+    try t.expectEqual(1, text.parts[3].arg);
+    try t.expectEqualStrings("b", text.parts[4].constant.text);
+}
+
+test "invokedynamic of another kind is refused" {
+    for ([_]Concat{
+        .{ .descriptor = "(ILjava/lang/Object;)Ljava/lang/String;" },
+        .{ .descriptor = "(I[C)Ljava/lang/String;" },
+        .{ .descriptor = "(ILjava/lang/String;)Ljava/lang/Object;" },
+        .{ .kind = 5 }, // REF_invokeVirtual
+        .{ .class_name = "com/example/StringConcatFactory" },
+        .{ .name = "makeConcat" },
+        .{ .bootstrap = "()Ljava/lang/invoke/CallSite;" },
+        .{ .recipe = "\x01\x02" },
+        .{ .recipe = "\x01\x02\x01\x01" },
+        .{ .recipe = "\x01\x01" },
+        .{ .recipe = "\x01\x02\x02\x01" },
+        .{ .arguments = "" },
+        .{ .arguments = "\x00\x17\x00\x14" },
+        .{ .arguments = "\x00\x13\x00\x17" },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        try c.expect(error.UnsupportedOpcode);
+    }
+}
+
+test "a damaged invokedynamic is malformed" {
+    try (Concat{ .code = "\x04\x01\xba\x00\x12\x00\x01\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x12\x01\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x0e\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x00\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    try (Concat{ .code = "\x04\x01\xba\x00\x7f\x00\x00\x57\xb1" }).expect(error.BadConstant);
+    // The int is below the string.
+    try (Concat{ .code = "\x01\x04\xba\x00\x12\x00\x00\x57\xb1" }).expect(error.BadStack);
 }
 
 test "fuzz verify" {
@@ -2132,10 +3348,10 @@ fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
     const loop_code = "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\x04\x7e\x9a\x00\x07\x04\xa7\x00\x04\x03\xac";
     const loop_map = "\x00\x03\x00\x10\x40\x01";
     // Or a switch.
-    const seeds = [_][2][]const u8{ .{ loop_code, loop_map }, .{ table_code, table_map }, .{ lookup_code, lookup_map }, .{ long_code, long_map }, .{ double_code, double_map } };
+    const seeds = [_][2][]const u8{ .{ loop_code, loop_map }, .{ table_code, table_map }, .{ lookup_code, lookup_map }, .{ long_code, long_map }, .{ double_code, double_map }, .{ object_code, object_map } };
     const seed = seeds[smith.valueRangeAtMost(u8, 0, seeds.len - 1)];
     var code_buf: [64]u8 = undefined;
-    var smt_buf: [8]u8 = undefined;
+    var smt_buf: [16]u8 = undefined;
     const code = code_buf[0..seed[0].len];
     const smt = smt_buf[0..seed[1].len];
     @memcpy(code, seed[0]);
@@ -2148,7 +3364,7 @@ fn fuzzVerify(_: void, smith: *std.testing.Smith) !void {
     const max_locals = smith.valueRangeAtMost(u16, 1, 4);
     const cf = try buildClass(&arena, "(I)I", damaged_code, max_stack, max_locals, CT.mutate(smith, smt));
     var spot: Spot = .{};
-    if (verify(arena.allocator(), &cf, &cf.methods[0], &spot)) |insts| {
+    if (verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot)) |insts| {
         try t.expect(insts.len != 0 and insts[0].leader);
     } else |err| {
         if (err == error.OutOfMemory) return err;

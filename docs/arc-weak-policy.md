@@ -7,7 +7,7 @@ tags:
 
 # Policy: weak fields and cycles under ARC
 
-Status: **adopted, not implemented.** The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3, which does not exist yet. Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
+Status: **adopted, implemented for the classes of the application.** Arrays and objects are counted, and rule 5 reports them when they leak ([[support#Arrays]], [[support#Objects]]). Rules 2 and 3 refuse a program with a possible cycle, and `inspect` reports the same; every field in the message is a candidate for a weak one. [[support#Ownership file]] describes the file of rule 1 and what rule 4 does. zjar has one declaration for library classes: the links that `initCause` and `addSuppressed` make between exceptions count as acyclic as long as no field of the program is part of the circle, because `javac` writes `addSuppressed` for every `try` with resources ([[support#Exceptions]]). Not there yet: the hash of the file in the build metadata, since a build writes none. The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3. Still open: whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
@@ -29,14 +29,16 @@ Java has no weak fields: every reference field is strong, and the JVM reclaims c
 
 AOT is closed-world: every class is known at build time. The compiler builds a **strong-field graph** with one node per class. Each instance reference field adds an edge to every class that can be stored in it, meaning the declared type and its loaded subtypes. Array fields (`[L…;`) count as references to their element classes. Weak fields add no edge.
 
-Every strongly connected component of this graph is a **possible cycle**. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
+Every strongly connected component of this graph is a **possible cycle**, unless none of its edges can change once others know the object. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
+
+An edge that cannot change is a field or an array element that is only written by the code that makes the object, before that object is stored or passed anywhere ([[support#Fields that are set once]]). A circle of such edges alone is impossible: each object in it would have to be complete before the one that refers to it, all the way round. This is a proof about the whole program and not a guess, so it needs no declaration and makes nothing weak. The links that `initCause` and `addSuppressed` make can always change. The cause that a constructor takes cannot: it was known before the new exception.
 
 ### 3. Every possible cycle needs an explicit answer
 
 For each possible cycle reachable from `main`, the ownership file must give one of two answers:
 
 - **break it:** declare a field on the cycle weak (rule 1), or
-- **assert it acyclic:** `acyclic com/example/Node`, meaning the owner states that instances never form a reference cycle at runtime. Lists, trees with parent pointers already weak, and immutable values are typical.
+- **assert it acyclic:** `acyclic com/example/Node`, meaning the owner states that instances never form a reference cycle at runtime. It can name the type of an array too, since an `Object[]` can hold itself without any field. Lists, trees with parent pointers already weak, and immutable values are typical.
 
 **Decided (2026-12-20):** a possible cycle with no answer makes `build` fail with exit 3 (outside the supported subset). It does not only warn. The error names the classes and fields of the component and suggests candidates. This is strict on purpose: the alternative is an unbounded leak that nobody chose.
 
@@ -44,7 +46,7 @@ For each possible cycle reachable from `main`, the ownership file must give one 
 
 ### 4. Weak fields are zeroing and checked
 
-- A weak field never dangles. When its referent is freed, the slot reads as cleared, as with Swift `weak` and Objective-C `__weak`. The likely implementation is a side-table entry per weakly referenced object, which is what Swift uses.
+- A weak field never dangles. When its referent is freed, the slot reads as cleared, as with Swift `weak` and Objective-C `__weak`. A freed object keeps its memory until no weak slot holds it, with a second count for those.
 - A slot the **program** set to `null` and a slot the **runtime** cleared are different states. Reading a runtime-cleared slot means Zjar freed an object that Java would still keep. That is a broken declaration, not Java behavior. The runtime then stops the program with a diagnostic naming the field and the declaration, and returns a dedicated exit status. It never hands the program a `null` that Java could not have produced. Swift's `unowned` traps in the same way when it is read after deinit.
 - The check stays on in optimized builds. A cheaper unchecked mode could be considered later, but only as an explicit opt-in with its own name, never as a default.
 
@@ -64,7 +66,7 @@ An `acyclic` assertion can be wrong too, and that leaks. In test and debug build
 
 - `java.lang.ref.WeakReference` and `SoftReference` are library classes. Their referent slot is weak, and clearing it is legal Java behavior, so rule 4's trap does not apply to them. Under ARC a soft reference clears as soon as the last strong reference is gone, which is earlier than on a JVM. Tests must not depend on that timing.
 - Weak array elements, weak static fields and per-instance strength are not proposed. Each can be added later with its own declaration form.
-- Finalization, `Cleaner`, atomic counts and decrements on exception unwinding stay with question 15.
+- Finalization, `Cleaner` and atomic counts stay with question 15. Decrements on the way of an exception are [done](support.md#exceptions).
 - Deterministic reclamation (question 14, still open): this policy suggests treating the timing of frees as an implementation detail that programs must not observe. Only rule 4's check and the debug leak report observe it, and both report errors rather than produce behavior.
 
 ## Decisions recorded
@@ -78,7 +80,7 @@ plan.md section 12 records, on 2026-12-20:
 
 They are recorded as two entries: the first for rule 3, the second for all rules, including rule 6 (suggestions are text only).
 
-Still open: whether rule 4's check may be turned off, and the file format and name of the ownership file.
+Still open: whether rule 4's check may be turned off. The file has the format of the examples above and any name, since `--ownership` names it; the owner has not confirmed that.
 
 ## References
 

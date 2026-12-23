@@ -1,0 +1,6 @@
+Main.area:(Lcom/example/Main$Shape;I)I * invokeinterface
+Main.twice:(Lcom/example/Main$Shape;I)I * invokeinterface
+Main.volume:(Lcom/example/Main$Solid;JD)J * invokeinterface
+Main.solidTwice:(Lcom/example/Main$Solid;)I * invokeinterface
+Main.label:(Lcom/example/Main$Labeled;)I * invokeinterface
+Main.partial:(Lcom/example/Main$Partial;I)I * invokevirtual

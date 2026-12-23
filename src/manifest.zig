@@ -27,6 +27,8 @@ pub const Attribute = struct {
 pub const Manifest = struct {
     arena: std.heap.ArenaAllocator,
     attributes: []const Attribute,
+    /// Whether any section says that a package is sealed.
+    sealed: bool = false,
 
     pub fn deinit(m: *Manifest) void {
         m.arena.deinit();
@@ -49,6 +51,11 @@ pub const Manifest = struct {
         return name;
     }
 };
+
+/// Also true for a value that goes on in the next line.
+fn seals(name: []const u8, value: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(name, "Sealed") and !std.ascii.eqlIgnoreCase(value, "false");
+}
 
 fn validName(name: []const u8) bool {
     if (name.len == 0 or name.len > 70) return false;
@@ -121,7 +128,13 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, err_line: ?*usize) Error
         try attrs.append(a, .{ .name = name, .value = value.items });
     }
 
-    return .{ .arena = arena, .attributes = try attrs.toOwnedSlice(a) };
+    var sealed = false;
+    for (attrs.items) |attr| sealed = sealed or seals(attr.name, attr.value);
+    while (it.next()) |line| {
+        const colon = std.mem.indexOf(u8, line, ": ") orelse continue;
+        sealed = sealed or seals(line[0..colon], line[colon + 2 ..]);
+    }
+    return .{ .arena = arena, .attributes = try attrs.toOwnedSlice(a), .sealed = sealed };
 }
 
 const t = std.testing;

@@ -1,0 +1,4 @@
+Main.two:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String; * invokedynamic
+Main.all:(Ljava/lang/String;BSCIJFDZ)Ljava/lang/String; * invokedynamic
+Main.wide:(JDLjava/lang/String;J)Ljava/lang/String; * invokedynamic
+Main.controls:(Ljava/lang/String;I)Ljava/lang/String; * invokedynamic

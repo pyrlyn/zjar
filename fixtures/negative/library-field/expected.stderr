@@ -1,1 +1,1 @@
-com/example/Ops.get()I: bytecode offset 0: unsupported input: UnresolvedField getstatic
+com/example/Ops.get()I: bytecode offset 0: unsupported input: UnsupportedField getstatic

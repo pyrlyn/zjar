@@ -1,0 +1,4 @@
+# The window has its listener, and the button only asks it.
+com/example/Main$Listener.window:Lcom/example/Main$Window; weak
+# What a lambda runs has only steps that were there before.
+acyclic java/lang/Runnable

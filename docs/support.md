@@ -34,19 +34,74 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Item | Supported | Refused |
 | --- | --- | --- |
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
-| Archive | One JAR; stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
-| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages | `Class-Path`, `Multi-Release: true` (also with `--main-class`) |
-| Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
-| Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
-| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. Static fields of primitive types and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are `double`, `float`, `long`, `int`, `short`, `char`, `byte` or `boolean`, with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
-| Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
+| Archive | One JAR and its [class path](#class-path); stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
+| Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages; [`Multi-Release`](#multi-release-jars) | `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
+| Class files | [Versions 51 to 61](#class-file-versions) (Java 7 to 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
+| Entry point | `public static void main(String[])`, declared or inherited | Anything else |
+| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
+| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats, `setErr` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught `ArithmeticException` prints only the first line of the JVM's report, without the stack trace ([Division](#division)).
+Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
+
+### Class-file versions
+
+`build` accepts the class files of Java 7 (51.0) to Java 17 (61.0), also in one program. Below version 56 the minor version has no meaning. From 56 on it must be 0 (JVMS 4.1), so classes with preview features are refused. The program behaves as in Java 17, whatever the versions are. These rules depend on the version of the class file:
+
+- A static, default or private method of an interface, and a call of a static one, need version 52 (JVMS 4.6, 4.9.1).
+- A nest counts from version 55 on and a record from version 60 on. In older classes these attributes mean nothing (JVMS 4.7).
+- `ACC_STRICT` is allowed below version 61 and changes nothing, because every calculation is strict in Java 17 (JVMS 2.8).
+
+Java 17 also runs older classes. Their code can lack the types that the verifier needs, and Java then infers them (JVMS 4.10.2). zjar does not, so it refuses these versions.
+
+Java 17 lets a class below version 53 set its own final fields in any of its methods. zjar refuses that in each version (`IllegalAccess`).
+
+### Class path
+
+A program can use the classes of other files: those that `Class-Path` in the manifest names, and those of `--class-path <list>`, with `:` between the files. In what follows, "in the JAR" means in one of them. `zjar build app.jar --class-path a.jar:b.jar` takes the classes in the order of `java -cp app.jar:a.jar:b.jar`: the first file that has a class wins, and what the manifest of a JAR names comes right after that JAR, also for the JARs of `--class-path` and of `Class-Path` itself. A file that comes a second time adds nothing. The executable needs none of the files.
+
+| Item | Supported | Refused |
+| --- | --- | --- |
+| `Class-Path` | Relative URLs, from the directory of the JAR with symbolic links resolved: a JAR whatever its name, or a directory with `/` at the end; `.`, `..` and `%20`. As in Java, a file that is not there and a directory without `/` are ignored | URLs with a scheme, a host, a query or a fragment, `//` and wrong `%` escapes (`ClassPathUnsupported`) |
+| `--class-path` | JARs and directories, with or without `/` | A file that is not there, which Java ignores; an empty name, which is the current directory for Java; `*` |
+| A JAR on the class path | As the JAR of the program, without the need for a `Main-Class` | Signed JARs, because zjar checks no signatures (`SignedArchive`); a file that is not a JAR, which Java ignores |
+| Sealed packages | A package in one file | A package of a sealed JAR (`Sealed` in any section of its manifest) with classes of another file in the program. Java throws a `SecurityException` (`SealedPackage`) |
+| Size | 1000 files, 1 GiB in all | More (`ClassPathTooLong`) |
+
+zjar reads from the other files the classes that the program can name: those in the class constants, the fields and the methods of a class that it has read. The rest of such a file may be damaged or of another version. All classes of the program's own JAR must be well formed and of a version from 51 to 61, as without a class path.
+
+The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, come from there only (`src/platform_packages.txt`). As in Java, a class of such a package in a file is never loaded.
+
+`inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
+
+### Multi-release JARs
+
+With `Multi-Release: true` in the main section of its manifest, a JAR can have classes for certain versions of Java in `META-INF/versions/<N>/`. zjar takes those that Java 17 takes: for each class the one with the highest `N` from 8 to 17, or else the one outside these directories. As in Java, `N` is written without zeros in front, `true` in any case and without a space after it. This holds for the program's own JAR and for each JAR on the [class path](#class-path).
+
+`build` does not read the classes that Java 17 does not take, so they may be damaged or of another version. `inspect` counts them as `for other versions of Java`. Without the header, `META-INF/versions/9/a/B.class` is a class file stored under a wrong name.
+
+### Resources
+
+`Class.getResourceAsStream` finds the files on the [class path](#class-path) that are no class files. The name counts from the package of the class, or from the root if it starts with `/`, and an array is in the package of its elements. The first file on the class path that has the name wins, and [multi-release JARs](#multi-release-jars) give what they give to Java 17. If there is no file, the result is null, also for the classes of Java itself and for `int.class`, which Java looks up elsewhere.
+
+If the program can call the method, `build` puts all these files into the executable, uncompressed. So the executable needs none of them later and does not see their changes. One file can have up to 64 MiB and all together 1 GiB (`EntryTooLarge`, `ClassPathTooLong`).
+
+The streams do what those of Java 17 do, which depends on where the file comes from: from a JAR compressed, from a JAR as it is, or from a directory. That includes `skip` backwards, reading after `close` and the messages of exceptions. One thing differs: from 65,535 bytes on, Java's stream for a compressed file can give fewer bytes at a time than `read` asks for.
+
+Where Java finds something that zjar does not have, the program stops with exit status 70 and a message on stderr, such as `zjar: cannot read the class file "com/example/Main.class" as a resource`. That happens for:
+
+- names that end in `.class`, since Java also finds the class files of its own library
+- a directory on the class path or in one, for which Java gives the list of its files
+- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
+
+With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
+
+`getResource`, `getClassLoader` and everything in `ClassLoader` are refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
 
 ## Instructions
 
@@ -66,8 +121,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x08` | `iconst_5` | |
 | `0x10` | `bipush` | |
 | `0x11` | `sipush` | |
-| `0x12` | `ldc` | `int` and `float` constants only |
-| `0x13` | `ldc_w` | `int` and `float` constants only |
+| `0x12` | `ldc` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
+| `0x13` | `ldc_w` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
 | `0x15` | `iload` | |
 | `0x1a` | `iload_0` | |
 | `0x1b` | `iload_1` | |
@@ -104,8 +159,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xa7` | `goto` | |
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
-| `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [fields of primitive types](#static-fields-and-initialization) |
-| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
+| `0xb2` | `getstatic` | see [Static fields](#static-fields-and-initialization). Of the library only [`System.out` and `System.err`](#printing) |
+| `0xb6` | `invokevirtual` | see [Method calls](#method-calls) |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -127,7 +182,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x93` | `i2s` | keeps the low 16 bits, sign-extended |
 | `0xaa` | `tableswitch` | |
 | `0xab` | `lookupswitch` | |
-| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `fload`, `fstore`, `dload`, `dstore` and `iinc` |
+| `0xc4` | `wide` | with `iload`, `istore`, `lload`, `lstore`, `fload`, `fstore`, `dload`, `dstore`, `aload`, `astore` and `iinc` |
 | `0x6c` | `idiv` | rounds toward zero; see [Division](#division) |
 | `0x70` | `irem` | sign of the dividend; see [Division](#division) |
 | `0x09` | `lconst_0` | |
@@ -213,12 +268,59 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x96` | `fcmpg` | 1 if an operand is NaN |
 | `0xae` | `freturn` | |
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
+| `0xb4` | `getfield` | see [Objects](#objects) |
+| `0xb5` | `putfield` | see [Objects](#objects) |
+| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
+| `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
+| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values), [records](#records) and [lambdas](#lambdas) |
+| `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
+| `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
+| `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
+| `0x01` | `aconst_null` | |
+| `0x19` | `aload` | |
+| `0x2a` | `aload_0` | |
+| `0x2b` | `aload_1` | |
+| `0x2c` | `aload_2` | |
+| `0x2d` | `aload_3` | |
+| `0x3a` | `astore` | |
+| `0x4b` | `astore_0` | |
+| `0x4c` | `astore_1` | |
+| `0x4d` | `astore_2` | |
+| `0x4e` | `astore_3` | |
+| `0x2e` | `iaload` | see [Arrays](#arrays) |
+| `0x2f` | `laload` | see [Arrays](#arrays) |
+| `0x30` | `faload` | see [Arrays](#arrays) |
+| `0x31` | `daload` | see [Arrays](#arrays) |
+| `0x32` | `aaload` | see [Arrays](#arrays) |
+| `0x33` | `baload` | see [Arrays](#arrays) |
+| `0x34` | `caload` | see [Arrays](#arrays) |
+| `0x35` | `saload` | see [Arrays](#arrays) |
+| `0x4f` | `iastore` | see [Arrays](#arrays) |
+| `0x50` | `lastore` | see [Arrays](#arrays) |
+| `0x51` | `fastore` | see [Arrays](#arrays) |
+| `0x52` | `dastore` | see [Arrays](#arrays) |
+| `0x53` | `aastore` | see [Arrays](#arrays); the type of the value must be known to fit |
+| `0x54` | `bastore` | see [Arrays](#arrays); keeps the low bit for a `boolean` |
+| `0x55` | `castore` | see [Arrays](#arrays) |
+| `0x56` | `sastore` | see [Arrays](#arrays) |
+| `0xbc` | `newarray` | see [Arrays](#arrays) |
+| `0xbd` | `anewarray` | see [Arrays](#arrays) |
+| `0xc5` | `multianewarray` | see [Arrays](#arrays) |
+| `0xbe` | `arraylength` | see [Arrays](#arrays) |
+| `0xbf` | `athrow` | see [Exceptions](#exceptions) |
+| `0xc2` | `monitorenter` | see [Monitors](#monitors) |
+| `0xc3` | `monitorexit` | see [Monitors](#monitors) |
+| `0xb0` | `areturn` | |
+| `0xa5` | `if_acmpeq` | |
+| `0xa6` | `if_acmpne` | |
+| `0xc6` | `ifnull` | |
+| `0xc7` | `ifnonnull` | |
 
-The stack instructions work on `int`, `long`, `float` and `double` in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
+The stack instructions work on `int`, `long`, `float`, `double` and references in every form of JVMS 6.5; separating the two slots of a `long` or a `double` is malformed input. A method that returns `byte`, `char`, `short` or `boolean` narrows its result, as `ireturn` does in JVMS 6.5.
 
 ### Floating point
 
-`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `println` prints both. Static fields can hold both. Arrays and instance fields of either type are refused.
+`double` and `float` work in locals, arguments, results and constants, with addition, subtraction, multiplication, division, remainder, negation, all six comparisons and the conversions between them and from and to `int` and `long`. `print` and `println` print both. Fields and arrays can hold both.
 
 `ddiv` and `fdiv` never throw in Java. Dividing by zero gives an infinity or NaN, so they need no zero-divisor check, unlike [integer division](#division). The operations become LLVM `fadd`, `fsub`, `fmul`, `fdiv` and `fneg` without fast-math flags, so a product is rounded before it is added to something. Subnormal results, the sign of a zero and NaN are the same as in Java in both optimization modes. A `float` operation is computed in single precision and rounded once, never in double precision.
 
@@ -228,23 +330,23 @@ A comparison with NaN is false except `!=`. `dcmpl` and `dcmpg` differ only ther
 
 `d2i`, `d2l`, `f2i` and `f2l` saturate through `llvm.fptosi.sat`. Plain `fptosi` has no defined result for NaN or a value out of range. `l2f` is one LLVM `sitofp`, so the `long` is rounded once and not through a `double`. `d2f` is `fptrunc` and `f2d` is `fpext`. A `float` constant reaches LLVM as its 32 bits.
 
-`println(double)` and `println(float)` print what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
+`println`, `String.valueOf` and `+` write what `Double.toString` and `Float.toString` of Java 17 return. That is not always the shortest decimal that reads back as the same value: `1.0E23` prints `9.999999999999999E22`, and 2^-44 prints `5.6843418860808015E-14`, one digit more than needed. Java 19 changed this ([JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638)), so a newer JVM prints other digits for some values. [src/runtime.c](../src/runtime.c) generates the digits with exact integers and repeats the points where Java 17's `int` and `long` arithmetic overflows. The tests are [the double](../fixtures/doubles/println/src/com/example/Main.java) and [the float](../fixtures/floats/println/src/com/example/Main.java) fixture.
 
 Which NaN an operation produces is not specified here. No supported instruction can tell one from another.
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types work, `volatile` ones as others because there is one thread. A field of a reference type is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Runtime`, is refused (`UnsupportedField`).
 
-- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not in the JAR is `UnresolvedField` and an instance field is malformed input (`BadFieldRef`).
+- A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not there is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
-- A `ConstantValue` attribute gives the first value, narrowed in the same way, also of a field that is not `final`. Every other field starts as zero.
+- A `ConstantValue` attribute gives the first value, a number narrowed in the same way or a string, also of a field that is not `final`. Every other field starts as zero or null.
 
-A class is initialized when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
+A class is initialized when `new` first makes an object of it, when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
 
 The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
 
-An exception in an initializer ends the program, because no compiled code can catch it. It prints what `java -jar` prints without the stack traces:
+An exception that leaves an initializer becomes the cause of an `ExceptionInInitializerError`. An `Error` leaves it as it is. A [handler](#exceptions) can catch either. The class can never be used after that: each later use throws a `NoClassDefFoundError` that names the class and the first exception, also in the methods of objects that the failed initializer has made. A class whose superclass failed gets the same treatment. Uncaught, the program prints what `java -jar` prints without the stack traces:
 
 ```text
 Exception in thread "main" java.lang.ExceptionInInitializerError
@@ -253,7 +355,517 @@ Caused by: java.lang.ArithmeticException: / by zero
 
 The tests are [the static fixtures](../fixtures/statics/) and two of the [failing programs](../fixtures/throws/).
 
-### Division
+### Arrays
+
+Arrays of the eight primitive types, of the classes and interfaces in the JAR, of `java/lang/String`, of the [wrapper classes](#wrapper-classes) and of `java/lang/Object` work, with up to 255 dimensions: in locals, arguments, results and fields, with `null`, `==` and `!=`. An array of another class is refused (`UnsupportedType`), as `new Runtime[1][2]`. An array has the [methods of `Object`](#methods-of-object).
+
+- `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
+- A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
+- A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
+- A `Square[]` is a `Shape[]` and an `Object[]` too, but holds only objects of `Square` and its subclasses. A store of another object throws `ArrayStoreException` with its class. The check comes after the one of the index, and null always passes.
+- `clone()` makes a new array of the same type with the same elements. The arrays or objects in it are not copied.
+- `anewarray` and `multianewarray` do not initialize the class. A class that is not accessible is malformed input (`IllegalAccess`).
+- Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
+
+A [handler](#exceptions) can catch these exceptions. If none does, the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
+
+```text
+Exception in thread "main" java.lang.NullPointerException: Cannot load from int array because "<parameter2>" is null
+```
+
+The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
+
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can change one late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+
+Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
+
+The tests are [the array fixtures](../fixtures/arrays/), [the object fixture](../fixtures/objects/) `object-arrays`, the array programs among the [failing ones](../fixtures/throws/) and [the control of the leak report](../fixtures/runtime/leaks.c).
+
+### Objects
+
+`new` makes objects of the classes in the JAR and of `java/lang/Object`, their constructors run, and `getfield` and `putfield` use their fields. The fields can have the eight primitive types, the classes and interfaces in the JAR, `Object`, [`String`](#strings) and [arrays](#arrays) of them.
+
+- The verifier follows an object from `new` to the end of its constructor (JVMS 4.10.1.4, 4.10.1.9). Before that it cannot be read, stored or passed. A constructor must call another one of its class or its superclass on every path that returns. Before that call it can only set fields that its own class declares.
+- An instance field is resolved and its access checked like a [static](#static-fields-and-initialization) one (JVMS 5.4.3.2, 5.4.4), with the rule for `protected` members of another package (JVMS 4.10.1.8). Only a constructor of its own class can set a `final` field. A constructor must be declared in the class that the instruction names (JVMS 6.5).
+- Fields start as zero or null. `putfield` narrows a value for a `byte`, `char`, `short` or `boolean` field.
+- `getfield` and `putfield` of null throw a `NullPointerException` with the message of Java 17, `Cannot read field "left" because "<local1>.top" is null`.
+- An interface or an abstract class cannot be made. Java throws `InstantiationError` when it runs such a `new`, which `javac` never writes; here it is malformed input (`AbstractClass`).
+
+These are refused:
+
+- Some [method calls](#method-calls), see there.
+- Objects of JDK classes that zjar does not have. `javac` writes a call of [`Objects.requireNonNull`](#math-and-objects) for `outer.new Inner()` and for a constant instance field, and that works.
+- A value that is not known to implement an interface, where one is needed. The JVM's verifier accepts any object there and checks it later or not at all; here it is `UnsupportedType`.
+- A reachable class whose objects could form a cycle, see below.
+
+An object has a header of 16 bytes, its type and its count. The fields of the superclass follow, then those of the class in the order of the class file, each aligned to its size.
+
+Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. An array holds what its elements can. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
+
+```text
+unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
+```
+
+This concerns lists and trees whose links change later, whether or not they ever form a cycle, and many uses of an `Object[]` or an instance field of type `Object` that change later. The [ownership file](#ownership-file) answers it.
+
+##### Fields that are set once
+
+A chain does not count when every field and element in it is only set before anything but the code that makes the object or array knows it. An object must be known before another one can refer to it. So in a circle each object would have got its field before the one that refers to it did, and that cannot go round. For this reason these need no ownership file:
+
+- immutable lists and trees, inner classes with their outer object and most [records](#records)
+- a list whose nodes get their neighbour before the list gets them: `node.next = top; top = node;`
+- an array with all its elements, `{a, b}`, or one that a method fills before it returns it, and the array of a call such as `Objects.hash(a, b)`
+
+The objects are those that a method makes itself, and in a constructor also `this`. zjar follows them through the stack, the local variables and all paths of the method. `final` does not matter: zjar looks at all reachable code that writes the field.
+
+Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store counts for all arrays that can hold a value of that type, and one with `System.arraycopy` for all arrays, unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
+
+#### Ownership file
+
+`--ownership <file>` names a text file with one declaration on each line. Empty lines and lines that start with `#` are skipped.
+
+```text
+com/example/Tree.parent:Lcom/example/Tree; weak
+acyclic com/example/Tree
+acyclic [Ljava/lang/Object;
+```
+
+- **`weak`** says that a field does not keep its object. It names the class that declares the field, the field and its descriptor, as the `PossibleCycle` message does. It must be an instance field with a reference.
+- **`acyclic`** says that no object of a class, its subclasses or the classes that implement an interface is ever part of a cycle. For the type of an array, it says so of the arrays that can be assigned to it. `java/lang/Object` alone is not accepted.
+
+A program needs enough declarations that no possible cycle is left. A list whose nodes have only a `next` that changes needs one `acyclic`. With a `previous` too, that one has to be weak first: the two together are a cycle, and `acyclic` alone would be wrong. A declaration that does not fit the JAR is malformed input: `BadDeclaration`, `NoSuchClass`, `NoSuchField`, `StaticField` or `PrimitiveField`, with the line.
+
+A wrong declaration shows when the program runs:
+
+- A weak field whose object was freed stops the program when it is read, with exit status 70 and a message on stderr, at every `--opt`. Java would still have the object, so no value would be right, not even `null`. A field that the program itself set to `null` reads as `null`.
+
+  ```text
+  zjar: com/example/Tree.parent:Lcom/example/Tree; is weak in the ownership file, but is read after its object was freed
+  ```
+
+- Objects in a cycle that was declared not to exist are never freed. With `--opt none` they are reported at exit. So are [exceptions that hold each other](#exceptions), for which zjar itself declares this.
+
+An object in a weak field gives its own references back when it is freed, but its memory stays until no weak field holds it. A program that uses a weak field needs 8 more bytes for each object, and other programs need none. Objects are freed one after the other, so a long list does not need a deep stack.
+
+The tests are the object fixtures `weak-fields`, `acyclic`, `set-once` and `set-early`, the refusals `late-field`, `late-loop`, `late-argument`, `late-copy`, `array-cycle-record` and `suppressed-cycle-once`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
+
+### Method calls
+
+`invokevirtual` and `invokeinterface` call the methods of the classes and interfaces in the JAR, and `invokespecial` their private methods and those of a superclass or an interface.
+
+- The method is looked up in the named class and its superclasses, then in their interfaces, and its access is checked (JVMS 5.4.3.3, 5.4.3.4, 5.4.4). An instruction that names an interface where the constant says class, or the other way round, is malformed input (`BadMethodRef`). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
+- `invokevirtual` runs the method that the class of the object selects (JVMS 5.4.6). A private method is never overridden. A method without `public` or `protected` is overridden only in its own package, or by a method that overrides one which does (JVMS 5.4.5).
+- A method of an interface is selected in the class of the object and its superclasses first. If none of them has it, the default method of the most specific interface runs.
+- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5). `Interface.super.method()` can name only an interface that the class itself lists (JVMS 4.10.1.9).
+- A static method of an interface is called with `invokestatic` and initializes the interface.
+- The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`.
+
+All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
+
+These are refused:
+
+- An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
+- Methods of JDK classes that this page does not name, and [some of `java/lang/Object`](#methods-of-object) (`UnsupportedInvoke`).
+- A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
+
+The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
+
+#### Methods of Object
+
+`equals`, `hashCode` and `toString` of `java/lang/Object` are there. A class can override them and call them with `super`, and they can be called on every value: an object, an array, a string, an exception, or one whose type is an interface. An interface finds them after its own methods (JVMS 5.4.3.4), and an object runs the one of its class or `Object` even when an interface has a default method with the same name (JVMS 5.4.6).
+
+`hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
+
+`getClass` returns a [class object](#class-objects). `clone` of an object that is no [array](#arrays), `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
+
+The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
+
+The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
+
+### Enums
+
+An `enum` is a class below `java/lang/Enum` with a static field for each constant, and works like other classes: with fields, constructors, interfaces, methods, and constants that have a body. `values()` and a `switch` on a constant are bytecode that `javac` writes.
+
+- `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
+- `valueOf` and `getDeclaringClass` are there, with the exceptions and messages of Java 17. As in Java, `valueOf` finds no constants while the initializer of the `enum` still runs. `EnumMap` and `EnumSet` are not there.
+- `Enum` implements `Comparable`, and `Serializable`, but not `Constable`.
+- An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
+
+The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
+
+### Records
+
+A record is a final class whose superclass is `java/lang/Record` (JVMS 4.7.30). `javac` writes its fields, constructor and accessors as in other classes. In `equals`, `hashCode` and `toString`, unless the program has its own, it writes an `invokedynamic` of `java/lang/runtime/ObjectMethods.bootstrap` (JVMS 6.5, `invokedynamic`; 4.7.23). The JVM makes the code for it while the program runs. zjar writes a class with that code when it compiles the program, and the instruction becomes a call of a static method there.
+
+The results are those of Java 17:
+
+- `equals` compares the last component first. Primitive values are compared with `==`, except `float` and `double`, for which `compare` decides: NaN equals NaN, and 0.0 does not equal -0.0. Objects are compared with `Objects.equals`.
+- `hashCode` starts with 0, and each component from first to last makes it 31 times what it was plus the hash code of the component. The specification leaves this open. Java 17 does it.
+- `toString` is the simple name of the class and each component with its name, as `Point[x=1, y=2]`.
+- `Class.isRecord` is true for a final class with this superclass and a `Record` attribute.
+
+Its fields are [set once](#fields-that-are-set-once), so a record can hold records of the same type without an ownership file. Only an array, or a field of another class that changes, can close a circle through it.
+
+The instruction is refused (`UnsupportedOpcode`) when its arguments are not what `javac` writes: when a component is not read from a field of the record, or its name has a `%` or one of the characters U+0001 and U+0002. `getRecordComponents` is refused as [the rest of reflection](#class-objects).
+
+The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, `fixtures/negative/record-getter` and the unit tests in `src/dynamic.zig`.
+
+### Lambdas
+
+`javac` writes a lambda or a method reference as an `invokedynamic` of `java/lang/invoke/LambdaMetafactory` (JVMS 6.5, `invokedynamic`; 4.7.23), and the code of a lambda as a private method of the class around it. The JVM makes a class with the interface while the program runs. zjar writes that class when it compiles: a constructor and a field for each value that the lambda captures, and the method of the interface, which calls the one with the code. It does not run bootstrap methods.
+
+- `metafactory` and `altMetafactory` are there, with more interfaces and bridge methods. The method can be static, of an object, of an interface, a constructor or a private method of the same class (JVMS 4.4.8, reference kinds 5 to 9).
+- Arguments and results are converted as `LambdaMetafactory` specifies it: a primitive type to a wider one, into an object and out of it, and a cast to the type that the source gives. zjar refuses the types that Java refuses (`UnsupportedOpcode`), and also those for which Java makes a class that it can not run, as a `Boolean` that becomes a `long`.
+- A lambda that captures nothing is one object, made when the instruction first runs. Any other is a new object each time, counted [like others](#objects). Instructions of a class that share one constant share the class and that object. The specification leaves the identity of these objects open (JLS 15.27.4).
+- `getName` gives `com.example.Main$$Lambda.0`, with the number of the constant's class in `Main`, where Java puts other numbers that can change with each run. `isSynthetic` is true and `getCanonicalName` null. An error in the code of such a class names it, as `com/example/Main$$Lambda.0.apply`.
+- A `NullPointerException` for the object of `object::method` has no message where Java gives none.
+- A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
+- A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
+
+These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and `Collections.reverseOrder`. The JAR can have others.
+
+A lambda in a field can hold the object that has the field, when it uses `this` or a variable that leads there. That is a possible cycle, refused as `PossibleCycle` unless the [fields are set once](#fields-that-are-set-once) or the [ownership file](#ownership-file) answers it. The classes of lambdas have no names there, so the answer is a `weak` field of the JAR or, when no object of that interface ever leads back to itself, a line as `acyclic java/lang/Runnable`.
+
+The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*`, `comparator-cycle` and `function-cycle` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/dynamic.zig`. `conversions` has 506 combinations of types that together have each pair that Java takes.
+
+### Class objects
+
+`Main.class`, `int[].class`, `int.class` (which is the field `Integer.TYPE`) and `getClass` give the object of `java/lang/Class` (JVMS 4.4.1, 5.1 and 6.5, `ldc`). There is one for each class, array type and primitive type, so `==` compares them. The compiler writes them into the program as constants, only those that the program can get, and they are never freed. Loading one does not initialize its class (JVMS 5.5).
+
+- The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
+- `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
+- `getResourceAsStream` reads [resources](#resources).
+- `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
+- A class that zjar does not have is refused (`UnsupportedType`).
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `getClassLoader`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+
+Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
+
+The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
+
+### Wrapper classes
+
+`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`, `Character`, `Boolean` and their superclass `Number` are there. `javac` writes boxing as a call of `valueOf`, and unboxing as one of `intValue` and so on (JLS 5.1.7, 5.1.8), so a null that is unboxed throws a `NullPointerException` with Java's message.
+
+- `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
+- All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
+- `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
+- `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
+- A string that is not a number throws a `NumberFormatException` with Java's message.
+- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
+- They implement `Comparable` and `Serializable`, but not `Constable` or `ConstantDesc`.
+
+The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+
+### Characters
+
+`Character` has these methods for a `char` and for an `int`, with the characters of Unicode 13 as in Java 17:
+
+- `isLetter`, `isLetterOrDigit`, `isDigit`, `isAlphabetic`, `isIdeographic`, `isUpperCase`, `isLowerCase`, `isTitleCase`, `isDefined`, `isWhitespace`, `isSpaceChar`, `isISOControl` and `isMirrored`
+- `isJavaIdentifierStart`, `isJavaIdentifierPart`, `isUnicodeIdentifierStart`, `isUnicodeIdentifierPart`, `isIdentifierIgnorable`, and the older `isJavaLetter` and `isJavaLetterOrDigit`
+- `getType`, `getDirectionality` and `getNumericValue`
+- `toUpperCase`, `toLowerCase` and `toTitleCase`
+
+`String` has `toUpperCase`, `toLowerCase`, `equalsIgnoreCase`, `compareToIgnoreCase` and `regionMatches` with `ignoreCase`. One character can become up to three, as `ß` becomes `SS`. A `Σ` at the end of a word becomes `ς`, where zjar finds the end of the word as Java 17 does.
+
+One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
+
+`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
+
+`getName` and `codePointOf` are refused (`UnsupportedInvoke`).
+
+#### Code points
+
+A character above U+FFFF is a pair of two `char`s in a string.
+
+- `String` and `StringBuilder` have `codePointAt`, `codePointBefore`, `codePointCount` and `offsetByCodePoints`, and `StringBuilder` has `appendCodePoint`.
+- `Character` has the same four for a `CharSequence`, a `char[]` and a part of a `char[]`.
+- `Character` also has `toChars`, `toString(int)`, `charCount`, `toCodePoint`, `highSurrogate`, `lowSurrogate`, `isValidCodePoint`, `isBmpCodePoint`, `isSupplementaryCodePoint`, `isSurrogate`, `isHighSurrogate`, `isLowSurrogate` and `isSurrogatePair`.
+
+`Character.codePointCount` and `Character.offsetByCodePoints` read a `CharSequence` of the program once from its start to its end, or the asked part, where Java reads only the characters it needs, some of them twice. The test is [`strings/code-points`](../fixtures/strings/code-points/src/com/example/Main.java).
+
+The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
+
+### Math and Objects
+
+`java/lang/Math` and `java/lang/StrictMath` have all their methods of Java 17:
+
+- for `int` and `long`: `abs`, `max`, `min`, `floorDiv`, `floorMod`, `multiplyFull`, `multiplyHigh` and the methods whose names end in `Exact`. These throw an `ArithmeticException` with Java's message when the result does not fit.
+- for `float` and `double`: `abs`, `max`, `min`, `signum`, `copySign`, `ulp`, `getExponent`, `nextAfter`, `nextUp`, `nextDown`, `scalb`, `fma` and `round`, and for `double` also `sqrt`, `ceil`, `floor`, `rint`, `IEEEremainder`, `toRadians` and `toDegrees`. `StrictMath.copySign` takes the sign of a NaN as positive, as in Java.
+- `random` gives numbers from 0 up to but not including 1, from the random numbers of macOS. Java does not say which ones to expect.
+
+- `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `expm1`, `log`, `log10`, `log1p`, `pow`, `cbrt` and `hypot` give the results of fdlibm 5.3, bit for bit. Java requires that of `StrictMath`. The functions are in [src/fdlibm.c](../src/fdlibm.c), and only a program that uses one of them contains them.
+
+`Math` has the same results as `StrictMath`. Java allows `Math` an error of one or two units in the last place in the functions of the last point, and a JVM can use that: Temurin 17 on arm64 gives another last digit for `Math.sin` or `Math.cos` for about 7 in 100 numbers, never more than one unit away. The other functions gave the same results there. So a program that prints `Math.sin(x)` in full can print another last digit than on a JVM; `StrictMath.sin(x)` prints the same.
+
+`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. `deepEquals` compares arrays as [`Arrays.deepEquals`](#methods-for-arrays) does.
+
+The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusal `objects-hash` in [fixtures/negative](../fixtures/negative/).
+
+### Methods for arrays
+
+`java/util/Arrays` has these methods. Where Java has a form for a part of the array, from an index to another, zjar has it too. The exceptions for wrong arguments have Java's messages and come in Java's order.
+
+- For arrays of each primitive type: `toString`, `hashCode`, `equals`, `mismatch`, `compare`, `fill`, `copyOf` and `copyOfRange`. For all but `boolean[]` also `sort`, `parallelSort` and `binarySearch`, for `byte[]`, `short[]`, `int[]` and `long[]` also `compareUnsigned`, and for `int[]`, `long[]` and `double[]` also `setAll` and `parallelSetAll`.
+- For arrays of objects: `toString`, `hashCode`, `equals`, `fill`, `copyOf`, `copyOfRange`, `sort`, `parallelSort` and `binarySearch` with and without a `Comparator`, `setAll`, `parallelSetAll`, `deepToString`, `deepHashCode` and `deepEquals`.
+
+The methods whose names begin with `parallel` do their work in one thread. Java allows that.
+
+Sorting objects is stable. Up to 31 elements, it compares the same elements in the same order as Java, so a comparator that prints or throws does so at the same time. With 32 or more, zjar sorts both halves and merges them, where Java looks for parts that are already sorted. The result is the same if the comparator keeps to its contract. These things can differ from Java then:
+
+- the order in which the comparator is called, and so which of several exceptions comes first and where the elements are after it. None is lost.
+- a comparator that contradicts itself gives some order. Java can throw an `IllegalArgumentException` with the message "Comparison method violates its general contract!", but does not promise to.
+
+These are refused: `asList`, `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
+
+`System.arraycopy` copies between any two arrays, also within one array. It throws what Java throws, with the same message, for null, for something that is no array, for types that do not fit and for places outside of the array. If an element does not fit the other array, those before it are copied (JLS 10.5 has the same check for one element). One message can differ: for arrays of two types where no object of the program has the one, zjar can say that an element does not fit where Java says that the types do not.
+
+The tests are the fixtures [`library/arrays`](../fixtures/library/arrays/src/com/example/Main.java), [`library/array-parts`](../fixtures/library/array-parts/src/com/example/Main.java), [`library/array-sorting`](../fixtures/library/array-sorting/src/com/example/Main.java) and [`library/array-errors`](../fixtures/library/array-errors/src/com/example/Main.java), and the refusals `arrays-*` in [fixtures/negative](../fixtures/negative/).
+
+### Casts and instanceof
+
+`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String`, another class of the JDK that zjar has or an [array](#arrays) that zjar supports.
+
+- Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
+- An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
+
+```text
+Exception in thread "main" java.lang.ClassCastException: class com.example.Base cannot be cast to class com.example.Derived (com.example.Base and com.example.Derived are in unnamed module of loader 'app')
+```
+
+- Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
+- A cast to any other class, as `Runtime` or `Runtime[]`, is refused (`UnsupportedType`).
+
+All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
+
+The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
+
+### System
+
+`java/lang/System` has [`out`, `err`](#printing), [`in`](#streams-of-bytes), [`arraycopy`](#methods-for-arrays) and these methods:
+
+- `exit` ends the program at once with the last eight bits of its argument as the exit code. As in Java, no `finally` block runs. Objects that are left then are not reported as leaks.
+- `nanoTime` counts from the start of the computer and stands still while it sleeps, as in Java on macOS. `currentTimeMillis` is the time of the system clock.
+- `identityHashCode` gives what `hashCode` of `Object` would, and 0 for null.
+- `lineSeparator` gives `"\n"`.
+- `gc` does nothing: an object is freed when the last reference to it goes.
+
+Every other method, as `getProperty` and `getenv`, is refused (`UnsupportedInvoke`), and so is `Runtime`.
+
+### Arrays and marker interfaces
+
+`java/io/Serializable` and `java/lang/Cloneable` have no methods. The classes of [the library](#math-and-objects) that implement them in Java 17 do so here, and so does every array (JLS 10.7; JVMS 4.10.1.2 and 6.5, `checkcast`, `instanceof`, `aastore`).
+
+- An array can be held where one of the two is wanted, and `int[][]` is also a `Serializable[]` and a `Cloneable[]`. So the elements of a `Serializable[]` can lead back to it: if they change [late](#fields-that-are-set-once), the array needs an answer in the [ownership file](#ownership-file) (`PossibleCycle`).
+- Nothing writes or reads objects. `ObjectOutputStream` and `ObjectInputStream` are refused as any other class that is not there.
+
+The tests are `fixtures/library/markers`, `fixtures/negative/marker-cycle` and `fixtures/negative/serialization`.
+
+### Monitors
+
+A program has one thread, so a `synchronized` block or method never waits.
+
+- `monitorenter` and `monitorexit` throw a `NullPointerException` for null, with the message of Java 17.
+- `monitorexit` throws an `IllegalMonitorStateException` for an object that the thread has not locked. An object can be locked more than once (JVMS 6.5).
+- A locked object is not freed.
+- A `synchronized` method runs like any other.
+- The rules for structured locking (JVMS 2.11.10) are not enforced, which the specification allows. Java 17 throws an `IllegalMonitorStateException` when a method returns and has not unlocked an object, or unlocks one that its caller has locked. `javac` never produces such code.
+
+`synchronized (Main.class)` locks the [class object](#class-objects). `wait` and `notify` are refused.
+
+The tests are the fixtures [`monitors`](../fixtures/exceptions/monitors/src/com/example/Main.java) and [`monitor-pairs`](../fixtures/exceptions/monitor-pairs/Gen.java).
+
+### Strings
+
+A program can use string constants and the arguments of `main` as values of type `java/lang/String`: in locals, arguments, results, fields and arrays, with `==`, casts and `instanceof`, with `+` and in `println(String)`.
+
+- `ldc` and `ldc_w` of the same characters give the same object in every class (JVMS 5.1, `CONSTANT_String_info`), and so does a `ConstantValue` attribute (JVMS 4.7.2).
+- A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
+- `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
+
+These methods of `String` are there, with the results and exceptions of Java 17:
+
+- `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
+- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains`, `contentEquals` and `regionMatches`
+- `toUpperCase`, `toLowerCase`, `equalsIgnoreCase` and `compareToIgnoreCase` ([characters](#characters))
+- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
+- `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
+
+Where Java 17 returns the string itself or the constant `""` instead of a new string, so does zjar, and `==` shows no difference. A character above U+FFFF is found as the pair of units that it is.
+
+A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+
+`String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
+
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+
+`intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
+
+#### Bytes and charsets
+
+`getBytes` and the constructors of `String` from a `byte[]` take one of the six constants of `java/nio/charset/StandardCharsets`, or no charset. Without one they use UTF-8, as Java 17 does on macOS unless the locale or `file.encoding` says otherwise. The results are those of Java 17 also for what is not valid:
+
+- Half of a surrogate pair, and a character that the charset does not have, become `?`, or U+FFFD in the three forms of UTF-16. A whole pair becomes one `?`.
+- Bytes that are not valid give U+FFFD, once or more often as in Java.
+- `UTF_16` writes the mark for the order of the bytes (FE FF) in front, except for an empty string, and reads both orders. `UTF_16BE` and `UTF_16LE` take the mark as text.
+
+`java/nio/charset/Charset` has `name`, `displayName`, `toString`, `hashCode`, `equals`, `compareTo`, `canEncode`, `isRegistered` and `defaultCharset`.
+
+A charset with a name that is known only when the program runs is refused (`UnsupportedInvoke`), also `UTF-8`: `Charset.forName`, `getBytes(String)` and `new String(byte[], String)`. Java has many more charsets, and zjar could not tell a name that Java lacks from one that only zjar lacks. Encoders, decoders and buffers are refused too.
+
+#### StringBuilder
+
+`java/lang/StringBuilder` and `java/lang/StringBuffer` have their constructors and these methods, with the results and exceptions of Java 17:
+
+- `append` and `insert` in every form, `appendCodePoint`
+- `delete`, `deleteCharAt`, `replace`, `reverse`, `setCharAt`, `setLength`
+- `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
+- `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
+
+They implement `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`). The methods of `StringBuffer` are `synchronized` in Java, which changes nothing here: there is one thread.
+
+These things differ:
+
+- When a program's own `CharSequence` is appended or inserted, zjar calls `charAt` once for each character before it changes the builder. Java changes it while it reads, and can read a character above U+00FF twice. A program sees this only if `charAt` throws in the middle of an `insert`, changes the same builder or counts its calls.
+- `StringBuffer.toString` in Java keeps its result until the buffer changes. Appending or inserting an object whose `toString` calls the one of the same buffer, as `b.append((Object) b)` does, makes Java 17 forget the change: the next `toString` returns the old text. zjar returns the new one, which is what the documentation of `append` says.
+- For an empty `StringBuffer`, each `toString` returns the constant `""`. In Java only the first one after a change does, and later ones return new strings.
+
+#### Memory of strings
+
+A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
+
+#### Text of values
+
+`javac` writes `+` with a string as `invokedynamic` of `StringConcatFactory.makeConcatWithConstants` (JVMS 6.5, `invokedynamic`; 4.7.23). zjar knows this bootstrap method and compiles the instruction to code that puts the text together. It does not run bootstrap methods. The operands are of the eight primitive types, their [wrapper classes](#wrapper-classes) and `String`. For any other object `javac` calls `String.valueOf(Object)` first, which calls its [`toString`](#methods-of-object):
+
+- Each has the text that `String.valueOf` gives in Java 17, and null is `null`.
+- The result is always a new string, as in Java, also for `"" + s`.
+- The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
+
+Each other `invokedynamic`, except those of [records](#records) and [lambdas](#lambdas), is refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+
+#### Printing
+
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are [below](#formats). `System.setOut` puts [another stream](#writers-and-print-streams), or null, in place of `System.out`. `System.setErr` is refused, because Java writes the report of an uncaught exception to that stream.
+
+`write` writes bytes as they are, so the two are also [streams for bytes](#streams-of-bytes). As in Java, single bytes wait until there are 128 of them, or a line ends, or more text or an array of bytes comes, or `flush`. Those that still wait at the end of the program are never written.
+
+A call on a null stream throws a `NullPointerException` with Java's message.
+
+The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call on the same stream, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written. One that waits in `System.err` when an exception is uncaught becomes `?` before the report.
+
+Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. `checkError` tells of it, and of text after `close`.
+
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
+
+#### Streams of bytes
+
+These classes of `java.io` have the public and protected methods and fields of Java 17, apart from what is listed below:
+
+- `InputStream`, `OutputStream`, `FilterInputStream` and `FilterOutputStream`
+- `BufferedInputStream`, `BufferedOutputStream`, `ByteArrayInputStream` and `ByteArrayOutputStream`
+- `Closeable`, `Flushable`, `IOException` and `EOFException`
+
+They call the methods that a subclass can override as Java does: as often, in the same order and with the same arrays and lengths. So `read(byte[])` of a class that only has `read()` calls that for each byte, and an `IOException` after the first one ends the count instead of the call. `BufferedInputStream` reads as much at a time as in Java, and what `mark` keeps is the same.
+
+A class of the program can extend each of the classes.
+
+`System.in` is a `BufferedInputStream` for the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+
+The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later, and so is `out` of a `FilterOutputStream`. `close` of a `BufferedInputStream` sets it to null, which does not count.
+
+These are refused:
+
+- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with the name of a charset or a number (`UnsupportedInvoke`). `toString(Charset)` works for [the six charsets](#bytes-and-charsets).
+- Every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from [readers](#readers) and [writers](#writers-and-print-streams).
+
+The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Readers
+
+`java/io/Reader` and `java/io/Writer`, which a class of the program can extend, `InputStreamReader`, `BufferedReader` and `StringReader` work as in Java 17. As for the streams of bytes, that includes which methods they call, how often and with which arrays and lengths, what a mark keeps, and the messages of their exceptions.
+
+`InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
+
+`java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
+
+These are refused:
+
+- `BufferedReader.lines` and everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
+- `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
+- The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
+- `Reader.nullReader` and `Writer.nullWriter`.
+
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+
+#### Writers and print streams
+
+`OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter` and `PrintStream` have the public and protected methods and fields of Java 17, apart from what is listed below. A class of the program can extend them. What was said of the [streams of bytes](#streams-of-bytes) is true here too: a stream or writer of the program gets the same calls in the same order, with the same arrays, offsets and lengths, also after one of its methods throws an exception, and `checkError` gives the same answers.
+
+`OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
+
+A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
+
+These are refused:
+
+- The constructors with the name of a file or of a charset, or with a `File`, and `getEncoding` (`UnsupportedInvoke`).
+- The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
+
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, and `standard-output` for `setOut` and `setIn`, and the refusals `writer-*`, `stream-constructor` and `system-err`.
+
+#### Formats
+
+`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion but those for dates. So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
+
+Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java.
+
+- `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
+- A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- `new Formatter` with the name of a file or of a charset, or with a `File`, is refused (`UnsupportedInvoke`), and so are arguments of `java.math`.
+
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, and `formatter` for the calls, and the refusal `formatter-file`.
+
+### Exceptions
+
+`try`, `catch`, `finally` and `throw` work as in JVMS 2.10 and 6.5 (`athrow`), for the exceptions of a `throw` and for those that instructions throw. The first entry of the method's table that covers the instruction and matches the class wins. If none does, the frame's references are released and the exception goes to the caller.
+
+A program can throw and catch its own subclasses and these classes of `java.base`:
+
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
+- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
+
+They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
+
+`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the streams [of text](#printing) and [of bytes](#streams-of-bytes).
+
+With these methods, exceptions can hold each other in a circle without a field of the program: `a.addSuppressed(b); b.initCause(a)`. That is not refused, since each `try` with resources could do it, and hardly any does. Java prints such a circle and so does zjar, but its objects are never freed. With `--opt none` they are reported at exit, like [a wrong declaration](#ownership-file).
+
+The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
+
+An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar` without the stack traces, with the message, the suppressed exceptions and the causes:
+
+```text
+Exception in thread "main" java.lang.NoClassDefFoundError: Could not initialize class com.example.Bad
+Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.ArithmeticException: / by zero [in thread "main"]
+```
+
+If a class that the program uses overrides one of the methods that the report calls, code of the program runs for it, as in Java. An exception that this code throws ends the report with the line `Exception: <class> thrown from the UncaughtExceptionHandler in thread "main"`, and a cause that was reported before gives `Caused by: [CIRCULAR REFERENCE: …]`. The exit status stays 1. Such a program, and one that calls `addSuppressed` or `initCause`, returns exceptions from its functions as one with a handler does (see below).
+
+These are refused:
+
+- Every other method and constructor of the exception classes, such as `printStackTrace()` and `getStackTrace()` (`UnsupportedInvoke`).
+- A subclass that overrides `printStackTrace(PrintStream)`, which Java calls to report an exception (`UnsupportedThrowableMethod`).
+- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
+
+There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+
+The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `catch-*`, `cause-cycle`, `suppressed-cycle`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
+
+## Division
 
 `idiv`, `irem`, `ldiv` and `lrem` follow JVMS 6.5 for `int` and `long` ([decision, 2026-12-16](../plan.md#12-ownership-and-decision-log)):
 
@@ -261,7 +873,7 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 - `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns 0, without an exception.
 - A zero divisor throws `ArithmeticException`, for division and for remainder.
 
-zjar refuses every method with an exception handler (`UnsupportedExceptionHandler`), so no compiled code can catch that exception: it is always uncaught. The native program then does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
+If no [handler](#exceptions) catches it, the native program does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
 
 ```text
 Exception in thread "main" java.lang.ArithmeticException: / by zero
@@ -271,30 +883,30 @@ Exception in thread "main" java.lang.ArithmeticException: / by zero
 
 The LLVM instructions `sdiv` and `srem` have undefined behavior for a zero divisor and for `MIN_VALUE / -1`, so zjar never gives them either case. It checks for zero first, then divides by 1 when the divisor is -1 and takes the wrapping negation of the dividend (for division) or 0 (for remainder). Both optimization modes run the same checks.
 
-The tests are [the division fixture](../fixtures/ints/division/src/com/example/Main.java) (`MIN_VALUE` with -1, 1, `MIN_VALUE` and `MAX_VALUE`, all sign combinations), [the zero-divisor fixtures](../fixtures/throws/), the `div` and `rem` probes of the generated programs, and [a refused `try`/`catch` around a division](../fixtures/negative/catch-arithmetic/src/com/example/Main.java).
+The tests are [the division fixture](../fixtures/ints/division/src/com/example/Main.java) (`MIN_VALUE` with -1, 1, `MIN_VALUE` and `MAX_VALUE`, all sign combinations), [the zero-divisor fixtures](../fixtures/throws/), the `div` and `rem` probes of the generated programs, and [the handlers around a division](../fixtures/exceptions/arithmetic/src/com/example/Main.java).
 
 ## Errors
 
 `inspect` and `build` share diagnostic text. A successful inspection may include notes about why a build would fail. For example, a Java 16 class can produce a note from `inspect` and an incompatible version error from `build`.
 
 ```text
-zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedOpcode newarray
+zjar: error: app.jar!/com/example/Main.class: com/example/Main.size(I)I: bytecode offset 1: unsupported input: UnsupportedType anewarray
 ```
 
 | Text | Meaning |
 | --- | --- |
-| `malformed input` | The archive, manifest, class file or bytecode is damaged, or classes do not fit together |
+| `malformed input` | The archive, manifest, class file, bytecode or ownership file is damaged, or classes do not fit together |
 | `invalid entry point` | The main class name is invalid, the class is missing or it has no usable `main` |
 | `incompatible class-file version` | Not Java 17, or preview features |
 | `unsupported input` | Valid, but outside the tables above |
 | `unsupported host` | Not macOS on Apple Silicon |
 | `toolchain failure` | The Zig compiler or linker is missing or failed; its message follows |
-| `I/O error` | The JAR cannot be read or the output cannot be written |
+| `I/O error` | The JAR, a file of `--class-path` or the ownership file cannot be read or the output cannot be written |
 | `internal error` | A defect in zjar or a memory allocation failure |
 
-The entry, class, method and offset are printed when they are known. A failed build creates no output file and leaves an existing one unchanged.
+The entry, class, method and offset are printed when they are known. For a class from the [class path](#class-path) the text starts with its file, as `lib.jar!/lib/A.class` or `classes/lib/A.class`. A failed build creates no output file and leaves an existing one unchanged.
 
-The same JAR, zjar and toolchain give byte-identical executables.
+The same JAR, class path, ownership file, zjar and toolchain give byte-identical executables.
 
 ## CLI exit codes
 

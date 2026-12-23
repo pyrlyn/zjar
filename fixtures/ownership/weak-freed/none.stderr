@@ -1,0 +1,1 @@
+zjar: com/example/Main$Part.owner:Lcom/example/Main$Part; is weak in the ownership file, but is read after its object was freed

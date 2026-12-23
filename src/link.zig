@@ -1,8 +1,9 @@
 //! Build an arm64 Mach-O using the Zig 0.17.1 executable that built zjar.
 //!
-//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c
-//! and links the executable. Work happens in a new scratch directory next to
-//! the output. The output path is replaced, by a rename, only after the file
+//! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c,
+//! and fdlibm.c and characters.c if the program needs them, and links the
+//! executable. If the program can ask for resources, runtime.c includes them.
+//! Work happens in a new scratch directory next to the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
 //! build machine out of it, so the same input gives the same bytes.
 
@@ -24,6 +25,13 @@ pub const LinkError = error{
     Io.Cancelable || Io.UnexpectedError;
 
 const runtime = @embedFile("runtime.c");
+const fdlibm = @embedFile("fdlibm.c");
+// Only a program that asks for the class or the case of a character gets
+// these, which runtime.c includes.
+const characters = [_]struct { []const u8, []const u8 }{
+    .{ "characters.c", @embedFile("characters.c") },
+    .{ "character_tables.h", @embedFile("character_tables.h") },
+};
 
 /// M1 builds target the macOS arm64 host. The CLI has no target selector,
 /// so a different host results in WrongHost.
@@ -36,8 +44,10 @@ pub fn link(
     io: Io,
     zig_exe: []const u8,
     ir: []const u8,
+    resources: ?[]const u8,
     output_path: []const u8,
     level: Level,
+    weak_fields: bool,
     detail: *std.ArrayList(u8),
 ) LinkError!void {
     const opt: []const u8 = if (level == .speed) "-O2" else "-O0";
@@ -65,17 +75,42 @@ pub fn link(
     try runTool(gpa, io, scratch, detail, &.{
         zig_exe, "clang", "-target", llvm_emit.triple, opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
     });
-    try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "runtime.c", "program.o", "-o", "linked",
-    });
+    // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
+    const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
+    const weak: []const u8 = if (weak_fields) "-DZJAR_WEAK_FIELDS" else "-UZJAR_WEAK_FIELDS";
+    const has_characters = std.mem.indexOf(u8, ir, "@zjar_character_") != null;
+    if (has_characters) for (characters) |file| {
+        const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ scratch, file[0] });
+        defer gpa.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = file[1] });
+    };
+    const classes: []const u8 = if (has_characters) "-DZJAR_CHARACTERS" else "-UZJAR_CHARACTERS";
+    if (resources) |bytes| {
+        const path = try std.fmt.allocPrint(gpa, "{s}/resources", .{scratch});
+        defer gpa.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = bytes });
+    }
+    const with_resources: []const u8 = if (resources != null) "-DZJAR_RESOURCES" else "-UZJAR_RESOURCES";
+    const compile = [_][]const u8{
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, classes, with_resources, "runtime.c", "program.o", "-o", "linked",
+    };
+    // Only a program that uses one of its functions gets fdlibm.
+    if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {
+        const math = try std.fmt.allocPrint(gpa, "{s}/fdlibm.c", .{scratch});
+        defer gpa.free(math);
+        try cwd.writeFile(io, .{ .sub_path = math, .data = fdlibm });
+        try runTool(gpa, io, scratch, detail, &(compile ++ .{"fdlibm.c"}));
+    } else {
+        try runTool(gpa, io, scratch, detail, &compile);
+    }
 
-    const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+    var header: [16]u8 = undefined;
+    const start = cwd.readFile(io, bin, &header) catch |err| switch (err) {
         // A successful linker must have produced an executable.
-        error.FileNotFound, error.StreamTooLong => return error.BadMachO,
+        error.FileNotFound => return error.BadMachO,
         else => return err,
     };
-    defer gpa.free(bytes);
-    if (!isArm64Executable(bytes)) return error.BadMachO;
+    if (!isArm64Executable(start)) return error.BadMachO;
     try cwd.rename(bin, cwd, output_path, io);
 }
 
@@ -146,7 +181,7 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     }) |c| {
         var detail: std.ArrayList(u8) = .empty;
         defer detail.deinit(t.allocator);
-        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", output, .none, &detail));
+        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", null, output, .none, false, &detail));
     }
 
     const kept = try tmp.dir.readFileAlloc(t.io, "app", t.allocator, .limited(64));
