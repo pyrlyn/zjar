@@ -127,6 +127,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.BadReturn,
         error.BadConstant,
         error.BadVariableRange,
+        error.BadArrayType,
         // Linkage between classes (program.zig)
         error.IllegalAccess,
         error.BadMethodRef,

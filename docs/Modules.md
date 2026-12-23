@@ -54,8 +54,14 @@ supported set with the tables in [[support#Instructions]].
 [src/bytecode.zig](../src/bytecode.zig) decodes and verifies one method. `verify` checks
 instruction bounds, branch targets, local indexes and the operand stack, compares the inferred
 state with the `StackMapTable` frames, and returns typed instructions (`Inst`). `acceptsDescriptor`
-decides which method signatures are in the subset. It depends on `classfile.zig` and
+decides which method signatures are in the subset. It depends on `classfile.zig`, `npe.zig` and
 `opcode.zig`.
+
+### npe.zig
+
+[src/npe.zig](../src/npe.zig) finds the message of each possible `NullPointerException`.
+`addMessages` follows which instruction pushed each stack slot of a verified method and names what
+it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
 ### program.zig
 
@@ -70,7 +76,8 @@ in the same JAR, checks access and superclasses, and records the location of a f
 
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
-explicit here. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+explicit here, and so is the reference counting of [[support#Arrays|arrays]]: a load borrows the
+reference of its local, and a retain is added only where a reference stays. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
@@ -84,7 +91,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
 [src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
-optimization level (`none` is `-O0`, `speed` is `-O2`).
+optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
+leaked objects.
 
 ### compile.zig
 
@@ -138,7 +146,10 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/ints/` | Stack instructions, narrowing, wide locals, switches, `long`, division |
 | `fixtures/doubles/` | `double` arithmetic, division, remainder, comparisons, conversions and printing |
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
-| `fixtures/throws/` | Programs that end in an uncaught `ArithmeticException` from a zero divisor |
+| `fixtures/statics/` | Static fields and the order in which classes are initialized |
+| `fixtures/arrays/` | Arrays of primitive types, and when each one is freed |
+| `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
+| `fixtures/runtime/` | A C program that leaks, to check the leak report of the runtime |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

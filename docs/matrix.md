@@ -22,59 +22,27 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 152 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 50. All of them are decoded, so code that is not reachable may use them.
+The 184 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 18. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
-| `0x01` | `aconst_null` | unsupported | references, plan.md section 3.3 |
-| `0x19` | `aload` | unsupported | references, plan.md section 3.3 |
-| `0x2a` | `aload_0` | unsupported | references, plan.md section 3.3 |
-| `0x2b` | `aload_1` | unsupported | references, plan.md section 3.3 |
-| `0x2c` | `aload_2` | unsupported | references, plan.md section 3.3 |
-| `0x2d` | `aload_3` | unsupported | references, plan.md section 3.3 |
-| `0x2e` | `iaload` | unsupported | arrays, plan.md section 3.3 |
-| `0x2f` | `laload` | unsupported | arrays, plan.md section 3.3 |
-| `0x30` | `faload` | unsupported | arrays, plan.md section 3.3 |
-| `0x31` | `daload` | unsupported | arrays, plan.md section 3.3 |
 | `0x32` | `aaload` | unsupported | arrays, plan.md section 3.3 |
-| `0x33` | `baload` | unsupported | arrays, plan.md section 3.3 |
-| `0x34` | `caload` | unsupported | arrays, plan.md section 3.3 |
-| `0x35` | `saload` | unsupported | arrays, plan.md section 3.3 |
-| `0x3a` | `astore` | unsupported | references, plan.md section 3.3 |
-| `0x4b` | `astore_0` | unsupported | references, plan.md section 3.3 |
-| `0x4c` | `astore_1` | unsupported | references, plan.md section 3.3 |
-| `0x4d` | `astore_2` | unsupported | references, plan.md section 3.3 |
-| `0x4e` | `astore_3` | unsupported | references, plan.md section 3.3 |
-| `0x4f` | `iastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x50` | `lastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x51` | `fastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x52` | `dastore` | unsupported | arrays, plan.md section 3.3 |
 | `0x53` | `aastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x54` | `bastore` | unsupported | arrays, plan.md section 3.3 |
-| `0x55` | `castore` | unsupported | arrays, plan.md section 3.3 |
-| `0x56` | `sastore` | unsupported | arrays, plan.md section 3.3 |
-| `0xa5` | `if_acmpeq` | unsupported | references, plan.md section 3.3 |
-| `0xa6` | `if_acmpne` | unsupported | references, plan.md section 3.3 |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xb0` | `areturn` | unsupported | references, plan.md section 3.3 |
 | `0xb4` | `getfield` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xb5` | `putfield` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xb7` | `invokespecial` | unsupported | dispatch, plan.md section 3.2 |
 | `0xb9` | `invokeinterface` | unsupported | dispatch, plan.md section 3.2 |
 | `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
 | `0xbb` | `new` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xbc` | `newarray` | unsupported | arrays, plan.md section 3.3 |
 | `0xbd` | `anewarray` | unsupported | arrays, plan.md section 3.3 |
-| `0xbe` | `arraylength` | unsupported | arrays, plan.md section 3.3 |
 | `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
 | `0xc0` | `checkcast` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc1` | `instanceof` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
 | `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
 | `0xc5` | `multianewarray` | unsupported | arrays, plan.md section 3.3 |
-| `0xc6` | `ifnull` | unsupported | references, plan.md section 3.3 |
-| `0xc7` | `ifnonnull` | unsupported | references, plan.md section 3.3 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 
 ## Attributes
@@ -122,12 +90,13 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates and access checks. Interface methods are unsupported |
-| `ArithmeticException` that nothing catches | tested | First line of the message and exit code 1. No stack trace |
+| Exceptions of instructions that nothing catches | tested | First line of the message and exit code 1. No stack trace. `ArithmeticException` and [[support#Arrays|the ones of arrays]] |
 | Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static fields of primitive types | tested | Reference types are unsupported |
-| Objects, instance fields, arrays, strings | unsupported | plan.md section 3.3 |
-| Reference counting | unsupported | The policy is adopted: [[arc-weak-policy]] |
+| Static fields of primitive types and arrays of them | tested | Other reference types are unsupported |
+| Arrays of primitive types | tested | [[support#Arrays]] |
+| Arrays of references, objects, instance fields, strings | unsupported | plan.md section 3.3 |
+| Reference counting | tested | For arrays, which cannot form a cycle. Weak fields are unsupported: [[arc-weak-policy]] |
 | Virtual, interface and dynamic calls | unsupported | Only `println` of `System.out` |
 | `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |
 | Any other JDK method | unsupported | |

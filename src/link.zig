@@ -65,8 +65,10 @@ pub fn link(
     try runTool(gpa, io, scratch, detail, &.{
         zig_exe, "clang", "-target", llvm_emit.triple, opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
     });
+    // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
+    const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, "runtime.c", "program.o", "-o", "linked",
     });
 
     const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {

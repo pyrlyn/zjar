@@ -45,7 +45,7 @@ since.
 
 ## What is not there
 
-These are refused today: heap objects, arrays, instance fields, strings, exception handlers, instance and
+These are refused today: objects, arrays of anything but primitive types, instance fields, strings, exception handlers, instance and
 interface calls, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
 and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
 
@@ -56,9 +56,10 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
 - Section 3 of the plan lists the stages toward wider support: inputs and packaging, the rest of
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
   and further targets. The arithmetic of section 3.2 is complete; its other parts need objects.
-- Once objects exist, the AOT path manages them with reference counting and weak references,
-  without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
-  cycles.
+- The AOT path manages memory with reference counting and weak references, without a garbage
+  collector. Arrays of primitive types are counted today ([[support#Arrays]]). They cannot form a
+  cycle. [[arc-weak-policy]] is the adopted policy for weak fields and cycles, for when objects
+  exist.
 - A separate JIT variant is planned. [[jit-next]] describes its first slice.
 - The provisional CLI in the plan includes `zjar build --emit-llvm`. The current command does
   not accept that option.
