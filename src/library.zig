@@ -16,6 +16,7 @@ const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
+const streams = @import("streams.zig");
 const arrays = @import("arrays.zig");
 const acc = classfile.acc;
 
@@ -61,6 +62,9 @@ pub const Method = struct {
     /// A call that can only reach this method does this instead, and so does
     /// not count its arguments.
     direct: ?Native = null,
+    /// The descriptors of the locals after the parameters. They need values
+    /// before the first target.
+    locals: []const []const u8 = &.{},
 };
 
 pub const Op = union(enum) {
@@ -78,6 +82,9 @@ pub const Op = union(enum) {
     branch: struct { opcode: u8, to: u8 },
     /// Of branches. No instruction.
     target: u8,
+    /// A target where an exception of the class goes that is thrown between
+    /// the two others. It is on the stack there.
+    handler: struct { from: u8, to: u8, class: []const u8 },
     /// Of the class with this name, or of this one.
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8, in_interface: bool = false },
     /// `invokeinterface`.
@@ -715,7 +722,7 @@ fn valueOf(comptime descriptor: []const u8, comptime name: []const u8) Method {
     return .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "(" ++ descriptor ++ ")Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_of_" ++ name } } };
 }
 
-/// Java also has the field `in`.
+/// The field `in` is in streams.zig.
 const system_methods = [_]Method{
     .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
         iconst_0,  standard, field(0xb3, system_out),
@@ -754,12 +761,31 @@ const stream_methods = [_]Method{
     .{ .flags = acc.public | acc.static, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V", .body = .{ .native = .{ .symbol = "zjar_write" } } },
     .{ .name = "close", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), static("-close", "(Z)V"), @"return" } } },
     helper("-close", "(Z)V", .{ .symbol = "zjar_close" }),
-    .{ .name = "flush", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
+    .{ .name = "flush", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), flush_bytes, @"return" } } },
+    helper("-flush", "(Z)V", .{ .symbol = "zjar_flush" }),
+    .{ .name = "write", .descriptor = "(I)V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), iload_1, static("-write", "(ZI)V"), @"return" } } },
+    helper("-write", "(ZI)V", .{ .symbol = "zjar_write_byte" }),
+    .{ .name = "write", .descriptor = "([B)V", .body = .{ .code = &(need(aload_1, "Cannot read the array length because \"buf\"") ++ [_]Op{ pop, aload_0, aload_1, iconst_0, aload_1, arraylength, call("write", "([BII)V"), @"return" }) } },
+    .{ .name = "writeBytes", .descriptor = "([B)V", .body = .{ .code = &(need(aload_1, "Cannot read the array length because \"buf\"") ++ [_]Op{ pop, aload_0, aload_1, iconst_0, aload_1, arraylength, call("write", "([BII)V"), @"return" }) } },
+    // Java has a buffer of 128 bytes. It copies less than that to the buffer,
+    // with the exceptions of `arraycopy`, and leaves more to the system.
+    .{ .name = "write", .descriptor = "([BII)V", .locals = &.{"[B"}, .body = .{
+        .code = [_]Op{ aconst_null, streams.astore(4), aload_0, field(0xb4, is_error), static("-is-closed", "(Z)Z"), branch(ifeq, 0), @"return", target(0), iload_3, bipush, .{ .byte = 127 }, branch(if_icmpgt, 1) } ++
+            [_]Op{ .{ .byte = 0x11 }, .{ .byte = 0 }, .{ .byte = 128 }, newarray, .{ .byte = 8 }, streams.astore(4), aload_1, iload_2, streams.a(4), iconst_0, iload_3, staticOf("java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V") } ++
+            [_]Op{ aload_0, field(0xb4, is_error), streams.a(4), iconst_0, iload_3, write_bytes, @"return", target(1), aload_0, field(0xb4, is_error), flush_bytes, aload_1, branch(ifnonnull, 2) } ++
+            new(no_null, "()V", &.{}) ++ [_]Op{ athrow, target(2), iload_2, branch(iflt, 3), iload_2, aload_1, arraylength, iload_3, isub, branch(if_icmpgt, 3), aload_0, field(0xb4, is_error), aload_1, iload_2, iload_3, write_bytes, @"return", target(3) } ++
+            new(no_index, "()V", &.{}) ++ [_]Op{athrow},
+    } },
+    helper("-is-closed", "(Z)Z", .{ .symbol = "zjar_is_closed" }),
+    helper("-write", "(Z[BII)V", .{ .symbol = "zjar_write_bytes" }),
+    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
     .{ .name = "println", .descriptor = "()V", .body = .{ .code = &.{ aload_0, field(0xb4, is_error), .{ .string = "" }, iconst_1, write, @"return" } } },
 } ++ prints("I", iload_1) ++ prints("J", lload_1) ++ prints("F", fload_1) ++ prints("D", dload_1) ++ prints("C", iload_1) ++ prints("Z", iload_1) ++ prints("Ljava/lang/String;", aload_1) ++ prints("Ljava/lang/Object;", aload_1) ++ prints("[C", aload_1) ++ [_]Method{
     helper("-there", "(Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_there", .fails = .{ .check = "zjar_is_null", .throw = "no_text" } }),
     helper("-chars", "([C)Ljava/lang/String;", .{ .symbol = "zjar_string_of_chars", .fails = .{ .check = "zjar_is_null", .throw = "no_buffer" } }),
 };
+const flush_bytes: Op = static("-flush", "(Z)V");
+const write_bytes: Op = static("-write", "(Z[BII)V");
 const write: Op = .{ .call = .{ .opcode = 0xb8, .name = "-write", .descriptor = "(ZLjava/lang/String;Z)V" } };
 
 /// `print` and `println` of a value of this type.
@@ -1871,17 +1897,19 @@ const entries = [_]Entry{
     .{ .name = serializable, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = "java/io/Flushable", .methods = &.{.{ .name = "flush", .descriptor = "()V", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
+    streams.output,
     // Only what `getSuperclass` finds.
-    .{ .name = "java/io/OutputStream", .methods = &.{hiddenConstructor(object, "()V", &.{})}, .interfaces = &.{"java/io/Closeable"}, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = "java/io/FilterOutputStream", .super = "java/io/OutputStream", .methods = &.{hiddenConstructor("java/io/OutputStream", hidden_constructor, &.{iconst_0})} },
+    .{ .name = "java/io/FilterOutputStream", .super = streams.output.name, .methods = &.{hiddenConstructor(streams.output.name, "()V", &.{})} },
     .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
-    .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .interfaces = &.{streams.system_in.name}, .flags = acc.public | acc.super | acc.final },
     .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception", .constructors = two },
     .{ .name = "java/lang/InterruptedException", .super = "java/lang/Exception", .constructors = two },
     .{ .name = "java/io/IOException", .super = "java/lang/Exception", .constructors = four },
+    .{ .name = "java/io/EOFException", .super = "java/io/IOException", .constructors = two },
     .{ .name = "java/lang/RuntimeException", .super = "java/lang/Exception", .constructors = five },
     .{ .name = "java/lang/ArithmeticException", .super = "java/lang/RuntimeException", .constructors = two },
     .{ .name = "java/lang/ArrayStoreException", .super = "java/lang/RuntimeException", .constructors = two },
@@ -1905,7 +1933,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -2069,18 +2097,21 @@ const Writer = struct {
             .attributes = &.{},
             .code = switch (m.body) {
                 .native, .abstract => null,
-                .code => |ops| try w.code(ops, @intCast(slots)),
+                .code => |ops| try w.code(ops, m, @intCast(slots)),
             },
         };
     }
 
-    fn code(w: *Writer, ops: []const Op, slots: u16) !classfile.Code {
+    fn code(w: *Writer, ops: []const Op, m: Method, slots: u16) !classfile.Code {
         var out: std.ArrayList(u8) = .empty;
         var targets: [8]usize = undefined;
         var branches: std.ArrayList(struct { at: usize, to: u8 }) = .empty;
         var frames: std.ArrayList(u8) = .empty;
         var frame_count: u16 = 0;
         var after_frame: usize = 0;
+        var handlers: std.ArrayList(classfile.ExceptionHandler) = .empty;
+        var max_locals = slots;
+        for (m.locals) |local| max_locals += if (local[0] == 'J' or local[0] == 'D') 2 else 1;
         for (ops) |op| {
             const opcode, const constant = switch (op) {
                 .byte => |byte| {
@@ -2101,9 +2132,27 @@ const Writer = struct {
                 .target => |number| {
                     const at = out.items.len;
                     targets[number] = at;
-                    // `same_frame` or `same_frame_extended`.
                     const delta: u16 = @intCast(at - after_frame);
-                    if (delta < 64) try frames.append(w.arena, @intCast(delta)) else try frames.appendSlice(w.arena, &.{ 251, @intCast(delta >> 8), @truncate(delta) });
+                    // `full_frame` the first time if there are more locals or a
+                    // constructor has made its object, else `same_frame` or
+                    // `same_frame_extended`.
+                    if (frame_count == 0 and (m.locals.len != 0 or std.mem.eql(u8, m.name, "<init>"))) {
+                        try frames.appendSlice(w.arena, &.{ 255, @intCast(delta >> 8), @truncate(delta) });
+                        try w.allLocals(&frames, m);
+                        try frames.appendSlice(w.arena, &.{ 0, 0 });
+                    } else if (delta < 64) try frames.append(w.arena, @intCast(delta)) else try frames.appendSlice(w.arena, &.{ 251, @intCast(delta >> 8), @truncate(delta) });
+                    frame_count += 1;
+                    after_frame = at + 1;
+                    continue;
+                },
+                .handler => |h| {
+                    const at = out.items.len;
+                    const caught = try w.class(h.class);
+                    try handlers.append(w.arena, .{ .start_pc = @intCast(targets[h.from]), .end_pc = @intCast(targets[h.to]), .handler_pc = @intCast(at), .catch_type = caught });
+                    // `same_locals_1_stack_item_frame_extended`, after the frame
+                    // of the target `from`.
+                    const delta: u16 = @intCast(at - after_frame);
+                    try frames.appendSlice(w.arena, &.{ 247, @intCast(delta >> 8), @truncate(delta), 7, @intCast(caught >> 8), @truncate(caught) });
                     frame_count += 1;
                     after_frame = at + 1;
                     continue;
@@ -2148,13 +2197,45 @@ const Writer = struct {
         const number: [2]u8 = .{ @intCast(frame_count >> 8), @truncate(frame_count) };
         return .{
             .max_stack = w.max_stack,
-            .max_locals = slots,
+            .max_locals = max_locals,
             .code = out.items,
             .code_offset = 0,
-            .exception_table = &.{},
+            .exception_table = handlers.items,
             .attributes = &.{},
             .stack_map_table = if (frame_count != 0) try std.mem.concat(w.arena, u8, &.{ &number, frames.items }) else null,
         };
+    }
+
+    /// The number and the verification types of the locals (JVMS 4.7.4).
+    fn allLocals(w: *Writer, frames: *std.ArrayList(u8), m: Method) !void {
+        const start = frames.items.len;
+        try frames.appendSlice(w.arena, &.{ 0, 0 });
+        var number: u16 = 0;
+        if (m.flags & acc.static == 0) {
+            try w.localType(frames, w.name);
+            number += 1;
+        }
+        var left = m.descriptor[1..];
+        while (left[0] != ')') : (number += 1) {
+            const size_of_it = classfile.fieldTypeEnd(left, 0).?;
+            try w.localType(frames, left[0..size_of_it]);
+            left = left[size_of_it..];
+        }
+        for (m.locals) |local| try w.localType(frames, local);
+        number += @intCast(m.locals.len);
+        std.mem.writeInt(u16, frames.items[start..][0..2], number, .big);
+    }
+
+    /// Of a descriptor or a class name.
+    fn localType(w: *Writer, frames: *std.ArrayList(u8), of: []const u8) !void {
+        if (of.len == 1) return frames.append(w.arena, switch (of[0]) {
+            'F' => 2,
+            'D' => 3,
+            'J' => 4,
+            else => 1,
+        });
+        const index = try w.class(if (of[0] == 'L') of[1 .. of.len - 1] else of);
+        try frames.appendSlice(w.arena, &.{ 7, @intCast(index >> 8), @truncate(index) });
     }
 
     fn concatenation(w: *Writer, recipe: []const u8, takes: []const u8) !u16 {

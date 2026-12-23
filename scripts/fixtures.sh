@@ -249,6 +249,8 @@ check_fixture() {
     entry=com/example/Main
     if [ -f "$dir/entry.txt" ]; then entry=$(cat "$dir/entry.txt"); fi
     exception=
+    input=/dev/null
+    if [ -f "$dir/input" ]; then input="$dir/input"; fi
     # The answers to possible cycles, as options of zjar.
     set --
     if [ -f "$dir/ownership" ]; then set -- --ownership "$dir/ownership"; fi
@@ -267,7 +269,7 @@ check_fixture() {
     fi
 
     status=0
-    bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
+    bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
     if [ -n "$exception" ]; then
         [ "$status" = 1 ] || fail "$suite/$name: Java exited $status, expected 1 for an uncaught exception"
@@ -333,7 +335,7 @@ check_fixture() {
             || fail "$suite/$name: zjar build --opt $opt failed: $(cat "$work/build.stderr")"
         [ ! -s "$work/build.stdout" ] || fail "$suite/$name: zjar build wrote to stdout"
         nstatus=0
-        sandboxed "$native" >"$native.stdout" 2>"$native.stderr" || nstatus=$?
+        sandboxed "$native" <"$input" >"$native.stdout" 2>"$native.stderr" || nstatus=$?
         echo "$nstatus" >"$native.status"
         if [ "$name" = stack-ops ]; then
             check_lcmp "$native.stdout" || fail "method=Ops.rawLcmp:(JJ)I instruction=lcmp wrong result (--opt $opt)"

@@ -112,8 +112,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties, environment or `System.in` |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties or environment |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
+| `System.in`, `InputStream`, `OutputStream` and those with a buffer or an array | tested | [[support#Streams of bytes]]. No files, no `Reader` or `Writer` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |

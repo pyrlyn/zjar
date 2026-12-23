@@ -1,6 +1,8 @@
 // C code that link.zig compiles into every executable: `main`, the text
 // of values, uncaught exceptions, and the arrays.
 
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -10,7 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 // Java throws this one like any other, but here nothing can catch it.
 __attribute__((noreturn)) static void out_of_memory(void) {
@@ -572,10 +577,77 @@ void zjar_text_string(const struct array *string) {
     else put_string(&written, string);
 }
 
+// What the program wrote byte by byte. Java keeps so many until the end of a
+// line, more output or `flush`, and drops what is left when the program ends.
+static struct { unsigned char bytes[128]; size_t count; } kept_bytes[2];
+static bool closed[2];
+
+void zjar_flush(int32_t is_error) {
+    FILE *file = is_error != 0 ? stderr : stdout;
+    fwrite(kept_bytes[is_error].bytes, 1, kept_bytes[is_error].count, file);
+    fflush(file);
+    kept_bytes[is_error].count = 0;
+}
+
+int32_t zjar_is_closed(int32_t is_error) {
+    return closed[is_error];
+}
+
+void zjar_write_byte(int32_t is_error, int32_t byte) {
+    if (closed[is_error]) return;
+    if (kept_bytes[is_error].count == sizeof kept_bytes[0].bytes) zjar_flush(is_error);
+    kept_bytes[is_error].bytes[kept_bytes[is_error].count++] = (unsigned char)byte;
+    if (byte == '\n') zjar_flush(is_error);
+}
+
+void zjar_write_bytes(int32_t is_error, const struct array *bytes, int32_t offset, int32_t count) {
+    FILE *file = is_error != 0 ? stderr : stdout;
+    zjar_flush(is_error);
+    fwrite(bytes->elements + offset, 1, (size_t)count, file);
+    fflush(file);
+}
+
+// The standard input. -2 tells of an error, whose text `zjar_error_text` has,
+// and -1 of the end.
+int32_t zjar_read(struct array *bytes, int32_t offset, int32_t count) {
+    ssize_t size;
+    do size = read(0, bytes->elements + offset, (size_t)count);
+    while (size < 0 && errno == EINTR);
+    return size < 0 ? -2 : size == 0 ? -1 : (int32_t)size;
+}
+
+// How much comes without a wait: of a pipe or a terminal what is there, of a
+// file the rest.
+int32_t zjar_available(void) {
+    struct stat status;
+    int there;
+    if (fstat(0, &status) != 0) return -2;
+    if ((S_ISCHR(status.st_mode) || S_ISFIFO(status.st_mode) || S_ISSOCK(status.st_mode)) && ioctl(0, FIONREAD, &there) >= 0) return there;
+    off_t at = lseek(0, 0, SEEK_CUR);
+    if (at < 0) return -2;
+    off_t end = S_ISREG(status.st_mode) ? status.st_size : lseek(0, 0, SEEK_END);
+    if (end < 0 || lseek(0, at, SEEK_SET) < 0) return -2;
+    return end < at ? 0 : end - at > INT32_MAX ? INT32_MAX : (int32_t)(end - at);
+}
+
+int64_t zjar_skip(int64_t count) {
+    off_t from = lseek(0, 0, SEEK_CUR);
+    off_t to = from < 0 ? -1 : lseek(0, count, SEEK_CUR);
+    return to < 0 ? -2 : to - from;
+}
+
+// The number 0 stays in use, so that no other file gets it.
+void zjar_close_input(void) {
+    int nothing = open("/dev/null", O_RDWR);
+    if (nothing > 0) {
+        dup2(nothing, 0);
+        close(nothing);
+    }
+}
+
 // Java waits for the other half when the text ends with the first half of a
 // surrogate pair. If the program ends without more text, it is never written.
 static struct text waiting[2];
-static bool closed[2];
 
 static void print(bool is_error, const uint16_t *units, size_t length) {
     if (closed[is_error]) return;
@@ -585,6 +657,7 @@ static void print(bool is_error, const uint16_t *units, size_t length) {
     uint16_t last = text->units[text->length - 1];
     bool half = last >= 0xD800 && last < 0xDC00;
     FILE *file = is_error ? stderr : stdout;
+    if (text->length > half) zjar_flush(is_error);
     write_units(file, text->units, text->length - half);
     fflush(file);
     text->length = 0;
@@ -601,6 +674,7 @@ void zjar_write(int32_t is_error, const struct array *string, int32_t line) {
 // Later text is lost, as in Java. Half a character that waits is not.
 void zjar_close(int32_t is_error) {
     FILE *file = is_error != 0 ? stderr : stdout;
+    zjar_flush(is_error);
     write_units(file, waiting[is_error].units, waiting[is_error].length);
     fflush(file);
     waiting[is_error].length = 0;
@@ -787,6 +861,12 @@ static struct array *string_of(struct text *text) {
     if (text->length != 0) memcpy(string->elements, text->units, text->length * sizeof *text->units);
     free(text->units);
     return string;
+}
+
+struct array *zjar_error_text(void) {
+    struct text text = {0};
+    put_text(&text, strerror(errno));
+    return string_of(&text);
 }
 
 int32_t zjar_same(const struct object *object, const struct object *other) {

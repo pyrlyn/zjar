@@ -62,7 +62,7 @@ pub const entries = [_]Entry{
     },
 };
 
-const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = library.object, .name = "<init>", .descriptor = "()V" } };
+pub const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = library.object, .name = "<init>", .descriptor = "()V" } };
 
 fn array(opcode: u8) Op {
     return .{ .field = .{ .opcode = opcode, .class = path, .name = "array", .descriptor = objects } };
@@ -468,20 +468,20 @@ fn need(comptime load: Op, comptime message: []const u8) [4]Op {
     return .{ load, .{ .string = message }, static("-need", "(" ++ O ++ S ++ ")V"), load };
 }
 
-fn as(comptime of: []const u8) Op {
+pub fn as(comptime of: []const u8) Op {
     return .{ .class = .{ .opcode = 0xc0, .name = of } };
 }
 
-fn branch(opcode: u8, to: u8) Op {
+pub fn branch(opcode: u8, to: u8) Op {
     return .{ .branch = .{ .opcode = opcode, .to = to } };
 }
 
-fn target(number: u8) Op {
+pub fn target(number: u8) Op {
     return .{ .target = number };
 }
 
 /// Loads the parameter in this slot.
-fn get(of: u8, number: u8) Op {
+pub fn get(of: u8, number: u8) Op {
     return .{ .local = .{ .opcode = switch (of) {
         'J' => 0x16,
         'F' => 0x17,
@@ -491,19 +491,19 @@ fn get(of: u8, number: u8) Op {
     }, .slot = number } };
 }
 
-fn a(number: u8) Op {
+pub fn a(number: u8) Op {
     return get('L', number);
 }
 
-fn i(number: u8) Op {
+pub fn i(number: u8) Op {
     return get('I', number);
 }
 
-fn istore(number: u8) Op {
+pub fn istore(number: u8) Op {
     return .{ .local = .{ .opcode = 0x36, .slot = number } };
 }
 
-fn astore(number: u8) Op {
+pub fn astore(number: u8) Op {
     return .{ .local = .{ .opcode = 0x3a, .slot = number } };
 }
 
@@ -511,39 +511,39 @@ fn slot(number: u8) Op {
     return .{ .byte = number };
 }
 
-const aconst_null: Op = .{ .byte = 0x01 };
-const iconst_m1: Op = .{ .byte = 0x02 };
-const iconst_0: Op = .{ .byte = 0x03 };
-const iconst_1: Op = .{ .byte = 0x04 };
+pub const aconst_null: Op = .{ .byte = 0x01 };
+pub const iconst_m1: Op = .{ .byte = 0x02 };
+pub const iconst_0: Op = .{ .byte = 0x03 };
+pub const iconst_1: Op = .{ .byte = 0x04 };
 const iconst_2: Op = .{ .byte = 0x05 };
-const bipush: Op = .{ .byte = 0x10 };
+pub const bipush: Op = .{ .byte = 0x10 };
 const aaload: Op = .{ .byte = 0x32 };
 const aastore: Op = .{ .byte = 0x53 };
-const pop: Op = .{ .byte = 0x57 };
-const dup: Op = .{ .byte = 0x59 };
+pub const pop: Op = .{ .byte = 0x57 };
+pub const dup: Op = .{ .byte = 0x59 };
 const swap: Op = .{ .byte = 0x5f };
-const iadd: Op = .{ .byte = 0x60 };
-const isub: Op = .{ .byte = 0x64 };
+pub const iadd: Op = .{ .byte = 0x60 };
+pub const isub: Op = .{ .byte = 0x64 };
 const imul: Op = .{ .byte = 0x68 };
 const iushr: Op = .{ .byte = 0x7c };
-const iand: Op = .{ .byte = 0x7e };
+pub const iand: Op = .{ .byte = 0x7e };
 /// Then the slot and the number to add.
-const iinc: Op = .{ .byte = 0x84 };
-const by_1: Op = .{ .byte = 1 };
+pub const iinc: Op = .{ .byte = 0x84 };
+pub const by_1: Op = .{ .byte = 1 };
 const less_1: Op = .{ .byte = 0xff };
-const ireturn: Op = .{ .byte = 0xac };
-const areturn: Op = .{ .byte = 0xb0 };
-const @"return": Op = .{ .byte = 0xb1 };
-const arraylength: Op = .{ .byte = 0xbe };
-const ifeq = 0x99;
-const ifne = 0x9a;
-const ifge = 0x9c;
+pub const ireturn: Op = .{ .byte = 0xac };
+pub const areturn: Op = .{ .byte = 0xb0 };
+pub const @"return": Op = .{ .byte = 0xb1 };
+pub const arraylength: Op = .{ .byte = 0xbe };
+pub const ifeq = 0x99;
+pub const ifne = 0x9a;
+pub const ifge = 0x9c;
 const if_icmpeq = 0x9f;
 const if_icmpne = 0xa0;
-const if_icmplt = 0xa1;
-const if_icmpge = 0xa2;
-const if_icmpgt = 0xa3;
+pub const if_icmplt = 0xa1;
+pub const if_icmpge = 0xa2;
+pub const if_icmpgt = 0xa3;
 const if_acmpne = 0xa6;
-const goto = 0xa7;
-const ifnull = 0xc6;
-const ifnonnull = 0xc7;
+pub const goto = 0xa7;
+pub const ifnull = 0xc6;
+pub const ifnonnull = 0xc7;

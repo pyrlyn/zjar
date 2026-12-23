@@ -90,6 +90,12 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
 ([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
 
+### streams.zig
+
+[src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
+to an array, and `System.in` ([[support#Streams of bytes]]). `PrintStream` is in `library.zig`. It depends on
+`classfile.zig`, `library.zig` and `arrays.zig`, whose names for instructions it uses.
+
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
