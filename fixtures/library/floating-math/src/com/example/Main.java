@@ -10,7 +10,7 @@ public class Main {
         Double.MIN_NORMAL, Math.nextDown(Double.MIN_NORMAL), 4503599627370495.5, -4503599627370495.5, 4503599627370497.0,
         9007199254740993.0, 1e18, -1e18, 9.223372036854775E18, 9.223372036854775807E18,
         -9.223372036854775807E18, 2147483647.5, -2147483648.5, 1e300, Double.MAX_VALUE,
-        -Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN, -Double.NaN,
+        -Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN, Double.longBitsToDouble(-1L),
     };
     static final float[] FLOATS = {
         0.0f, -0.0f, 0.5f, -0.5f, 0.49999997f,
@@ -19,7 +19,7 @@ public class Main {
         1e-40f, -1e-40f, Float.MIN_VALUE, -Float.MIN_VALUE, Float.MIN_NORMAL,
         8388607.5f, -8388607.5f, 8388609.0f, 16777217.0f, 2147483520f,
         2147483648f, -2147483648f, 1e30f, Float.MAX_VALUE, -Float.MAX_VALUE,
-        Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN, -Float.NaN,
+        Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN, Float.intBitsToFloat(-1),
     };
     static final int[] SCALES = {0, 1, -1, 23, 52, -52, 127, -149, 1000, -1022, -1074, -1100, 2046, 2100, -2100, Integer.MAX_VALUE, Integer.MIN_VALUE};
 
