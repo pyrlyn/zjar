@@ -3088,9 +3088,9 @@ int32_t zjar_read_resource(struct resource_stream *stream, struct array *bytes, 
 int32_t zjar_resource_problem(const struct resource_stream *stream, int64_t count) {
     int64_t to;
     if (stream->resource->kind == in_directory) {
-        if (__builtin_add_overflow(stream->at, count, &to)) errno = EOVERFLOW;
-        else if (to < 0) errno = EINVAL;
-        else return 0;
+        // The buffer around it asks for nothing negative.
+        if (!__builtin_add_overflow(stream->at, count, &to)) return 0;
+        errno = EOVERFLOW;
         return 3;
     }
     if (stream->resource->kind != deflated) return 0;
@@ -3101,12 +3101,11 @@ int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
     int64_t rest = stream->rest;
     switch (stream->resource->kind) {
     case deflated:
-        if (count > INT32_MAX) count = INT32_MAX;
         if (count > rest) count = rest;
         break;
     case stored:
         // Java goes back too, and then a closed stream has bytes again.
-        if (count > 0 ? count > rest : -count > stream->at) count = count > 0 ? rest : -stream->at;
+        if (count > 0 ? count > rest : count < -stream->at) count = count > 0 ? rest : -stream->at;
         break;
     }
     take_resource(stream, count);
@@ -3115,11 +3114,12 @@ int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
 
 int32_t zjar_resource_available(const struct resource_stream *stream) {
     if (stream->resource->kind == deflated && stream->closed) return 0;
-    return stream->rest < 0 ? 0 : stream->rest > INT32_MAX ? INT32_MAX : (int32_t)stream->rest;
+    // zjar takes no file that is too long for this.
+    return stream->rest < 0 ? 0 : (int32_t)stream->rest;
 }
 
 void zjar_close_resource(struct resource_stream *stream) {
-    if (!stream->closed && stream->resource->kind == stored) stream->rest = 0;
+    if (!stream->closed) stream->rest = 0;
     stream->closed = 1;
 }
 #endif

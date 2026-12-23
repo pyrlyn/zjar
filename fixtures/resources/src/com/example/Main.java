@@ -88,6 +88,29 @@ public class Main {
             System.out.println("  " + all.length + " " + sum(all, all.length));
             if (all.length < 100) System.out.println("  " + new String(all).trim());
         }
+        InputStream back = open(from, name);
+        show("too far back", () -> back.skip(-1));
+        show("far", () -> back.skip(Long.MAX_VALUE));
+        show("available", back::available);
+        show("further", () -> back.skip(Long.MAX_VALUE));
+        show("available", back::available);
+        show("too far back", () -> back.skip(Long.MIN_VALUE));
+        show("available", back::available);
+        show("rest", () -> back.readAllBytes().length);
+        show("back", () -> back.skip(-2));
+        show("close", () -> {
+            back.close();
+            return 0;
+        });
+        show("available", back::available);
+        show("read", back::read);
+        show("back", () -> back.skip(-1));
+        show("close", () -> {
+            back.close();
+            return 0;
+        });
+        show("available", back::available);
+        show("read", back::read);
         for (int round = 0; round < 12; round++) {
             InputStream in = open(from, name);
             for (int i = random(25); i >= 0; i--) step(in);
