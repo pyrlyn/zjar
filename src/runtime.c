@@ -1276,7 +1276,7 @@ void zjar_unlock(struct object *object) {
 
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;
-    return (struct throwable *)zjar_new_object(zjar_thrown_types[monitor_state]);
+    return made(monitor_state, NULL);
 }
 
 struct throwable *zjar_throw_store(const struct object *object) {

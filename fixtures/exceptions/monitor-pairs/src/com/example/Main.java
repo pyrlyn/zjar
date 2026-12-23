@@ -15,7 +15,7 @@ public final class Main {
             }
             System.out.println("done");
         } catch (IllegalMonitorStateException | NullPointerException e) {
-            System.out.println(e);
+            e.printStackTrace(System.out);
         }
     }
 
