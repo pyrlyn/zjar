@@ -1500,7 +1500,7 @@ int64_t zjar_remainder_unsigned(int64_t a, int64_t b) {
     type zjar_lowest_bit_##name(type v) { return (type)((unsigned_type)v & -(unsigned_type)v); } \
     type zjar_reverse_##name(type v) { return (type)__builtin_bitreverse##size((unsigned_type)v); } \
     type zjar_reverse_bytes_##name(type v) { return (type)__builtin_bswap##size((unsigned_type)v); } \
-    type zjar_rotate_left_##name(type v, int32_t by) { return (type)((unsigned_type)v << (by & (size - 1)) | (unsigned_type)v >> (-by & (size - 1))); } \
+    type zjar_rotate_left_##name(type v, int32_t by) { return (type)((unsigned_type)v << (by & (size - 1)) | (unsigned_type)v >> (-(uint32_t)by & (size - 1))); } \
     type zjar_rotate_right_##name(type v, int32_t by) { return zjar_rotate_left_##name(v, -(by & (size - 1))); }
 BITS(int, int32_t, uint32_t, 32, )
 BITS(long, int64_t, uint64_t, 64, ll)

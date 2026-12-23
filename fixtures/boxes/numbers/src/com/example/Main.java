@@ -67,6 +67,7 @@ public final class Main {
         for (long v : LONGS) longs(v);
         for (double v : DOUBLES) doubles(v);
         digits();
+        System.out.println(Integer.rotateLeft(5, Integer.MIN_VALUE) + " " + Integer.rotateRight(5, Integer.MIN_VALUE + 1) + " " + Long.rotateLeft(5, Integer.MIN_VALUE + 1) + " " + Long.rotateRight(5, Integer.MIN_VALUE));
         System.out.println(Byte.toUnsignedInt((byte) -1) + " " + Byte.toUnsignedLong((byte) -128) + " " + Short.toUnsignedInt((short) -1) + " " + Short.toUnsignedLong((short) 5));
         System.out.println(Boolean.logicalAnd(true, false) + " " + Boolean.logicalOr(true, false) + " " + Boolean.logicalXor(true, true));
         for (int i = 0; i < 4; i++) {
