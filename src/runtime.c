@@ -3032,7 +3032,6 @@ int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
 }
 
 int32_t zjar_resource_available(const struct resource_stream *stream) {
-    if (stream->resource->kind == deflated && stream->closed) return 0;
     // zjar takes no file that is too long for this.
     return stream->rest < 0 ? 0 : (int32_t)stream->rest;
 }
