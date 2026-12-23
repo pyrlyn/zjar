@@ -263,6 +263,14 @@ public final class Main {
             return null;
         });
         step(() -> {
+            System.out.write(new byte[300], 200, 120);
+            return null;
+        });
+        step(() -> {
+            System.out.write(new byte[300], -1, 200);
+            return null;
+        });
+        step(() -> {
             System.out.write(none, 0, 1);
             return null;
         });
@@ -291,8 +299,13 @@ public final class Main {
         System.out.write('e');
         System.out.print("");
         System.out.flush();
-        // Nobody sees this: nothing follows it.
         System.out.write('f');
+        System.out.write('\n');
+        // Nobody sees these: nothing follows them, not even the rest of a
+        // character.
+        System.out.write('g');
+        System.err.write('g');
+        System.err.print('\ud83d');
     }
 
     public static void main(String[] args) throws IOException {

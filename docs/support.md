@@ -761,7 +761,7 @@ These are refused:
 - `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with the name of a charset or a number (`UnsupportedInvoke`). `toString(Charset)` works for [the six charsets](#bytes-and-charsets).
 - A subclass of `FilterOutputStream` or `PrintStream`, and every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from the [readers](#readers).
 
-The tests are the library fixtures `streams` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+The tests are the library fixtures `streams`, `stream-sequences` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
 
 #### Readers
 
