@@ -84,11 +84,39 @@ public final class Main {
     static final class Lengths extends Writer {
         @Override
         public void write(char[] from, int start, int count) {
-            System.out.print("<" + start + "," + count + "> ");
+            System.out.print("<" + from.length + "," + start + "," + count + "> ");
         }
 
         @Override
         public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    /** Gives as many characters as the next number says. */
+    static final class Counts extends Reader {
+        private final int[] counts;
+        private int at;
+
+        Counts(int... counts) {
+            this.counts = counts;
+        }
+
+        @Override
+        public int read(char[] to, int from, int count) {
+            System.out.print("[" + from + "," + count + "] ");
+            if (at == counts.length) return -1;
+            for (int i = 0; i < counts[at]; i++) to[from + i] = (char) ('a' + at);
+            return counts[at++];
+        }
+
+        @Override
+        public boolean ready() {
+            System.out.print("ready ");
+            return true;
         }
 
         @Override
@@ -138,6 +166,22 @@ public final class Main {
         step("read", () -> buffered.read(new char[9000]));
         step("skip", () -> buffered.skip(9000));
         step("transfer", () -> buffered.transferTo(new Lengths()));
+        // As many as the buffer has, so they do not go through it.
+        BufferedReader counts = new BufferedReader(new Counts(0, 2, 0, 1, 0, 0, 3, 4, 1), 4);
+        for (int i = 0; i < 8; i++) step("counts", () -> some(counts));
+        Writer writer = new Lengths();
+        for (int size : new int[] {1023, 1024, 1025, 1500, 2048, 1, 3000, 0}) {
+            step("write", () -> {
+                writer.write("w".repeat(size));
+                return size;
+            });
+            step("new", () -> {
+                new Lengths().write("w".repeat(size));
+                return size;
+            });
+        }
+        step("write", () -> writer.append('c') == writer);
+        step("new", () -> new Lengths().append('c') != writer);
     }
 
     static void decoder() {
@@ -154,6 +198,23 @@ public final class Main {
         for (int i = 0; i < 6; i++) step("ends", singles::read);
         InputStreamReader cut = new InputStreamReader(new Parts(bytes('a', 0xE2, 0x82), bytes(), bytes(0xAC, 'b'), bytes('c', 0xF0), bytes(0x9F), bytes(0x98, 0x80, 'd')), StandardCharsets.UTF_8);
         for (int i = 0; i < 6; i++) step("cut", () -> some(cut));
+        // Four bytes that are no character, or not all there, with room for one.
+        int[][] wrongs = {{0xF0, 0x90, 0x80}, {0xF0, 0x90, 0x80, 'b'}, {0xF0, 0x90}, {0xF0, 0x90, 'b'}, {0xF0, 'b'}, {0xF4, 0x90, 0x80, 0x80}, {0xE2, 0x82}, {0xE2, 0x82, 'b'}, {0xF0, 0x90, 0x80, 0x80}};
+        for (int[] wrong : wrongs) {
+            for (Charset charset : new Charset[] {StandardCharsets.UTF_8, StandardCharsets.ISO_8859_1, StandardCharsets.UTF_16LE}) {
+                for (int size = 1; size < 4; size++) {
+                    InputStreamReader in = new InputStreamReader(new Parts(bytes(wrong), bytes(), bytes('x', 'y')), charset);
+                    char[] room = new char[size];
+                    step(charset + " wrong " + size, () -> {
+                        StringBuilder counts = new StringBuilder();
+                        for (int i = 0; i < 5; i++) {
+                            counts.append(in.read(room)).append(':').append((int) room[0]).append(' ');
+                        }
+                        return counts;
+                    });
+                }
+            }
+        }
         // The character that `read` has too much is there without a wait, also
         // if it is 0.
         InputStreamReader zero = new InputStreamReader(new Parts(bytes('a', 0)), StandardCharsets.UTF_8);
