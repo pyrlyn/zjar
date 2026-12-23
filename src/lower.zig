@@ -18,6 +18,14 @@
 //! reference is stored or passed on. So a loop that reads an array counts
 //! nothing. Where a frame drops a reference, the edge to that block
 //! releases it.
+//!
+//! An instruction that can throw has an exit to a block that is not in the
+//! bytecode. That one gets the exception, releases what the stack held, looks
+//! for the handler that takes it, and else releases the locals and returns
+//! the exception to the caller. So a handler is a block like any other, with
+//! an edge from each place that can throw into it. If no reachable method has
+//! a handler, nothing can see what happens after a throw: then each exit
+//! leads to one block that ends the program.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -69,9 +77,10 @@ pub const Effect = union(enum) {
     zext: struct { dst: Value, arg: Value },
     /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
     cmp: struct { dst: Value, op: bytecode.Cmp, lhs: Value, rhs: Value },
-    /// `message` is an index into `Func.messages`, when the first argument is
-    /// an object that must not be null.
-    call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value, message: ?usize },
+    /// Throws if the object is null. `message` is an index into
+    /// `Func.messages`.
+    check_null: struct { object: Value, message: usize },
+    call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value },
     /// Runs `Ir.inits` with this index, unless it has started before.
     init: usize,
     /// `field` is an index into `Ir.fields`.
@@ -92,14 +101,14 @@ pub const Effect = union(enum) {
     /// A reference in `dst` has no count yet.
     array_load: struct { dst: Value, elem: bytecode.Elem, array: Value, index: Value, message: usize },
     /// The array takes over the count of a reference in `arg`, and `old` gets
-    /// what it held before, with its count. With `check` the program ends if
-    /// the array cannot hold the object.
+    /// what it held before, with its count. With `check` it throws if the
+    /// array cannot hold the object.
     array_store: struct { elem: bytecode.Elem, check: bool = false, array: Value, index: Value, arg: Value, message: usize, old: ?Value = null },
     array_length: struct { dst: Value, array: Value, message: usize },
     /// `class` is an index into `Ir.classes`. The new object has a count of
     /// one, and its fields are 0.
     new_object: struct { dst: Value, class: usize },
-    /// Ends the program unless the object passes the test, an index into
+    /// Throws unless the object passes the test, an index into
     /// `Ir.tests`, or is null.
     check_cast: struct { object: Value, index: usize },
     /// 1 if the object is not null and passes, else 0.
@@ -111,6 +120,16 @@ pub const Effect = union(enum) {
     /// takes none from `arg`. `field` is an index into `Ir.weak`.
     weak_load: struct { dst: Value, object: Value, offset: u32, message: usize, field: usize },
     weak_store: struct { object: Value, offset: u32, arg: Value, message: usize },
+
+    /// In how many places it checks for something to throw.
+    pub fn checks(e: Effect) usize {
+        return switch (e) {
+            .bin, .check_null, .call, .init, .array_load, .array_length, .check_cast, .field_load, .field_store, .weak_load, .weak_store => 1,
+            .array_store => |a| if (a.check) 2 else 1,
+            .new_array => |n| n.sizes.len,
+            else => 0,
+        };
+    }
 };
 
 pub const Target = union(enum) {
@@ -149,6 +168,28 @@ pub const Term = union(enum) {
         /// Parallel to `keys`.
         blocks: []const usize,
     },
+    /// Throws the object, or a `NullPointerException` if it is null.
+    throw: struct { object: Value, message: usize },
+    /// Returns to the caller with this exception.
+    unwind: Value,
+    /// Ends the program with this exception.
+    uncaught: Value,
+};
+
+/// Where to go when an effect throws.
+pub const Exit = struct {
+    /// Index into `Block.effects`, or its length for the terminator.
+    effect: usize,
+    block: usize,
+};
+
+/// Where an exception comes from.
+pub const Source = struct {
+    block: usize,
+    /// Of the checks in the block.
+    check: usize,
+    /// The object that the terminator throws, if it is not null.
+    object: ?Value = null,
 };
 
 pub const Block = struct {
@@ -160,6 +201,21 @@ pub const Block = struct {
     phis: []Phi,
     effects: []Effect,
     term: Term,
+    /// In the order of `effects`. One that has none cannot throw.
+    exits: []const Exit = &.{},
+    /// The exception, in a block that exits lead to.
+    exception: ?struct { dst: Value, from: []const Source } = null,
+    /// Runs only after something was thrown.
+    cold: bool = false,
+
+    /// The checks before the end of the block.
+    pub fn checks(b: Block) usize {
+        var n: usize = @intFromBool(b.term == .throw);
+        for (b.exits) |exit| {
+            if (exit.effect < b.effects.len) n += b.effects[exit.effect].checks();
+        }
+        return n;
+    }
 };
 
 pub const Func = struct {
@@ -190,15 +246,103 @@ pub const Ir = struct {
     inits: []const program.ClassInit = &.{},
     /// Runs before `main_func`.
     main_init: ?usize = null,
+    thrown: program.Thrown = @splat(null),
+    /// Functions return an exception next to their result.
+    catches: bool = false,
 };
+
+/// What `lowerFunc` needs to know about the rest of the program.
+const Context = struct {
+    selectors: []const program.Selector = &.{},
+    catches: bool = false,
+    /// Whether each method and each of `Program.inits` can throw.
+    methods: []const bool = &.{},
+    inits: []const bool = &.{},
+
+    /// Whether the initialization still has to run or may have failed.
+    fn needs(c: Context, init: ?bytecode.Init) ?usize {
+        const it = init orelse return null;
+        return if (it.started and !(c.catches and c.inits[it.index])) null else it.index;
+    }
+
+    fn callThrows(c: Context, target: Target) bool {
+        return switch (target) {
+            .func => |func| c.methods[func],
+            .slot => true,
+        };
+    }
+
+    fn targetOf(c: Context, call: bytecode.Call) Target {
+        return switch (call.target) {
+            .method => |func| .{ .func = func },
+            .selector => |i| c.selectors[i].target,
+        };
+    }
+
+    fn throws(c: Context, insts: []const bytecode.Inst, i: usize) bool {
+        return switch (insts[i].op) {
+            .bin => |bin| divides(bin) and !(i != 0 and !insts[i].leader and switch (insts[i - 1].op) {
+                .iconst => |v| v != 0,
+                .lconst => |v| v != 0,
+                else => false,
+            }),
+            .new_array, .get_field, .put_field, .array_load, .array_store, .array_length, .check_cast, .throw => true,
+            .new_object => |new| c.initThrows(new.init),
+            .get_static, .put_static => |field| c.initThrows(field.init),
+            .call => |call| call.throws() or c.initThrows(call.init) or c.callThrows(c.targetOf(call)),
+            else => false,
+        };
+    }
+
+    fn initThrows(c: Context, init: ?bytecode.Init) bool {
+        return if (init) |it| c.inits[it.index] else false;
+    }
+};
+
+fn divides(bin: anytype) bool {
+    return (bin.op == .div or bin.op == .rem) and (bin.ty == .int or bin.ty == .long);
+}
+
+fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Context {
+    if (!loaded.catches) return .{ .selectors = loaded.selectors };
+    const methods = try arena.alloc(bool, loaded.methods.len);
+    const inits = try arena.alloc(bool, loaded.inits.len);
+    @memset(methods, false);
+    @memset(inits, false);
+    const context: Context = .{ .selectors = loaded.selectors, .catches = true, .methods = methods, .inits = inits };
+    var changed = true;
+    while (changed) {
+        changed = false;
+        // A method is found after the first one that calls it.
+        var n = methods.len;
+        while (n > 0) {
+            n -= 1;
+            if (methods[n]) continue;
+            const insts = loaded.methods[n].insts;
+            for (0..insts.len) |i| {
+                if (context.throws(insts, i)) break;
+            } else continue;
+            methods[n] = true;
+            changed = true;
+        }
+        for (loaded.inits, inits) |init, *throws| {
+            if (throws.*) continue;
+            if (init.clinit) |clinit| throws.* = methods[clinit];
+            for (init.before) |other| throws.* = throws.* or inits[other];
+            if (throws.*) changed = true;
+        }
+    }
+    return context;
+}
 
 pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
     const methods = loaded.methods;
     const funcs = try arena.alloc(Func, methods.len);
     var main_func: ?usize = null;
+    const context = try contextOf(arena, loaded);
     for (methods, 0..) |m, i| {
         if (isMain(m)) main_func = i;
-        funcs[i] = try lowerFunc(arena, m, loaded.selectors);
+        funcs[i] = try lowerFunc(arena, m, context);
     }
     return .{
         .funcs = funcs,
@@ -210,6 +354,8 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .weak = loaded.weak,
         .inits = loaded.inits,
         .main_init = loaded.main_init,
+        .thrown = loaded.thrown,
+        .catches = loaded.catches,
     };
 }
 
@@ -218,7 +364,7 @@ fn isMain(m: program.VerifiedMethod) bool {
         std.mem.eql(u8, m.descriptor, classfile.main_descriptor);
 }
 
-fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []const program.Selector) LowerError!Func {
+fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context) LowerError!Func {
     const insts = method.insts;
     if (insts.len == 0) return error.BadIr;
     const nlocals = insts[0].locals.len;
@@ -240,7 +386,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
         const last = insts[end - 1];
         var edges: std.ArrayList(usize) = .empty;
         switch (last.op) {
-            .ret, .ret_value => {},
+            .ret, .ret_value, .throw => {},
             .goto => |target| try edges.append(arena, try blockStarting(insts, starts.items, target)),
             .branch => |b| {
                 if (bi + 1 >= blocks_n) return error.BadIr;
@@ -283,6 +429,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
     // Blocks on edges, and the predecessors that they replace.
     var added: std.ArrayList(Block) = .empty;
     var moved: std.ArrayList(struct { block: usize, place: usize, pred: usize }) = .empty;
+    const exits = try arena.alloc([]const Exit, blocks_n);
 
     for (starts.items, 0..) |start, bi| {
         const entry = insts[start];
@@ -298,9 +445,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     continue;
                 };
                 const dst = try addVal(&vals, arena, .inst);
-                const incoming = try arena.alloc(?Value, preds[bi].items.len);
-                @memset(incoming, null);
-                try phis[bi].append(arena, .{ .dst = dst, .ty = prim, .incoming = incoming });
+                try phis[bi].append(arena, .{ .dst = dst, .ty = prim, .incoming = &.{} });
                 slot.* = .{ .v = dst, .count = if (prim == .ref) .own else .none };
             }
         }
@@ -308,6 +453,17 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
 
     const locals = try arena.alloc(Slot, nlocals);
     var stack: std.ArrayList(Slot) = .empty;
+    var ways: Ways = .{
+        .arena = arena,
+        .catches = context.catches,
+        .insts = insts,
+        .starts = starts.items,
+        .vals = &vals,
+        .preds = preds,
+        .added = &added,
+        .locals = locals,
+        .stack = &stack,
+    };
 
     for (starts.items, 0..) |start, bi| {
         const end = if (bi + 1 < starts.items.len) starts.items[bi + 1] else insts.len;
@@ -317,8 +473,10 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
         for (local_phi[bi], 0..) |phi, slot| locals[slot] = phi;
         for (stack_phi[bi]) |phi| try stack.append(arena, phi);
 
+        ways.enter(bi, &effects[bi]);
         var stopped = false;
-        for (insts[start..end]) |in| {
+        for (insts[start..end], start..) |in, at| {
+            ways.handlers = in.handlers;
             switch (in.op) {
                 .nop => {},
                 .iconst => |v| try push(&stack, arena, try addVal(&vals, arena, .{ .iconst = v })),
@@ -351,10 +509,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     }
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .new_array = .{ .dst = dst, .type = new.index, .sizes = sizes } });
+                    try ways.exit(&.{});
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .new_object => |new| {
-                    if (new.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    if (context.needs(new.init)) |init| try ways.init(context, init, &.{});
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .new_object = .{ .dst = dst, .class = new.index } });
                     try stack.append(arena, .{ .v = dst, .count = .own });
@@ -365,12 +524,14 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const dst = try addVal(&vals, arena, .inst);
                     if (field.weak) |weak| {
                         try effects[bi].append(arena, .{ .weak_load = .{ .dst = dst, .object = object.v.?, .offset = field.offset, .message = messages.items.len, .field = weak } });
+                        try ways.exit(&.{object});
                         try messages.append(arena, field.message);
                         try stack.append(arena, .{ .v = dst, .count = .own });
                         try counts.drop(object);
                         continue;
                     }
                     try effects[bi].append(arena, .{ .field_load = .{ .dst = dst, .elem = elem, .object = object.v.?, .offset = field.offset, .message = messages.items.len } });
+                    try ways.exit(&.{object});
                     try messages.append(arena, field.message);
                     try counts.pushLoaded(elem, dst);
                     try counts.drop(object);
@@ -381,6 +542,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                         const held = try popSlot(&stack);
                         const object = try popSlot(&stack);
                         try effects[bi].append(arena, .{ .weak_store = .{ .object = object.v.?, .offset = field.offset, .arg = held.v orelse 0, .message = messages.items.len } });
+                        try ways.exit(&.{ held, object });
                         try messages.append(arena, field.message);
                         try counts.drop(held);
                         try counts.drop(object);
@@ -390,6 +552,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const old: ?Value = if (elem == .ref) try addVal(&vals, arena, .inst) else null;
                     const object = try popSlot(&stack);
                     try effects[bi].append(arena, .{ .field_store = .{ .elem = elem, .object = object.v.?, .offset = field.offset, .arg = arg, .message = messages.items.len, .old = old } });
+                    try ways.exit(&.{ .{ .v = arg, .count = if (elem == .ref) .own else .none }, object });
                     try messages.append(arena, field.message);
                     if (old) |v| try effects[bi].append(arena, .{ .release = v });
                     try counts.drop(object);
@@ -399,6 +562,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const array = try popSlot(&stack);
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .array_load = .{ .dst = dst, .elem = access.elem, .array = array.v.?, .index = index, .message = messages.items.len } });
+                    try ways.exit(&.{array});
                     try messages.append(arena, access.message);
                     try counts.pushLoaded(access.elem, dst);
                     try counts.drop(array);
@@ -409,13 +573,17 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
                     try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .check = access.check, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
+                    try ways.exit(&.{ .{ .v = arg, .count = if (access.elem == .ref) .own else .none }, array });
                     try messages.append(arena, access.message);
                     if (old) |v| try effects[bi].append(arena, .{ .release = v });
                     try counts.drop(array);
                 },
                 .check_cast => |cast| {
                     const slot = stack.items[stack.items.len - 1];
-                    if (slot.v) |v| try effects[bi].append(arena, .{ .check_cast = .{ .object = v, .index = cast.index } });
+                    if (slot.v) |v| {
+                        try effects[bi].append(arena, .{ .check_cast = .{ .object = v, .index = cast.index } });
+                        try ways.exit(&.{});
+                    }
                 },
                 .instance_of => |cast| {
                     const object = try popSlot(&stack);
@@ -428,6 +596,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     const array = try popSlot(&stack);
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .array_length = .{ .dst = dst, .array = array.v.?, .message = messages.items.len } });
+                    try ways.exit(&.{array});
                     try messages.append(arena, access.message);
                     try counts.drop(array);
                     try push(&stack, arena, dst);
@@ -454,6 +623,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     }
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .bin = .{ .dst = dst, .op = bin.op, .ty = bin.ty, .lhs = lhs, .rhs = rhs } });
+                    if (context.throws(insts, at)) try ways.exit(&.{});
                     try pushPrim(&stack, arena, bin.ty, dst);
                 },
                 .neg => |ty| {
@@ -495,7 +665,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                 .narrow => |to| try push(&stack, arena, try narrow(&vals, &effects[bi], arena, try pop(&stack), to)),
                 .push_out => try push(&stack, arena, try addVal(&vals, arena, .{ .stand_in = .out })),
                 .get_static => |field| {
-                    if (field.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    if (context.needs(field.init)) |init| try ways.init(context, init, &.{});
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .get_static = .{ .dst = dst, .ty = field.prim(), .field = field.index } });
                     if (field.prim() == .ref) {
@@ -507,7 +677,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     if (field.prim() == .ref) {
                         var new = try popSlot(&stack);
                         const arg = try counts.own(&new);
-                        if (field.init) |init| try effects[bi].append(arena, .{ .init = init });
+                        if (context.needs(field.init)) |init| try ways.init(context, init, &.{new});
                         const old = try addVal(&vals, arena, .inst);
                         try effects[bi].append(arena, .{ .get_static = .{ .dst = old, .ty = .ref, .field = field.index } });
                         try effects[bi].append(arena, .{ .put_static = .{ .ty = .ref, .field = field.index, .arg = arg } });
@@ -516,7 +686,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     }
                     var arg = try popPrim(&stack, field.prim());
                     if (bytecode.Narrow.ofResult(field.descriptor)) |to| arg = try narrow(&vals, &effects[bi], arena, arg, to);
-                    if (field.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    if (context.needs(field.init)) |init| try ways.init(context, init, &.{});
                     try effects[bi].append(arena, .{ .put_static = .{ .ty = field.prim(), .field = field.index, .arg = arg } });
                 },
                 .println => |ty| {
@@ -527,27 +697,30 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                 .call => |c| {
                     const types = try paramsOf(arena, c.receiver(), c.descriptor);
                     const args = try arena.alloc(Value, types.len);
+                    const popped = try arena.alloc(Slot, types.len);
                     var n = types.len;
                     while (n > 0) {
                         n -= 1;
                         if (types[n] == .ref) {
                             var arg = try popSlot(&stack);
                             args[n] = try counts.own(&arg);
-                        } else args[n] = try popPrim(&stack, types[n]);
+                            popped[n] = arg;
+                        } else {
+                            args[n] = try popPrim(&stack, types[n]);
+                            popped[n] = .{};
+                        }
                     }
-                    if (c.init) |init| try effects[bi].append(arena, .{ .init = init });
+                    if (context.needs(c.init)) |init| try ways.init(context, init, popped);
                     const result = bytecode.resultOf(c.descriptor);
                     const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
-                    const target: Target = switch (c.target) {
-                        .method => |func| .{ .func = func },
-                        .selector => |i| selectors[i].target,
-                    };
-                    var message: ?usize = null;
+                    const target = context.targetOf(c);
                     if (c.throws()) {
-                        message = messages.items.len;
+                        try effects[bi].append(arena, .{ .check_null = .{ .object = args[0], .message = messages.items.len } });
+                        try ways.exit(popped);
                         try messages.append(arena, c.message);
                     }
-                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args, .message = message } });
+                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args } });
+                    if (context.catches and context.callThrows(target)) try ways.exit(&.{});
                     if (result) |ty| {
                         if (ty == .ref) try stack.append(arena, .{ .v = dst, .count = .own }) else try pushPrim(&stack, arena, ty, dst.?);
                     }
@@ -593,6 +766,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     } };
                     stopped = true;
                 },
+                .throw => |throw| {
+                    var object = try popSlot(&stack);
+                    terms[bi] = .{ .throw = .{ .object = try counts.own(&object), .message = messages.items.len } };
+                    try messages.append(arena, throw.message);
+                    try ways.throw(object.v.?);
+                    // The way out releases the rest.
+                    stack.clearRetainingCapacity();
+                    @memset(locals, .{});
+                    stopped = true;
+                },
                 .ret => {
                     terms[bi] = .ret;
                     try counts.leave();
@@ -617,6 +800,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
             }
         }
         if (!stopped) terms[bi] = .{ .jump = bi + 1 };
+        exits[bi] = ways.exits.items;
+        ways.exits = .empty;
         for (stack.items) |*slot| _ = try counts.own(slot);
         end_locals[bi] = try arena.dupe(Slot, locals);
         end_stack[bi] = try arena.dupe(Slot, stack.items);
@@ -637,7 +822,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
             }
             const new = blocks_n + added.items.len;
             try added.append(arena, .{
-                .at = @intCast(std.math.maxInt(u16) + 1 + added.items.len),
+                .at = labelOfAdded(added.items.len),
                 .preds = try arena.dupe(usize, &.{bi}),
                 .phis = &.{},
                 .effects = dropped.items,
@@ -675,19 +860,27 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
     // Phi operands are the predecessor's values at the matching local or stack slot.
     for (starts.items, 0..) |start, bi| {
         const entry = insts[start];
+        for (phis[bi].items) |*phi| {
+            phi.incoming = try arena.alloc(?Value, preds[bi].items.len);
+            @memset(phi.incoming, null);
+        }
         for (preds[bi].items, 0..) |pred, pi| {
+            // From the exit of an instruction that a handler covers.
+            const caught = if (pred != entry_pred and pred >= blocks_n) ways.states.get(pred) orelse return error.BadIr else null;
             var phi_i: usize = 0;
             for (entry.locals, 0..) |ty, slot| {
                 if (valueTy(ty) == null) continue;
-                const from = if (pred == entry_pred) entry_locals else end_locals[pred];
+                const from = if (pred == entry_pred) entry_locals else if (caught) |state| state.locals else end_locals[pred];
                 const v = from[slot].v orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
                 phi_i += 1;
             }
             for (entry.stack, 0..) |ty, slot| {
                 if (valueTy(ty) == null) continue;
-                if (pred == entry_pred or slot >= end_stack[pred].len) return error.BadIr;
-                const v = end_stack[pred][slot].v orelse return error.BadIr;
+                if (pred == entry_pred) return error.BadIr;
+                const from = if (caught) |state| state.stack else end_stack[pred];
+                if (slot >= from.len) return error.BadIr;
+                const v = from[slot].v orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
                 phi_i += 1;
             }
@@ -706,8 +899,10 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
             .phis = phis[bi].items,
             .effects = effects[bi].items,
             .term = terms[bi],
+            .exits = exits[bi],
         };
     }
+    for (ways.sources.items) |source| out_blocks[source.block].exception.?.from = source.from.items;
     return .{
         .class_name = method.class_name,
         .method_name = method.method_name,
@@ -719,6 +914,166 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
         .messages = messages.items,
         .unused_params = unused_params.items,
     };
+}
+
+/// The label of the block with this index among those that are not in the
+/// bytecode.
+fn labelOfAdded(index: usize) u32 {
+    return @intCast(std.math.maxInt(u16) + 1 + index);
+}
+
+/// The ways that exceptions take out of the instructions.
+const Ways = struct {
+    arena: Allocator,
+    catches: bool,
+    insts: []const bytecode.Inst,
+    starts: []const usize,
+    vals: *std.ArrayList(Val),
+    preds: []std.ArrayList(usize),
+    added: *std.ArrayList(Block),
+    locals: []const Slot,
+    stack: *const std.ArrayList(Slot),
+    /// Where the values of the phis in a handler come from, by the block that
+    /// leads to it.
+    states: std.AutoHashMapUnmanaged(usize, struct { locals: []const Slot, stack: []const Slot }) = .empty,
+    sources: std.ArrayList(struct { block: usize, from: std.ArrayList(Source) }) = .empty,
+    /// The one that ends the program: an index into `sources`.
+    uncaught: ?usize = null,
+
+    /// Of the instruction.
+    handlers: []const *bytecode.Handler = &.{},
+    /// Of the block in the bytecode.
+    block: usize = 0,
+    effects: *std.ArrayList(Effect) = undefined,
+    exits: std.ArrayList(Exit) = .empty,
+    checks: usize = 0,
+    known: std.ArrayList(Way) = .empty,
+
+    const Way = struct { source: usize, handlers: []const *bytecode.Handler, locals: []const Slot, owned: []const Value };
+
+    fn enter(w: *Ways, block: usize, effects: *std.ArrayList(Effect)) void {
+        w.block = block;
+        w.effects = effects;
+        w.checks = 0;
+        w.known.clearRetainingCapacity();
+    }
+
+    fn init(w: *Ways, context: Context, index: usize, popped: []const Slot) LowerError!void {
+        try w.effects.append(w.arena, .{ .init = index });
+        if (context.catches and context.inits[index]) try w.exit(popped);
+    }
+
+    /// The last effect can throw. `popped` are the slots that it has taken from
+    /// the stack.
+    fn exit(w: *Ways, popped: []const Slot) LowerError!void {
+        const effect = w.effects.items.len - 1;
+        const source = &w.sources.items[try w.find(popped)];
+        for (0..w.effects.items[effect].checks()) |_| {
+            try source.from.append(w.arena, .{ .block = w.block, .check = w.checks });
+            w.checks += 1;
+        }
+        try w.exits.append(w.arena, .{ .effect = effect, .block = source.block });
+    }
+
+    /// The terminator throws this object.
+    fn throw(w: *Ways, object: Value) LowerError!void {
+        const source = &w.sources.items[try w.find(&.{})];
+        try source.from.append(w.arena, .{ .block = w.block, .check = w.checks });
+        try source.from.append(w.arena, .{ .block = w.block, .check = w.checks, .object = object });
+        try w.exits.append(w.arena, .{ .effect = w.effects.items.len, .block = source.block });
+    }
+
+    /// The block for an exception here, as an index into `sources`.
+    fn find(w: *Ways, popped: []const Slot) LowerError!usize {
+        if (!w.catches) {
+            if (w.uncaught) |known| return known;
+            const exception = try addVal(w.vals, w.arena, .inst);
+            const block = try w.add(.{ .uncaught = exception });
+            w.uncaught = try w.addSource(block, exception);
+            return w.uncaught.?;
+        }
+        var owned: std.ArrayList(Value) = .empty;
+        for ([_][]const Slot{ w.stack.items, popped }) |slots| {
+            for (slots) |slot| if (slot.count == .own) try owned.append(w.arena, slot.v.?);
+        }
+        // Most differ from the one before only in the stack, if at all.
+        const recent = w.known.items[w.known.items.len -| 4..];
+        for (recent) |way| {
+            if (way.handlers.ptr == w.handlers.ptr and way.handlers.len == w.handlers.len and
+                std.mem.eql(Value, way.owned, owned.items) and sameSlots(way.locals, w.locals)) return way.source;
+        }
+        const locals = if (recent.len != 0 and sameSlots(recent[recent.len - 1].locals, w.locals))
+            recent[recent.len - 1].locals
+        else
+            try w.arena.dupe(Slot, w.locals);
+        const source = try w.build(owned.items, locals);
+        try w.known.append(w.arena, .{ .source = source, .handlers = w.handlers, .locals = locals, .owned = owned.items });
+        return source;
+    }
+
+    fn build(w: *Ways, owned: []const Value, locals: []const Slot) LowerError!usize {
+        const exception = try addVal(w.vals, w.arena, .inst);
+        var at = try w.add(undefined);
+        const source = try w.addSource(at, exception);
+        var effects: std.ArrayList(Effect) = .empty;
+        for (owned) |v| try effects.append(w.arena, .{ .release = v });
+        for (w.handlers) |handler| {
+            // One that catches everything.
+            const index = handler.index orelse {
+                try w.take(at, &effects, handler, locals, exception);
+                return source;
+            };
+            const is = try addVal(w.vals, w.arena, .inst);
+            try effects.append(w.arena, .{ .instance_of = .{ .dst = is, .object = exception, .index = index } });
+            const taken = try w.add(undefined);
+            const next = try w.add(undefined);
+            const tests = w.blockAt(at);
+            tests.effects = effects.items;
+            tests.term = .{ .branch = .{ .cond = .ne, .lhs = is, .rhs = null, .then_block = taken, .else_block = next } };
+            effects = .empty;
+            try w.take(taken, &effects, handler, locals, exception);
+            effects = .empty;
+            at = next;
+        }
+        for (locals) |slot| if (slot.count == .own) try effects.append(w.arena, .{ .release = slot.v.? });
+        w.blockAt(at).effects = effects.items;
+        w.blockAt(at).term = .{ .unwind = exception };
+        return source;
+    }
+
+    /// Goes from block `at` to the handler. Its frame may drop locals.
+    fn take(w: *Ways, at: usize, effects: *std.ArrayList(Effect), handler: *const bytecode.Handler, locals: []const Slot, exception: Value) LowerError!void {
+        const to = try blockStarting(w.insts, w.starts, handler.target);
+        const entry = w.insts[w.starts[to]];
+        for (locals, entry.locals) |slot, ty| {
+            if (slot.count == .own and valueTy(ty) == null) try effects.append(w.arena, .{ .release = slot.v.? });
+        }
+        w.blockAt(at).effects = effects.items;
+        w.blockAt(at).term = .{ .jump = to };
+        try w.preds[to].append(w.arena, at);
+        try w.states.put(w.arena, at, .{ .locals = locals, .stack = try w.arena.dupe(Slot, &.{.{ .v = exception, .count = .own }}) });
+    }
+
+    fn add(w: *Ways, term: Term) LowerError!usize {
+        const index = w.added.items.len;
+        try w.added.append(w.arena, .{ .at = labelOfAdded(index), .preds = &.{}, .phis = &.{}, .effects = &.{}, .term = term, .cold = true });
+        return w.starts.len + index;
+    }
+
+    fn blockAt(w: *Ways, index: usize) *Block {
+        return &w.added.items[index - w.starts.len];
+    }
+
+    fn addSource(w: *Ways, block: usize, exception: Value) LowerError!usize {
+        w.blockAt(block).exception = .{ .dst = exception, .from = &.{} };
+        try w.sources.append(w.arena, .{ .block = block, .from = .empty });
+        return w.sources.items.len - 1;
+    }
+};
+
+fn sameSlots(a: []const Slot, b: []const Slot) bool {
+    for (a, b) |x, y| if (x.v != y.v or x.count != y.count) return false;
+    return true;
 }
 
 /// Keeps the counts right while a block is lowered.
@@ -890,7 +1245,7 @@ test "java shift is masked before it reaches LLVM" {
     defer arena.deinit();
     // No main: lowerFunc is reached through lower, which requires main.
     // Build the function directly.
-    const f = try lowerFunc(arena.allocator(), methods[0], &.{});
+    const f = try lowerFunc(arena.allocator(), methods[0], .{});
     const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
     var w: std.Io.Writer.Allocating = .init(t.allocator);
     defer w.deinit();
@@ -931,7 +1286,7 @@ test "double arithmetic and conversions use the LLVM operations with Java result
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
+        const f = try lowerFunc(arena.allocator(), methods[0], .{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
@@ -980,13 +1335,13 @@ test "float operations stay in single precision with Java results" {
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
+        const f = try lowerFunc(arena.allocator(), methods[0], .{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
         try @import("llvm_emit.zig").emit(&ir, &w.writer);
         try t.expect(std.mem.indexOf(u8, w.written(), case[1]) != null);
-        try t.expect(std.mem.indexOf(u8, w.written(), "define float @zjar_f0(float %a0)") != null);
+        try t.expect(std.mem.indexOf(u8, w.written(), "define internal float @zjar_f0(float %a0)") != null);
     }
 }
 
@@ -1016,7 +1371,7 @@ test "double division and comparisons keep the Java results" {
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
+        const f = try lowerFunc(arena.allocator(), methods[0], .{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
@@ -1029,7 +1384,7 @@ test "double division and comparisons keep the Java results" {
     }
 }
 fn emitOne(arena: Allocator, m: program.VerifiedMethod, out: *std.Io.Writer.Allocating) ![]const u8 {
-    const f = try lowerFunc(arena, m, &.{});
+    const f = try lowerFunc(arena, m, .{});
     const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
     try @import("llvm_emit.zig").emit(&ir, &out.writer);
     return out.written();
@@ -1124,7 +1479,7 @@ fn lowerOne(arena: Allocator, descriptor: []const u8, insts: []const bytecode.In
         .descriptor = descriptor,
         .insts = insts,
     };
-    return lowerFunc(arena, m, &.{});
+    return lowerFunc(arena, m, .{});
 }
 
 /// Checks the retains and releases of a method, in the order of its blocks.
@@ -1163,12 +1518,13 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
         }, &out);
         const name = if (op == .div) "sdiv" else "srem";
         const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v1, 0").?;
-        const branch = std.mem.indexOf(u8, text, "label %div0").?;
+        const branch = std.mem.indexOf(u8, text, "br i1 %b0.c0, label %b0.f0, label %b0.k0\n").?;
         const divisor = std.mem.indexOf(u8, text, "select i1 %v2.m1, i64 1, i64 %v1").?;
         const instr = std.mem.indexOf(u8, text, name).?;
         try t.expect(zero < branch and branch < divisor and divisor < instr);
         try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v0, %v2.d", .{name})) != null);
-        try t.expect(std.mem.indexOf(u8, text, "div0:\n  call void @zjar_uncaught_div_by_zero()\n  unreachable") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero()\n  br label %b65536\nb0.k0:\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3)\n  unreachable\n") != null);
         try t.expect(std.mem.indexOf(u8, text, "noreturn") != null);
     }
 }
@@ -1199,6 +1555,6 @@ test "a phi after a division names the block part that branches" {
     }, &out);
     const join = std.mem.indexOf(u8, text, "b7:\n").?;
     const phi_line = text[join..][0 .. std.mem.indexOfScalar(u8, text[join + 4 ..], '\n').? + 4];
-    try t.expect(std.mem.indexOf(u8, phi_line, ".ok ]") != null);
+    try t.expect(std.mem.indexOf(u8, phi_line, "%b0.k0 ]") != null);
     try t.expect(std.mem.indexOf(u8, phi_line, "%b0 ]") == null);
 }

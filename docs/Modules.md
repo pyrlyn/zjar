@@ -63,6 +63,12 @@ decides which method signatures are in the subset. It depends on `classfile.zig`
 `addMessages` follows which instruction pushed each stack slot of a verified method and names what
 it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
+### library.zig
+
+[src/library.zig](../src/library.zig) lists the exception classes of `java.base` that a program
+can use ([[support#Exceptions]]) and makes a class file for each. `Thrown` names those that the
+machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
+
 ### program.zig
 
 [src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
@@ -72,14 +78,14 @@ tables of the classes it makes objects of (`Class`), and where a virtual call fi
 (`Selector`, [[support#Method calls]]). It resolves methods and fields
 in the same JAR, checks access and superclasses, reads the ownership file, refuses classes whose objects could form a cycle that it does not answer ([[arc-weak-policy]]), and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
-`zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
+`zip.zig`, `classfile.zig`, `bytecode.zig`, `library.zig` and `diagnostic.zig`.
 
 ### lower.zig
 
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
 explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a load borrows the
-reference of its local, and a retain is added only where a reference stays. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]). Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
@@ -151,6 +157,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
+| `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |

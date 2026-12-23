@@ -225,6 +225,7 @@ test {
     _ = @import("opcode.zig");
     _ = @import("bytecode.zig");
     _ = @import("program.zig");
+    _ = @import("library.zig");
     _ = @import("lower.zig");
     _ = @import("text.zig");
     _ = @import("diagnostic.zig");

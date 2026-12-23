@@ -39,6 +39,9 @@ static void *field, *table, *empty, *kept;
 void **const zjar_roots[] = {&field, &table, &empty, &kept};
 const int64_t zjar_root_count = 4;
 
+// Nothing here throws.
+const struct type *const zjar_thrown_types[8] = {NULL};
+
 static struct object *new_sub(void *inherited, void *own) {
     struct object *made = zjar_new_object(&sub);
     ((void **)made)[2] = inherited;

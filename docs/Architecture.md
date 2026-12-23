@@ -67,9 +67,12 @@ stdout when inspection fails.
 - **Java semantics are defined before LLVM sees the code.** Arithmetic wraps and is emitted
   without `nsw` or `nuw`. Shift counts are masked with 31 or 63 in the IR. Floating-point
   instructions carry no fast-math flags. `sdiv` and `srem` never receive a zero divisor or
-  `MIN_VALUE / -1`: a zero divisor branches to a block that ends the program as an uncaught
-  `ArithmeticException` would, and a divisor of -1 is handled without dividing. The details are
-  in [[support#Division]] and [[support#Floating point]].
+  `MIN_VALUE / -1`: a zero divisor throws, and a divisor of -1 is handled without dividing. The
+  details are in [[support#Division]] and [[support#Floating point]].
+- **An exception is a value.** Each check that fails jumps to a block that releases what the
+  frame holds and goes to a handler or returns the exception to the caller, next to the result.
+  There are no landing pads and no unwind tables. A program without a handler has none of this:
+  its first exception ends it ([[support#Exceptions]]).
 - **Method parameters enter through a block of their own.** Bytecode may branch back to offset
   0, and an LLVM entry block must not have predecessors.
 - **The toolchain is the Zig that built zjar.** `build.zig` records the path of the Zig
@@ -89,7 +92,8 @@ stdout when inspection fails.
 There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
 into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
 print functions behind `println`, with the digits of Java 17 for `float` and `double`, and the
-functions that make and free objects and arrays and that report an uncaught exception and exit with status 1.
+functions that make and free objects and arrays, that make the exceptions of failed checks, and
+that report an uncaught exception and exit with status 1.
 Counting references and checking an array access are small functions in the emitted LLVM IR, so
 that LLVM can inline them. The fixture tests check that the executable links only `libSystem`.
 

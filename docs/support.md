@@ -46,7 +46,7 @@ The entry point is the `main` that `java -jar` runs: the public `main(String[])`
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An uncaught exception prints only the first line of the JVM's report, without the stack trace ([Division](#division), [Arrays](#arrays), [Objects](#objects)). The memory for objects has no limit of its own, such as `-Xmx`.
+Differences from the JVM: program arguments are ignored, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ## Instructions
 
@@ -248,9 +248,10 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x55` | `castore` | see [Arrays](#arrays) |
 | `0x56` | `sastore` | see [Arrays](#arrays) |
 | `0xbc` | `newarray` | see [Arrays](#arrays) |
-| `0xbd` | `anewarray` | see [Arrays](#arrays); only for arrays of primitive types |
-| `0xc5` | `multianewarray` | see [Arrays](#arrays); only for arrays of primitive types |
+| `0xbd` | `anewarray` | see [Arrays](#arrays) |
+| `0xc5` | `multianewarray` | see [Arrays](#arrays) |
 | `0xbe` | `arraylength` | see [Arrays](#arrays) |
+| `0xbf` | `athrow` | see [Exceptions](#exceptions) |
 | `0xb0` | `areturn` | |
 | `0xa5` | `if_acmpeq` | |
 | `0xa6` | `if_acmpne` | |
@@ -287,7 +288,7 @@ A class is initialized when `new` first makes an object of it, when `getstatic`,
 
 The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
 
-An exception in an initializer ends the program, because no compiled code can catch it. It prints what `java -jar` prints without the stack traces:
+An exception that leaves an initializer becomes the cause of an `ExceptionInInitializerError`. An `Error` leaves it as it is. A [handler](#exceptions) can catch either. The class can never be used after that: each later use throws a `NoClassDefFoundError` that names the class and the first exception, also in the methods of objects that the failed initializer has made. A class whose superclass failed gets the same treatment. Uncaught, the program prints what `java -jar` prints without the stack traces:
 
 ```text
 Exception in thread "main" java.lang.ExceptionInInitializerError
@@ -307,7 +308,7 @@ Arrays of the eight primitive types, of the classes and interfaces in the JAR an
 - `anewarray` and `multianewarray` do not initialize the class. A class that is not accessible is malformed input (`IllegalAccess`).
 - Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
 
-No compiled code can catch these exceptions, as [with a division](#division): the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
+A [handler](#exceptions) can catch these exceptions. If none does, the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
 
 ```text
 Exception in thread "main" java.lang.NullPointerException: Cannot load from int array because "<parameter2>" is null
@@ -328,7 +329,7 @@ The tests are [the array fixtures](../fixtures/arrays/), [the object fixture](..
 - The verifier follows an object from `new` to the end of its constructor (JVMS 4.10.1.4, 4.10.1.9). Before that it cannot be read, stored or passed. A constructor must call another one of its class or its superclass on every path that returns. Before that call it can only set fields that its own class declares.
 - An instance field is resolved and its access checked like a [static](#static-fields-and-initialization) one (JVMS 5.4.3.2, 5.4.4), with the rule for `protected` members of another package (JVMS 4.10.1.8). Only a constructor of its own class can set a `final` field. A constructor must be declared in the class that the instruction names (JVMS 6.5).
 - Fields start as zero or null. `putfield` narrows a value for a `byte`, `char`, `short` or `boolean` field.
-- `getfield` and `putfield` of null throw a `NullPointerException` with the message of Java 17, `Cannot read field "left" because "<local1>.top" is null`. Nothing catches it, [as with an array](#arrays).
+- `getfield` and `putfield` of null throw a `NullPointerException` with the message of Java 17, `Cannot read field "left" because "<local1>.top" is null`.
 - An interface or an abstract class cannot be made. Java throws `InstantiationError` when it runs such a `new`, which `javac` never writes; here it is malformed input (`AbstractClass`).
 
 These are refused:
@@ -386,7 +387,7 @@ The tests are the object fixtures `weak-fields` and `acyclic`, [the wrong declar
 - A method of an interface is selected in the class of the object and its superclasses first. If none of them has it, the default method of the most specific interface runs.
 - `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5). `Interface.super.method()` can name only an interface that the class itself lists (JVMS 4.10.1.9).
 - A static method of an interface is called with `invokestatic` and initializes the interface.
-- The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`. Nothing catches it, [as with an array](#arrays).
+- The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`.
 
 All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
 
@@ -420,7 +421,36 @@ All classes are known when zjar compiles, so each check has a set with one bit f
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
 
-### Division
+### Exceptions
+
+`try`, `catch`, `finally` and `throw` work as in JVMS 2.10 and 6.5 (`athrow`), for the exceptions of a `throw` and for those that instructions throw. The first entry of the method's table that covers the instruction and matches the class wins. If none does, the frame's references are released and the exception goes to the caller.
+
+A program can throw and catch its own subclasses and these classes of `java.base`, each with its constructor without parameters:
+
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
+- `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
+
+The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
+
+An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar` without the stack traces, with the message and the causes:
+
+```text
+Exception in thread "main" java.lang.NoClassDefFoundError: Could not initialize class com.example.Bad
+Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.ArithmeticException: / by zero [in thread "main"]
+```
+
+These are refused:
+
+- Every other method and constructor of the exception classes, such as `getMessage()`, `addSuppressed` and `RuntimeException(String)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
+- A subclass that overrides a method that Java itself calls to make or report an exception: `fillInStackTrace`, `getCause`, `getLocalizedMessage`, `getMessage`, `printStackTrace(PrintStream)` and `toString` (`UnsupportedThrowableMethod`).
+- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
+
+There are no landing pads. If no reachable method has a handler, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+
+The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `catch-*`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
+
+## Division
 
 `idiv`, `irem`, `ldiv` and `lrem` follow JVMS 6.5 for `int` and `long` ([decision, 2026-12-16](../plan.md#12-ownership-and-decision-log)):
 
@@ -428,7 +458,7 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 - `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns 0, without an exception.
 - A zero divisor throws `ArithmeticException`, for division and for remainder.
 
-zjar refuses every method with an exception handler (`UnsupportedExceptionHandler`), so no compiled code can catch that exception: it is always uncaught. The native program then does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
+If no [handler](#exceptions) catches it, the native program does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
 
 ```text
 Exception in thread "main" java.lang.ArithmeticException: / by zero
@@ -438,7 +468,7 @@ Exception in thread "main" java.lang.ArithmeticException: / by zero
 
 The LLVM instructions `sdiv` and `srem` have undefined behavior for a zero divisor and for `MIN_VALUE / -1`, so zjar never gives them either case. It checks for zero first, then divides by 1 when the divisor is -1 and takes the wrapping negation of the dividend (for division) or 0 (for remainder). Both optimization modes run the same checks.
 
-The tests are [the division fixture](../fixtures/ints/division/src/com/example/Main.java) (`MIN_VALUE` with -1, 1, `MIN_VALUE` and `MAX_VALUE`, all sign combinations), [the zero-divisor fixtures](../fixtures/throws/), the `div` and `rem` probes of the generated programs, and [a refused `try`/`catch` around a division](../fixtures/negative/catch-arithmetic/src/com/example/Main.java).
+The tests are [the division fixture](../fixtures/ints/division/src/com/example/Main.java) (`MIN_VALUE` with -1, 1, `MIN_VALUE` and `MAX_VALUE`, all sign combinations), [the zero-divisor fixtures](../fixtures/throws/), the `div` and `rem` probes of the generated programs, and [the handlers around a division](../fixtures/exceptions/arithmetic/src/com/example/Main.java).
 
 ## Errors
 

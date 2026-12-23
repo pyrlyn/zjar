@@ -7,13 +7,18 @@
 //! let LLVM ignore a NaN or the sign of a zero, which Java programs can see.
 //!
 //! `sdiv` and `srem` are undefined in LLVM for a zero divisor and for
-//! `MIN_VALUE / -1`, so neither reaches them. A zero divisor branches to the
-//! function's `div0` block, which ends the program as an uncaught
-//! `ArithmeticException` would; the verifier refuses exception handlers, so
-//! no Java code could catch it. A divisor of -1 divides by 1 instead, and the
-//! result is the wrapping negation of the dividend (for `div`) or 0 (for
-//! `rem`). Each check splits the block; the part after the last check holds
-//! the block's terminator, so phis name that label.
+//! `MIN_VALUE / -1`, so neither reaches them. A zero divisor throws. A divisor
+//! of -1 divides by 1 instead, and the result is the wrapping negation of the
+//! dividend (for `div`) or 0 (for `rem`).
+//!
+//! Each check for something to throw splits its block. A failed check N of the
+//! block `bM` goes to `bM.fN`, which makes the exception `%bM.xN` and jumps to
+//! the block that `lower` chose for it. The code goes on in `bM.kN`, and the
+//! last of these holds the block's terminator, so phis name that label.
+//!
+//! No landing pads: if the program can catch an exception, each function
+//! returns one, or null, next to its result, and the caller checks it. Else a
+//! function returns only its result, and an exception ends the program.
 //!
 //! An object starts with a pointer to its type and its count, 8 bytes each.
 //! In an array the length follows, and the elements start at offset 24. In
@@ -39,16 +44,19 @@ const object_code =
     \\@zjar_args = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\@zjar_out = internal global { ptr, i64 } { ptr null, i64 4611686018427387904 }
     \\
-    \\declare noalias ptr @zjar_new_array(ptr, i32) nounwind
-    \\declare noalias ptr @zjar_new_arrays(ptr, i32, ...) nounwind
-    \\declare noalias ptr @zjar_new_object(ptr) nounwind
+    \\declare noalias nonnull ptr @zjar_new_array(ptr, i32) nounwind
+    \\declare noalias nonnull ptr @zjar_new_arrays(ptr, i32, ...) nounwind
+    \\declare noalias nonnull ptr @zjar_new_object(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
-    \\declare void @zjar_uncaught_null(ptr) noreturn nounwind cold
-    \\declare void @zjar_uncaught_index(i32, i32) noreturn nounwind cold
-    \\declare void @zjar_uncaught_cast(ptr, ptr) noreturn nounwind cold
-    \\declare void @zjar_uncaught_store(ptr) noreturn nounwind cold
+    \\declare void @zjar_uncaught(ptr) noreturn nounwind cold
+    \\declare ptr @zjar_throw_div_by_zero() nounwind cold
+    \\declare ptr @zjar_throw_null(ptr) nounwind cold
+    \\declare ptr @zjar_throw_element(ptr, i32, ptr) nounwind cold
+    \\declare ptr @zjar_throw_size(i32) nounwind cold
+    \\declare ptr @zjar_throw_cast(ptr, ptr) nounwind cold
+    \\declare ptr @zjar_throw_store(ptr) nounwind cold
     \\
     \\define internal void @zjar_retain(ptr %object) {
     \\  %null = icmp eq ptr %object, null
@@ -80,42 +88,30 @@ const object_code =
     \\  ret void
     \\}
     \\
-    \\define internal i32 @zjar_length(ptr %array, ptr %message) {
-    \\  %null = icmp eq ptr %array, null
-    \\  br i1 %null, label %throw, label %some
-    \\some:
+    \\; Never negative: that lets LLVM drop a check of an index that a loop has tested.
+    \\define internal i32 @zjar_length(ptr %array) {
     \\  %at = getelementptr i8, ptr %array, i64 16
-    \\  %length = load i32, ptr %at
+    \\  %length = load i32, ptr %at, !range !{i32 0, i32 -2147483648}
     \\  ret i32 %length
-    \\throw:
-    \\  call void @zjar_uncaught_null(ptr %message)
-    \\  unreachable
     \\}
     \\
-    \\define internal ptr @zjar_field(ptr %object, i64 %offset, ptr %message) {
-    \\  %null = icmp eq ptr %object, null
-    \\  br i1 %null, label %throw, label %some
+    \\define internal i1 @zjar_has_no(ptr %array, i32 %index) {
+    \\  %null = icmp eq ptr %array, null
+    \\  br i1 %null, label %none, label %some
     \\some:
-    \\  %at = getelementptr i8, ptr %object, i64 %offset
-    \\  ret ptr %at
-    \\throw:
-    \\  call void @zjar_uncaught_null(ptr %message)
-    \\  unreachable
+    \\  %length = call i32 @zjar_length(ptr %array)
+    \\  %outside = icmp uge i32 %index, %length
+    \\  ret i1 %outside
+    \\none:
+    \\  ret i1 true
     \\}
     \\
-    \\define internal ptr @zjar_element(ptr %array, i32 %index, i64 %size, ptr %message) {
-    \\  %length = call i32 @zjar_length(ptr %array, ptr %message)
-    \\  %inside = icmp ult i32 %index, %length
-    \\  br i1 %inside, label %some, label %throw
-    \\some:
+    \\define internal ptr @zjar_element(ptr %array, i32 %index, i64 %size) {
     \\  %wide = zext i32 %index to i64
     \\  %offset = mul i64 %wide, %size
     \\  %elements = getelementptr i8, ptr %array, i64 24
     \\  %at = getelementptr i8, ptr %elements, i64 %offset
     \\  ret ptr %at
-    \\throw:
-    \\  call void @zjar_uncaught_index(i32 %index, i32 %length)
-    \\  unreachable
     \\}
     \\
     \\define internal i1 @zjar_is_in(ptr %object, ptr %set) {
@@ -137,19 +133,20 @@ const object_code =
     \\  ret i1 %is
     \\}
     \\
-    \\define internal void @zjar_check_store(ptr %array, ptr %object) {
-    \\  %type = load ptr, ptr %array
-    \\  %at = getelementptr i8, ptr %type, i64 56
-    \\  %set = load ptr, ptr %at
+    \\define internal i1 @zjar_cannot_cast(ptr %object, ptr %set) {
     \\  %null = icmp eq ptr %object, null
     \\  %is = call i1 @zjar_is_in(ptr %object, ptr %set)
     \\  %passes = or i1 %null, %is
-    \\  br i1 %passes, label %done, label %throw
-    \\done:
-    \\  ret void
-    \\throw:
-    \\  call void @zjar_uncaught_store(ptr %object)
-    \\  unreachable
+    \\  %fails = xor i1 %passes, true
+    \\  ret i1 %fails
+    \\}
+    \\
+    \\define internal i1 @zjar_cannot_store(ptr %array, ptr %object) {
+    \\  %type = load ptr, ptr %array
+    \\  %at = getelementptr i8, ptr %type, i64 56
+    \\  %set = load ptr, ptr %at
+    \\  %fails = call i1 @zjar_cannot_cast(ptr %object, ptr %set)
+    \\  ret i1 %fails
     \\}
     \\
     \\
@@ -159,7 +156,6 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target datalayout = \"{s}\"\n", .{datalayout});
     try w.print("target triple = \"{s}\"\n", .{triple});
     try w.writeAll("declare void @zjar_println_int(i32)\ndeclare void @zjar_println_long(i64)\ndeclare void @zjar_println_float(float)\ndeclare void @zjar_println_double(double)\n");
-    try w.writeAll("declare void @zjar_uncaught_div_by_zero() noreturn nounwind cold\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.fields, 0..) |f, i| {
@@ -170,11 +166,27 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll(object_code);
     try emitTypes(ir, w);
     try emitTests(ir, w);
-    if (ir.inits.len != 0) try w.writeAll("@zjar_initializing = external global i32\n");
-    for (ir.inits, 0..) |init, i| try emitInit(w, i, init);
-    for (ir.funcs, 0..) |f, i| try emitFunc(w, i, f);
-    // `main` has no parameters here and returns void.
+    try w.print("@zjar_thrown_types = constant [{d} x ptr] [", .{ir.thrown.len});
+    for (ir.thrown, 0..) |class, i| {
+        if (i != 0) try w.writeAll(", ");
+        if (class) |at| try w.print("ptr @zjar_c{d}", .{at}) else try w.writeAll("ptr null");
+    }
+    try w.writeAll("]\n\n");
+    if (ir.inits.len != 0) {
+        if (ir.catches) {
+            try w.writeAll("declare ptr @zjar_failed(ptr, ptr) nounwind cold\ndeclare ptr @zjar_throw_no_class(ptr, ptr) nounwind cold\n");
+        } else try w.writeAll("@zjar_initializing = external global i32\n");
+    }
+    for (ir.inits, 0..) |init, i| if (ir.catches) try emitCatchingInit(w, i, init) else try emitInit(w, i, init);
+    for (ir.funcs, 0..) |f, i| try emitFunc(w, i, f, ir.catches);
+    // `main` has no parameters here and no result.
     try w.writeAll("define void @zjar_entry() {\nentry:\n");
+    if (ir.catches) {
+        if (ir.main_init) |init| try w.print("  %failed = call ptr @zjar_init{d}()\n  %fails = icmp ne ptr %failed, null\n  br i1 %fails, label %uncaught, label %run\nrun:\n", .{init});
+        try w.print("  %thrown = call ptr @zjar_f{d}()\n  %throws = icmp ne ptr %thrown, null\n  br i1 %throws, label %uncaught, label %done\nuncaught:\n  %exception = phi ptr ", .{ir.main_func});
+        if (ir.main_init != null) try w.writeAll("[ %failed, %entry ], [ %thrown, %run ]") else try w.writeAll("[ %thrown, %entry ]");
+        return w.writeAll("\n  call void @zjar_uncaught(ptr %exception)\n  unreachable\ndone:\n  ret void\n}\n");
+    }
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}()\n", .{init});
     try w.print("  call void @zjar_f{d}()\n  ret void\n}}\n", .{ir.main_func});
 }
@@ -250,28 +262,13 @@ fn emitTests(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
             while (rest.len != 0 and rest[0] / 8 == byte) : (rest = rest[1..]) bits |= @as(u8, 1) << @intCast(rest[0] % 8);
             try w.print("{s}i8 {d}", .{ if (byte == 0) "" else ", ", bits });
         }
-        try w.print(
-            \\]
-            \\define internal void @zjar_cast{d}(ptr %object) {{
-            \\  %null = icmp eq ptr %object, null
-            \\  %is = call i1 @zjar_is_in(ptr %object, ptr @zjar_xs{d})
-            \\  %passes = or i1 %null, %is
-            \\  br i1 %passes, label %done, label %throw
-            \\done:
-            \\  ret void
-            \\throw:
-            \\  call void @zjar_uncaught_cast(ptr %object, ptr @zjar_xn{d})
-            \\  unreachable
-            \\}}
-            \\
-            \\
-        , .{ i, i, i });
+        try w.writeAll("]\n\n");
     }
 }
 
 /// Initializes a class (JVMS 5.5). The mark is set first, so code that the
 /// initializer reaches goes on with the class as it is, as in the JVM when
-/// the same thread is already initializing it. There is no failed state: an
+/// the same thread is already initializing it. If nothing can catch it, an
 /// exception ends the program. The runtime reports one that is thrown while
 /// `zjar_initializing` is not 0 as an `ExceptionInInitializerError`.
 fn emitInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.Io.Writer.Error!void {
@@ -284,6 +281,52 @@ fn emitInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.Io.Wri
         try w.print("  store i32 %deeper, ptr @zjar_initializing\n  call void @zjar_f{d}()\n  store i32 %depth, ptr @zjar_initializing\n", .{func});
     }
     try w.writeAll("  br label %done\ndone:\n  ret void\n}\n\n");
+}
+
+/// The same if the program can catch what this throws. After that the class is
+/// not ready any more, and `@zjar_failureN` tells why. Each later use throws a
+/// `NoClassDefFoundError` (step 5).
+fn emitCatchingInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.Io.Writer.Error!void {
+    try w.print("; initializes {f}\n@zjar_in{d} = private constant [{d} x i8] ", .{ safe(init.class_name), index, init.class_name.len + 1 });
+    try writeText(w, init.class_name);
+    try w.print("@zjar_ready{d} = internal global i1 false\n@zjar_failure{d} = internal global ptr null\n", .{ index, index });
+    try w.print(
+        \\define internal ptr @zjar_init{d}() {{
+        \\entry:
+        \\  %ready = load i1, ptr @zjar_ready{d}
+        \\  br i1 %ready, label %done, label %first
+        \\first:
+        \\  %failure = load ptr, ptr @zjar_failure{d}
+        \\  %again = icmp ne ptr %failure, null
+        \\  br i1 %again, label %refuse, label %run
+        \\refuse:
+        \\  %refused = call ptr @zjar_throw_no_class(ptr @zjar_in{d}, ptr %failure)
+        \\  ret ptr %refused
+        \\run:
+        \\  store i1 true, ptr @zjar_ready{d}
+        \\  br label %r0
+        \\
+    , .{ index, index, index, index, index });
+    const steps = init.before.len + @intFromBool(init.clinit != null);
+    for (0..steps) |i| {
+        try w.print("r{d}:\n  %x{d} = call ptr @zjar_", .{ i, i });
+        if (i < init.before.len) try w.print("init{d}", .{init.before[i]}) else try w.print("f{d}", .{init.clinit.?});
+        try w.print("()\n  %fails{d} = icmp ne ptr %x{d}, null\n  br i1 %fails{d}, label %failed, label %r{d}\n", .{ i, i, i, i + 1 });
+    }
+    try w.print("r{d}:\n  br label %done\nfailed:\n", .{steps});
+    try w.writeAll("  %x = phi ptr");
+    for (0..steps) |i| try w.print("{s} [ %x{d}, %r{d} ]", .{ if (i == 0) "" else ",", i, i });
+    try w.writeAll("\n");
+    try w.print(
+        \\  store i1 false, ptr @zjar_ready{d}
+        \\  %thrown = call ptr @zjar_failed(ptr %x, ptr @zjar_failure{d})
+        \\  ret ptr %thrown
+        \\done:
+        \\  ret ptr null
+        \\}}
+        \\
+        \\
+    , .{ index, index });
 }
 
 fn tyName(ty: ?bytecode.Prim) []const u8 {
@@ -315,16 +358,111 @@ fn isFloating(ty: bytecode.Prim) bool {
     return ty == .float or ty == .double;
 }
 
-fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!void {
+/// The type that a function returns: with `catches`, a result and an
+/// exception, or only an exception if there is no result.
+const Returns = struct {
+    result: ?bytecode.Prim,
+    catches: bool,
+
+    pub fn format(r: Returns, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (!r.catches) return w.writeAll(tyName(r.result));
+        if (r.result == null) return w.writeAll("ptr");
+        try w.print("{{ {s}, ptr }}", .{tyName(r.result)});
+    }
+};
+
+/// The checks of a block, in the order of `Block.exits`.
+const Checks = struct {
+    w: *std.Io.Writer,
+    f: lower.Func,
+    b: lower.Block,
+    n: usize = 0,
+    exit: usize = 0,
+
+    /// Where effect `i` goes when it throws. Null if it cannot.
+    fn of(c: *Checks, i: usize) ?lower.Block {
+        if (c.exit == c.b.exits.len or c.b.exits[c.exit].effect != i) return null;
+        c.exit += 1;
+        return c.f.blocks[c.b.exits[c.exit - 1].block];
+    }
+
+    /// The next thing to write is a condition to fail on, for `br i1`.
+    fn begin(c: *Checks) std.Io.Writer.Error!void {
+        try c.w.print("  %b{d}.c{d} = ", .{ c.b.at, c.n });
+    }
+
+    /// The next thing to write is the call that makes the exception.
+    fn fail(c: *Checks) std.Io.Writer.Error!void {
+        const at = c.b.at;
+        try c.w.print("  br i1 %b{d}.c{d}, label %b{d}.f{d}, label %b{d}.k{d}\nb{d}.f{d}:\n  %b{d}.x{d} = call ptr @zjar_throw_", .{ at, c.n, at, c.n, at, c.n, at, c.n, at, c.n });
+    }
+
+    /// Goes on with the code after the check.
+    fn pass(c: *Checks, to: lower.Block) std.Io.Writer.Error!void {
+        try c.w.print("  br label %b{d}\nb{d}.k{d}:\n", .{ to.at, c.b.at, c.n });
+        c.n += 1;
+    }
+
+    /// The whole check for what a call returned as `%bN.xM`.
+    fn returned(c: *Checks, to: lower.Block) std.Io.Writer.Error!void {
+        const at = c.b.at;
+        try c.begin();
+        try c.w.print("icmp ne ptr %b{d}.x{d}, null\n  br i1 %b{d}.c{d}, label %b{d}.f{d}, label %b{d}.k{d}\nb{d}.f{d}:\n", .{ at, c.n, at, c.n, at, c.n, at, c.n, at, c.n });
+        try c.pass(to);
+    }
+
+    fn notNull(c: *Checks, to: ?lower.Block, index: usize, object: lower.Value, message: usize) std.Io.Writer.Error!void {
+        try c.begin();
+        try c.w.writeAll("icmp eq ptr ");
+        try writeVal(c.w, c.f, object);
+        try c.w.writeAll(", null\n");
+        try c.fail();
+        try c.w.print("null(ptr @zjar_m{d}_{d})\n", .{ index, message });
+        try c.pass(to.?);
+    }
+
+    /// The address of a field, `%eN` for the message N.
+    fn field(c: *Checks, to: ?lower.Block, index: usize, a: anytype) std.Io.Writer.Error!void {
+        try c.notNull(to, index, a.object, a.message);
+        try c.w.print("  %e{d} = getelementptr i8, ptr ", .{a.message});
+        try writeVal(c.w, c.f, a.object);
+        try c.w.print(", i64 {d}\n", .{a.offset});
+    }
+
+    /// The same for an element.
+    fn element(c: *Checks, to: ?lower.Block, index: usize, a: anytype) std.Io.Writer.Error!void {
+        try c.begin();
+        try c.w.writeAll("call i1 @zjar_has_no(ptr ");
+        try writeVal(c.w, c.f, a.array);
+        try c.w.writeAll(", i32 ");
+        try writeVal(c.w, c.f, a.index);
+        try c.w.writeAll(")\n");
+        try c.fail();
+        try c.w.writeAll("element(ptr ");
+        try writeVal(c.w, c.f, a.array);
+        try c.w.writeAll(", i32 ");
+        try writeVal(c.w, c.f, a.index);
+        try c.w.print(", ptr @zjar_m{d}_{d})\n", .{ index, a.message });
+        try c.pass(to.?);
+        try c.w.print("  %e{d} = call ptr @zjar_element(ptr ", .{a.message});
+        try writeVal(c.w, c.f, a.array);
+        try c.w.writeAll(", i32 ");
+        try writeVal(c.w, c.f, a.index);
+        try c.w.print(", i64 {d})\n", .{a.elem.size()});
+    }
+};
+
+fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func, catches: bool) std.Io.Writer.Error!void {
     // Escaped: a line break in a name would end the comment.
     try w.print("; {f}.{f}{f}\n", .{ safe(f.class_name), safe(f.method_name), safe(f.descriptor) });
-    try w.print("define {s} @zjar_f{d}(", .{ tyName(f.result), index });
+    const returns: Returns = .{ .result = f.result, .catches = catches };
+    try w.print("define internal {f} @zjar_f{d}(", .{ returns, index });
     for (f.params, 0..) |ty, p| {
         if (p != 0) try w.writeAll(", ");
         try w.print("{s} %a{d}", .{ tyName(ty), p });
     }
     try w.writeAll(") {\nentry:\n");
-    for (f.unused_params) |v| try emitCount(w, f, "release", v);
+    for (f.unused_params) |v| try emitCount(w, f, "release", v, false);
     try w.print("  br label %b{d}\n", .{f.blocks[0].at});
     for (f.blocks, 0..) |b, bi| {
         try w.print("b{d}:\n", .{b.at});
@@ -344,8 +482,30 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
             }
             try w.writeAll("\n");
         }
-        for (b.effects) |e| switch (e) {
+        if (b.exception) |exception| {
+            try w.print("  %v{d} = phi ptr", .{exception.dst});
+            for (exception.from, 0..) |from, i| {
+                try w.writeAll(if (i == 0) " [ " else ", [ ");
+                const at = f.blocks[from.block].at;
+                if (from.object) |object| {
+                    try writeVal(w, f, object);
+                    try w.print(", %b{d}.k{d} ]", .{ at, from.check });
+                } else try w.print("%b{d}.x{d}, %b{d}.f{d} ]", .{ at, from.check, at, from.check });
+            }
+            try w.writeAll("\n");
+        }
+        var checks: Checks = .{ .w = w, .f = f, .b = b };
+        for (b.effects, 0..) |e, ei| switch (e) {
             .bin => |bin| if (isDivision(e)) {
+                if (checks.of(ei)) |to| {
+                    try checks.begin();
+                    try w.print("icmp eq {s} ", .{tyName(bin.ty)});
+                    try writeVal(w, f, bin.rhs);
+                    try w.writeAll(", 0\n");
+                    try checks.fail();
+                    try w.writeAll("div_by_zero()\n");
+                    try checks.pass(to);
+                }
                 try emitDivision(w, f, bin.dst, bin.op == .rem, tyName(bin.ty), bin.lhs, bin.rhs);
             } else {
                 try w.print("  %v{d} = {s} {s} ", .{ bin.dst, binName(bin.op, bin.ty), tyName(bin.ty) });
@@ -408,20 +568,27 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                 }
                 try w.print("  %v{d} = sub i32 %v{d}.gt.i32, %v{d}.lt.i32\n", .{ c.dst, c.dst, c.dst });
             },
+            .check_null => |c| try checks.notNull(checks.of(ei), index, c.object, c.message),
             .call => |c| {
-                if (c.message) |message| try emitField(w, f, index, .{ .object = c.args[0], .offset = 0, .message = message });
                 if (c.target == .slot) {
-                    const n = c.message.?;
-                    try w.print("  %e{d}.type = load ptr, ptr %e{d}\n", .{ n, n });
-                    try w.print("  %e{d}.at = getelementptr i8, ptr %e{d}.type, i64 {d}\n", .{ n, n, type_size + 8 * c.target.slot });
-                    try w.print("  %e{d}.code = load ptr, ptr %e{d}.at\n", .{ n, n });
+                    try w.print("  %b{d}.t{d} = load ptr, ptr ", .{ b.at, ei });
+                    try writeVal(w, f, c.args[0]);
+                    try w.print("\n  %b{d}.a{d} = getelementptr i8, ptr %b{d}.t{d}, i64 {d}\n", .{ b.at, ei, b.at, ei, type_size + 8 * c.target.slot });
+                    try w.print("  %b{d}.m{d} = load ptr, ptr %b{d}.a{d}\n", .{ b.at, ei, b.at, ei });
                 }
-                try w.writeAll("  ");
-                if (c.dst) |dst| try w.print("%v{d} = ", .{dst});
-                try w.print("call {s} ", .{tyName(c.result)});
+                const to = checks.of(ei);
+                const both = catches and c.result != null;
+                if (both) {
+                    try w.print("  %b{d}.r{d} = ", .{ b.at, ei });
+                } else if (to != null) {
+                    try w.print("  %b{d}.x{d} = ", .{ b.at, checks.n });
+                } else if (c.dst != null and !catches) {
+                    try w.print("  %v{d} = ", .{c.dst.?});
+                } else try w.writeAll("  ");
+                try w.print("call {f} ", .{Returns{ .result = c.result, .catches = catches }});
                 switch (c.target) {
                     .func => |func| try w.print("@zjar_f{d}(", .{func}),
-                    .slot => try w.print("%e{d}.code(", .{c.message.?}),
+                    .slot => try w.print("%b{d}.m{d}(", .{ b.at, ei }),
                 }
                 for (c.args, c.types, 0..) |arg, ty, ai| {
                     if (ai != 0) try w.writeAll(", ");
@@ -429,16 +596,25 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                     try writeVal(w, f, arg);
                 }
                 try w.writeAll(")\n");
+                if (both) {
+                    const pair: Returns = .{ .result = c.result, .catches = true };
+                    try w.print("  %v{d} = extractvalue {f} %b{d}.r{d}, 0\n", .{ c.dst.?, pair, b.at, ei });
+                    if (to != null) try w.print("  %b{d}.x{d} = extractvalue {f} %b{d}.r{d}, 1\n", .{ b.at, checks.n, pair, b.at, ei });
+                }
+                if (to) |block| try checks.returned(block);
             },
-            .init => |init| try w.print("  call void @zjar_init{d}()\n", .{init}),
+            .init => |init| if (checks.of(ei)) |to| {
+                try w.print("  %b{d}.x{d} = call ptr @zjar_init{d}()\n", .{ b.at, checks.n, init });
+                try checks.returned(to);
+            } else try w.print("  call {s} @zjar_init{d}()\n", .{ if (catches) "ptr" else "void", init }),
             .get_static => |g| try w.print("  %v{d} = load {s}, ptr @zjar_s{d}\n", .{ g.dst, tyName(g.ty), g.field }),
             .put_static => |p| {
                 try w.print("  store {s} ", .{tyName(p.ty)});
                 try writeVal(w, f, p.arg);
                 try w.print(", ptr @zjar_s{d}\n", .{p.field});
             },
-            .retain => |v| try emitCount(w, f, "retain", v),
-            .release => |v| try emitCount(w, f, "release", v),
+            .retain => |v| try emitCount(w, f, "retain", v, b.cold),
+            .release => |v| try emitCount(w, f, "release", v, b.cold),
             .same => |s| {
                 try w.print("  %v{d}.bit = icmp eq ptr ", .{s.dst});
                 try writeVal(w, f, s.lhs);
@@ -447,6 +623,18 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                 try w.print("\n  %v{d} = zext i1 %v{d}.bit to i32\n", .{ s.dst, s.dst });
             },
             .new_array => |n| {
+                const to = checks.of(ei).?;
+                for (n.sizes) |size| {
+                    try checks.begin();
+                    try w.writeAll("icmp slt i32 ");
+                    try writeVal(w, f, size);
+                    try w.writeAll(", 0\n");
+                    try checks.fail();
+                    try w.writeAll("size(i32 ");
+                    try writeVal(w, f, size);
+                    try w.writeAll(")\n");
+                    try checks.pass(to);
+                }
                 try w.print("  %v{d} = call ptr ", .{n.dst});
                 if (n.sizes.len > 1) try w.writeAll("(ptr, i32, ...) @zjar_new_arrays") else try w.writeAll("@zjar_new_array");
                 try w.print("(ptr @zjar_t{d}", .{n.type});
@@ -458,15 +646,22 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                 try w.writeAll(")\n");
             },
             .array_length => |a| {
+                try checks.notNull(checks.of(ei), index, a.array, a.message);
                 try w.print("  %v{d} = call i32 @zjar_length(ptr ", .{a.dst});
                 try writeVal(w, f, a.array);
-                try w.print(", ptr @zjar_m{d}_{d})\n", .{ index, a.message });
+                try w.writeAll(")\n");
             },
             .new_object => |n| try w.print("  %v{d} = call ptr @zjar_new_object(ptr @zjar_c{d})\n", .{ n.dst, n.class }),
             .check_cast => |c| {
-                try w.print("  call void @zjar_cast{d}(ptr ", .{c.index});
+                try checks.begin();
+                try w.writeAll("call i1 @zjar_cannot_cast(ptr ");
                 try writeVal(w, f, c.object);
-                try w.writeAll(")\n");
+                try w.print(", ptr @zjar_xs{d})\n", .{c.index});
+                try checks.fail();
+                try w.writeAll("cast(ptr ");
+                try writeVal(w, f, c.object);
+                try w.print(", ptr @zjar_xn{d})\n", .{c.index});
+                try checks.pass(checks.of(ei).?);
             },
             .instance_of => |c| {
                 try w.print("  %v{d}.bit = call i1 @zjar_is_in(ptr ", .{c.dst});
@@ -475,34 +670,41 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
                 try w.print("  %v{d} = zext i1 %v{d}.bit to i32\n", .{ c.dst, c.dst });
             },
             .array_load => |a| {
-                try emitElement(w, f, index, a);
+                try checks.element(checks.of(ei), index, a);
                 try emitLoad(w, a);
             },
             .field_load => |a| {
-                try emitField(w, f, index, a);
+                try checks.field(checks.of(ei), index, a);
                 try emitLoad(w, a);
             },
             .array_store => |a| {
-                try emitElement(w, f, index, a);
+                const to = checks.of(ei).?;
+                try checks.element(to, index, a);
                 if (a.check) {
-                    try w.writeAll("  call void @zjar_check_store(ptr ");
+                    try checks.begin();
+                    try w.writeAll("call i1 @zjar_cannot_store(ptr ");
                     try writeVal(w, f, a.array);
                     try w.writeAll(", ptr ");
                     try writeVal(w, f, a.arg);
                     try w.writeAll(")\n");
+                    try checks.fail();
+                    try w.writeAll("store(ptr ");
+                    try writeVal(w, f, a.arg);
+                    try w.writeAll(")\n");
+                    try checks.pass(to);
                 }
                 try emitStore(w, f, a);
             },
             .field_store => |a| {
-                try emitField(w, f, index, a);
+                try checks.field(checks.of(ei), index, a);
                 try emitStore(w, f, a);
             },
             .weak_load => |a| {
-                try emitField(w, f, index, a);
+                try checks.field(checks.of(ei), index, a);
                 try w.print("  %v{d} = call ptr @zjar_load_weak(ptr %e{d}, ptr @zjar_w{d})\n", .{ a.dst, a.message, a.field });
             },
             .weak_store => |a| {
-                try emitField(w, f, index, a);
+                try checks.field(checks.of(ei), index, a);
                 try w.print("  call void @zjar_store_weak(ptr %e{d}, ptr ", .{a.message});
                 try writeVal(w, f, a.arg);
                 try w.writeAll(")\n");
@@ -514,8 +716,23 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
             },
         };
         switch (b.term) {
-            .ret => try w.writeAll("  ret void\n"),
-            .ret_value => |v| {
+            .ret => try w.writeAll(if (catches) "  ret ptr null\n" else "  ret void\n"),
+            .unwind => |v| if (f.result == null) {
+                try w.print("  ret ptr %v{d}\n", .{v});
+            } else {
+                try w.print("  %b{d}.r = insertvalue {f} zeroinitializer, ptr %v{d}, 1\n  ret {f} %b{d}.r\n", .{ b.at, returns, v, returns, b.at });
+            },
+            .uncaught => |v| try w.print("  call void @zjar_uncaught(ptr %v{d})\n  unreachable\n", .{v}),
+            .throw => |throw| {
+                const to = checks.of(b.effects.len).?;
+                try checks.notNull(to, index, throw.object, throw.message);
+                try w.print("  br label %b{d}\n", .{to.at});
+            },
+            .ret_value => |v| if (catches) {
+                try w.print("  %b{d}.r = insertvalue {f} zeroinitializer, {s} ", .{ b.at, returns, tyName(f.result) });
+                try writeVal(w, f, v);
+                try w.print(", 0\n  ret {f} %b{d}.r\n", .{ returns, b.at });
+            } else {
                 try w.print("  ret {s} ", .{tyName(f.result)});
                 try writeVal(w, f, v);
                 try w.writeAll("\n");
@@ -543,7 +760,6 @@ fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!
             },
         }
     }
-    if (hasDivision(f)) try w.writeAll("div0:\n  call void @zjar_uncaught_div_by_zero()\n  unreachable\n");
     try w.writeAll("}\n\n");
     for (f.messages, 0..) |text, i| {
         try w.print("@zjar_m{d}_{d} = private constant [{d} x i8] ", .{ index, i, text.len + 1 });
@@ -561,26 +777,11 @@ fn writeText(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     try w.writeAll("\\00\"\n");
 }
 
-fn emitCount(w: *std.Io.Writer, f: lower.Func, what: []const u8, v: lower.Value) std.Io.Writer.Error!void {
+/// `cold` keeps the code small where exceptions leave.
+fn emitCount(w: *std.Io.Writer, f: lower.Func, what: []const u8, v: lower.Value, cold: bool) std.Io.Writer.Error!void {
     try w.print("  call void @zjar_{s}(ptr ", .{what});
     try writeVal(w, f, v);
-    try w.writeAll(")\n");
-}
-
-/// The address of an element, `%eN` for the message N.
-fn emitElement(w: *std.Io.Writer, f: lower.Func, index: usize, access: anytype) std.Io.Writer.Error!void {
-    try w.print("  %e{d} = call ptr @zjar_element(ptr ", .{access.message});
-    try writeVal(w, f, access.array);
-    try w.writeAll(", i32 ");
-    try writeVal(w, f, access.index);
-    try w.print(", i64 {d}, ptr @zjar_m{d}_{d})\n", .{ access.elem.size(), index, access.message });
-}
-
-/// The same for a field.
-fn emitField(w: *std.Io.Writer, f: lower.Func, index: usize, access: anytype) std.Io.Writer.Error!void {
-    try w.print("  %e{d} = call ptr @zjar_field(ptr ", .{access.message});
-    try writeVal(w, f, access.object);
-    try w.print(", i64 {d}, ptr @zjar_m{d}_{d})\n", .{ access.offset, index, access.message });
+    try w.writeAll(if (cold) ") noinline cold\n" else ")\n");
 }
 
 /// Reads what is at `%eN`.
@@ -605,9 +806,6 @@ fn emitStore(w: *std.Io.Writer, f: lower.Func, a: anytype) std.Io.Writer.Error!v
 }
 
 fn emitDivision(w: *std.Io.Writer, f: lower.Func, dst: lower.Value, rem: bool, ty: []const u8, lhs: lower.Value, rhs: lower.Value) std.Io.Writer.Error!void {
-    try w.print("  %v{d}.zero = icmp eq {s} ", .{ dst, ty });
-    try writeVal(w, f, rhs);
-    try w.print(", 0\n  br i1 %v{d}.zero, label %div0, label %v{d}.ok\nv{d}.ok:\n", .{ dst, dst, dst });
     try w.print("  %v{d}.m1 = icmp eq {s} ", .{ dst, ty });
     try writeVal(w, f, rhs);
     try w.print(", -1\n  %v{d}.d = select i1 %v{d}.m1, {s} 1, {s} ", .{ dst, dst, ty, ty });
@@ -629,19 +827,10 @@ fn isDivision(e: lower.Effect) bool {
     return e == .bin and !isFloating(e.bin.ty) and (e.bin.op == .div or e.bin.op == .rem);
 }
 
-fn hasDivision(f: lower.Func) bool {
-    for (f.blocks) |b| for (b.effects) |e| if (isDivision(e)) return true;
-    return false;
-}
-
 /// The label of the part of `b` that holds its terminator.
 fn writeExitLabel(w: *std.Io.Writer, b: lower.Block) std.Io.Writer.Error!void {
-    var i = b.effects.len;
-    while (i > 0) {
-        i -= 1;
-        if (isDivision(b.effects[i])) return w.print("v{d}.ok", .{b.effects[i].bin.dst});
-    }
-    try w.print("b{d}", .{b.at});
+    const checks = b.checks();
+    if (checks != 0) try w.print("b{d}.k{d}", .{ b.at, checks - 1 }) else try w.print("b{d}", .{b.at});
 }
 
 fn writeVal(w: *std.Io.Writer, f: lower.Func, id: lower.Value) std.Io.Writer.Error!void {

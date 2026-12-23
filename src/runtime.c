@@ -272,37 +272,6 @@ void zjar_println_float(float v) {
     fflush(stdout);
 }
 
-// How many static initializers are running.
-int32_t zjar_initializing;
-
-// Starts what `java -jar` prints for an uncaught exception, without the stack
-// traces. An initializer turns an exception into the cause of an
-// ExceptionInInitializerError, but passes on a java.lang.Error as it is
-// (JVMS 5.5). No compiled code can catch either, so the program ends.
-static void start_uncaught(bool is_error) {
-    fflush(stdout);
-    fputs("Exception in thread \"main\" ", stderr);
-    if (zjar_initializing != 0 && !is_error) fputs("java.lang.ExceptionInInitializerError\nCaused by: ", stderr);
-}
-
-__attribute__((noreturn, cold)) void zjar_uncaught_div_by_zero(void) {
-    start_uncaught(false);
-    fputs("java.lang.ArithmeticException: / by zero\n", stderr);
-    exit(1);
-}
-
-__attribute__((noreturn, cold)) void zjar_uncaught_null(const char *message) {
-    start_uncaught(false);
-    fprintf(stderr, "java.lang.NullPointerException: %s\n", message);
-    exit(1);
-}
-
-__attribute__((noreturn, cold)) void zjar_uncaught_index(int32_t index, int32_t length) {
-    start_uncaught(false);
-    fprintf(stderr, "java.lang.ArrayIndexOutOfBoundsException: Index %d out of bounds for length %d\n", (int)index, (int)length);
-    exit(1);
-}
-
 // The type of an array or another object. llvm_emit.zig writes these, and
 // knows the layout of the objects too.
 struct type {
@@ -351,49 +320,6 @@ _Static_assert(sizeof(struct object) == 16, "program.zig");
 _Static_assert(offsetof(struct object, count) == 8, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, length) == 16, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, elements) == 24, "llvm_emit.zig");
-
-static void put_name(const char *name) {
-    for (; *name != 0; name++) putc(*name == '/' ? '.' : *name, stderr);
-}
-
-// Whether the class comes with Java and not from the JAR.
-static bool is_builtin(const char *name) {
-    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0;
-    while (*name == '[') name++;
-    return *name != 'L' || strcmp(name, "Ljava/lang/Object;") == 0;
-}
-
-static const char builtin[] = "module java.base of loader 'bootstrap'";
-static const char from_jar[] = "unnamed module of loader 'app'";
-
-__attribute__((noreturn, cold)) void zjar_uncaught_cast(const struct object *object, const char *target) {
-    const char *name = object->type->name;
-    start_uncaught(false);
-    fputs("java.lang.ClassCastException: class ", stderr);
-    put_name(name);
-    fputs(" cannot be cast to class ", stderr);
-    put_name(target);
-    fputs(" (", stderr);
-    put_name(name);
-    if (is_builtin(name) == is_builtin(target)) {
-        fputs(" and ", stderr);
-        put_name(target);
-        fprintf(stderr, " are in %s)\n", is_builtin(name) ? builtin : from_jar);
-    } else {
-        fprintf(stderr, " is in %s; ", is_builtin(name) ? builtin : from_jar);
-        put_name(target);
-        fprintf(stderr, " is in %s)\n", is_builtin(target) ? builtin : from_jar);
-    }
-    exit(1);
-}
-
-__attribute__((noreturn, cold)) void zjar_uncaught_store(const struct object *object) {
-    start_uncaught(false);
-    fputs("java.lang.ArrayStoreException: ", stderr);
-    put_name(object->type->name);
-    fputc('\n', stderr);
-    exit(1);
-}
 
 // Calls `with` for everything that the object holds, also for null, but not for
 // what is in a weak field. A list can be long, so `with` must not call this.
@@ -565,11 +491,16 @@ void zjar_free(struct object *object) {
     }
 }
 
+// How many static initializers are running. Counted only if nothing can catch
+// what they throw.
+int32_t zjar_initializing;
+
+// Java throws this one like any other, but here nothing can catch it.
 static void *allocate_or_exit(size_t size) {
     void *memory = allocate(size);
     if (memory != NULL) return memory;
-    start_uncaught(true);
-    fputs("java.lang.OutOfMemoryError: Java heap space\n", stderr);
+    fflush(stdout);
+    fputs("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n", stderr);
     exit(1);
 }
 
@@ -580,15 +511,7 @@ struct object *zjar_new_object(const struct type *type) {
     return object;
 }
 
-static void check_size(int32_t length) {
-    if (length >= 0) return;
-    start_uncaught(false);
-    fprintf(stderr, "java.lang.NegativeArraySizeException: %d\n", (int)length);
-    exit(1);
-}
-
 struct array *zjar_new_array(const struct type *type, int32_t length) {
-    check_size(length);
     struct array *array = allocate_or_exit(sizeof(struct array) + (size_t)length * type->size);
     array->object.type = type;
     array->object.count = 1;
@@ -606,17 +529,209 @@ static struct array *new_arrays(const struct type *type, const int32_t *sizes, i
 }
 
 // `multianewarray`: the sizes of the first `count` dimensions follow, as
-// int32_t. Each one is checked, also when an earlier one is 0.
+// int32_t. None is negative.
 struct array *zjar_new_arrays(const struct type *type, int32_t count, ...) {
     int32_t sizes[255];
     va_list list;
     va_start(list, count);
-    for (int32_t i = 0; i < count; i++) {
-        sizes[i] = va_arg(list, int32_t);
-        check_size(sizes[i]);
-    }
+    for (int32_t i = 0; i < count; i++) sizes[i] = va_arg(list, int32_t);
     va_end(list);
     return new_arrays(type, sizes, count);
+}
+
+// What the runtime throws, in the order of `library.Thrown`.
+enum thrown { arithmetic, null_pointer, array_index, array_store, class_cast, negative_size, initializer, no_class };
+extern const struct type *const zjar_thrown_types[];
+
+// The fields that library.zig gives to java.lang.Throwable. The cause is there
+// only for an ExceptionInInitializerError and a NoClassDefFoundError.
+struct throwable {
+    struct object object;
+    struct array *message;
+    struct throwable *cause;
+};
+
+static bool is_a(const struct object *object, const char *class_name) {
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        if (strcmp(type->name, class_name) == 0) return true;
+    }
+    return false;
+}
+
+static struct throwable *cause_of(const struct throwable *exception) {
+    bool has = is_a(&exception->object, "java/lang/ExceptionInInitializerError") ||
+               is_a(&exception->object, "java/lang/NoClassDefFoundError");
+    return has ? exception->cause : NULL;
+}
+
+// Text that grows. A name in it is written as Java prints one.
+struct text {
+    char *bytes;
+    size_t length, room;
+};
+
+static void put(struct text *text, const char *bytes, size_t length) {
+    if (text->room - text->length < length) {
+        text->room = 2 * text->room + length;
+        text->bytes = realloc(text->bytes, text->room);
+        if (text->bytes == NULL) abort();
+    }
+    memcpy(text->bytes + text->length, bytes, length);
+    text->length += length;
+}
+
+static void put_text(struct text *text, const char *string) {
+    put(text, string, strlen(string));
+}
+
+static void put_name(struct text *text, const char *name) {
+    size_t from = text->length;
+    put_text(text, name);
+    for (; from < text->length; from++) {
+        if (text->bytes[from] == '/') text->bytes[from] = '.';
+    }
+}
+
+static void put_int(struct text *text, int32_t v) {
+    char digits[16];
+    snprintf(digits, sizeof digits, "%d", (int)v);
+    put_text(text, digits);
+}
+
+// As `Throwable.toString`.
+static void put_exception(struct text *text, const struct throwable *exception) {
+    put_name(text, exception->object.type->name);
+    if (exception->message == NULL) return;
+    put_text(text, ": ");
+    put(text, exception->message->elements, (size_t)exception->message->length);
+}
+
+// Makes one, with a count of one. Frees the message.
+static struct throwable *made(enum thrown which, struct text *message) {
+    // No code can get at the array, so nothing asks for its number.
+    static const struct type bytes = {.name = "[B", .size = 1};
+    struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
+    exception->message = zjar_new_array(&bytes, (int32_t)message->length);
+    memcpy(exception->message->elements, message->bytes, message->length);
+    free(message->bytes);
+    return exception;
+}
+
+struct throwable *zjar_throw_div_by_zero(void) {
+    struct text text = {0};
+    put_text(&text, "/ by zero");
+    return made(arithmetic, &text);
+}
+
+struct throwable *zjar_throw_null(const char *message) {
+    struct text text = {0};
+    put_text(&text, message);
+    return made(null_pointer, &text);
+}
+
+struct throwable *zjar_throw_element(const struct array *array, int32_t index, const char *message) {
+    if (array == NULL) return zjar_throw_null(message);
+    struct text text = {0};
+    put_text(&text, "Index ");
+    put_int(&text, index);
+    put_text(&text, " out of bounds for length ");
+    put_int(&text, array->length);
+    return made(array_index, &text);
+}
+
+struct throwable *zjar_throw_size(int32_t size) {
+    struct text text = {0};
+    put_int(&text, size);
+    return made(negative_size, &text);
+}
+
+struct throwable *zjar_throw_store(const struct object *object) {
+    struct text text = {0};
+    put_name(&text, object->type->name);
+    return made(array_store, &text);
+}
+
+// Whether the class comes with Java and not from the JAR.
+static bool is_builtin(const char *name) {
+    if (name[0] == '[') {
+        while (*name == '[') name++;
+        if (*name++ != 'L') return true;
+    }
+    return strncmp(name, "java/", strlen("java/")) == 0;
+}
+
+struct throwable *zjar_throw_cast(const struct object *object, const char *target) {
+    static const char builtin[] = "module java.base of loader 'bootstrap'";
+    static const char from_jar[] = "unnamed module of loader 'app'";
+    const char *name = object->type->name;
+    struct text text = {0};
+    put_text(&text, "class ");
+    put_name(&text, name);
+    put_text(&text, " cannot be cast to class ");
+    put_name(&text, target);
+    put_text(&text, " (");
+    put_name(&text, name);
+    if (is_builtin(name) == is_builtin(target)) {
+        put_text(&text, " and ");
+        put_name(&text, target);
+        put_text(&text, " are in ");
+        put_text(&text, is_builtin(name) ? builtin : from_jar);
+    } else {
+        put_text(&text, " is in ");
+        put_text(&text, is_builtin(name) ? builtin : from_jar);
+        put_text(&text, "; ");
+        put_name(&text, target);
+        put_text(&text, " is in ");
+        put_text(&text, is_builtin(target) ? builtin : from_jar);
+    }
+    put_text(&text, ")");
+    return made(class_cast, &text);
+}
+
+// The initializer of a class, or of one that it needs first, threw this. The
+// class can never be used after that, and `*failure` keeps what to say then. An
+// exception becomes the cause of an ExceptionInInitializerError, but a
+// java.lang.Error goes on as it is (JVMS 5.5). What a superclass has failed
+// with is always one.
+struct throwable *zjar_failed(struct throwable *exception, char **failure) {
+    struct text text = {0};
+    put_text(&text, "Exception ");
+    put_exception(&text, exception);
+    put_text(&text, " [in thread \"main\"]");
+    put(&text, "", 1);
+    *failure = text.bytes;
+    if (is_a(&exception->object, "java/lang/Error")) return exception;
+    struct throwable *wrapper = (struct throwable *)zjar_new_object(zjar_thrown_types[initializer]);
+    wrapper->cause = exception;
+    return wrapper;
+}
+
+struct throwable *zjar_throw_no_class(const char *name, const char *failure) {
+    struct text text = {0}, why = {0};
+    put_text(&text, "Could not initialize class ");
+    put_name(&text, name);
+    put_text(&why, failure);
+    struct throwable *exception = made(no_class, &text);
+    exception->cause = made(initializer, &why);
+    return exception;
+}
+
+// Prints what `java -jar` does, without the stack traces.
+__attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) {
+    struct text text = {0};
+    put_text(&text, "Exception in thread \"main\" ");
+    if (zjar_initializing != 0 && !is_a(&exception->object, "java/lang/Error")) {
+        put_text(&text, "java.lang.ExceptionInInitializerError\nCaused by: ");
+    }
+    put_exception(&text, exception);
+    for (const struct throwable *cause = exception; (cause = cause_of(cause)) != NULL;) {
+        put_text(&text, "\nCaused by: ");
+        put_exception(&text, cause);
+    }
+    put_text(&text, "\n");
+    fflush(stdout);
+    fwrite(text.bytes, 1, text.length, stderr);
+    exit(1);
 }
 
 extern void zjar_entry(void);
