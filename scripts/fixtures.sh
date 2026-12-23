@@ -946,7 +946,7 @@ set -f
     read_resources first app.jar other.jar:multi.jar $names /META-INF/MANIFEST.MF
     read_resources last classes.jar multi.jar:other.jar:app.jar $names new new/ /META-INF/versions/9/ /META-INF/versions/13/com
 }
-names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing'
+names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
 # shellcheck disable=SC2086
 {
     read_resources directory classes.jar app $names '/a b%20#é'
