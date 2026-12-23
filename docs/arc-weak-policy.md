@@ -27,7 +27,9 @@ Java has no weak fields: every reference field is strong, and the JVM reclaims c
 
 ### 2. Possible cycles are found at build time
 
-AOT is closed-world: every class is known at build time. The compiler builds a **strong-field graph** with one node per class. Each instance reference field adds an edge to every class that can be stored in it, meaning the declared type and its loaded subtypes. Array fields (`[L…;`) count as references to their element classes. Weak fields add no edge.
+AOT is closed-world: every class is known at build time. The compiler builds a **strong-field graph** of the objects that the program can make. Objects are one node when the same instruction makes them, in methods called for objects that the same instruction makes; exceptions, and objects that refer to nothing, are one node per class. Each instance reference field adds an edge to every node that some reachable instruction can store in it, which is never more than the declared type and its loaded subtypes. The elements of an array add edges in the same way. Weak fields add no edge.
+
+Which objects get where is found by following all assignments, calls and returns of the whole program, without regard to their order ([[Modules#flow.zig]]). What the program does not do through its code counts as possible: a value that comes from the runtime can be every object that fits its type.
 
 Every strongly connected component of this graph is a **possible cycle**, unless none of its edges can change once others know the object. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
 

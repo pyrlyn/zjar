@@ -414,7 +414,7 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can change one late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can put one in itself late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
@@ -439,13 +439,23 @@ These are refused:
 
 An object has a header of 16 bytes, its type and its count. The fields of the superclass follow, then those of the class in the order of the class file, each aligned to its size.
 
-Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. An array holds what its elements can. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
+Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the objects that can form one when it compiles, from what the code [writes to their fields](#what-a-field-can-hold) and to the elements of arrays. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
 
 ```text
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This concerns lists and trees whose links change later, whether or not they ever form a cycle, and many uses of an `Object[]` or an instance field of type `Object` that change later. The [ownership file](#ownership-file) answers it.
+This concerns lists and trees whose links change later, whether or not they ever form a cycle. The [ownership file](#ownership-file) answers it.
+
+##### What a field can hold
+
+A field of type `Object` can hold any object, but mostly the program puts only a few in it. zjar follows each object from the instruction that makes it through variables, arguments, results, fields and arrays, over the whole program. A field counts as holding only the objects that can get there. So these need no ownership file:
+
+- a list of strings that keeps them in an `Object[]`
+- a list of lists of numbers, if one `new` makes the outer list and another one the inner ones
+- two nodes from two `new` instructions, of which the first refers to the second
+
+The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
 
 ##### Fields that are set once
 
@@ -457,7 +467,7 @@ A chain does not count when every field and element in it is only set before any
 
 The objects are those that a method makes itself, and in a constructor also `this`. zjar follows them through the stack, the local variables and all paths of the method. `final` does not matter: zjar looks at all reachable code that writes the field.
 
-Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store counts for all arrays that can hold a value of that type, and one with `System.arraycopy` for all arrays, unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
+Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store, or one with `System.arraycopy`, counts for all arrays that can [get there](#what-a-field-can-hold), unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
 
 #### Ownership file
 

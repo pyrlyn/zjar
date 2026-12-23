@@ -242,7 +242,12 @@ const Following = struct {
     }
 
     fn fits(f: *const Following, is: Object, name: []const u8) !bool {
-        return try bytecode.fits(f.in.world, .{ .object = is.name }, .{ .object = name }) != .no;
+        return switch (try bytecode.fits(f.in.world, .{ .object = is.name }, .{ .object = name })) {
+            .yes => true,
+            .no => false,
+            // Of an interface the verifier says that.
+            .unknown => f.in.world.find(name) == null or (!is.array and (try f.in.world.supersOf(is.class.?)).open),
+        };
     }
 
     /// All objects that can be used as one of this type.
@@ -562,3 +567,244 @@ const Blocks = struct {
         for (b.states[first].?, state) |to, from| if (to != null) try b.f.edge(from.?, to.?, null);
     }
 };
+
+const TestCase = struct {
+    const classfile = @import("classfile.zig");
+    const Op = bytecode.InstOp;
+
+    const Code = struct {
+        descriptor: []const u8 = "()V",
+        receiver: bool = false,
+        class: usize = 1,
+        native: ?library.Native = null,
+        ops: []const Op = &.{},
+        /// Those that start blocks.
+        leaders: []const usize = &.{},
+        /// Covers the instructions from `covered` to the target.
+        handler: ?bytecode.Handler = null,
+        covered: usize = 0,
+    };
+
+    fn new(name: []const u8) Op {
+        return .{ .new_object = .{ .class_name = name } };
+    }
+    fn load(slot: u16) Op {
+        return .{ .load = .{ .slot = slot, .ty = .ref } };
+    }
+    fn set(slot: u16) Op {
+        return .{ .store = .{ .slot = slot, .ty = .ref } };
+    }
+    fn array(name: []const u8, sizes: u8) Op {
+        return .{ .new_array = .{ .class_name = name, .sizes = sizes } };
+    }
+    fn cast(name: []const u8) Op {
+        return .{ .check_cast = .{ .class_name = name } };
+    }
+    /// A static method, or a constructor.
+    fn call(how: bytecode.Call.How, method: usize, descriptor: []const u8) Op {
+        return .{ .call = .{ .class_name = "A", .method_name = "m", .descriptor = descriptor, .how = how, .target = .{ .method = method } } };
+    }
+    /// One that `Called` has.
+    fn select(descriptor: []const u8) Op {
+        return .{ .call = .{ .class_name = "A", .method_name = "m", .descriptor = descriptor, .how = .virtual, .target = .{ .selector = 0 } } };
+    }
+    const f: FieldAt = .{ .class_index = 1, .field_index = 0 };
+    const put: Op = .{ .put_field = .{ .class_name = "A", .name = "f", .descriptor = "LA;", .declared = f } };
+    const get: Op = .{ .get_field = .{ .class_name = "A", .name = "f", .descriptor = "LA;", .declared = f } };
+    const put_static: Op = .{ .put_static = .{ .class_name = "A", .name = "s", .descriptor = "LA;" } };
+    const get_static: Op = .{ .get_static = .{ .class_name = "A", .name = "s", .descriptor = "LA;" } };
+    const into: Op = .{ .array_store = .{ .elem = .ref } };
+    const from: Op = .{ .array_load = .{ .elem = .ref } };
+    const zero: Op = .{ .iconst = 0 };
+    const dup: Op = .{ .shuffle = .dup };
+    const pop: Op = .{ .shuffle = .pop };
+    const objects = "[Ljava/lang/Object;";
+
+    /// What the objects that code makes hold, each named by its class, the
+    /// method and the instruction. `B` and `C` extend `A`, which has a field `f`,
+    /// and `X` is an exception with one. The first method is `main`.
+    fn expect(wanted: []const u8, codes: []const Code) !void {
+        return expectWith(wanted, codes, 1 << 21, &.{});
+    }
+
+    fn expectWith(wanted: []const u8, codes: []const Code, max_nodes: usize, late: []const construction.Changing.Store) !void {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var changing: construction.Changing = .{};
+        for (late) |store| try changing.stores.put(a, store, {});
+        const names = [_][2][]const u8{ .{ library.object, "" }, .{ "A", library.object }, .{ "B", "A" }, .{ "C", "A" }, .{ library.string, library.object }, .{ library.throwable, library.object }, .{ "X", library.throwable }, .{ library.class, library.object } };
+        var world: program.Classes = .{ .arena = a, .list = try a.alloc(@typeInfo(@FieldType(program.Classes, "list")).pointer.child, names.len) };
+        for (world.list, names, 0..) |*class, name, i| {
+            const fields = try a.dupe(classfile.Field, &.{.{ .access_flags = 0, .name = "f", .descriptor = "LA;", .attributes = &.{} }});
+            class.* = .{ .entry_name = "", .instantiated = true, .cf = .{
+                .minor = 0,
+                .major = 61,
+                .constants = try a.dupe(classfile.Constant, &.{ .unused, .{ .utf8 = name[0] }, .{ .class = 1 }, .{ .utf8 = name[1] }, .{ .class = 3 } }),
+                .access_flags = 0,
+                .this_class = 2,
+                .super_class = if (i == 0) 0 else 4,
+                .interfaces = &.{},
+                .fields = if (i == 1 or i == 6) fields else &.{},
+                .methods = &.{},
+                .attributes = &.{},
+                .bootstrap_methods = &.{},
+            } };
+            try world.by_name.put(a, name[0], i);
+        }
+        const methods = try a.alloc(program.VerifiedMethod, codes.len);
+        const owners = try a.alloc(usize, codes.len);
+        for (methods, codes, owners) |*method, code, *owner| {
+            owner.* = code.class;
+            const insts = try a.alloc(bytecode.Inst, code.ops.len);
+            for (insts, code.ops, 0..) |*in, op, i| {
+                in.* = .{ .at = @intCast(i), .op = op, .leader = i == 0 or std.mem.indexOfScalar(usize, code.leaders, i) != null };
+                if (in.leader) in.locals = &@as([6]bytecode.Ty, @splat(.{ .object = library.object }));
+            }
+            if (code.handler) |handler| {
+                const one = try a.create(bytecode.Handler);
+                one.* = handler;
+                const all = try a.dupe(*bytecode.Handler, &.{one});
+                for (insts[code.covered..handler.target]) |*in| in.handlers = all;
+            }
+            method.* = .{ .entry_name = "", .class_name = names[code.class][0], .method_name = "m", .descriptor = if (method == &methods[0]) "([Ljava/lang/String;)V" else code.descriptor, .receiver = code.receiver, .insts = insts, .native = code.native };
+        }
+        // Objects of `B` run the second method, and those of `C` the third.
+        var called: program.Called = .{ .key = undefined, .from = undefined, .at = 0 };
+        try called.versions.appendSlice(a, &.{ .{ .class = 2, .func = 1 }, .{ .class = 3, .func = 2 }, .{ .class = null, .func = 1 } });
+        const flow = try follow(a, .{
+            .world = &world,
+            .methods = methods,
+            .owners = owners,
+            .called = &.{called},
+            .arrays = &.{ .{ .name = objects, .component = null, .holds = null }, .{ .name = "[" ++ objects, .component = 0, .holds = null }, .{ .name = "[LB;", .component = null, .holds = null } },
+            .statics = &.{.{ .class_name = "A", .name = "s", .ty = .ref, .bits = 0 }},
+            .report = null,
+            .changing = &changing,
+            .max_nodes = max_nodes,
+        });
+        var text: std.Io.Writer.Allocating = .init(a);
+        const w = &text.writer;
+        for (flow.objects, flow.held) |is, all| {
+            if (is.array and is.class == null) continue;
+            for (all) |held| {
+                if (held.objects.len == 0) continue;
+                if (w.end != 0) try w.writeAll(", ");
+                try name_(w, is);
+                try w.writeAll(if (held.late) " late" else "");
+                for (held.objects) |to| {
+                    try w.writeByte(' ');
+                    try name_(w, flow.objects[to]);
+                }
+            }
+        }
+        try std.testing.expectEqualStrings(wanted, text.written());
+    }
+
+    fn name_(w: *std.Io.Writer, is: Object) !void {
+        const short = if (is.array) "array" else is.name[if (std.mem.lastIndexOfScalar(u8, is.name, '/')) |at| at + 1 else 0..];
+        try w.writeAll(short);
+        if (is.origin.inst) |inst| try w.print("{d}.{d}", .{ is.origin.index, inst });
+        for (0..is.origin.inner) |_| try w.writeByte('\'');
+    }
+};
+
+test "objects get into fields" {
+    const T = TestCase;
+    const expect = TestCase.expect;
+    // Each instruction makes another object.
+    try expect("A0.0 B0.2, B0.2 A0.7", &.{.{ .ops = &.{
+        T.new("A"), T.set(0), T.new("B"), T.set(1), T.load(0), T.load(1), T.put, T.new("A"), T.set(2), T.load(1), T.load(2), T.put, .ret,
+    } }});
+    // Out of a field, through a static one, and into a local that had another.
+    try expect("A0.0 B0.2, C0.7 B0.2", &.{.{ .ops = &.{
+        T.new("A"), T.set(0),     T.new("B"), T.set(1), T.load(0), T.load(1), T.put, T.new("C"), T.set(1), T.load(0), T.get, T.put_static,
+        T.load(1),  T.get_static, T.put,      .ret,
+    } }});
+    // `null` is no object.
+    try expect("", &.{.{ .ops = &.{ T.new("A"), .null, T.put, .ret } }});
+    // On one path one, on the other path another, which meet on the stack and in
+    // a local. In a loop the object of the last round.
+    const if_null: bytecode.InstOp = .{ .branch = .{ .cond = .isnull, .target = 5 } };
+    try expect("A0.8 B0.2 C0.6", &.{.{ .ops = &.{
+        .null, if_null, T.new("B"), T.set(0), .{ .goto = 8 }, .nop, T.new("C"), T.set(0), T.new("A"), T.load(0), T.put, .ret,
+    }, .leaders = &.{ 2, 5, 8 } }});
+    try expect("A0.2 A0.2", &.{.{ .ops = &.{ .null, T.set(0), T.new("A"), dup2(), T.load(0), T.put, T.set(0), .{ .goto = 2 } }, .leaders = &.{2} }});
+    try expect("A0.0 C0.1, C0.1 A0.0", &.{.{ .ops = &.{
+        T.new("A"), T.new("C"), .{ .shuffle = .dup2 }, T.put, .{ .shuffle = .swap }, T.put, .ret,
+    } }});
+    // A cast lets only its own pass.
+    try expect("A0.10 B0.3", &.{.{ .ops = &.{
+        .null, if_null, .nop, T.new("B"), .{ .goto = 6 }, T.new("C"), T.set(0), T.load(0), T.cast("B"), T.set(1), T.new("A"), T.load(1), T.put, .ret,
+    }, .leaders = &.{ 2, 5, 6 } }});
+}
+
+fn dup2() bytecode.InstOp {
+    return .{ .shuffle = .dup };
+}
+
+test "objects get through calls" {
+    const T = TestCase;
+    const expect = TestCase.expect;
+    // Argument and result of a static method.
+    const pass: T.Code = .{ .descriptor = "(LA;LA;)LA;", .ops = &.{ T.load(1), .{ .ret_value = .ref } } };
+    try expect("A0.0 C0.2", &.{ .{ .ops = &.{ T.new("A"), T.new("B"), T.new("C"), T.call(.static, 1, "(LA;LA;)LA;"), T.put, .ret } }, pass });
+    // A method makes another object for each object that it is called for, and
+    // so does a static one that it calls.
+    const make: T.Code = .{ .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.load(0), T.new("B"), T.dup, T.load(1), T.put, T.put, .ret } };
+    const two = [_]T.Op{ T.new("A"), T.new("C"), T.call(.special, 1, "(LA;)V"), T.new("A"), T.new("B"), T.call(.special, 1, "(LA;)V"), .ret };
+    try expect("A0.0 B1.1, A0.3 B1.1, B1.1 B0.4, B1.1 C0.1", &.{ .{ .ops = &two }, make });
+    const ask: T.Code = .{ .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.load(0), T.load(1), T.call(.static, 2, "(LA;)LA;"), T.put, .ret } };
+    const wrap: T.Code = .{ .descriptor = "(LA;)LA;", .ops = &.{ T.new("B"), T.dup, T.load(0), T.put, .{ .ret_value = .ref } } };
+    try expect("A0.0 B2.0, A0.3 B2.0, B2.0 B0.4, B2.0 C0.1", &.{ .{ .ops = &two }, ask, wrap });
+    // With too many of them, those of a class count as one.
+    try T.expectWith("A B, B B C", &.{ .{ .ops = &two }, make }, 20, &.{});
+    // The class of the object says which method runs.
+    const first: T.Code = .{ .class = 2, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.load(0), T.load(1), T.put, .ret } };
+    const second: T.Code = .{ .class = 3, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.load(1), T.load(0), T.put, .ret } };
+    try expect("B0.0 A0.1", &.{ .{ .ops = &.{ T.new("B"), T.new("A"), T.select("(LA;)V"), .ret } }, first, second });
+    try expect("A0.1 C0.0", &.{ .{ .ops = &.{ T.new("C"), T.new("A"), T.select("(LA;)V"), .ret } }, first, second });
+    // Nothing is known of what the runtime returns.
+    const native: T.Code = .{ .descriptor = "()LB;", .native = .{ .symbol = "x" } };
+    try expect("A0.0 B B0.1", &.{ .{ .ops = &.{ T.new("A"), T.new("B"), T.pop, T.call(.static, 1, "()LB;"), T.put, .ret } }, native });
+}
+
+test "objects get into arrays" {
+    const T = TestCase;
+    const expect = TestCase.expect;
+    const zero = T.zero;
+    const array = T.array(T.objects, 1);
+    // Out of an array and into another one.
+    try expect("array0.1 B0.4, array0.7 B0.4", &.{.{ .ops = &.{
+        zero, array, T.set(0), T.load(0), T.new("B"), T.set(1), zero, array, T.set(2), T.load(0), zero, T.load(1), T.into, T.load(2), zero, T.load(0), zero, T.from, T.into, .ret,
+    } }});
+    // An array only gets what it can hold.
+    try expect("array0.1 B0.4", &.{.{ .ops = &.{
+        zero, T.array("[LB;", 1), T.dup, zero, T.new("B"), T.into, T.dup, zero, T.new("C"), T.into, .ret,
+    } }});
+    // The arrays in an array.
+    try expect("array0.2 array0.2', array0.2' B0.6", &.{.{ .ops = &.{
+        zero, zero, T.array("[" ++ T.objects, 2), zero, T.from, zero, T.new("B"), T.into, .ret,
+    } }});
+    // The runtime copies the elements.
+    const copy: T.Code = .{ .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .native = .{ .symbol = library.copy_symbol } };
+    const copied = [_]T.Op{ zero, array, T.set(0), zero, array, T.set(1), T.load(0), zero, T.new("B"), T.into, T.load(0), zero, T.load(1), zero, zero, T.call(.static, 1, copy.descriptor), .ret };
+    try expect("array0.1 B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy });
+    const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = library.clone_symbol } };
+    try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
+    // Only the arrays that the late instructions store in.
+    try T.expectWith("array0.1 late B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 9 }});
+    try T.expectWith("array0.1 B0.8, array0.4 late B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 15 }});
+}
+
+test "exceptions carry objects" {
+    const T = TestCase;
+    const x: FieldAt = .{ .class_index = 6, .field_index = 0 };
+    const put: bytecode.InstOp = .{ .put_field = .{ .class_name = "X", .name = "f", .descriptor = "LA;", .declared = x } };
+    const get: bytecode.InstOp = .{ .get_field = .{ .class_name = "X", .name = "f", .descriptor = "LA;", .declared = x } };
+    // The handler has what local 0 had at any instruction before.
+    try T.expect("X C0.4, A0.0 B0.2 C0.4, B0.2 C0.4, C0.4 C0.4", &.{.{ .ops = &.{
+        T.new("A"),        T.set(1), T.new("B"), T.set(0),  T.new("C"), T.set(2),  T.new("X"), T.dup, T.load(2), put,  T.load(2), T.set(0),
+        .{ .throw = .{} }, T.set(3), T.load(1),  T.load(0), T.put,      T.load(0), T.load(3),  get,   T.put,     .ret,
+    }, .leaders = &.{13}, .handler = .{ .class_name = "X", .target = 13 }, .covered = 6 }});
+}
