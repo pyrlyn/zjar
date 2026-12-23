@@ -97,6 +97,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `switch` and `compareTo` | tested | [[support#Enums]]. `valueOf` and `getDeclaringClass` are unsupported |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
+| `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `sin`, `exp`, `pow` and the like are unsupported |
 | Letters, upper and lower case and other classes of characters in `Character` | unsupported | plan.md section 3.5 |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `getClass`, `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |

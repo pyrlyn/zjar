@@ -67,7 +67,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
 [src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
 their fields and methods, and makes a class file for each: `Object`, `String` and its
-interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `System`,
+interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `System`,
 `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
 `src/runtime.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
@@ -159,6 +159,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
 | `fixtures/boxes/` | `Integer` and the other wrapper classes, and what their methods read and write |
+| `fixtures/library/` | `Math`, `StrictMath` and `Objects` |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |

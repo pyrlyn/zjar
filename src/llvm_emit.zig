@@ -259,6 +259,16 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("target triple = \"{s}\"\n", .{triple});
     for (std.enums.values(bytecode.Text.Kind)) |kind| try w.print("declare void @zjar_text_{s}({s}) nounwind\n", .{ @tagName(kind), tyName(kind.prim()) });
     try w.writeAll("declare noalias nonnull ptr @zjar_text_end() nounwind\n");
+    for ([_][]const u8{ "add", "sub", "mul" }) |op| for ([_][]const u8{ "i32", "i64" }, [_][]const u8{ "integer", "long" }) |ty, kind| try w.print(
+        \\declare {{{1s}, i1}} @llvm.s{0s}.with.overflow.{1s}({1s}, {1s})
+        \\define internal i32 @zjar_{0s}_overflows_{2s}({1s} %a, {1s} %b) {{
+        \\  %both = call {{{1s}, i1}} @llvm.s{0s}.with.overflow.{1s}({1s} %a, {1s} %b)
+        \\  %over = extractvalue {{{1s}, i1}} %both, 1
+        \\  %result = zext i1 %over to i32
+        \\  ret i32 %result
+        \\}}
+        \\
+    , .{ op, ty, kind });
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
     try w.writeAll("declare i32 @llvm.fptosi.sat.i32.f32(float)\ndeclare i64 @llvm.fptosi.sat.i64.f32(float)\n\n");
     for (ir.fields, 0..) |f, i| {

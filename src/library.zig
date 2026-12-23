@@ -769,6 +769,8 @@ const iconst_0: Op = .{ .byte = 0x03 };
 const iconst_1: Op = .{ .byte = 0x04 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
+const lmul: Op = .{ .byte = 0x69 };
+const imul: Op = .{ .byte = 0x68 };
 const lload_0: Op = .{ .byte = 0x1e };
 const iconst_m1: Op = .{ .byte = 0x02 };
 const i2l: Op = .{ .byte = 0x85 };
@@ -1169,6 +1171,143 @@ const character_methods = [_]Method{
     function("forDigit", "(II)C", "zjar_for_digit"),
 };
 
+const arithmetic = "java/lang/ArithmeticException";
+const math_class = "java/lang/Math";
+
+/// `Math`, or `StrictMath` if `strict`. What Java leaves open to one unit in
+/// the last place is not there: `sin`, `exp`, `pow` and so on.
+fn mathMethods(comptime strict: bool) []const Method {
+    @setEvalBranchQuota(20000);
+    var methods: []const Method = &.{
+        function("ceil", "(D)D", "llvm.ceil.f64"),
+        function("floor", "(D)D", "llvm.floor.f64"),
+        function("rint", "(D)D", "llvm.roundeven.f64"),
+        function("sqrt", "(D)D", "llvm.sqrt.f64"),
+        function("round", "(F)I", "zjar_round_float"),
+        function("round", "(D)J", "zjar_round_double"),
+        function("random", "()D", "zjar_random"),
+        function("toRadians", "(D)D", "zjar_to_radians"),
+        function("toDegrees", "(D)D", "zjar_to_degrees"),
+        function("IEEEremainder", "(DD)D", "remainder"),
+        function("multiplyHigh", "(JJ)J", "zjar_multiply_high"),
+        computed("multiplyFull", "(II)J", &.{ iload_0, i2l, iload_1, i2l, lmul, lreturn }),
+        computed("toIntExact", "(J)I", ([_]Op{ lload_0, l2i, i2l, lload_0, lcmp, branch(ifne, 0), lload_0, l2i, ireturn, target(0) } ++ overflow("integer overflow"))),
+        computed("multiplyExact", "(JI)J", &.{ lload_0, iload_2, i2l, static("multiplyExact", "(JJ)J"), lreturn }),
+        computed("floorDiv", "(JI)J", &.{ lload_0, iload_2, i2l, static("floorDiv", "(JJ)J"), lreturn }),
+        computed("floorMod", "(JI)I", &.{ lload_0, iload_2, i2l, static("floorMod", "(JJ)J"), l2i, ireturn }),
+        computed("floorDiv", "(II)I", &.{ iload_0, i2l, iload_1, i2l, static("floorDiv", "(JJ)J"), l2i, ireturn }),
+        computed("floorMod", "(II)I", &.{ iload_0, i2l, iload_1, i2l, static("floorMod", "(JJ)J"), l2i, ireturn }),
+        // The first division throws if the divisor is 0.
+        computed("floorDiv", "(JJ)J", &.{ lload_0, lload_2, ldiv, pop2, lload_0, lload_2, static("-floor-div", "(JJ)J"), lreturn }),
+        computed("floorMod", "(JJ)J", &.{ lload_0, lload_2, ldiv, pop2, lload_0, lload_2, static("-floor-mod", "(JJ)J"), lreturn }),
+        helper("-floor-div", "(JJ)J", .{ .symbol = "zjar_floor_div" }),
+        helper("-floor-mod", "(JJ)J", .{ .symbol = "zjar_floor_mod" }),
+    };
+    for ([_]u8{ 'I', 'J' }, [_][]const u8{ integer, long }, [_][]const u8{ "integer", "long" }, [_][]const u8{ "Integer", "Long" }, 0..) |of, class, kind, big, i| {
+        const p: []const u8 = &.{of};
+        const one = "(" ++ p ++ ")" ++ p;
+        const both = "(" ++ p ++ p ++ ")" ++ p;
+        const a: Op = .{ .byte = 0x1a + 4 * i };
+        const b: Op = .{ .byte = 0x1b + 5 * i };
+        const zero: Op = .{ .byte = 0x03 + 6 * i };
+        const one_more: Op = .{ .byte = 0x04 + 6 * i };
+        const give: Op = .{ .byte = 0xac + i };
+        const negate: Op = .{ .byte = 0x74 + i };
+        const negative: []const Op = if (of == 'I') &.{a} else &.{ a, zero, lcmp };
+        for ([_][]const u8{ "add", "subtract", "multiply" }, [_][]const u8{ "add", "sub", "mul" }, 0..) |name, op, n| {
+            methods = methods ++ [_]Method{
+                computed(name ++ "Exact", both, ([_]Op{ a, b, static("-" ++ op ++ "-overflows", "(" ++ p ++ p ++ ")Z"), branch(ifne, 0), a, b, .{ .byte = 0x60 + 4 * n + i }, give, target(0) } ++ overflow(kind ++ " overflow"))),
+                helper("-" ++ op ++ "-overflows", "(" ++ p ++ p ++ ")Z", .{ .symbol = "zjar_" ++ op ++ "_overflows_" ++ kind, .in_ir = true }),
+            };
+        }
+        methods = methods ++ [_]Method{
+            computed("incrementExact", one, &.{ a, one_more, static("addExact", both), give }),
+            computed("decrementExact", one, &.{ a, one_more, static("subtractExact", both), give }),
+            computed("negateExact", one, &.{ zero, a, static("subtractExact", both), give }),
+            computed("abs", one, negative ++ [_]Op{ branch(ifge, 0), a, negate, give, target(0), a, give }),
+            // Only the smallest value is negative here.
+            computed("absExact", one, [_]Op{ a, static("abs", one) } ++ (if (of == 'J') [_]Op{ zero, lcmp } else [_]Op{}) ++ [_]Op{ branch(iflt, 0), a, static("abs", one), give, target(0) } ++
+                overflow("Overflow to represent absolute value of " ++ big ++ ".MIN_VALUE")),
+            computed("max", both, &.{ a, b, staticOf(class, "max", both), give }),
+            computed("min", both, &.{ a, b, staticOf(class, "min", both), give }),
+        };
+    }
+    for ([_]u8{ 'F', 'D' }, [_][]const u8{ "float", "double" }, [_][]const u8{ "f32", "f64" }, 0..) |of, kind, ir, i| {
+        const p: []const u8 = &.{of};
+        const one = "(" ++ p ++ ")" ++ p;
+        const both = "(" ++ p ++ p ++ ")" ++ p;
+        const a: Op = .{ .byte = 0x22 + 4 * i };
+        const b: Op = .{ .byte = 0x23 + 5 * i };
+        const give: Op = .{ .byte = 0xae + i };
+        methods = methods ++ [_]Method{
+            function("abs", one, "llvm.fabs." ++ ir),
+            function("max", both, "zjar_max_" ++ kind),
+            function("min", both, "zjar_min_" ++ kind),
+            function("fma", "(" ++ p ++ p ++ p ++ ")" ++ p, "llvm.fma." ++ ir),
+            function("ulp", one, "zjar_ulp_" ++ kind),
+            function("signum", one, "zjar_signum_" ++ kind),
+            function("getExponent", "(" ++ p ++ ")I", "zjar_exponent_" ++ kind),
+            function("nextAfter", "(" ++ p ++ "D)" ++ p, "zjar_next_after_" ++ kind),
+            function("nextUp", one, "zjar_next_up_" ++ kind),
+            function("nextDown", one, "zjar_next_down_" ++ kind),
+            function("scalb", "(" ++ p ++ "I)" ++ p, if (of == 'F') "scalbnf" else "scalbn"),
+            // `StrictMath` takes the sign of a NaN as positive.
+            if (strict) computed("copySign", both, &.{ a, b, static("-sign", one), staticOf(math_class, "copySign", both), give }) else function("copySign", both, "llvm.copysign." ++ ir),
+        } ++ if (strict) [_]Method{helper("-sign", one, .{ .symbol = "zjar_sign_" ++ kind })} else [_]Method{};
+    }
+    return methods;
+}
+
+fn overflow(comptime text: []const u8) []const Op {
+    return new(arithmetic, "(Ljava/lang/String;)V", &.{.{ .string = text }}) ++ [_]Op{athrow};
+}
+
+const no_index = "java/lang/IndexOutOfBoundsException";
+const no_null = "java/lang/NullPointerException";
+
+const objects_methods = checks('I') ++ checks('J') ++ [_]Method{
+    computed("equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", &.{
+        aload_0,                                                                                                    aload_1, branch(if_acmpne, 0), iconst_1, ireturn,
+        target(0),                                                                                                  aload_0, branch(ifnull, 1),    aload_0,  aload_1,
+        .{ .call = .{ .opcode = 0xb6, .class = object, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z" } }, ireturn, target(1),            iconst_0, ireturn,
+    }),
+    computed("hashCode", "(Ljava/lang/Object;)I", &.{ aload_0, branch(ifnull, 0), aload_0, .{ .call = .{ .opcode = 0xb6, .class = object, .name = "hashCode", .descriptor = "()I" } }, ireturn, target(0), iconst_0, ireturn }),
+    .{ .flags = acc.public | acc.static | acc.varargs, .name = "hash", .descriptor = "([Ljava/lang/Object;)I", .body = .{ .code = &.{
+        aload_0, branch(ifnull, 0), aload_0, iconst_0, iconst_1, static("-hash", "([Ljava/lang/Object;II)I"), ireturn, target(0), iconst_0, ireturn,
+    } } },
+    // Of the elements from this index on, with the hash of those before.
+    .{ .flags = acc.private | acc.static, .name = "-hash", .descriptor = "([Ljava/lang/Object;II)I", .body = .{ .code = &.{
+        target(0),       iload_1,                                     aload_0, arraylength,     branch(if_icmplt, 1), iload_2, ireturn,
+        target(1),       iload_2,                                     bipush,  .{ .byte = 31 }, imul,                 aload_0, iload_1,
+        aaload,          static("hashCode", "(Ljava/lang/Object;)I"), iadd,    istore_2,        iinc,                 slot_1,  by_1,
+        branch(goto, 0),
+    } } },
+    computed("toString", "(Ljava/lang/Object;)Ljava/lang/String;", &.{ aload_0, text_of, areturn }),
+    computed("toString", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", &.{ aload_0, branch(ifnull, 0), aload_0, .{ .call = .{ .opcode = 0xb6, .class = object, .name = "toString", .descriptor = "()Ljava/lang/String;" } }, areturn, target(0), aload_1, areturn }),
+    computed("isNull", "(Ljava/lang/Object;)Z", &.{ aload_0, branch(ifnull, 0), iconst_0, ireturn, target(0), iconst_1, ireturn }),
+    computed("nonNull", "(Ljava/lang/Object;)Z", &.{ aload_0, branch(ifnull, 0), iconst_1, ireturn, target(0), iconst_0, ireturn }),
+    computed("requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", [_]Op{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0) } ++ new(no_null, "()V", &.{}) ++ [_]Op{athrow}),
+    computed("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", [_]Op{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0) } ++ new(no_null, "(Ljava/lang/String;)V", &.{aload_1}) ++ [_]Op{athrow}),
+    computed("requireNonNullElse", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &.{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0), aload_1, .{ .string = "defaultObj" }, static("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"), areturn }),
+    helper("-outside", "(JJJI)Z", .{ .symbol = "zjar_outside_range" }),
+    helper("-range", "(JJJI)Ljava/lang/String;", .{ .symbol = "zjar_bounds_text" }),
+};
+
+/// The checks of an index and of ranges, which `kind` tells `src/runtime.c`.
+fn checks(comptime of: u8) []const Method {
+    const p: []const u8 = &.{of};
+    const a: []const Op = if (of == 'I') &.{ iload_0, i2l } else &.{lload_0};
+    const b: []const Op = if (of == 'I') &.{ iload_1, i2l } else &.{lload_2};
+    const c: []const Op = if (of == 'I') &.{ iload_2, i2l } else &.{ .{ .byte = 0x16 }, .{ .byte = 4 } };
+    var methods: []const Method = &.{};
+    for ([_][]const u8{ "checkIndex", "checkFromToIndex", "checkFromIndexSize" }, 0..) |name, kind| {
+        const all = a ++ (if (kind == 0) [_]Op{ iconst_0, i2l } ++ b else b ++ c) ++ [_]Op{.{ .byte = 0x03 + kind }};
+        methods = methods ++ [_]Method{computed(name, "(" ++ p ++ p ++ (if (kind == 0) "" else p) ++ ")" ++ p, all ++ [_]Op{ static("-outside", "(JJJI)Z"), branch(ifne, 0), .{ .byte = if (of == 'I') 0x1a else 0x1e }, .{ .byte = if (of == 'I') 0xac else 0xad }, target(0) } ++
+            new(no_index, "(Ljava/lang/String;)V", all ++ [_]Op{static("-range", "(JJJI)Ljava/lang/String;")}) ++ [_]Op{athrow})};
+    }
+    return methods;
+}
+
 fn indexMessage(descriptor: []const u8, symbol: []const u8) Method {
     return .{ .flags = acc.private | acc.static, .name = "-message", .descriptor = descriptor, .body = .{ .native = .{ .symbol = symbol } } };
 }
@@ -1191,6 +1330,9 @@ const entries = [_]Entry{
     wrapper('D', "java/lang/Double", double_methods),
     wrapper('C', "java/lang/Character", &character_methods),
     wrapper('Z', "java/lang/Boolean", &boolean_methods),
+    .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/util/Objects", .methods = objects_methods, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
@@ -1427,7 +1569,7 @@ const Writer = struct {
         }
         const number: [2]u8 = .{ @intCast(frame_count >> 8), @truncate(frame_count) };
         return .{
-            .max_stack = 6,
+            .max_stack = 9,
             .max_locals = slots,
             .code = out.items,
             .code_offset = 0,

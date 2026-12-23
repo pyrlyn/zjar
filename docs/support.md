@@ -339,7 +339,7 @@ The tests are [the array fixtures](../fixtures/arrays/), [the object fixture](..
 These are refused:
 
 - Some [method calls](#method-calls), see there.
-- Objects of JDK classes. `javac` writes a call of `Objects.requireNonNull` for `outer.new Inner()` and for a constant instance field, so these are refused too (`UnresolvedMethod`).
+- Objects of JDK classes that zjar does not have. `javac` writes a call of [`Objects.requireNonNull`](#math-and-objects) for `outer.new Inner()` and for a constant instance field, and that works.
 - A value that is not known to implement an interface, where one is needed. The JVM's verifier accepts any object there and checks it later or not at all; here it is `UnsupportedType`.
 - A reachable class whose objects could form a cycle, see below.
 
@@ -440,6 +440,20 @@ The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/M
 - They implement `Comparable`, but not `Serializable`, `Constable` or `ConstantDesc`.
 
 The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-letter`](../fixtures/negative/character-letter/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+
+### Math and Objects
+
+`java/lang/Math` and `java/lang/StrictMath` have the methods whose results Java defines to the last bit:
+
+- for `int` and `long`: `abs`, `max`, `min`, `floorDiv`, `floorMod`, `multiplyFull`, `multiplyHigh` and the methods whose names end in `Exact`. These throw an `ArithmeticException` with Java's message when the result does not fit.
+- for `float` and `double`: `abs`, `max`, `min`, `signum`, `copySign`, `ulp`, `getExponent`, `nextAfter`, `nextUp`, `nextDown`, `scalb`, `fma` and `round`, and for `double` also `sqrt`, `ceil`, `floor`, `rint`, `IEEEremainder`, `toRadians` and `toDegrees`. `StrictMath.copySign` takes the sign of a NaN as positive, as in Java.
+- `random` gives numbers from 0 up to but not including 1, from the random numbers of macOS. Java does not say which ones to expect.
+
+The others are refused (`UnsupportedInvoke`): `sin`, `cos`, `tan` and their inverses, the hyperbolic functions, `exp`, `log`, `pow`, `cbrt`, `hypot` and those that belong to them. Java allows `Math` an error of one or two units in the last place there, but `StrictMath` has to give the results of the library fdlibm, and those of the C library of macOS differ from them.
+
+`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message, `requireNonNullElse`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals`, `compare` and the methods that take a `Supplier` are refused.
+
+The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusals `math-sin`, `objects-deep-equals` and `objects-hash` in [fixtures/negative](../fixtures/negative/).
 
 ### Casts and instanceof
 

@@ -1633,6 +1633,89 @@ int32_t zjar_parse_boolean(const struct array *string) {
     return true;
 }
 
+// The nearest integer, and the greater one if two are as near.
+#define ROUND(name, type, down, least, most) \
+    type zjar_round_##name(name v) { \
+        name below = down(v); \
+        if (v - below >= (name)0.5) below += 1; \
+        return v != v ? 0 : below < (name)least ? least : below >= -(name)least ? most : (type)below; \
+    }
+ROUND(float, int32_t, floorf, INT32_MIN, INT32_MAX)
+ROUND(double, int64_t, floor, INT64_MIN, INT64_MAX)
+
+double zjar_random(void) {
+    uint64_t bits;
+    arc4random_buf(&bits, sizeof bits);
+    return (double)(bits >> 11) * 0x1p-53;
+}
+
+double zjar_to_radians(double degrees) {
+    return degrees * 0.017453292519943295;
+}
+
+double zjar_to_degrees(double radians) {
+    return radians * 57.29577951308232;
+}
+
+int64_t zjar_multiply_high(int64_t a, int64_t b) {
+    return (int64_t)((__int128)a * b >> 64);
+}
+
+// The divisor is not 0. The quotient by -1 can be too large.
+int64_t zjar_floor_div(int64_t a, int64_t b) {
+    if (b == -1) return (int64_t)-(uint64_t)a;
+    return a / b - (a % b != 0 && (a < 0) != (b < 0));
+}
+
+int64_t zjar_floor_mod(int64_t a, int64_t b) {
+    if (b == -1) return 0;
+    int64_t rest = a % b;
+    return rest != 0 && (rest < 0) != (b < 0) ? rest + b : rest;
+}
+
+#define PARTS(name, suffix, digits, bias) \
+    int32_t zjar_exponent_##name(name v) { return (int32_t)(zjar_raw_##name##_bits(v) >> (digits - 1) & (2 * bias + 1)) - bias; } \
+    name zjar_ulp_##name(name v) { \
+        int32_t exponent = zjar_exponent_##name(v); \
+        if (exponent > bias) return fabs##suffix(v); \
+        return ldexp##suffix(1, (exponent < 1 - bias ? 1 - bias : exponent) - (digits - 1)); \
+    } \
+    name zjar_signum_##name(name v) { return v == 0 || v != v ? v : copysign##suffix(1, v); } \
+    name zjar_sign_##name(name v) { return v != v ? 1 : v; } \
+    name zjar_next_up_##name(name v) { return nextafter##suffix(v, INFINITY); } \
+    name zjar_next_down_##name(name v) { return nextafter##suffix(v, -INFINITY); } \
+    name zjar_next_after_##name(name v, double to) { \
+        return v > to ? zjar_next_down_##name(v) : v < to ? zjar_next_up_##name(v) : v == to ? (name)to : (name)(v + to); \
+    }
+PARTS(double, , 53, 1023)
+PARTS(float, f, 24, 127)
+
+// `kind` is 0 for an index, 1 for a range from `a` to `b`, and 2 for one with
+// `b` elements.
+int32_t zjar_outside_range(int64_t a, int64_t b, int64_t length, int32_t kind) {
+    if (kind == 0) return a < 0 || a >= length;
+    if (kind == 1) return a < 0 || a > b || b > length;
+    return (a | b | length) < 0 || b > length - a;
+}
+
+struct array *zjar_bounds_text(int64_t a, int64_t b, int64_t length, int32_t kind) {
+    struct text text = {0};
+    put_text(&text, kind == 0 ? "Index " : "Range [");
+    put_long(&text, a);
+    if (kind != 0) {
+        put_text(&text, ", ");
+        if (kind == 2) {
+            put_long(&text, a);
+            put_text(&text, " + ");
+        }
+        put_long(&text, b);
+        put_text(&text, ")");
+    }
+    put_text(&text, " out of bounds for length ");
+    put_long(&text, length);
+    return string_of(&text);
+}
+
 int32_t zjar_is_range(int32_t start, int32_t end, int32_t length) {
     return start >= 0 && start <= end && end <= length;
 }
