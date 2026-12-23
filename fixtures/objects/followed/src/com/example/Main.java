@@ -137,6 +137,17 @@ public final class Main {
         shared = null;
     }
 
+    static class Node {
+        Node[] children;
+        Node parent;
+    }
+
+    /** The array gets no element, and nothing sets the parent. */
+    static void unused(Node node) {
+        node.children = new Node[2];
+        System.out.println(node.children.length + " " + node.children[1] + " " + node.parent);
+    }
+
     public static void main(String[] args) {
         lists();
         chain();
@@ -145,5 +156,6 @@ public final class Main {
         casts(false);
         exceptions();
         arrays();
+        unused(new Node());
     }
 }

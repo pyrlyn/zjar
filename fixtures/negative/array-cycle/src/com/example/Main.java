@@ -1,6 +1,6 @@
 package com.example;
 
-/** A tree: the array in a node can hold nodes. */
+/** The array in a node holds that node. */
 public final class Main {
     static class Node {
         Leaf[] children;
@@ -18,5 +18,6 @@ public final class Main {
     /** Its caller knows the node, so the field can change late. */
     static void fill(Node node) {
         node.children = new Leaf[2];
+        node.children[1] = (Leaf) node;
     }
 }
