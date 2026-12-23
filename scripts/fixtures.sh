@@ -231,8 +231,10 @@ if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
     set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/throws/*/
 fi
-count=0
-for dir do
+# Checks the fixture in $1. It writes only below its own directory and, for the
+# negative controls, directories that no other fixture uses.
+check_fixture() {
+    dir=$1
     dir=${dir%/}
     name=$(basename "$dir")
     suite=$(basename "$(dirname "$dir")")
@@ -352,12 +354,51 @@ for dir do
         check_binary "$native" "$suite/$name --opt $opt"
     done
     echo "fixtures: ok: $suite/$name (oracle exit $status, native matches at --opt none and speed)"
-    count=$((count + 1))
-done
+}
 
-[ "$count" -gt 0 ] || fail "no fixtures found"
+# side_by_side <function> <directory>... calls the function for each directory,
+# in at most one process per processor. Each call has its own log; logs are
+# printed in order, and every exit status counts. Sets `count`.
+max_jobs=$(sysctl -n hw.ncpu)
+collect_oldest() {
+    # shellcheck disable=SC2086
+    set -- $pids
+    pid=$1
+    shift
+    pids=$*
+    count=$((count + 1))
+    status=0
+    wait "$pid" || status=$?
+    cat "$logs/$count"
+    if [ "$status" != 0 ]; then
+        echo "fixtures: FAIL: $check $count of $started exited $status" >&2
+        failed=$((failed + 1))
+    fi
+}
+side_by_side() {
+    check=$1
+    shift
+    logs="$out/logs/$check"
+    mkdir -p "$logs"
+    pids=
+    started=0
+    count=0
+    failed=0
+    for dir do
+        started=$((started + 1))
+        "$check" "$dir" >"$logs/$started" 2>&1 &
+        pids="$pids $!"
+        [ $((started - count)) -lt "$max_jobs" ] || collect_oldest
+    done
+    while [ "$count" -lt "$started" ]; do collect_oldest; done
+    [ "$count" -gt 0 ] || fail "$check: no fixtures found"
+    [ "$failed" = 0 ] || fail "$check: $failed of $count failed"
+}
+
+side_by_side check_fixture "$@"
+passed=$count
 if [ "$extra" != 0 ]; then
-    echo "fixtures: $count passed (seed=$seed)"
+    echo "fixtures: $passed passed (seed=$seed)"
     exit 0
 fi
 
@@ -477,26 +518,30 @@ printf 'Created-By: test\n' >"$neg/manifest.txt"
 jar --create --file "$neg/no-main-class.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
 refuse_build 2 no-main-class "$neg/no-main-class.jar" 'invalid entry point: MainClassMissing'
 
-for dir in "$root"/fixtures/negative/*/; do
-    dir=${dir%/}
+# Builds the fixture in $1 in its own directory and checks each refusal.
+check_refusal() {
+    dir=${1%/}
     name=$(basename "$dir")
-    fixture_jar "$dir" "$neg/$name" "$name"
+    neg="$neg/$name"
+    fixture_jar "$dir" "$neg" "$name"
     while IFS= read -r needle; do
         case $needle in
         *'invalid entry point'*) code=2 ;;
         *'unsupported input'*) code=3 ;;
         *) fail "$name: no expected exit code for $needle" ;;
         esac
-        refuse_build "$code" "$name" "$neg/$name/$name.jar" "$needle"
+        refuse_build "$code" "$name" "$neg/$name.jar" "$needle"
         # `inspect` explains the refusal with the same words, as a note.
-        bounded "$zjar" inspect "$neg/$name/$name.jar" >"$neg/stdout" 2>"$neg/stderr" \
+        bounded "$zjar" inspect "$neg/$name.jar" >"$neg/stdout" 2>"$neg/stderr" \
             || fail "$name: inspect failed: $(cat "$neg/stderr")"
         case $needle in
         *'invalid entry point'*) grep -q '^  - Main-Class ' "$neg/stdout" ;;
         *) grep -F -- "$needle" "$neg/stdout" | grep -q '^  - ' ;;
         esac || fail "$name: inspect does not note '$needle': $(cat "$neg/stdout")"
     done <"$dir/expected.stderr"
-done
+}
+side_by_side check_refusal "$root"/fixtures/negative/*/
+echo "fixtures: ok: $count negative fixtures"
 
 # A malformed name from the manifest is an input error, unlike a bad CLI override.
 printf 'Main-Class: com/example/Main\n' >"$neg/manifest.txt"
@@ -516,4 +561,4 @@ expect_failure 1 build "$first_jar" -o "$neg/occupied"
 [ -d "$neg/occupied/inside" ] || fail "build removed a directory at the output path"
 [ -z "$(find "$neg" -maxdepth 1 -name 'occupied.zjar-*')" ] || fail "build left its scratch directory"
 echo "fixtures: ok: negative builds leave no output"
-echo "fixtures: $count passed"
+echo "fixtures: $passed passed"
