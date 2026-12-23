@@ -108,6 +108,11 @@ public final class Main {
         Given again = new Given(-1, -1, 9L << 32, 11);
         System.out.println(again.nextInt(3) + " " + again.at + " " + again.nextLong(3) + " " + again.at);
 
+        // Too wide for the type. The bound itself is out of the range.
+        Given wide = new Given(8L << 32, 3L << 32, 7, 5);
+        System.out.println(wide.nextInt(Integer.MIN_VALUE, 8) + " " + wide.at + " " + wide.nextLong(Long.MIN_VALUE, 7) + " " + wide.at);
+        System.out.println(new Given(0).nextBoolean() + " " + new Given(-1).nextBoolean() + " " + new Given(1).nextBoolean());
+
         // Those round up to the bound, are out of range or have a sign.
         for (double value : new double[] {1, Math.nextDown(1.0), 2, -1, 0.0, -0.0, Double.NaN}) bounds(new Fraction(value));
 
