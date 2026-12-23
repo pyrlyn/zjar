@@ -515,6 +515,7 @@ test "double arithmetic and conversions use the LLVM operations with Java result
         .{ &.{ load, load, .{ .bin = .{ .op = .add, .ty = .double } } }, "= fadd double %v" },
         .{ &.{ load, load, .{ .bin = .{ .op = .sub, .ty = .double } } }, "= fsub double %v" },
         .{ &.{ load, load, .{ .bin = .{ .op = .mul, .ty = .double } } }, "= fmul double %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .rem, .ty = .double } } }, "= frem double %v" },
         // Plain `fptosi` has no defined result for NaN or out of range.
         .{ &.{ load, .{ .conv = .d2i }, .{ .conv = .i2d } }, "= call i32 @llvm.fptosi.sat.i32.f64(double %v" },
         .{ &.{ load, .{ .conv = .d2l }, .{ .conv = .l2d } }, "= call i64 @llvm.fptosi.sat.i64.f64(double %v" },
@@ -554,6 +555,7 @@ test "float operations stay in single precision with Java results" {
         .{ &.{ load, nan, .{ .bin = .{ .op = .sub, .ty = .float } } }, ", bitcast (i32 2141192193 to float)\n" },
         .{ &.{ load, load, .{ .bin = .{ .op = .mul, .ty = .float } } }, "= fmul float %v" },
         .{ &.{ load, load, .{ .bin = .{ .op = .div, .ty = .float } } }, "= fdiv float %v" },
+        .{ &.{ load, load, .{ .bin = .{ .op = .rem, .ty = .float } } }, "= frem float %v" },
         .{ &.{ load, .{ .conv = .f2i }, .{ .conv = .i2f } }, "= call i32 @llvm.fptosi.sat.i32.f32(float %v" },
         .{ &.{ load, .{ .conv = .f2i }, .{ .conv = .i2f } }, "= sitofp i32 %v" },
         .{ &.{ load, .{ .conv = .f2l }, .{ .conv = .l2f } }, "= call i64 @llvm.fptosi.sat.i64.f32(float %v" },

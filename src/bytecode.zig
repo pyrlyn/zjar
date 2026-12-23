@@ -162,8 +162,10 @@ pub const Bin = enum {
     /// `ArithmeticException`; `MIN_VALUE / -1` is `MIN_VALUE`. Of floats and
     /// doubles it cannot throw.
     div,
-    /// Only of integers. Has the sign of the dividend. A zero divisor throws
-    /// `ArithmeticException`; `MIN_VALUE % -1` is 0.
+    /// Has the sign of the dividend. Of integers: a zero divisor throws
+    /// `ArithmeticException`; `MIN_VALUE % -1` is 0. Of floats and doubles:
+    /// exact, from a quotient rounded toward zero (C `fmod`, not the IEEE 754
+    /// remainder), and it cannot throw.
     rem,
 
     pub fn isShift(op: Bin) bool {
@@ -696,7 +698,7 @@ fn exec(
             try w.pushPrim(ty);
             return .{ .bin = .{ .op = op, .ty = ty } };
         },
-        0x62, 0x63, 0x66, 0x67, 0x6a, 0x6b, 0x6e, 0x6f => {
+        0x62, 0x63, 0x66, 0x67, 0x6a, 0x6b, 0x6e, 0x6f, 0x72, 0x73 => {
             // Each pair is the float form and then the double form.
             const ty: Prim = if (in.op & 1 == 0) .float else .double;
             try w.popPrim(ty);
@@ -706,7 +708,9 @@ fn exec(
                 0x62 => .add,
                 0x66 => .sub,
                 0x6a => .mul,
-                else => .div,
+                0x6e => .div,
+                0x72 => .rem,
+                else => unreachable,
             }, .ty = ty } };
         },
         0x74...0x77 => {
@@ -1787,9 +1791,24 @@ test "damaged switches are malformed" {
     try expectFail(error.TruncatedInstruction, "(I)I", &pairs, 1, 1, lookup_map, 1);
 }
 
-test "frem is a real instruction this stage refuses" {
-    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\x72\xac", 2, 0, null, 2);
-    try t.expectEqualStrings("frem", opcode.describe(0x72).name);
+test "newarray is a real instruction this stage refuses" {
+    // iconst_1 iconst_2 newarray int; pop; ireturn
+    try expectFail(error.UnsupportedOpcode, "()I", "\x04\x05\xbc\x0a\x57\xac", 2, 0, null, 2);
+    try t.expectEqualStrings("newarray", opcode.describe(0xbc).name);
+}
+
+test "float and double remainder take two values of their type" {
+    // fload_0 fload_1 frem freturn
+    const floats = try run("(FF)F", "\x22\x23\x72\xae", 2, 2, null);
+    defer floats.arena.deinit();
+    try t.expect(floats.insts[2].op.bin.op == .rem and floats.insts[2].op.bin.ty == .float);
+    // dload_0 dload_2 drem dreturn
+    const doubles = try run("(DD)D", "\x26\x28\x73\xaf", 4, 4, null);
+    defer doubles.arena.deinit();
+    try t.expect(doubles.insts[2].op.bin.op == .rem and doubles.insts[2].op.bin.ty == .double);
+    // Operands of another type are malformed, also when they fill as many slots.
+    try expectFail(error.BadStack, "(FI)F", "\x22\x1b\x72\xae", 2, 2, null, 2);
+    try expectFail(error.BadStack, "(JD)D", "\x1e\x28\x73\xaf", 4, 4, null, 2);
 }
 
 test "integer division and remainder take two values of their width" {
@@ -1807,8 +1826,8 @@ test "integer division and remainder take two values of their width" {
     try expectFail(error.BadStack, "(JI)J", "\x1e\x1c\x6d\xad", 3, 3, null, 2);
 }
 
-test "unreachable frem is not compiled and is not a refusal" {
-    const got = try run("()V", "\xb1\x72", 1, 0, null);
+test "unreachable newarray is not compiled and is not a refusal" {
+    const got = try run("()V", "\xb1\xbc\x0a", 1, 0, null);
     defer got.arena.deinit();
     try t.expectEqual(@as(usize, 1), got.insts.len);
     try t.expect(got.insts[0].op == .ret);

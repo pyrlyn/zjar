@@ -1,0 +1,5 @@
+Main.remainder:(FF)F * frem
+Main.powers:(FI)V * frem i2f
+Main.wrap:(F)F * frem
+Main.compound:(I)I arg=9 arg=-9 frem
+Main.random:(I)V arg=256 *

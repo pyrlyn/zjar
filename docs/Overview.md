@@ -45,7 +45,7 @@ since.
 
 ## What is not there
 
-These are refused today: heap objects, arrays, fields, strings, `drem`, `frem`,
+These are refused today: heap objects, arrays, fields, strings,
 `println(double)`, `println(float)`, exception handlers, instance and interface calls, `invokedynamic`, library
 calls other than the `println` pattern, JNI, reflection and threads. The executable ignores its
 command-line arguments. [[support#Input]] lists the refusals precisely.
@@ -56,8 +56,8 @@ Everything below is a plan recorded in [plan.md](../plan.md), not an implemented
 
 - Section 3 of the plan lists the stages toward wider support: inputs and packaging, the rest of
   the bytecode set, objects and the runtime, concurrency, the class library, dynamic features
-  and further targets. The next steps it names for section 3.2 are `drem`,
-  `frem` and printing `double` and `float`.
+  and further targets. The next step it names for section 3.2 is printing
+  `double` and `float`.
 - Once objects exist, the AOT path manages them with reference counting and weak references,
   without a garbage collector. [[arc-weak-policy]] is the adopted policy for weak fields and
   cycles.
