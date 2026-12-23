@@ -33,8 +33,9 @@ const no_lock = "Cannot enter synchronized block because the return value of \"j
 
 /// Of `Throwable`.
 pub const methods = [_]Method{
-    code("fillInStackTrace", "()" ++ T, &.{ a(0), own("-fill-in", "(" ++ T ++ ")V"), a(0), areturn }),
-    native("-fill-in", "(" ++ T ++ ")V", "zjar_fill_in"),
+    code("fillInStackTrace", "()" ++ T, &.{ a(0), streams.special(library.throwable, "-fill-in", "()V"), a(0), areturn }),
+    // Not static, so that construction.zig knows that it only looks at the object.
+    .{ .flags = classfile.acc.private, .name = "-fill-in", .descriptor = "()V", .body = .{ .native = .{ .symbol = "zjar_fill_in" } } },
     code("printStackTrace", "()V", &.{ a(0), library.standard_error, virtual(library.throwable, "printStackTrace", "(" ++ PS ++ ")V"), @"return" }),
     code("printStackTrace", "(" ++ PS ++ ")V", flat(.{ missing(1, no_lock), a(0), new(stream_line, "(" ++ PS ++ ")V", &.{a(1)}), own("-print", "(" ++ T ++ P ++ ")V"), @"return" })),
     code("printStackTrace", "(" ++ PW ++ ")V", flat(.{ missing(1, no_lock), a(0), new(writer_line, "(" ++ PW ++ ")V", &.{a(1)}), own("-print", "(" ++ T ++ P ++ ")V"), @"return" })),

@@ -71,6 +71,7 @@ public final class Gen implements Opcodes {
         method(ops, "zero", new Lines(0, 0));
         method(ops, "zeroLater", new Lines(1, 0));
         method(ops, "zeroTwice", new Lines(0, 0, 1, 5));
+        method(ops, "zeroAfter", new Lines(0, 5, 0, 0));
         method(ops, "again", new Lines(0, 5, 0, 5, 1, 9));
         method(ops, "againLater", new Lines(1, 9), new Lines(1, 9), new Lines(2, 10));
         method(ops, "againElsewhere", new Lines(0, 5, 1, 5, 0, 5, 2, 9));
