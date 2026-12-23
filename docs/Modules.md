@@ -67,9 +67,9 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
 [src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
 their fields and methods, and makes a class file for each: `Object`, `String` and its
-interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `System`,
+interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
 `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
-`src/runtime.c` or `src/fdlibm.c`. `Thrown` names those that the
+`src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
 ### program.zig
@@ -101,7 +101,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
 [src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
-[src/fdlibm.c](../src/fdlibm.c) if the program uses a function of it, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/fdlibm.c](../src/fdlibm.c) and
+[src/characters.c](../src/characters.c) if the program uses a function of them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
 leaked objects.
@@ -146,6 +147,7 @@ location and an error in the form both commands use.
 | [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+| [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 
 ## Fixtures
 
@@ -160,7 +162,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
 | `fixtures/boxes/` | `Integer` and the other wrapper classes, and what their methods read and write |
-| `fixtures/library/` | `Math`, `StrictMath` and `Objects` |
+| `fixtures/library/` | `Math`, `StrictMath` and `Objects`, and what `Character` says about each character |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |

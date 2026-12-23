@@ -2116,3 +2116,7 @@ int main(int argc, char **argv) {
 #endif
     return 0;
 }
+
+#ifdef ZJAR_CHARACTERS
+#include "characters.c"
+#endif

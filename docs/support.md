@@ -434,12 +434,31 @@ The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/M
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
 - `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
-- `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit`, `isDigit` and `isWhitespace`, with the characters of Unicode 13 as in Java 17.
+- `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
-- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.isLetter`, `Character.toUpperCase` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnresolvedField`).
+- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnresolvedField`).
 - They implement `Comparable`, but not `Serializable`, `Constable` or `ConstantDesc`.
 
-The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-letter`](../fixtures/negative/character-letter/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+
+### Characters
+
+`Character` has these methods for a `char` and for an `int`, with the characters of Unicode 13 as in Java 17:
+
+- `isLetter`, `isLetterOrDigit`, `isDigit`, `isAlphabetic`, `isIdeographic`, `isUpperCase`, `isLowerCase`, `isTitleCase`, `isDefined`, `isWhitespace`, `isSpaceChar`, `isISOControl` and `isMirrored`
+- `isJavaIdentifierStart`, `isJavaIdentifierPart`, `isUnicodeIdentifierStart`, `isUnicodeIdentifierPart`, `isIdentifierIgnorable`, and the older `isJavaLetter` and `isJavaLetterOrDigit`
+- `getType`, `getDirectionality` and `getNumericValue`
+- `toUpperCase`, `toLowerCase` and `toTitleCase`
+
+`String` has `toUpperCase`, `toLowerCase`, `equalsIgnoreCase`, `compareToIgnoreCase` and `regionMatches` with `ignoreCase`. One character can become up to three, as `ß` becomes `SS`. A `Σ` at the end of a word becomes `ς`, where zjar finds the end of the word as Java 17 does.
+
+One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
+
+`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnresolvedField`), so none has other rules.
+
+The methods for pairs of a character above U+FFFF, as `codePointAt` and `toChars`, are refused (`UnsupportedInvoke`), and so are `getName` and `codePointOf`.
+
+The tests are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
 
 ### Math and Objects
 
@@ -500,7 +519,8 @@ A program can use string constants and the arguments of `main` as values of type
 These methods of `String` are there, with the results and exceptions of Java 17:
 
 - `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
-- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains` and `regionMatches` without `ignoreCase`
+- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains` and `regionMatches`
+- `toUpperCase`, `toLowerCase`, `equalsIgnoreCase` and `compareToIgnoreCase` ([characters](#characters))
 - `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
 - `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
 
@@ -512,7 +532,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `codePointAt`, `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 #### StringBuilder
 

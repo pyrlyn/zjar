@@ -5,8 +5,8 @@
 //!
 //! Each is written here as the class file that would say the same, so the
 //! rest of the compiler treats it like any other. Only the methods that are
-//! listed exist. A native one is a function in runtime.c, fdlibm.c or
-//! llvm_emit.zig.
+//! listed exist. A native one is a function in runtime.c, characters.c,
+//! fdlibm.c or llvm_emit.zig.
 //! A name that starts with `-` is no name in Java: Java does the same in
 //! another way.
 
@@ -172,6 +172,12 @@ const string_methods = wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aloa
     },
 };
 
+/// Every locale that library.zig has gives the same cases.
+fn inLocale(comptime name: []const u8) Method {
+    return .{ .name = name, .descriptor = "(Ljava/util/Locale;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_1, branch(ifnonnull, 0) } ++ new("java/lang/NullPointerException", "()V", &.{}) ++
+        [_]Op{ athrow, target(0), aload_0, call(name, "()Ljava/lang/String;"), areturn } } };
+}
+
 const length: Op = static("-length", "(Ljava/lang/String;)I");
 const empty: Op = .{ .string = "" };
 const cut: Op = static("-cut", "(Ljava/lang/String;IILjava/lang/String;)Ljava/lang/String;");
@@ -226,6 +232,21 @@ const search_methods = [_]Method{
     helper("-starts", "(Ljava/lang/String;Ljava/lang/String;I)Z", .{ .symbol = "zjar_string_starts" }),
     .{ .name = "regionMatches", .descriptor = "(ILjava/lang/String;II)Z", .body = .{ .code = &([_]Op{ aload_0, iload_1 } ++ need(aload_2, "Cannot read field \"value\" because \"other\"") ++ [_]Op{iload_3} ++ iload_4 ++ [_]Op{ static("-matches", "(Ljava/lang/String;ILjava/lang/String;II)Z"), ireturn }) } },
     helper("-matches", "(Ljava/lang/String;ILjava/lang/String;II)Z", .{ .symbol = "zjar_string_matches" }),
+    .{ .name = "regionMatches", .descriptor = "(ZILjava/lang/String;II)Z", .body = .{ .code = &([_]Op{ iload_1, branch(ifne, 0), aload_0, iload_2, aload_3 } ++ iload_4 ++ iload_5 ++
+        [_]Op{ call("regionMatches", "(ILjava/lang/String;II)Z"), ireturn, target(0), aload_0, iload_2 } ++ iload_4 ++ iload_5 ++ [_]Op{ static("-inside", "(Ljava/lang/String;III)Z"), branch(ifne, 1), iconst_0, ireturn, target(1), aload_0, iload_2 } ++
+        need(aload_3, "Cannot invoke \"String.length()\" because \"other\"") ++ iload_4 ++ iload_5 ++
+        [_]Op{ static("-matches-any-case", "(Ljava/lang/String;ILjava/lang/String;II)Z"), ireturn }) } },
+    // Java finds these errors before it looks at the other string.
+    helper("-inside", "(Ljava/lang/String;III)Z", .{ .symbol = "zjar_character_inside" }),
+    helper("-matches-any-case", "(Ljava/lang/String;ILjava/lang/String;II)Z", .{ .symbol = "zjar_character_matches" }),
+    .{ .name = "equalsIgnoreCase", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .native = .{ .symbol = "zjar_character_same_strings" } } },
+    .{ .name = "compareToIgnoreCase", .descriptor = "(Ljava/lang/String;)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"s2\"") ++
+        [_]Op{ static("-compare-any-case", "(Ljava/lang/String;Ljava/lang/String;)I"), ireturn }) } },
+    helper("-compare-any-case", "(Ljava/lang/String;Ljava/lang/String;)I", .{ .symbol = "zjar_character_compare_strings" }),
+    .{ .name = "toUpperCase", .descriptor = "()Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_character_upper_string" } } },
+    .{ .name = "toLowerCase", .descriptor = "()Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_character_lower_string" } } },
+    inLocale("toUpperCase"),
+    inLocale("toLowerCase"),
 
     .{ .name = "indexOf", .descriptor = "(I)I", .body = .{ .code = &.{ aload_0, iload_1, iconst_0, static("-find", "(Ljava/lang/String;II)I"), ireturn } } },
     .{ .name = "indexOf", .descriptor = "(II)I", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("-find", "(Ljava/lang/String;II)I"), ireturn } } },
@@ -805,6 +826,7 @@ const fload_1: Op = .{ .byte = 0x23 };
 const dload_1: Op = .{ .byte = 0x27 };
 const iload_3: Op = .{ .byte = 0x1d };
 const iload_4: [2]Op = .{ .{ .byte = 0x15 }, .{ .byte = 4 } };
+const iload_5: [2]Op = .{ .{ .byte = 0x15 }, .{ .byte = 5 } };
 const astore_0: Op = .{ .byte = 0x4b };
 const aaload: Op = .{ .byte = 0x32 };
 const aastore: Op = .{ .byte = 0x53 };
@@ -1170,7 +1192,63 @@ const character_methods = [_]Method{
     function("isWhitespace", "(C)Z", "zjar_is_space"),
     function("isWhitespace", "(I)Z", "zjar_is_space"),
     function("forDigit", "(II)C", "zjar_for_digit"),
+    function("isAlphabetic", "(I)Z", "zjar_character_is_alphabetic"),
+    function("isIdeographic", "(I)Z", "zjar_character_is_ideographic"),
+    function("isJavaLetter", "(C)Z", "zjar_character_starts_java"),
+    function("isJavaLetterOrDigit", "(C)Z", "zjar_character_continues_java"),
+} ++ ofCharacter("isLetter", "Z", "is_letter") ++ ofCharacter("isLetterOrDigit", "Z", "is_letter_or_digit") ++
+    ofCharacter("isDefined", "Z", "is_defined") ++ ofCharacter("isUpperCase", "Z", "is_upper") ++
+    ofCharacter("isLowerCase", "Z", "is_lower") ++ ofCharacter("isTitleCase", "Z", "is_title") ++
+    ofCharacter("isSpaceChar", "Z", "is_space") ++ ofCharacter("isISOControl", "Z", "is_control") ++
+    ofCharacter("isMirrored", "Z", "is_mirrored") ++ ofCharacter("isIdentifierIgnorable", "Z", "is_ignorable") ++
+    ofCharacter("isJavaIdentifierStart", "Z", "starts_java") ++ ofCharacter("isJavaIdentifierPart", "Z", "continues_java") ++
+    ofCharacter("isUnicodeIdentifierStart", "Z", "starts_identifier") ++ ofCharacter("isUnicodeIdentifierPart", "Z", "continues_identifier") ++
+    ofCharacter("getType", "I", "type") ++ ofCharacter("getDirectionality", "B", "direction") ++ ofCharacter("getNumericValue", "I", "value") ++
+    ofCharacter("toUpperCase", "", "upper") ++ ofCharacter("toLowerCase", "", "lower") ++ ofCharacter("toTitleCase", "", "title");
+
+/// The two forms of a method of `Character`, for a `char` and for an `int`,
+/// which `src/characters.c` has as one. The result is of the same type if none
+/// is given.
+fn ofCharacter(comptime name: []const u8, comptime result: []const u8, comptime symbol: []const u8) [2]Method {
+    return .{
+        function(name, "(C)" ++ (if (result.len == 0) "C" else result), "zjar_character_" ++ symbol),
+        function(name, "(I)" ++ (if (result.len == 0) "I" else result), "zjar_character_" ++ symbol),
+    };
+}
+
+const locale = "java/util/Locale";
+const language = hidden("-language", "Ljava/lang/String;");
+const country = hidden("-country", "Ljava/lang/String;");
+
+fn localeNamed(name: []const u8) classfile.Field {
+    return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "L" ++ locale ++ ";", .attributes = &.{} };
+}
+
+fn makeLocale(comptime name: []const u8, comptime of_language: []const u8, comptime of_country: []const u8) []const Op {
+    return new(locale, "(Ljava/lang/String;Ljava/lang/String;)V", &.{ .{ .string = of_language }, .{ .string = of_country } }) ++ [_]Op{field(0xb3, localeNamed(name))};
+}
+
+/// Only locales whose letters have the same cases as in no language at all.
+const locale_methods = [_]Method{
+    .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = makeLocale("ROOT", "", "") ++ makeLocale("ENGLISH", "en", "") ++
+        makeLocale("US", "en", "US") ++ makeLocale("UK", "en", "GB") ++ [_]Op{@"return"} } },
+    .{ .flags = acc.private, .name = "<init>", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, language), aload_0, aload_2, field(0xb5, country), @"return" } } },
+    .{ .name = "getLanguage", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, language), areturn } } },
+    .{ .name = "getCountry", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, country), areturn } } },
+    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0,                                                      field(0xb4, country), ofString("isEmpty", "()Z"), branch(ifeq, 0),    aload_0,                                                      field(0xb4, language), areturn,
+        target(0),                                                    aload_0,              field(0xb4, language),      .{ .string = "_" }, ofString("concat", "(Ljava/lang/String;)Ljava/lang/String;"), aload_0,               field(0xb4, country),
+        ofString("concat", "(Ljava/lang/String;)Ljava/lang/String;"), areturn,
+    } } },
+    // Of the language, the script, the country and the variant. The second and
+    // the last are empty.
+    .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, language), ofString("hashCode", "()I") } ++ sipush(961) ++
+        [_]Op{ imul, aload_0, field(0xb4, country), ofString("hashCode", "()I"), iadd } ++ sipush(31) ++ [_]Op{ imul, ireturn }) } },
 };
+
+fn ofString(name: []const u8, descriptor: []const u8) Op {
+    return .{ .call = .{ .opcode = 0xb6, .class = string, .name = name, .descriptor = descriptor } };
+}
 
 const arithmetic = "java/lang/ArithmeticException";
 const math_class = "java/lang/Math";
@@ -1342,6 +1420,7 @@ const entries = [_]Entry{
     .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/util/Objects", .methods = objects_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },

@@ -39,7 +39,7 @@ flowchart TD
    through `invokestatic`. `build` passes a policy that requires class-file version 61.0.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
-6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` if needed) and links with
+6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with
    `zig cc`, then moves the result to the output path.
 
 `inspect` (`src/inspect.zig`) uses the same archive reader, manifest parser, class-file parser
@@ -96,6 +96,9 @@ functions that make and free objects and arrays, that make the exceptions of fai
 that report an uncaught exception and exit with status 1.
 [src/fdlibm.c](../src/fdlibm.c) has `sin`, `exp`, `pow` and the like, for the programs that use them
 ([[support#Math and Objects]]).
+[src/characters.c](../src/characters.c) has the classes and cases of characters, with the tables in
+[src/character_tables.h](../src/character_tables.h), for the programs that ask for them
+([[support#Characters]]).
 Counting references and checking an array access are small functions in the emitted LLVM IR, so
 that LLVM can inline them. The fixture tests check that the executable links only `libSystem`.
 
