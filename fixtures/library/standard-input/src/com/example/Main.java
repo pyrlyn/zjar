@@ -21,7 +21,8 @@ public final class Main {
         InputStream in = System.in;
         System.err.println(in.getClass().getName() + " " + (in == System.in));
         step("available", in::available);
-        step("skip", () -> in.skip(3));
+        step("skip", () -> in.skip(1));
+        step("skip", () -> in.skip(2));
         step("read", in::read);
         step("skip", () -> in.skip(2));
         step("available", in::available);
@@ -36,6 +37,7 @@ public final class Main {
         step("read", () -> new String(in.readNBytes(9)));
         step("transfer", () -> in.transferTo(System.out));
         step("read", in::read);
+        step("read", () -> in.read(new byte[10000]));
         step("available", in::available);
         step("skip", () -> in.skip(1));
         step("close", () -> {
@@ -45,6 +47,7 @@ public final class Main {
         step("available", in::available);
         System.out.close();
         System.out.write('x');
+        System.out.write('\n');
         System.out.write(bytes, 5, 5);
     }
 }
