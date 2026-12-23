@@ -130,6 +130,13 @@ public final class Main {
         return bytes;
     }
 
+    static byte[] joined(byte[] first, byte[] second) {
+        byte[] both = new byte[first.length + second.length];
+        System.arraycopy(first, 0, both, 0, first.length);
+        System.arraycopy(second, 0, both, first.length, second.length);
+        return both;
+    }
+
     static String some(Reader in) throws IOException {
         char[] c = new char[9];
         int count = in.read(c);
@@ -198,12 +205,14 @@ public final class Main {
         for (int i = 0; i < 6; i++) step("ends", singles::read);
         InputStreamReader cut = new InputStreamReader(new Parts(bytes('a', 0xE2, 0x82), bytes(), bytes(0xAC, 'b'), bytes('c', 0xF0), bytes(0x9F), bytes(0x98, 0x80, 'd')), StandardCharsets.UTF_8);
         for (int i = 0; i < 6; i++) step("cut", () -> some(cut));
-        // Four bytes that are no character, or not all there, with room for one.
+        // Four bytes that are no character, or not all there, also after one that takes room.
         int[][] wrongs = {{0xF0, 0x90, 0x80}, {0xF0, 0x90, 0x80, 'b'}, {0xF0, 0x90}, {0xF0, 0x90, 'b'}, {0xF0, 'b'}, {0xF4, 0x90, 0x80, 0x80}, {0xE2, 0x82}, {0xE2, 0x82, 'b'}, {0xF0, 0x90, 0x80, 0x80}};
-        for (int[] wrong : wrongs) {
+        for (int n = 0; n < 2 * wrongs.length; n++) {
+            int[] wrong = wrongs[n / 2];
+            byte[] before = n % 2 == 0 ? bytes('a', 0) : new byte[0];
             for (Charset charset : new Charset[] {StandardCharsets.UTF_8, StandardCharsets.ISO_8859_1, StandardCharsets.UTF_16LE}) {
                 for (int size = 1; size < 4; size++) {
-                    InputStreamReader in = new InputStreamReader(new Parts(bytes(wrong), bytes(), bytes('x', 'y')), charset);
+                    InputStreamReader in = new InputStreamReader(new Parts(joined(before, bytes(wrong)), bytes(), bytes('x', 'y')), charset);
                     char[] room = new char[size];
                     step(charset + " wrong " + size, () -> {
                         StringBuilder counts = new StringBuilder();
