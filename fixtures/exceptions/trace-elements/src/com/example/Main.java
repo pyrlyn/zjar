@@ -70,6 +70,7 @@ public class Main {
             new StackTraceElement("a.B", "c", "D.java", -2),
             new StackTraceElement("a.B", "c", "D.java", -3),
             new StackTraceElement("a.B", "c", null, 7),
+            new StackTraceElement("a.C", "c", "D.java", 7),
             new StackTraceElement("", "", "", 7),
             new StackTraceElement("loader", "module", "version", "a.B", "c", "D.java", 7),
             new StackTraceElement("loader", "module", null, "a.B", "c", "D.java", 7),
