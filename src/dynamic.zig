@@ -113,7 +113,7 @@ fn recordMethod(arena: Allocator, cf: *const classfile.ClassFile, site: Site) er
     else if (std.mem.eql(u8, site.name, "hashCode"))
         try hashOps(arena, components)
     else if (std.mem.eql(u8, site.name, "toString"))
-        try textOps(arena, try program.simpleName(arena, cf), cf.utf8(names.string), components) orelse return null
+        try textOps(arena, try program.simpleName(arena, cf, false), cf.utf8(names.string), components) orelse return null
     else
         return null;
     const wanted = try std.fmt.allocPrint(arena, "(L{s};{s}", .{ own, switch (site.name[0]) {
@@ -136,7 +136,7 @@ fn recordMethod(arena: Allocator, cf: *const classfile.ClassFile, site: Site) er
 
 pub const factory = "java/lang/invoke/LambdaMetafactory";
 pub const factory_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;";
-const other_factory_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
+pub const other_factory_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
 
 /// The class of the objects for a lambda or a method reference, which
 /// implements an interface with a call of the method that has the code. Its
@@ -157,14 +157,13 @@ fn function(arena: Allocator, cf: *const classfile.ClassFile, site: Site, number
     try descriptors.append(arena, declared);
     if (others) {
         const flags = left.next(.integer) orelse return null;
+        const serializable = 1 << 0;
         const markers = 1 << 1;
         const bridges = 1 << 2;
-        if (flags & ~@as(i32, markers | bridges) != 0) return null;
+        if (flags & ~@as(i32, serializable | markers | bridges) != 0) return null;
+        if (flags & serializable != 0) try addOnce(arena, &interfaces, library.serializable);
         if (flags & markers != 0) for (0..left.count() orelse return null) |_| {
-            const name = cf.utf8(left.next(.class) orelse return null);
-            for (interfaces.items) |known| {
-                if (std.mem.eql(u8, known, name)) break;
-            } else try interfaces.append(arena, name);
+            try addOnce(arena, &interfaces, cf.utf8(left.next(.class) orelse return null));
         };
         if (flags & bridges != 0) for (0..left.count() orelse return null) |_| {
             try descriptors.append(arena, left.methodType() orelse return null);
@@ -209,6 +208,11 @@ fn function(arena: Allocator, cf: *const classfile.ClassFile, site: Site, number
     out.host = own;
     try descriptors.appendSlice(arena, &.{ used, body.method.descriptor });
     return .{ .class = out, .fits = fits.pairs.items, .types = descriptors.items };
+}
+
+fn addOnce(arena: Allocator, names: *std.ArrayList([]const u8), name: []const u8) !void {
+    for (names.items) |known| if (std.mem.eql(u8, known, name)) return;
+    try names.append(arena, name);
 }
 
 const instance = "LAMBDA_INSTANCE$";
@@ -771,10 +775,21 @@ test "the class of a lambda" {
     var marked = other;
     marked.arguments = plain ++ .{ TestArgument{ .int = 2 }, TestArgument{ .int = 3 }, TestArgument{ .class = "Run" }, TestArgument{ .class = "Mark" }, TestArgument{ .class = "Mark" } };
     try std.testing.expectEqual(2, (try testFunction(a, marked)).?.class.interfaces.len);
+    // One that is Serializable, by the flag, a marker or both.
+    var kept = other;
+    for ([_][]const TestArgument{
+        plain ++ .{TestArgument{ .int = 1 }},
+        plain ++ .{ TestArgument{ .int = 2 }, TestArgument{ .int = 1 }, TestArgument{ .class = library.serializable } },
+        plain ++ .{ TestArgument{ .int = 3 }, TestArgument{ .int = 1 }, TestArgument{ .class = library.serializable } },
+    }) |arguments| {
+        kept.arguments = arguments;
+        const class = (try testFunction(a, kept)).?.class;
+        try std.testing.expectEqual(2, class.interfaces.len);
+        try std.testing.expectEqualStrings(library.serializable, class.className(class.interfaces[1]));
+    }
     for ([_][]const TestArgument{
         plain,
-        // Serializable, and a flag that Java does not know.
-        plain ++ .{TestArgument{ .int = 1 }},
+        // A flag that Java does not know.
         plain ++ .{TestArgument{ .int = 8 }},
         plain ++ .{ TestArgument{ .int = 0 }, TestArgument{ .int = 0 } },
         plain ++ .{TestArgument{ .int = 2 }},

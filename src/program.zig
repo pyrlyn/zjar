@@ -1330,10 +1330,8 @@ const Graph = struct {
     /// The type of an array.
     const ArrayOf = struct { class: usize, dimensions: usize };
 
-    /// The type `Object`.
-    fn any(g: Graph) usize {
-        return g.world.list.len + g.world.find(object_name).?;
-    }
+    /// The classes and interfaces whose fields can hold any array.
+    const of_arrays = [_][]const u8{object_name} ++ library.of_arrays;
 
     fn arrays(g: Graph) usize {
         return 2 * g.world.list.len;
@@ -1455,9 +1453,12 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
     // All types of arrays are known now.
     for (plan.arrays.items, graph.arrays()..) |array, node| {
         const is = graph.arrayOf(array.name) orelse continue;
-        try graph.connect(graph.any(), node);
-        for (1..is.dimensions) |dimensions| {
-            if (graph.types.get(.{ .class = graph.any() - n, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+        for (Graph.of_arrays) |name| {
+            const wide = world.find(name).?;
+            try graph.connect(n + wide, node);
+            for (1..is.dimensions) |dimensions| {
+                if (graph.types.get(.{ .class = wide, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+            }
         }
         var supers = (try world.supersOf(is.class)).set.iterator(.{});
         while (supers.next()) |super| {
@@ -1868,8 +1869,9 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         texts[0] = full;
         return .{ .texts = texts, .flags = library.array_flag };
     }
-    const cf = &world.list[world.find(name).?].cf;
-    const inner = innerClass(cf);
+    const class = &world.list[world.find(name).?];
+    const cf = &class.cf;
+    const inner = innerClass(cf, class.library);
     const local = attribute(cf, "EnclosingMethod") != null;
     const package = try binaryName(arena, packageOf(name));
     const access = inner.flags orelse cf.access_flags;
@@ -1886,12 +1888,12 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         local and inner.name == null,
         access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and attribute(cf, "Record") != null,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
-    return .{ .texts = .{ full, try simpleName(arena, cf), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
+    return .{ .texts = .{ full, try simpleName(arena, cf, class.library), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
 }
 
 /// Without the classes that it is in. Empty for an anonymous class.
-pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile) error{OutOfMemory}![]const u8 {
-    const inner = innerClass(cf);
+pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile, in_library: bool) error{OutOfMemory}![]const u8 {
+    const inner = innerClass(cf, in_library);
     if (inner.outer != null or attribute(cf, "EnclosingMethod") != null) return inner.name orelse "";
     const name = cf.thisName();
     const package = packageOf(name);
@@ -1905,9 +1907,9 @@ fn canonicalName(world: *const Classes, name: []const u8) error{OutOfMemory}!?[]
     defer parts.deinit(world.arena);
     var at = name;
     for (0..world.list.len) |_| {
-        const cf = &world.list[world.find(at) orelse break].cf;
-        if (attribute(cf, "EnclosingMethod") != null) return null;
-        const inner = innerClass(cf);
+        const class = &world.list[world.find(at) orelse break];
+        if (attribute(&class.cf, "EnclosingMethod") != null) return null;
+        const inner = innerClass(&class.cf, class.library);
         at = inner.outer orelse break;
         try parts.append(world.arena, inner.name orelse "");
     }
@@ -1925,8 +1927,13 @@ fn binaryName(arena: Allocator, name: []const u8) error{OutOfMemory}![]const u8 
 
 const Nested = struct { outer: ?[]const u8 = null, name: ?[]const u8 = null, flags: ?u16 = null };
 
-/// What the class says about itself as a member of another one.
-fn innerClass(cf: *const classfile.ClassFile) Nested {
+/// What the class says about itself as a member of another one. For a class of
+/// library.zig its name says it.
+fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
+    if (in_library) {
+        const at = std.mem.lastIndexOfScalar(u8, cf.thisName(), '$') orelse return .{};
+        return .{ .outer = cf.thisName()[0..at], .name = cf.thisName()[at + 1 ..] };
+    }
     const data = attribute(cf, "InnerClasses") orelse return .{};
     var i: usize = 2;
     while (i + 8 <= data.len) : (i += 8) {

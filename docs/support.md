@@ -427,7 +427,7 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 
 - `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
 - `valueOf` and `getDeclaringClass` are there, with the exceptions and messages of Java 17. As in Java, `valueOf` finds no constants while the initializer of the `enum` still runs. `EnumMap` and `EnumSet` are not there.
-- `Enum` implements `Comparable`, but not `Serializable` or `Constable`.
+- `Enum` implements `Comparable`, and `Serializable`, but not `Constable`.
 - An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
 
 The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
@@ -458,7 +458,8 @@ The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, 
 - A lambda that captures nothing is one object, made when the instruction first runs. Any other is a new object each time, counted [like others](#objects). Instructions of a class that share one constant share the class and that object. The specification leaves the identity of these objects open (JLS 15.27.4).
 - `getName` gives `com.example.Main$$Lambda.0`, with the number of the constant's class in `Main`, where Java puts other numbers that can change with each run. `isSynthetic` is true and `getCanonicalName` null. An error in the code of such a class names it, as `com/example/Main$$Lambda.0.apply`.
 - A `NullPointerException` for the object of `object::method` has no message where Java gives none.
-- A lambda that is `Serializable` is refused (`UnsupportedOpcode`). So is a method reference to a method that zjar does not have (`UnsupportedInvoke`), as `Integer::decode`.
+- A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
+- A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
 
 These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and `Collections.reverseOrder`. The JAR can have others.
 
@@ -491,7 +492,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
 - Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
-- They implement `Comparable`, but not `Serializable`, `Constable` or `ConstantDesc`.
+- They implement `Comparable` and `Serializable`, but not `Constable` or `ConstantDesc`.
 
 The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
 
@@ -552,11 +553,20 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to any other class, as `Runtime`, `Runtime[]` or `Cloneable`, is refused (`UnsupportedType`).
+- A cast to any other class, as `Runtime` or `Runtime[]`, is refused (`UnsupportedType`).
 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
 The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
+
+### Arrays and marker interfaces
+
+`java/io/Serializable` and `java/lang/Cloneable` have no methods. The classes of [the library](#math-and-objects) that implement them in Java 17 do so here, and so does every array (JLS 10.7; JVMS 4.10.1.2 and 6.5, `checkcast`, `instanceof`, `aastore`).
+
+- An array can be held where one of the two is wanted, and `int[][]` is also a `Serializable[]` and a `Cloneable[]`. So the elements of a `Serializable[]` can lead back to it: the array needs an answer in the [ownership file](#ownership-file) (`PossibleCycle`).
+- Nothing writes or reads objects. `ObjectOutputStream` and `ObjectInputStream` are refused as any other class that is not there.
+
+The tests are `fixtures/library/markers`, `fixtures/negative/marker-cycle` and `fixtures/negative/serialization`.
 
 ### Monitors
 
@@ -596,7 +606,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `intern`, `split`, `format` and the constructors from a `byte[]` or a `StringBuffer`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 #### StringBuilder
 

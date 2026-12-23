@@ -2021,7 +2021,10 @@ pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory
     }
     if (w[0] == '[') return .no;
     if (std.mem.eql(u8, w, "java/lang/Object")) return .yes;
-    if (h[0] == '[') return if (world.has(w)) .no else .unknown;
+    if (h[0] == '[') {
+        for (library.of_arrays) |name| if (std.mem.eql(u8, w, name)) return .yes;
+        return if (world.has(w)) .no else .unknown;
+    }
     return world.fits(h, w);
 }
 
@@ -2976,6 +2979,12 @@ test "a primitive array is only assignable to its own type" {
     defer same.arena.deinit();
     try t.expectEqual(Prim.ref, same.insts[1].op.ret_value);
     try expectFail(error.BadStack, "([J)[I", "\x2a\xb0", 1, 1, null, 1);
+    // Every array has these two interfaces, but no other class.
+    inline for ([_][]const u8{ "([I)Ljava/lang/Cloneable;", "([[J)Ljava/io/Serializable;", "([[J)[Ljava/io/Serializable;" }) |descriptor| {
+        const marked = try run(descriptor, "\x2a\xb0", 1, 1, null);
+        defer marked.arena.deinit();
+    }
+    try expectFail(error.BadStack, "([I)[Ljava/io/Serializable;", "\x2a\xb0", 1, 1, null, 1);
     // aconst_null areturn, and an int for a reference and the other way round
     const none = try run("()[I", "\x01\xb0", 1, 0, null);
     defer none.arena.deinit();

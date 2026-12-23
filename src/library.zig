@@ -85,7 +85,7 @@ pub const Op = union(enum) {
     /// What `javac` writes for a lambda: an object of the interface `of`, whose
     /// method calls a static one of this class. That one takes the values from
     /// the stack first, whose descriptors are `takes`.
-    lambda: struct { of: []const u8, name: []const u8, descriptor: []const u8, takes: []const u8, method: []const u8 },
+    lambda: struct { of: []const u8, name: []const u8, descriptor: []const u8, takes: []const u8, method: []const u8, serializable: bool = false },
 };
 
 /// A method that is no bytecode. It borrows its arguments, and a reference
@@ -1048,7 +1048,7 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
             else => [_]classfile.Field{cache(name)},
         }),
         .methods = wrapperMethods(of, name) ++ own,
-        .interfaces = &.{"java/lang/Comparable"},
+        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ "java/lang/Comparable", serializable },
         .flags = acc.public | acc.super | acc.final,
     };
 }
@@ -1673,20 +1673,24 @@ fn indexMessage(descriptor: []const u8, symbol: []const u8) Method {
 
 const close: Method = .{ .name = "close", .descriptor = "()V", .body = .abstract };
 
+pub const serializable = "java/io/Serializable";
+/// The interfaces of every array (JLS 10.7). They have no methods.
+pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
+
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
-    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = class, .fields = class_fields, .methods = class_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = any_number, .methods = &number_methods, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
     wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort")),
     wrapper('I', integer, integer_methods),
@@ -1698,7 +1702,9 @@ const entries = [_]Entry{
     .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/util/Objects", .methods = objects_methods, .flags = acc.public | acc.super | acc.final },
-    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .interfaces = &of_arrays, .flags = acc.public | acc.super | acc.final },
+    .{ .name = of_arrays[0], .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = serializable, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     // Only what `getSuperclass` finds.
@@ -1706,7 +1712,7 @@ const entries = [_]Entry{
     .{ .name = "java/io/FilterOutputStream", .super = "java/io/OutputStream", .methods = &.{hiddenConstructor("java/io/OutputStream", hidden_constructor, &.{iconst_0})} },
     .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .flags = acc.public | acc.super | acc.final },
-    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods },
+    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception", .constructors = two },
@@ -1950,9 +1956,13 @@ const Writer = struct {
                     const own = try std.mem.concat(w.arena, u8, &.{ "(", lambda.takes, lambda.descriptor[1..] });
                     const ty = try w.add(.{ .method_type = try w.add(.{ .utf8 = lambda.descriptor }) });
                     const body = try w.add(try w.methodOf(w.name, lambda.method, own, w.is_interface));
+                    const handle = try w.add(.{ .method_handle = .{ .kind = 6, .reference = body } });
                     const index = try w.dynamic(
-                        .{ .methodref = try w.member(dynamic_zig.factory, "metafactory", dynamic_zig.factory_descriptor) },
-                        try w.arena.dupe(u16, &.{ ty, try w.add(.{ .method_handle = .{ .kind = 6, .reference = body } }), ty }),
+                        .{ .methodref = if (lambda.serializable)
+                            try w.member(dynamic_zig.factory, "altMetafactory", dynamic_zig.other_factory_descriptor)
+                        else
+                            try w.member(dynamic_zig.factory, "metafactory", dynamic_zig.factory_descriptor) },
+                        try w.arena.dupe(u16, if (lambda.serializable) &.{ ty, handle, ty, try w.add(.{ .integer = 1 }) } else &.{ ty, handle, ty }),
                         lambda.name,
                         try std.mem.concat(w.arena, u8, &.{ "(", lambda.takes, ")L", lambda.of, ";" }),
                     );

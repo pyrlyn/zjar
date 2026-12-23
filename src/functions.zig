@@ -60,6 +60,8 @@ pub const entries = entries: {
         reverse,
         reversed_other,
         nulls,
+        case_order,
+        case_order_constant,
         .{ .name = "java/util/Collections", .methods = &collections_methods },
     };
     for (consumers) |it| {
@@ -144,7 +146,7 @@ fn descriptorOf(comptime class: []const u8) []const u8 {
 
 /// A lambda of an interface whose method `name` has this short descriptor.
 fn lambda(comptime of: []const u8, comptime name: []const u8, comptime short: []const u8, comptime taken: []const u8, comptime method: []const u8) Op {
-    return .{ .lambda = .{ .of = of, .name = name, .descriptor = full(short), .takes = taken, .method = method } };
+    return .{ .lambda = .{ .of = of, .name = name, .descriptor = full(short), .takes = taken, .method = method, .serializable = std.mem.eql(u8, of, comparator) } };
 }
 
 /// Throws an exception without a message if the argument is null.
@@ -286,21 +288,46 @@ const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = library.object, .
 
 /// Java's message for the first operand of `compareTo`.
 fn needed(comptime load: Op, comptime name: []const u8) [3]Op {
-    return .{ load, .{ .string = "Cannot invoke \"java.lang.Comparable.compareTo(Object)\" because \"" ++ name ++ "\" is null" }, .{ .call = .{ .opcode = 0xb8, .class = "java/util/Objects", .name = "requireNonNull", .descriptor = "(" ++ O ++ "Ljava/lang/String;)" ++ O } } };
+    return neededText(load, "Cannot invoke \"java.lang.Comparable.compareTo(Object)\" because \"" ++ name ++ "\"");
 }
+fn neededText(comptime load: Op, comptime text: []const u8) [3]Op {
+    return .{ load, .{ .string = text ++ " is null" }, .{ .call = .{ .opcode = 0xb8, .class = "java/util/Objects", .name = "requireNonNull", .descriptor = "(" ++ O ++ "Ljava/lang/String;)" ++ O } } };
+}
+
+/// `String` inherits its constant from this interface, which Java does not
+/// have. So only a program that reads the constant makes it.
+pub const case_order_constant: Entry = .{
+    .name = library.string ++ "$-order",
+    .fields = &.{.{ .access_flags = acc.public | acc.static | acc.final, .name = "CASE_INSENSITIVE_ORDER", .descriptor = C, .attributes = &.{} }},
+    .methods = &.{.{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
+        only(case_order.name), .{ .field = .{ .opcode = 0xb3, .name = "CASE_INSENSITIVE_ORDER", .descriptor = C } }, @"return",
+    } } }},
+    .flags = acc.interface | acc.abstract,
+};
+const case_order = ordering(library.string ++ "$CaseInsensitiveComparator", &.{
+    plain,
+    makeOnly(library.string ++ "$CaseInsensitiveComparator"),
+    .{ .name = "compare", .descriptor = full("(OO)I"), .body = .{ .code = &([_]Op{ aload_1, as_string, pop, aload_2, as_string, pop } ++
+        neededText(aload_1, "Cannot read field \"value\" because \"s1\"") ++ [_]Op{
+        as_string, aload_2, as_string, .{ .call = .{ .opcode = 0xb6, .class = library.string, .name = "compareToIgnoreCase", .descriptor = "(Ljava/lang/String;)I" } }, ireturn,
+    }) } },
+}, &.{instance});
+const as_string: Op = .{ .class = .{ .opcode = 0xc0, .name = library.string } };
 
 /// A comparator that is no lambda.
 fn ordering(comptime name: []const u8, comptime methods: []const Method, comptime fields: []const classfile.Field) Entry {
-    return .{ .name = name, .fields = fields, .methods = methods, .interfaces = &.{comparator}, .flags = acc.super };
+    return .{ .name = name, .fields = fields, .methods = methods, .interfaces = &.{ comparator, library.serializable }, .flags = acc.super };
 }
 
-const natural = ordering("java/util/Comparators$NaturalOrderComparator", &.{
-    plain,
-    makeOnly("java/util/Comparators$NaturalOrderComparator"),
+/// Java has an enum for it.
+const natural: Entry = .{ .name = natural_name, .super = library.enumeration, .fields = &.{instance}, .interfaces = &.{comparator}, .flags = acc.super | acc.final | acc.@"enum", .methods = &.{
+    .{ .flags = acc.private, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, .{ .string = instance.name }, iconst_0, .{ .call = .{ .opcode = 0xb7, .class = library.enumeration, .name = "<init>", .descriptor = "(Ljava/lang/String;I)V" } }, @"return" } } },
+    static("values", "()[" ++ descriptorOf(natural_name), &.{ iconst_1, .{ .class = .{ .opcode = 0xbd, .name = natural_name } }, dup, iconst_0, only(natural_name), .{ .class = .{ .opcode = 0xc0, .name = natural_name } }, .{ .byte = 0x53 }, areturn }),
+    makeOnly(natural_name),
     .{ .name = "compare", .descriptor = full("(OO)I"), .body = .{ .code = &([_]Op{ aload_1, as_comparable, pop, aload_2, as_comparable, pop } ++ needed(aload_1, "c1") ++ [_]Op{ as_comparable, aload_2, compare_to, ireturn }) } },
     .{ .name = "reversed", .descriptor = "()" ++ C, .body = .{ .code = &.{ only("java/util/Collections$ReverseComparator"), areturn } } },
-    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ .{ .string = "INSTANCE" }, areturn } } },
-}, &.{instance});
+} };
+const natural_name = "java/util/Comparators$NaturalOrderComparator";
 
 const reverse = ordering("java/util/Collections$ReverseComparator", &.{
     plain,
