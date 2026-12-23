@@ -1483,8 +1483,8 @@ const Graph = struct {
 /// objects of, which leads to the types of its fields or elements, and a node
 /// for each type, which leads to the objects that a field of that type can
 /// hold. A strongly connected component is a possible cycle if something in it
-/// can change once others know the object: a field in `changing`, the elements
-/// of an array, or what `addSuppressed` and `initCause` write. The result names
+/// can change once others know the object: a field or an array in `changing`,
+/// or what `addSuppressed` and `initCause` write. The result names
 /// the fields in the first one.
 fn possibleCycle(world: *const Classes, plan: *const Plan, changing: construction.Changing) !?Cycle {
     const arena = world.arena;
@@ -1517,7 +1517,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
             for (0..world.list[ty].cf.fields.len) |field| {
                 const held = try graph.heldNode(&world.list[ty], field) orelse continue;
                 try graph.connect(i, held);
-                if (changing.contains(.{ .class_index = ty, .field_index = field })) try changes.append(arena, .{ .from = i, .to = held });
+                if (changing.fields.contains(.{ .class_index = ty, .field_index = field })) try changes.append(arena, .{ .from = i, .to = held });
             }
         }
         // What cannot be in a cycle needs no edge to anything.
@@ -1530,7 +1530,12 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
         } else {
             const held = (try graph.typeNode(bytecode.componentOf(array.name))).?;
             try graph.connect(node, held);
-            try changes.append(arena, .{ .from = node, .to = held });
+            var late = changing.arrays.keyIterator();
+            while (late.next()) |wide| {
+                if (try bytecode.fits(world, .{ .object = bytecode.componentOf(array.name) }, .{ .object = wide.* }) == .no) continue;
+                try changes.append(arena, .{ .from = node, .to = held });
+                break;
+            }
         }
     }
     // All types of arrays are known now.
@@ -1581,6 +1586,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
     if (first) |class| return .{ .class = class, .fields = text.written() };
     // An array of `Object` can hold itself without any field.
     for (plan.arrays.items, plan.array_users.items, graph.arrays()..) |array, user, node| {
+        if (!possible[component[node]]) continue;
         for (graph.edges.items[node].items) |held| {
             if (component[held] != component[node]) continue;
             text.writer.print("through the elements of {f}", .{safe(array.name)}) catch return error.OutOfMemory;
@@ -2125,9 +2131,14 @@ test "only the library calls the helpers in the library" {
 }
 
 test "an array that can hold itself is refused" {
-    // iconst_1 anewarray Object; pop; return, and the same for Main
-    for ([_]struct { []const u8, bool }{ .{ "\x04\xbd\x00\x04\x57\xb1", true }, .{ "\x04\xbd\x00\x02\x57\xb1", false } }) |case| {
-        const bytes = try jarWithMain(t.allocator, case[0], 1, 1, null);
+    // iconst_1 anewarray Object; dup; dup; iconst_0; swap; aastore; pop; return,
+    // the same for Main, and an array of Object without the store.
+    for ([_]struct { []const u8, bool, []const u8 }{
+        .{ "\x04\xbd\x00\x04\x59\x59\x03\x5f\x53\x57\xb1", true, "[Ljava/lang/Object;" },
+        .{ "\x04\xbd\x00\x02\x59\x59\x03\x5f\x53\x57\xb1", false, "[Lcom/example/Main;" },
+        .{ "\x04\xbd\x00\x04\x57\xb1", false, "[Ljava/lang/Object;" },
+    }) |case| {
+        const bytes = try jarWithMain(t.allocator, case[0], 4, 1, null);
         defer t.allocator.free(bytes);
         var diag: Diag = .{};
         defer diag.deinit(t.allocator);
@@ -2137,7 +2148,7 @@ test "an array that can hold itself is refused" {
             try t.expect(!case[1]);
             // The first array type is that of main's arguments.
             try t.expectEqual(2, p.arrays.len);
-            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[1].name);
+            try t.expectEqualStrings(case[2], p.arrays[1].name);
         } else |err| {
             try t.expect(case[1]);
             try t.expectEqual(error.PossibleCycle, err);

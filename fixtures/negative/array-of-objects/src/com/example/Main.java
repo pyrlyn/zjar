@@ -7,6 +7,7 @@ public final class Main {
 
     static int size(int n) {
         Object[] a = new Object[n];
+        a[0] = a;
         return a.length;
     }
 

@@ -84,7 +84,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
-| Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so it needs an answer in an [[support#Ownership file]] |
+| Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String`, wrapper classes and arrays of them and of primitive types |
 | String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |

@@ -519,6 +519,9 @@ pub const Access = struct {
     elem: Elem,
     /// Whether a store asks the array if it can hold the object.
     check: bool = false,
+    /// The type of the elements of the array in which a reference is stored, as
+    /// the verifier knows it.
+    holds: []const u8 = library.object,
     /// The message of that exception. Filled when the method is verified.
     message: []const u8 = "",
 };
@@ -1288,7 +1291,11 @@ fn exec(
             // than its type here says: `Object[] a = new Main[1]`. An array of
             // arrays of a primitive type always is what it says.
             const exact = want == .object and want.object[0] == '[' and want.object[want.object.len - 1] != ';';
-            return .{ .array_store = .{ .elem = .ref, .check = have != .null and (!exact or try fits(world, have, want) != .yes) } };
+            return .{ .array_store = .{
+                .elem = .ref,
+                .check = have != .null and (!exact or try fits(world, have, want) != .yes),
+                .holds = if (want == .object) want.object else library.object,
+            } };
         },
         0xbe => {
             const elem: Elem = switch (try w.pop()) {

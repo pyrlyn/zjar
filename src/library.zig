@@ -2273,6 +2273,19 @@ pub fn linksLate(name: []const u8) bool {
     return std.mem.eql(u8, name, "initCause") or std.mem.eql(u8, name, "addSuppressed");
 }
 
+/// Whether this copies elements from its first argument into the third.
+pub fn copiesArray(class_name: []const u8, name: []const u8) bool {
+    return std.mem.eql(u8, class_name, "java/lang/System") and std.mem.eql(u8, name, "arraycopy");
+}
+
+/// Whether this method of `Arrays` only stores in an array what the array has
+/// already, to sort it.
+pub fn movesElements(class_name: []const u8, name: []const u8) bool {
+    if (!std.mem.eql(u8, class_name, "java/util/Arrays")) return false;
+    for ([_][]const u8{ "-merge", "-reverse", "-insert" }) |one| if (std.mem.eql(u8, name, one)) return true;
+    return false;
+}
+
 /// Whether this is what Java calls to print an exception that nothing caught.
 pub fn isTrace(name: []const u8, descriptor: []const u8) bool {
     return std.mem.eql(u8, name, "printStackTrace") and std.mem.eql(u8, descriptor, "(Ljava/io/PrintStream;)V");

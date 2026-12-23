@@ -1,118 +1,206 @@
-//! Finds the fields that a program only writes while nothing but the running
-//! constructor knows the object.
+//! Finds the fields and arrays that a program can change once anything but the
+//! code that makes the object knows it.
 //!
-//! Such fields never close a circle of objects. An object that a field refers
-//! to was known elsewhere when the field was written, so in a circle each
-//! object would have got its field before the one that refers to it did.
-//! program.zig needs no answer from the ownership file for those circles.
+//! What is written before never closes a circle of objects. An object must be
+//! known before another one can refer to it, so in a circle each object would
+//! have got its reference before the one that refers to it did. program.zig
+//! needs no answer from the ownership file for those circles.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
+const library = @import("library.zig");
 const npe = @import("npe.zig");
 const program = @import("program.zig");
 const Inst = bytecode.Inst;
 
-/// The fields of objects that the methods write at any other time.
-pub const Changing = std.AutoHashMapUnmanaged(bytecode.FieldAt, void);
+pub const Changing = struct {
+    /// The fields of objects that are written late.
+    fields: std.AutoHashMapUnmanaged(bytecode.FieldAt, void) = .empty,
+    /// The types of the elements of arrays in which references are stored late,
+    /// as the code knows them. An array can be of a subclass.
+    arrays: std.StringHashMapUnmanaged(void) = .empty,
+};
 
 /// `called` is for calls in which the class of the object decides.
 pub fn changing(arena: Allocator, methods: []const program.VerifiedMethod, called: []const program.Called) error{OutOfMemory}!Changing {
-    var found: Changing = .empty;
-    var it: Following = .{ .arena = arena, .methods = methods, .called = called };
-    var constructors: std.ArrayList(usize) = .empty;
-    for (methods, 0..) |method, i| {
-        if (std.mem.eql(u8, method.method_name, "<init>") and !storesFirst(method.insts)) {
-            try constructors.append(arena, i);
-            _ = try it.tells(i);
-        } else for (method.insts) |in| if (in.op == .put_field) try found.put(arena, in.op.put_field.declared, {});
-    }
-    // A method calls others, which mostly come later in the list.
+    var found: Changing = .{};
+    var it: Following = .{
+        .arena = arena,
+        .methods = methods,
+        .called = called,
+        .found = &found,
+        .tells = try arena.alloc(bool, methods.len),
+        .scratch = .init(arena),
+    };
+    defer it.scratch.deinit();
+    @memset(it.tells, false);
+    // A method calls others, which mostly come later in the list. What a method
+    // writes late only grows with what the others tell.
     var again = true;
     while (again) {
-        const known = it.told.count();
         again = false;
-        for (0..known) |back| {
-            const i = known - 1 - back;
-            if (it.told.values()[i]) continue;
-            const tells = try it.follow(it.told.keys()[i], null);
-            it.told.values()[i] = tells;
-            again = again or tells;
+        for (0..methods.len) |back| {
+            const i = methods.len - 1 - back;
+            const tells = try it.follow(i);
+            if (tells and !it.tells[i]) again = true;
+            it.tells[i] = tells;
         }
-        again = again or it.told.count() != known;
     }
-    for (constructors.items) |i| _ = try it.follow(i, &found);
     return found;
 }
 
-/// Whether the constructor puts anything in the place of `this`. `javac` never
-/// does. Then its fields could be those of another object.
-fn storesFirst(insts: []const Inst) bool {
-    for (insts) |in| if (in.op == .store and in.op.store.slot == 0) return true;
-    return false;
+/// What a slot holds, seen from the running method. The numbers from 2 are two
+/// for each object that only this method knows: that object, and one that may
+/// be it. An instruction that makes objects stands for the last one it made.
+const Value = usize;
+/// Not one of those objects.
+const other: Value = 0;
+/// Anything. Whatever was in the slot, others know it.
+const any: Value = 1;
+/// The object that the method was called for.
+const this: Value = 2;
+
+fn made(at: usize) Value {
+    return this + 2 * (at + 1);
 }
 
-/// What a stack slot has. Null where it depends on the path.
-const this: usize = 1;
-const other: usize = 0;
+/// The object that the value is or may be.
+fn objectOf(value: Value) ?Value {
+    return if (value < this) null else value & ~@as(Value, 1);
+}
 
-const State = struct { stack: []?usize, told: bool };
+/// What the method has in its locals and on its stack, in this order.
+const State = struct {
+    slots: std.ArrayList(?usize) = .empty,
+    told: bool = false,
+
+    /// Now others know the object of the value.
+    fn tell(state: *State, value: Value) bool {
+        const object = objectOf(value) orelse return false;
+        if (object == this) state.told = true;
+        for (state.slots.items) |*slot| {
+            if (objectOf(slot.*.?) == object) slot.* = any;
+        }
+        return true;
+    }
+
+    /// Takes in what another path has here. Returns whether that is new. A slot
+    /// only goes from one object, or none, to maybe that object, and to `any`.
+    fn merge(state: *State, from: State) bool {
+        var changed = from.told and !state.told;
+        state.told = state.told or from.told;
+        for (state.slots.items, from.slots.items) |*slot, new| {
+            const had = slot.*.?;
+            const now = new.?;
+            if (had == now) continue;
+            const a = objectOf(had);
+            const b = objectOf(now);
+            if (had != any and now != any and (a == null or b == null or a == b)) {
+                slot.* = (a orelse b.?) + 1;
+            } else {
+                slot.* = any;
+                _ = state.tell(had);
+                _ = state.tell(now);
+            }
+            changed = changed or slot.*.? != had;
+        }
+        return changed;
+    }
+};
 
 const Following = struct {
     arena: Allocator,
     methods: []const program.VerifiedMethod,
     called: []const program.Called,
-    /// Whether these methods let others know the object that they are called
+    found: *Changing,
+    /// Whether the methods let others know the object that they are called
     /// for, as far as it is known.
-    told: std.AutoArrayHashMapUnmanaged(usize, bool) = .empty,
+    tells: []bool,
+    /// For one method at a time.
+    scratch: std.heap.ArenaAllocator,
 
-    fn tells(f: *Following, method: usize) error{OutOfMemory}!bool {
-        const known = try f.told.getOrPut(f.arena, method);
-        if (!known.found_existing) known.value_ptr.* = false;
-        return known.value_ptr.*;
-    }
+    /// The largest number of instructions times locals. Of a larger method all
+    /// writes are late.
+    const max_work = 1 << 22;
 
-    /// Follows `this` through a method. Returns whether anything else can know the
-    /// object at its end or when it throws. Adds the fields that it writes too
-    /// late, or in other objects, to `found`.
-    fn follow(f: *Following, method: usize, found: ?*Changing) error{OutOfMemory}!bool {
-        const arena = f.arena;
-        const insts = f.methods[method].insts;
+    /// Goes through a method. Adds what it writes late to `found`. Returns whether
+    /// anything else can know its object at the end or when it throws.
+    fn follow(f: *Following, method: usize) error{OutOfMemory}!bool {
+        const m = &f.methods[method];
         // A native method only looks at it.
-        if (insts.len == 0) return false;
+        if (m.insts.len == 0) return false;
+        _ = f.scratch.reset(.retain_capacity);
+        const arena = f.scratch.allocator();
+        // The locals that hold references, each with its place in the state.
+        var locals: std.AutoHashMapUnmanaged(u16, usize) = .empty;
+        if (m.receiver) try locals.put(arena, 0, 0);
+        for (m.insts) |in| if (in.op == .store and in.op.store.ty == .ref) {
+            const place = locals.count();
+            const known = try locals.getOrPut(arena, in.op.store.slot);
+            if (!known.found_existing) known.value_ptr.* = place;
+        };
+        const depth = locals.count();
+        if (m.insts.len * depth > max_work) {
+            for (m.insts) |in| switch (in.op) {
+                .put_field => |field| try f.lateField(field),
+                .array_store => |access| try f.lateArray(access.holds),
+                .call => |call| if (library.copiesArray(call.class_name, call.method_name)) try f.lateArray(anything),
+                else => {},
+            };
+            return true;
+        }
         var blocks: Blocks = .{ .arena = arena };
-        for (insts, 0..) |in, i| if (in.leader) try blocks.at.put(arena, in.at, i);
-        try blocks.enter(0, &.{}, false);
-        var stack: std.ArrayList(?usize) = .empty;
+        for (m.insts, 0..) |in, i| if (in.leader) try blocks.at.put(arena, in.at, i);
+        var state: State = .{};
+        try state.slots.appendNTimes(arena, other, depth);
+        if (m.receiver) state.slots.items[0] = this;
+        try blocks.enter(0, state);
         var told_ever = false;
         while (blocks.open.pop()) |first| {
-            const state = blocks.states.get(first).?;
-            stack.clearRetainingCapacity();
-            try stack.appendSlice(arena, state.stack);
-            var told = state.told;
-            for (insts[first..], first..) |*in, i| {
+            const entry = blocks.states.get(first).?;
+            state.slots.clearRetainingCapacity();
+            try state.slots.appendSlice(arena, entry.slots.items);
+            state.told = entry.told;
+            for (m.insts[first..], first..) |*in, i| {
                 if (i != first and in.leader) {
-                    try blocks.enter(i, stack.items, told);
+                    try blocks.enter(i, state);
                     break;
                 }
                 // It can throw before or after what it does.
-                for (in.handlers) |handler| try blocks.enter(blocks.at.get(handler.target).?, &.{other}, told);
-                // Also when it is told already: that finds the late writes.
-                if (try f.step(in.op, stack.items, told, found)) told = true;
-                for (in.handlers) |handler| try blocks.enter(blocks.at.get(handler.target).?, &.{other}, told);
-                const pushed: ?usize = switch (in.op) {
-                    .load => |v| if (v.slot == 0) this else other,
-                    // A method can return the object that it is called for.
-                    .call => |call| if (call.receiver() and stack.items[stack.items.len - try npe.pops(arena, in.op)] != other) null else other,
-                    else => other,
-                };
-                try npe.step(arena, &stack, in.op, pushed);
+                for (in.handlers) |handler| try blocks.enterHandler(handler, state, depth);
+                const taken = try npe.pops(arena, in.op);
+                try f.step(in.op, &state, taken, m);
+                var pushed: Value = other;
                 switch (in.op) {
-                    .goto => |target| try blocks.enter(blocks.at.get(target).?, stack.items, told),
-                    .branch => |b| try blocks.enter(blocks.at.get(b.target).?, stack.items, told),
+                    .load => |v| if (v.ty == .ref) {
+                        if (locals.get(v.slot)) |place| pushed = state.slots.items[place].?;
+                    },
+                    .store => |v| if (v.ty == .ref) {
+                        state.slots.items[locals.get(v.slot).?] = state.slots.getLast();
+                    },
+                    .new_object, .new_array => {
+                        pushed = made(i);
+                        // The one that it made before is another object.
+                        for (state.slots.items) |*slot| {
+                            if (objectOf(slot.*.?) == pushed) slot.* = any;
+                        }
+                    },
+                    // A method can return the object that it is called for.
+                    .call => |call| if (call.receiver() and bytecode.resultOf(call.descriptor) == .ref) {
+                        const receiver = state.slots.items[state.slots.items.len - taken].?;
+                        if (objectOf(receiver)) |object| pushed = object + 1;
+                    },
+                    else => {},
+                }
+                try npe.step(arena, &state.slots, in.op, pushed);
+                for (in.handlers) |handler| try blocks.enterHandler(handler, state, depth);
+                switch (in.op) {
+                    .goto => |target| try blocks.enter(blocks.at.get(target).?, state),
+                    .branch => |b| try blocks.enter(blocks.at.get(b.target).?, state),
                     .@"switch" => |s| {
-                        try blocks.enter(blocks.at.get(s.default).?, stack.items, told);
-                        for (s.targets) |target| try blocks.enter(blocks.at.get(target).?, stack.items, told);
+                        try blocks.enter(blocks.at.get(s.default).?, state);
+                        for (s.targets) |target| try blocks.enter(blocks.at.get(target).?, state);
                     },
                     else => {},
                 }
@@ -121,41 +209,69 @@ const Following = struct {
                     else => {},
                 }
             }
-            told_ever = told_ever or told;
+            told_ever = told_ever or state.told;
         }
         return told_ever;
     }
 
-    /// Whether the instruction lets others know the object. `told` is whether they
-    /// may already.
-    fn step(f: *Following, op: bytecode.InstOp, stack: []const ?usize, told: bool, found: ?*Changing) error{OutOfMemory}!bool {
-        const used = stack[stack.len - try npe.pops(f.arena, op) ..];
+    /// Tells of the objects that the instruction lets others know, and notes what
+    /// it writes late. It takes `taken` slots from the stack.
+    fn step(f: *Following, op: bytecode.InstOp, state: *State, taken: usize, method: *const program.VerifiedMethod) error{OutOfMemory}!void {
+        const used = state.slots.items[state.slots.items.len - taken ..];
+        const constructs = std.mem.eql(u8, method.method_name, "<init>");
+        const moves = library.movesElements(method.class_name, method.method_name);
         switch (op) {
-            // These only look at the object or move it. The caller knows it.
-            .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value => return false,
-            .put_field => |field| {
-                const tell = mayHave(used[1..]);
-                if (told or tell or used[0] != this) if (found) |all| try all.put(f.arena, field.declared, {});
-                return tell;
+            // These only look at the object or move it. The caller knows what a
+            // method returns, but nothing that this method writes later.
+            .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value, .store, .array_load, .array_length => return,
+            .put_field => |field| if (isLate(used[0].?, used[1..], constructs)) try f.lateField(field),
+            .array_store => |access| if (access.elem == .ref) {
+                if (!moves and isLate(used[0].?, used[2..], false)) try f.lateArray(access.holds);
             },
-            .call => |call| if (call.receiver() and used[0] == this) {
-                if (mayHave(used[1..])) return true;
-                switch (call.target) {
-                    .method => |target| return f.tells(target),
+            .call => |call| if (library.copiesArray(call.class_name, call.method_name)) {
+                // It keeps neither of them, and others know what is in the first.
+                if (isLate(used[2].?, used[0..1], false)) try f.lateArray(anything);
+                return;
+            } else if (call.receiver() and objectOf(used[0].?) != null) {
+                const object = used[0].?;
+                const tells = switch (call.target) {
+                    .method => |target| f.tells[target],
                     .selector => |index| for (f.called[index].versions.items) |version| {
-                        if (try f.tells(version.func.?)) return true;
-                    },
-                }
-                return false;
+                        if (f.tells[version.func.?]) break true;
+                    } else false,
+                };
+                // Telling changes what is in `used`.
+                for (used[1..]) |*slot| _ = state.tell(slot.*.?);
+                if (tells) _ = state.tell(object);
+                return;
             },
             else => {},
         }
-        return mayHave(used);
+        const object: usize = switch (op) {
+            .put_field, .array_store => 1,
+            else => 0,
+        };
+        for (used[object..]) |*slot| _ = state.tell(slot.*.?);
+    }
+
+    fn lateField(f: *Following, field: bytecode.Field) !void {
+        try f.found.fields.put(f.arena, field.declared, {});
+    }
+
+    fn lateArray(f: *Following, name: []const u8) !void {
+        try f.found.arrays.put(f.arena, name, {});
     }
 };
 
-fn mayHave(slots: []const ?usize) bool {
-    for (slots) |slot| if (slot != other) return true;
+/// What any array holds.
+const anything = library.object;
+
+/// Whether others may know the object that these values are written to, or
+/// whether it may be one of them.
+fn isLate(object: Value, values: []const ?usize, constructs: bool) bool {
+    // Exactly one object. The one of a method that is no constructor is known.
+    if (objectOf(object) != object or (object == this and !constructs)) return true;
+    for (values) |value| if (objectOf(value.?) == object) return true;
     return false;
 }
 
@@ -167,20 +283,22 @@ const Blocks = struct {
     open: std.ArrayList(usize) = .empty,
 
     /// Control reaches a block.
-    fn enter(b: *Blocks, first: usize, stack: []const ?usize, told: bool) error{OutOfMemory}!void {
+    fn enter(b: *Blocks, first: usize, state: State) error{OutOfMemory}!void {
         const known = try b.states.getOrPut(b.arena, first);
         if (!known.found_existing) {
-            known.value_ptr.* = .{ .stack = try b.arena.dupe(?usize, stack), .told = told };
-            return b.open.append(b.arena, first);
-        }
-        const state = known.value_ptr;
-        var changed = told and !state.told;
-        state.told = state.told or told;
-        for (state.stack, stack) |*had, now| if (had.* != null and had.* != now) {
-            had.* = null;
-            changed = true;
-        };
-        if (changed) try b.open.append(b.arena, first);
+            known.value_ptr.* = .{ .told = state.told };
+            try known.value_ptr.slots.appendSlice(b.arena, state.slots.items);
+        } else if (!known.value_ptr.merge(state)) return;
+        try b.open.append(b.arena, first);
+    }
+
+    /// The stack has only the exception there.
+    fn enterHandler(b: *Blocks, handler: *const bytecode.Handler, state: State, depth: usize) error{OutOfMemory}!void {
+        var there: State = .{ .told = state.told };
+        try there.slots.ensureTotalCapacity(b.arena, depth + 1);
+        there.slots.appendSliceAssumeCapacity(state.slots.items[0..depth]);
+        there.slots.appendAssumeCapacity(other);
+        try b.enter(b.at.get(handler.target).?, there);
     }
 };
 
@@ -213,6 +331,13 @@ const TestCase = struct {
     /// Whether a constructor of these instructions writes the field too late.
     /// Those in `leaders` start blocks, and `handler` covers the first two.
     fn late(name: []const u8, ops: []const bytecode.InstOp, leaders: []const usize, handler: ?u16) !bool {
+        return (try lateIn(name, ops, leaders, handler)).field;
+    }
+
+    const Late = struct { field: bool, array: bool };
+
+    /// The same for the field and for arrays of `A`.
+    fn lateIn(name: []const u8, ops: []const bytecode.InstOp, leaders: []const usize, handler: ?u16) !Late {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -240,7 +365,7 @@ const TestCase = struct {
         var called: program.Called = .{ .key = undefined, .from = undefined, .at = 0 };
         try called.versions.appendSlice(a, &.{ .{ .class = 1, .func = 4 }, .{ .class = 2, .func = 5 } });
         const found = try changing(a, &methods, &.{called});
-        return found.contains(.{ .class_index = 1, .field_index = 2 });
+        return .{ .field = found.fields.contains(.{ .class_index = 1, .field_index = 2 }), .array = found.arrays.contains("A") };
     }
 };
 
@@ -292,4 +417,67 @@ test "fields that are written before anything knows the object" {
     try expect(try late(init, &.{ load(0), tell, .ret, load(0), load(1), put, .ret }, &.{3}, 3));
     // The exception is not `this`, though the handler starts with that.
     try expect(!try late(init, &.{ .nop, .nop, .ret, load(0), load(1), put, .ret }, &.{3}, 3));
+}
+
+test "objects and arrays that only the running method knows" {
+    const load = TestCase.load;
+    const put = TestCase.put;
+    const tell = TestCase.tell;
+    const dup: bytecode.InstOp = .{ .shuffle = .dup };
+    const new: bytecode.InstOp = .{ .new_object = .{ .class_name = "A" } };
+    const array: bytecode.InstOp = .{ .new_array = .{ .class_name = "[LA;" } };
+    const into: bytecode.InstOp = .{ .array_store = .{ .elem = .ref, .holds = "A" } };
+    const zero: bytecode.InstOp = .{ .iconst = 0 };
+    const back: bytecode.InstOp = .{ .ret_value = .ref };
+    const Set = struct {
+        fn set(slot: u16) bytecode.InstOp {
+            return .{ .store = .{ .slot = slot, .ty = .ref } };
+        }
+        fn fields(ops: []const bytecode.InstOp, leaders: []const usize) !bool {
+            return (try TestCase.lateIn("m", ops, leaders, null)).field;
+        }
+        fn arrays(ops: []const bytecode.InstOp, leaders: []const usize) !bool {
+            return (try TestCase.lateIn("m", ops, leaders, null)).array;
+        }
+    };
+    const set = Set.set;
+    const fields = Set.fields;
+    const arrays = Set.arrays;
+    const expect = std.testing.expect;
+    // A new object, from the stack and through locals, before and after it is told.
+    try expect(!try fields(&.{ new, load(1), put, .ret }, &.{}));
+    try expect(!try fields(&.{ new, set(2), load(2), set(3), load(3), load(1), put, load(2), back }, &.{}));
+    try expect(!try fields(&.{ new, dup, load(1), put, tell, .ret }, &.{}));
+    try expect(try fields(&.{ new, dup, tell, load(1), put, .ret }, &.{}));
+    try expect(try fields(&.{ new, set(2), load(2), set(3), load(3), tell, load(2), load(1), put, .ret }, &.{}));
+    // Itself, and another new one, which is told by that.
+    try expect(try fields(&.{ new, dup, put, .ret }, &.{}));
+    try expect(!try fields(&.{ new, new, put, .ret }, &.{}));
+    try expect(try fields(&.{ new, set(2), new, load(2), put, load(2), load(1), put, .ret }, &.{}));
+    // Its constructor tells of it, or not.
+    try expect(!try fields(&.{ new, dup, TestCase.construct(0, "()V"), load(1), put, .ret }, &.{}));
+    try expect(try fields(&.{ new, dup, TestCase.construct(1, "()V"), load(1), put, .ret }, &.{}));
+    try expect(try fields(&.{ new, dup, dup, TestCase.construct(0, "(LA;)V"), load(1), put, .ret }, &.{}));
+    // What a method returns may be the object, or the one before in a loop.
+    try expect(try fields(&.{ new, TestCase.call(TestCase.me), load(1), put, .ret }, &.{}));
+    try expect(try fields(&.{ new, dup, TestCase.call(TestCase.me), tell, load(1), put, .ret }, &.{}));
+    // Two rounds: local 2 has the object of the first one.
+    try expect(try fields(&.{ zero, .{ .store = .{ .slot = 4, .ty = .int } }, new, load(2), load(1), put, set(2), .{ .goto = 2 } }, &.{2}));
+    // On one path the object is new, on the other one it is not.
+    const if_null: bytecode.InstOp = .{ .branch = .{ .cond = .isnull, .target = 5 } };
+    try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(1), set(2), load(2), load(1), put, .ret }, &.{ 4, 5, 7 }));
+    try expect(try fields(&.{ new, set(2), load(1), if_null, .{ .goto = 7 }, load(2), tell, load(2), load(1), put, .ret }, &.{ 4, 5, 7 }));
+    // An array, with something, itself, and after it is told.
+    try expect(!try arrays(&.{ zero, array, zero, load(1), into, .ret }, &.{}));
+    try expect(try arrays(&.{ zero, array, dup, zero, .{ .shuffle = .swap }, into, .ret }, &.{}));
+    try expect(try arrays(&.{ zero, array, dup, tell, zero, load(1), into, .ret }, &.{}));
+    try expect(try arrays(&.{ load(1), zero, load(1), into, .ret }, &.{}));
+    // Storing in the array tells of the element, but not of the array.
+    try expect(!try fields(&.{ zero, array, zero, new, dup, load(1), put, into, .ret }, &.{}));
+    try expect(try fields(&.{ new, set(2), zero, array, zero, load(2), into, load(2), load(1), put, .ret }, &.{}));
+    try expect(!try arrays(&.{ zero, array, set(2), load(2), zero, load(1), into, load(2), zero, load(1), into, .ret }, &.{}));
+    // Looking at the array tells nobody.
+    try expect(!try arrays(&.{ zero, array, dup, .{ .array_length = .{ .elem = .ref } }, load(1), into, .ret }, &.{}));
+    // Casting neither.
+    try expect(!try fields(&.{ new, .{ .check_cast = .{ .class_name = "A" } }, load(1), put, .ret }, &.{}));
 }
