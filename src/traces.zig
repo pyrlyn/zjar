@@ -199,6 +199,8 @@ const element: Entry = .{
         // For the exception with this index into its trace.
         streams.constructorOf(library.object, "()V", "(" ++ T ++ "I)V", 0, &.{}, flat(.{
             set(loader, &.{.{ .string = "app" }}),
+            set(module, &.{ a(1), i(2), iconst_3, name_of }),
+            set(version, &.{ a(1), i(2), iconst_4, name_of }),
             set(class, &.{ a(1), i(2), iconst_0, name_of }),
             set(method, &.{ a(1), i(2), iconst_1, name_of }),
             set(file, &.{ a(1), i(2), iconst_2, name_of }),
@@ -281,6 +283,8 @@ const native_line = slot(256 - 2);
 const as_string: Op = .{ .class = .{ .opcode = 0xc0, .name = library.string } };
 const imul: Op = .{ .byte = 0x68 };
 const iconst_2: Op = .{ .byte = 0x05 };
+const iconst_3: Op = .{ .byte = 0x06 };
+const iconst_4: Op = .{ .byte = 0x07 };
 const if_acmpne = 0xa6;
 
 fn set(comptime field: classfile.Field, comptime value: []const Op) []const Op {

@@ -109,7 +109,7 @@ And these are refused, most of which Java can run:
 - the JAR of the program with the name of a module of the JDK, names that the Java language does not allow, descriptors with the attributes `ModuleHashes`, `ModuleTarget` or `ModuleResolution`, and a file on the module path that is no JAR (`UnsupportedModule`)
 - a file on the module path that is not there, and signed JARs that the program needs (`SignedArchive`)
 
-The message of a `ClassCastException` names the modules, as `class lib.Text is in module lib@2.0 of loader 'app'`. `inspect --module-path` lists the modules of the program in the order in which they were found.
+The message of a `ClassCastException` names the modules, as `class lib.Text is in module lib@2.0 of loader 'app'`, and a [stack trace](#stack-traces) does it for each method, as `at lib@2.0/lib.Text.run(Text.java:5)`. `inspect --module-path` lists the modules of the program in the order in which they were found.
 
 [Resources](#resources) in a module are found by the classes of this module only, and by others if the package is open to them or if the directory is no package. A class outside of the modules, in a program that has some, stops the program when it looks for a resource. So does a class that finds a file in a module that is a directory.
 
@@ -908,7 +908,7 @@ There are no landing pads. If no reachable method has a handler and the report i
 
 `printStackTrace` with nothing, a `PrintStream` or a `PrintWriter`, `getStackTrace`, `setStackTrace`, `fillInStackTrace` and `java/lang/StackTraceElement` work as in Java 17. A subclass can override them, and what Java calls to report or print an exception is called. `StackTraceElement` has its two constructors, the getters, `isNativeMethod`, `equals`, `hashCode` and `toString`.
 
-An exception gets its trace when it is made: up to 1024 methods, each with its class, the file of the `SourceFile` attribute and the line of the `LineNumberTable`, found as HotSpot does if entries are missing, repeated or in another order (JVMS 4.7.10, 4.7.12). The traces are the same at `--opt none` and `--opt speed`, also for methods that LLVM puts into their callers. As in Java, a trace does not show the constructors of the exception itself or the methods of the class that a lambda makes.
+An exception gets its trace when it is made: up to 1024 methods, each with its class, the file of the `SourceFile` attribute and the line of the `LineNumberTable`, found as HotSpot does if entries are missing, repeated or in another order (JVMS 4.7.10, 4.7.12). A method of a [module](#modules) has its name and version too. The traces are the same at `--opt none` and `--opt speed`, also for methods that LLVM puts into their callers. As in Java, a trace does not show the constructors of the exception itself or the methods of the class that a lambda makes.
 
 One thing is different: **the methods of `java.base` are left out**, as `at java.base/java.lang.Integer.parseInt(Integer.java:668)`. zjar has its own code for them, with other methods and lines. So `getStackTrace` gives fewer elements where the Java library threw the exception or called the program, and `... n more` counts only the methods of the program.
 

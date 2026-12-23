@@ -8,6 +8,14 @@ public final class Bridge {
         return new old.Old();
     }
 
+    public static void fail() {
+        try {
+            old.Old.fail(1);
+        } catch (IllegalStateException e) {
+            throw new IllegalArgumentException("plain", e);
+        }
+    }
+
     public static InputStream find(Class<?> of, String name) {
         return of.getResourceAsStream(name);
     }

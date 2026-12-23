@@ -16,6 +16,10 @@ public final class Greeter {
         return new Text("from base");
     }
 
+    public static void run(Runnable what) {
+        text().run(what);
+    }
+
     public static Object secret() {
         return new Deep();
     }

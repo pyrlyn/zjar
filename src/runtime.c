@@ -1052,15 +1052,47 @@ int32_t zjar_trace_line(const struct throwable *exception, int32_t index) {
 
 struct array *zjar_string_intern(struct array *string);
 
-// The name of the class, the method or the file. As in Java, equal ones are
-// one string.
+extern const int64_t zjar_package_count;
+struct package {
+    const char *name, *module;
+};
+extern const struct package zjar_packages[];
+
+// The module of the class, or of what an array holds. Null is the unnamed one.
+static const char *module_of(const char *name) {
+    if (name[0] == '[') {
+        while (*name == '[') name++;
+        if (*name++ != 'L') return "java.base";
+    }
+    if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
+    const char *end = strrchr(name, '/');
+    size_t size = end == NULL ? 0 : (size_t)(end - name);
+    for (int64_t i = 0; i < zjar_package_count; i++) {
+        const char *package = zjar_packages[i].name;
+        if (strncmp(package, name, size) == 0 && package[size] == 0) return zjar_packages[i].module;
+    }
+    return NULL;
+}
+
+// The name of the class, the method or the file, or the name or the version of
+// the module. As in Java, equal ones are one string.
 struct array *zjar_trace_name(const struct throwable *exception, int32_t index, int32_t which) {
     const struct frame *frame = &zjar_frames[frame_at(exception->trace, index) >> 32];
     struct text text = {0};
     if (which == 0) put_name(&text, frame->class_name);
     else if (which == 1) put_text(&text, frame->method);
-    else if (frame->file == NULL) return NULL;
-    else put_text(&text, frame->file);
+    else if (which == 2) {
+        if (frame->file == NULL) return NULL;
+        put_text(&text, frame->file);
+    } else {
+        // No name has an `@`.
+        const char *module = module_of(frame->class_name), *version = module == NULL ? NULL : strchr(module, '@');
+        if (which == 4 ? version == NULL : module == NULL) return NULL;
+        put_text(&text, which == 4 ? version + 1 : module);
+        for (size_t i = 0; which == 3 && i < text.length; i++) {
+            if (text.units[i] == '@') text.length = i;
+        }
+    }
     struct array *name = string_of(&text), *known = zjar_string_intern(name);
     drop(&name->object);
     return known;
@@ -1085,6 +1117,11 @@ static void put_trace(struct text *text, const struct array *trace, const struct
         const struct frame *frame = &zjar_frames[frame_at(trace, i) >> 32];
         int32_t line = (int32_t)frame_at(trace, i);
         put_text(text, "\n\tat ");
+        const char *module = module_of(frame->class_name);
+        if (module != NULL) {
+            put_text(text, module);
+            put_text(text, "/");
+        }
         put_name(text, frame->class_name);
         put_text(text, ".");
         put_text(text, frame->method);
@@ -1246,28 +1283,6 @@ struct throwable *zjar_throw_store(const struct object *object) {
     struct text text = {0};
     put_name(&text, object->type->name);
     return made(array_store, &text);
-}
-
-extern const int64_t zjar_package_count;
-struct package {
-    const char *name, *module;
-};
-extern const struct package zjar_packages[];
-
-// The module of the class, or of what an array holds. Null is the unnamed one.
-static const char *module_of(const char *name) {
-    if (name[0] == '[') {
-        while (*name == '[') name++;
-        if (*name++ != 'L') return "java.base";
-    }
-    if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
-    const char *end = strrchr(name, '/');
-    size_t size = end == NULL ? 0 : (size_t)(end - name);
-    for (int64_t i = 0; i < zjar_package_count; i++) {
-        const char *package = zjar_packages[i].name;
-        if (strncmp(package, name, size) == 0 && package[size] == 0) return zjar_packages[i].module;
-    }
-    return NULL;
 }
 
 static void put_module(struct text *text, const char *module) {
