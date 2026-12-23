@@ -33,7 +33,7 @@ const int64_t zjar_constant_strings = 0;
 struct array *const zjar_constants[1];
 
 // Nothing here throws.
-const void *const zjar_maps = NULL;
+const struct records *const zjar_maps = NULL;
 const struct frame zjar_frames[1];
 const struct type *const zjar_thrown_types[9] = {NULL};
 const struct type *const zjar_string_type = NULL;
