@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams) | `printf` and `format`, files, `setErr` |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats, `setErr` |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -700,7 +700,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split` and `format`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
 
@@ -749,7 +749,7 @@ Each other `invokedynamic`, except those of [records](#records) and [lambdas](#l
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are refused (`UnsupportedInvoke`). `System.setOut` puts [another stream](#writers-and-print-streams), or null, in place of `System.out`. `System.setErr` is refused, because Java writes the report of an uncaught exception to that stream.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are [below](#formats). `System.setOut` puts [another stream](#writers-and-print-streams), or null, in place of `System.out`. `System.setErr` is refused, because Java writes the report of an uncaught exception to that stream.
 
 `write` writes bytes as they are, so the two are also [streams for bytes](#streams-of-bytes). As in Java, single bytes wait until there are 128 of them, or a line ends, or more text or an array of bytes comes, or `flush`. Those that still wait at the end of the program are never written.
 
@@ -811,11 +811,22 @@ A writer or stream that nobody flushes loses what it still has at the end of the
 
 These are refused:
 
-- `printf` and `format` (`UnsupportedInvoke`).
 - The constructors with the name of a file or of a charset, or with a `File`, and `getEncoding` (`UnsupportedInvoke`).
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, and `standard-output` for `setOut` and `setIn`, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, and `standard-output` for `setOut` and `setIn`, and the refusals `writer-*`, `stream-constructor` and `system-err`.
+
+#### Formats
+
+`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion but those for dates. So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
+
+Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java.
+
+- `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
+- A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- `new Formatter` with the name of a file or of a charset, or with a `File`, is refused (`UnsupportedInvoke`), and so are arguments of `java.math`.
+
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, and `formatter` for the calls, and the refusal `formatter-file`.
 
 ### Exceptions
 
@@ -824,7 +835,7 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
-- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
+- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

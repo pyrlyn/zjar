@@ -95,7 +95,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
-| Charsets by name, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
+| Charsets by name, `split`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |
@@ -116,7 +116,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets, no `BufferedReader.lines` |
-| `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut` | tested | [[support#Writers and print streams]]. No `printf`, no `setErr` |
+| `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut` | tested | [[support#Writers and print streams]]. No `setErr` |
+| `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |

@@ -102,7 +102,14 @@ to an array, `System.in` ([[support#Streams of bytes]]), readers ([[support#Read
 [src/writers.zig](../src/writers.zig) has the entries of `library.zig` for the writers, `PrintStream` and the streams of bytes
 with a buffer or a filter that write ([[support#Writers and print streams]]). `System.out` and `System.err` are print
 streams whose hidden target is a pair of functions of `src/runtime.c`; every other one has a writer. It depends on
-`classfile.zig`, `library.zig` and `streams.zig`.
+`classfile.zig`, `library.zig`, `streams.zig` and `formatter.zig`.
+
+### formatter.zig
+
+[src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
+wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
+format into numbers, six for each part, and makes the text of a number. It depends on `classfile.zig`, `library.zig`,
+`arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### dynamic.zig
 

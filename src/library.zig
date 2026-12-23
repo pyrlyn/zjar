@@ -18,6 +18,7 @@ const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
 const writers = @import("writers.zig");
+const formatter = @import("formatter.zig");
 const arrays = @import("arrays.zig");
 const acc = classfile.acc;
 
@@ -748,6 +749,9 @@ const system_methods = [_]Method{
     .{ .flags = acc.public | acc.static, .name = "setOut", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_out), @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "setIn", .descriptor = "(Ljava/io/InputStream;)V", .body = .{ .code = &.{ aload_0, streams.put_in, @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
+    // For the library, of bytes and characters: construction.zig sees that
+    // these copy no references.
+    .{ .flags = acc.static, .name = "-copy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
     .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .native = .{ .symbol = "zjar_exit" } } },
     .{ .flags = acc.public | acc.static, .name = "nanoTime", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_nano_time" } } },
     .{ .flags = acc.public | acc.static, .name = "currentTimeMillis", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_time" } } },
@@ -1839,7 +1843,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
@@ -1908,7 +1912,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{

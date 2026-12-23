@@ -180,7 +180,10 @@ static int64_t wrap(uint64_t v, int width) {
 // to fit, and the sum of rest and half can overflow there. That changes the
 // last digit of some values between 1.9E25 and 3.9E25, for example, so the
 // two decisions are made at the same width and on the same scale here.
-static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos) {
+//
+// `always_two` tells of a text from `format`, where all values have at least
+// two digits before they are rounded.
+static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos, bool always_two) {
     // The tangent of log10 at 1.5 never lies below it: the exponent is right
     // or one too high, and then the first digit is 0.
     int log2 = 63 - __builtin_clzll(odd);
@@ -234,7 +237,7 @@ static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos)
         }
         d->digits[d->count++] = (char)('0' + digit);
         // At least two digits here, so 4.9E-324 and not 5E-324.
-        if (d->count == 1 && (d->exponent < -3 || d->exponent >= 8)) low = high = false;
+        if (d->count == 1 && (always_two || d->exponent < -3 || d->exponent >= 8)) low = high = false;
     } while (!low && !high);
 
     // Both the digits so far and the next larger ones may read back as the
@@ -255,26 +258,32 @@ static void fractional(struct decimal *d, uint64_t odd, int twos, int half_twos)
     trim(d);
 }
 
-// Of a value whose magnitude is fraction * 2^exponent. `precision` is the
-// number of bits in the significand of the type.
-static void put_finite(struct text *text, bool negative, uint64_t fraction, int exponent, int precision) {
-    const char *sign = negative ? "-" : "";
-    if (fraction == 0) {
-        put_text(text, negative ? "-0.0" : "0.0");
-        return;
-    }
+// Of fraction * 2^exponent, which is not 0. `precision` is the number of bits in
+// the significand of the type.
+static struct decimal decimal_of(uint64_t fraction, int exponent, int precision, bool always_two) {
     int zeros = __builtin_ctzll(fraction);
     int bits = 64 - __builtin_clzll(fraction) + exponent;
     struct decimal d;
-    char out[sizeof d.digits + 16];
     if (exponent + zeros >= 0 && bits <= 63) {
         whole(&d, fraction >> zeros << (exponent + zeros), bits - precision - 2);
     } else {
         // Half the distance to a neighbour. Below a power of two that one is
         // half as far away, and Java 17 uses its distance on both sides.
         bool power_of_two = fraction >> zeros == 1;
-        fractional(&d, fraction >> zeros, exponent + zeros, exponent - 1 - power_of_two);
+        fractional(&d, fraction >> zeros, exponent + zeros, exponent - 1 - power_of_two, always_two);
     }
+    return d;
+}
+
+// Of a value with this magnitude.
+static void put_finite(struct text *text, bool negative, uint64_t fraction, int exponent, int precision) {
+    const char *sign = negative ? "-" : "";
+    if (fraction == 0) {
+        put_text(text, negative ? "-0.0" : "0.0");
+        return;
+    }
+    struct decimal d = decimal_of(fraction, exponent, precision, false);
+    char out[sizeof d.digits + 16];
     if (d.exponent >= 7 || d.exponent < -3) {
         snprintf(out, sizeof out, "%s%c.%.*sE%d", sign, d.digits[0], d.count > 1 ? d.count - 1 : 1,
                  d.count > 1 ? d.digits + 1 : "0", d.exponent);
@@ -3123,3 +3132,436 @@ void zjar_close_resource(struct resource_stream *stream) {
     stream->closed = 1;
 }
 #endif
+
+// What java.util.Formatter does with a format and with numbers. The calls to
+// what it writes to and to the arguments are in formatter.zig.
+
+// The parts of a format, six numbers for each. A text of the format has the
+// conversion 0, and its start and end. An error has one below 0.
+enum part { conversion, argument, part_width, part_precision, part_flags, given_index, part_size };
+enum { part_start = argument, part_end = part_width };
+// In place of the number of an argument.
+enum { no_argument = -2, missing_argument = -1 };
+// Those that a format can have, in the order of Java's texts, an upper-case
+// conversion, and `%t`.
+static const char flag_characters[] = "-#+ 0,(<";
+enum { left = 1, alternate = 2, plus = 4, space = 8, zeros = 16, group = 32, parentheses = 64, previous = 128, upper = 256, date = 512 };
+// formatter.zig throws an exception for each, with what `argument` has: a
+// number or a conversion.
+enum wrong { unknown_conversion = 1, illegal_flags, duplicate_flags, illegal_precision, illegal_width, missing_width, mismatch, illegal_index, no_such_argument, illegal_conversion, illegal_character };
+
+static struct array *wrong(const struct array *like, enum wrong wrong, int32_t what, const int32_t part[part_size], int32_t of_flags) {
+    struct array *parts = zjar_new_array(like->object.type, part_size);
+    int32_t *put = (int32_t *)parts->elements;
+    memcpy(put, part, part_size * sizeof *put);
+    put[conversion] = -(int32_t)wrong;
+    put[argument] = what;
+    put[part_flags] = of_flags;
+    return parts;
+}
+
+// Reads digits. INT32_MIN if the number is too large.
+static int32_t number_at(const uint16_t *format, int32_t *at, int32_t end) {
+    int64_t v = 0;
+    for (; *at < end && is_ascii_digit(format[*at]); ++*at) {
+        if (v <= INT32_MAX) v = 10 * v + format[*at] - '0';
+    }
+    return v <= INT32_MAX ? (int32_t)v : INT32_MIN;
+}
+
+static bool is_ascii_letter(uint16_t unit) {
+    return (unit | 0x20) >= 'a' && (unit | 0x20) <= 'z';
+}
+
+// The first of these flags that the part has, or 0.
+static int32_t first_flag(const int32_t part[part_size], const char *flags) {
+    for (; *flags != 0; flags++) {
+        int32_t flag = 1 << (strchr(flag_characters, *flags) - flag_characters);
+        if ((part[part_flags] & flag) != 0) return flag;
+    }
+    return 0;
+}
+
+// What is wrong with a part that has a conversion, or null.
+static struct array *check_part(const int32_t part[part_size], const struct array *like) {
+    int32_t c = part[conversion], flags = part[part_flags];
+    bool no_width = part[part_width] == -1, no_precision = part[part_precision] == -1;
+    const char *bad = "";
+    if ((flags & date) != 0) {
+        if (!no_precision) return wrong(like, illegal_precision, part[part_precision], part, flags);
+        if (strchr("HIklMSLNpzZsQBbhAaCYyjmdeRTrDFc", c) == NULL) return wrong(like, unknown_conversion, 't' << 16 | c, part, flags);
+        bad = "#+ 0,(";
+    } else if (strchr("bsh", c) != NULL) {
+        if (c != 's' && (flags & alternate) != 0) return wrong(like, mismatch, c, part, alternate);
+        if (no_width && (flags & left) != 0) return wrong(like, missing_width, c, part, flags);
+        bad = "+ 0,(";
+    } else if (c == 'c') {
+        if (!no_precision) return wrong(like, illegal_precision, part[part_precision], part, flags);
+        bad = "#+ 0,(";
+    } else if (strchr("doxefga", c) != NULL) {
+        if (no_width && (flags & (left | zeros)) != 0) return wrong(like, missing_width, c, part, flags);
+        if ((flags & plus) != 0 && (flags & space) != 0) return wrong(like, illegal_flags, c, part, flags);
+        if ((flags & left) != 0 && (flags & zeros) != 0) return wrong(like, illegal_flags, c, part, flags);
+        if (strchr("dox", c) != NULL && !no_precision) return wrong(like, illegal_precision, part[part_precision], part, flags);
+        bad = c == 'd' || c == 'g' ? "#" : c == 'a' ? "(," : c == 'f' ? "" : ",";
+    } else if (c == '%') {
+        if (!no_precision) return wrong(like, illegal_precision, part[part_precision], part, flags);
+        if ((flags & 0xFF & ~left) != 0) return wrong(like, illegal_flags, c, part, flags);
+    } else if (c == 'n') {
+        if (!no_precision) return wrong(like, illegal_precision, part[part_precision], part, flags);
+        if (!no_width) return wrong(like, illegal_width, part[part_width], part, flags);
+        if ((flags & 0xFF) != 0) return wrong(like, illegal_flags, c, part, flags);
+    } else {
+        return wrong(like, unknown_conversion, c, part, flags);
+    }
+    int32_t flag = first_flag(part, bad);
+    if (flag != 0) return wrong(like, mismatch, c, part, flag);
+    if (no_width && (flags & left) != 0) return wrong(like, missing_width, c, part, flags);
+    return NULL;
+}
+
+// The parts of a format, or only what is wrong with it. `like` is an `int[]`.
+struct array *zjar_parse_format(const struct array *string, const struct array *like) {
+    const uint16_t *format = units_of(string);
+    int32_t end = string->length, at = 0, next = 0, last = -1;
+    int32_t *parts = NULL;
+    size_t count = 0, room = 0;
+    struct array *failure = NULL;
+    while (at < end && failure == NULL) {
+        if (count == room) {
+            room = 2 * room + 4;
+            parts = realloc(parts, room * part_size * sizeof *parts);
+            if (parts == NULL) out_of_memory();
+        }
+        int32_t *part = parts + part_size * count++;
+        memset(part, 0, part_size * sizeof *part);
+        if (format[at] != '%') {
+            part[part_start] = at;
+            while (at < end && format[at] != '%') at++;
+            part[part_end] = at;
+            continue;
+        }
+        int32_t start = ++at;
+        part[part_width] = part[part_precision] = -1;
+        // The digits are a width if there is no `$` after them. A 0 before a
+        // width is a flag.
+        bool has_index = false;
+        int32_t index = number_at(format, &at, end);
+        if (at > start && at < end && format[at] == '$') {
+            has_index = true;
+            at++;
+        } else {
+            at = start;
+        }
+        int32_t twice = 0;
+        for (const char *flag; at < end && format[at] != 0 && format[at] < 0x80 && (flag = strchr(flag_characters, format[at])) != NULL; at++) {
+            int32_t bit = 1 << (flag - flag_characters);
+            if (twice == 0) twice = part[part_flags] & bit;
+            part[part_flags] |= bit;
+        }
+        if (at < end && is_ascii_digit(format[at])) part[part_width] = number_at(format, &at, end);
+        bool is_whole = true;
+        if (at < end && format[at] == '.') {
+            int32_t from = ++at;
+            part[part_precision] = number_at(format, &at, end);
+            is_whole = at > from;
+        }
+        if (at + 1 < end && (format[at] | 0x20) == 't' && (is_ascii_letter(format[at + 1]) || format[at + 1] == '%')) {
+            part[part_flags] |= date | (format[at] == 'T' ? upper : 0);
+            at++;
+        }
+        if (!is_whole || at >= end || (!is_ascii_letter(format[at]) && format[at] != '%')) {
+            failure = wrong(like, unknown_conversion, start < end ? format[start] : '%', part, 0);
+            break;
+        }
+        uint16_t c = format[at++];
+        if (has_index && index <= 0) {
+            failure = wrong(like, illegal_index, index, part, 0);
+        } else if (twice != 0) {
+            failure = wrong(like, duplicate_flags, 0, part, twice);
+        } else if (part[part_width] == INT32_MIN) {
+            failure = wrong(like, illegal_width, INT32_MIN, part, 0);
+        } else if (part[part_precision] == INT32_MIN) {
+            failure = wrong(like, illegal_precision, INT32_MIN, part, 0);
+        } else {
+            part[conversion] = c;
+            // Only these have an upper-case form.
+            if ((part[part_flags] & date) == 0 && c != 0 && strchr("BHSCXEGA", c) != NULL) {
+                part[conversion] = c | 0x20;
+                part[part_flags] |= upper;
+            }
+            bool is_previous = (part[part_flags] & previous) != 0;
+            bool takes_none = (c == '%' || c == 'n') && (part[part_flags] & date) == 0;
+            if (has_index && !is_previous && !takes_none) part[given_index] = index;
+            if (takes_none) part[argument] = no_argument;
+            else if (is_previous) part[argument] = last;
+            else last = part[argument] = has_index ? index - 1 : next++;
+            failure = check_part(part, like);
+        }
+    }
+    if (failure == NULL) {
+        if (count > INT32_MAX / part_size) out_of_memory();
+        failure = zjar_new_array(like->object.type, (int32_t)count * part_size);
+        if (count != 0) memcpy(failure->elements, parts, count * part_size * sizeof *parts);
+    }
+    free(parts);
+    return failure;
+}
+
+// What the message of an exception shows of a part.
+struct array *zjar_part_text(const struct array *parts, int32_t at) {
+    const int32_t *part = (const int32_t *)parts->elements + at;
+    struct text text = {0};
+    int32_t kind = -part[conversion], what = kind > 0 ? part[argument] : part[conversion];
+    if (kind == unknown_conversion) {
+        if (what >> 16 != 0) put_text(&text, "t");
+        uint16_t unit = (uint16_t)what;
+        put(&text, &unit, 1);
+        return string_of(&text);
+    }
+    bool all = kind == missing_width || kind <= 0;
+    if (all) put_text(&text, "%");
+    for (int i = 0; flag_characters[i] != 0; i++) {
+        // Java shows an upper-case conversion as a flag too, only here.
+        if (i == 1 && kind == illegal_flags && (part[part_flags] & upper) != 0) put_text(&text, "^");
+        if ((part[part_flags] & 1 << i) != 0) put_text(&text, (char[]){flag_characters[i], 0});
+    }
+    if (all) {
+        if (part[given_index] > 0) {
+            put_long(&text, part[given_index]);
+            put_text(&text, "$");
+        }
+        if (part[part_width] != -1) put_long(&text, part[part_width]);
+        if (part[part_precision] != -1) {
+            put_text(&text, ".");
+            put_long(&text, part[part_precision]);
+        }
+        bool is_upper = (part[part_flags] & upper) != 0;
+        if ((part[part_flags] & date) != 0) put_text(&text, is_upper ? "T" : "t");
+        if (is_upper) what &= ~0x20;
+        put_text(&text, (char[]){(char)what, 0});
+    }
+    return string_of(&text);
+}
+
+// The first letter of the class if the object is a box of a number or a
+// character, or 0.
+static char boxed(const struct object *object) {
+    static const char *const names[] = {"Byte", "Short", "Integer", "Long", "Float", "Double", "Character"};
+    const char *name = object->type->name;
+    size_t before = strlen("java/lang/");
+    if (strncmp(name, "java/lang/", before) != 0) return 0;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (strcmp(name + before, names[i]) == 0) return names[i][0];
+    }
+    return 0;
+}
+
+static int64_t whole_in(const struct object *box) {
+    const void *value = box + 1;
+    switch (boxed(box)) {
+        case 'B': return *(const int8_t *)value;
+        case 'S': return *(const int16_t *)value;
+        case 'C': return *(const uint16_t *)value;
+        case 'I': return *(const int32_t *)value;
+        default: return *(const int64_t *)value;
+    }
+}
+
+// What is wrong with the argument for a part, or null. It is not null, and the
+// part is not for all objects.
+struct array *zjar_check_argument(const struct array *parts, int32_t at, const struct object *object, const struct array *like) {
+    const int32_t *part = (const int32_t *)parts->elements + at;
+    int32_t c = part[conversion];
+    char kind = boxed(object);
+    if ((part[part_flags] & date) != 0) {
+        if (kind == 'L') {
+            fflush(stdout);
+            fprintf(stderr, "zjar: `format` with %%t%c is not supported\n", (char)c);
+            exit(70);
+        }
+        return wrong(like, illegal_conversion, c, part, 0);
+    }
+    const char *fits = c == 'c' ? "CBSI" : strchr("dox", c) != NULL ? "BSIL" : "FD";
+    if (kind == 0 || strchr(fits, kind) == NULL) return wrong(like, illegal_conversion, c, part, 0);
+    if (c == 'c') {
+        int64_t v = whole_in(object);
+        return v < 0 || v > 0x10FFFF ? wrong(like, illegal_character, (int32_t)v, part, 0) : NULL;
+    }
+    int32_t flag = c == 'o' || c == 'x' ? first_flag(part, "( +") : 0;
+    return flag != 0 ? wrong(like, mismatch, c, part, flag) : NULL;
+}
+
+static void put_many(struct text *text, char character, int64_t count) {
+    uint16_t unit = (uint16_t)character;
+    while (count-- > 0) put(text, &unit, 1);
+}
+
+// Puts digits, a dot after the first `whole` if there are more, and zeros before
+// them up to the width, which counts all of the text.
+static void put_digits(struct text *text, const char *digits, int64_t count, int64_t whole, int32_t flags, int64_t width) {
+    bool is_grouped = (flags & group) != 0;
+    int64_t size = count + (count > whole) + (is_grouped ? (whole - 1) / 3 : 0);
+    if ((flags & zeros) != 0) put_many(text, '0', width - (int64_t)text->length - size);
+    for (int64_t i = 0; i < count; i++) {
+        if (i == whole) put_text(text, ".");
+        else if (is_grouped && i > 0 && i < whole && (whole - i) % 3 == 0) put_text(text, ",");
+        put_many(text, digits[i], 1);
+    }
+}
+
+// Rounds to this many digits, a half upwards. It can be less than one.
+static void rounded(struct decimal *d, int64_t count) {
+    if (count >= d->count) return;
+    bool up = count >= 0 && d->digits[count] >= '5';
+    d->count = count > 0 ? (int)count : 0;
+    if (!up) {
+        if (d->count == 0) {
+            d->digits[d->count++] = '0';
+            d->exponent = 0;
+        }
+        return;
+    }
+    while (d->count > 0 && d->digits[d->count - 1] == '9') d->count--;
+    if (d->count > 0) {
+        d->digits[d->count - 1]++;
+    } else {
+        d->digits[d->count++] = '1';
+        d->exponent++;
+    }
+}
+
+// The magnitude with this many digits after the dot.
+static void put_fixed(struct text *text, const struct decimal *d, int64_t places, int32_t flags, int64_t width) {
+    int64_t whole = d->exponent < 0 ? 1 : d->exponent + 1, count = whole + places;
+    char *digits = malloc((size_t)count);
+    if (digits == NULL) out_of_memory();
+    memset(digits, '0', (size_t)count);
+    int64_t before = d->exponent < 0 ? -(int64_t)d->exponent : 0;
+    for (int i = 0; i < d->count && before + i < count; i++) digits[before + i] = d->digits[i];
+    put_digits(text, digits, count, whole, flags, width);
+    free(digits);
+}
+
+static void put_scientific(struct text *text, struct decimal *d, int64_t places, int32_t flags, int64_t width) {
+    char exponent[8];
+    snprintf(exponent, sizeof exponent, "e%c%02d", d->exponent < 0 ? '-' : '+', abs(d->exponent));
+    int dot = places == 0 && (flags & alternate) != 0;
+    d->exponent = 0;
+    put_fixed(text, d, places, flags, width - (int64_t)strlen(exponent) - dot);
+    if (dot) put_text(text, ".");
+    put_text(text, exponent);
+}
+
+// As `Double.toHexString`, with this many digits after the dot.
+static void put_hex(struct text *text, double v, int32_t precision, int32_t flags, int64_t width) {
+    int exponent;
+    double significand = 2 * frexp(v, &exponent);
+    exponent--;
+    int places = 13;
+    bool is_rounded = precision != -1 && precision < places;
+    if (is_rounded) places = precision == 0 ? 1 : precision;
+    if (v == 0) {
+        significand = exponent = 0;
+    } else if (is_rounded) {
+        // To the even one of two that are as near.
+        significand = rint(ldexp(significand, 4 * places));
+        significand = ldexp(significand, -4 * places);
+        if (significand == 2) {
+            significand = 1;
+            exponent++;
+        }
+    } else if (exponent < -1022) {
+        significand = ldexp(significand, exponent + 1022);
+        exponent = -1022;
+    }
+    uint64_t fraction = (uint64_t)ldexp(significand - (significand >= 1), 52);
+    char digits[14], after[8];
+    snprintf(digits, sizeof digits, "%013llx", (unsigned long long)fraction);
+    int count = 13;
+    while (count > 1 && digits[count - 1] == '0') count--;
+    snprintf(after, sizeof after, "p%d", exponent);
+    put_text(text, "0x");
+    // Java does not count the zeros that the precision adds.
+    if ((flags & zeros) != 0) put_many(text, '0', width - (int64_t)text->length - 2 - count - (int64_t)strlen(after));
+    put_text(text, significand >= 1 ? "1." : "0.");
+    for (int i = 0; i < count; i++) put_many(text, digits[i], 1);
+    if (precision > count) put_many(text, '0', (int64_t)precision - count);
+    put_text(text, after);
+}
+
+static void put_floating(struct text *text, double v, const int32_t part[part_size], int64_t width) {
+    int32_t precision = part[part_precision], flags = part[part_flags];
+    if (part[conversion] == 'a') {
+        put_hex(text, v, precision, flags, width);
+        return;
+    }
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    int biased = (int)(bits >> 52);
+    uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
+    struct decimal d = {.digits = "0", .count = 1};
+    if (v != 0) d = biased == 0 ? decimal_of(fraction, -1074, 53, true) : decimal_of(fraction | UINT64_C(1) << 52, biased - 1075, 53, true);
+    int64_t places = precision == -1 ? 6 : precision;
+    if (part[conversion] == 'f') {
+        rounded(&d, d.exponent + 1 + places);
+        int64_t dot = places == 0 && (flags & alternate) != 0;
+        put_fixed(text, &d, places, flags, width - dot);
+        if (dot != 0) put_text(text, ".");
+    } else if (part[conversion] == 'e') {
+        rounded(&d, places + 1);
+        put_scientific(text, &d, places, flags, width);
+    } else {
+        // `places` is the count of all digits here.
+        if (places == 0) places = 1;
+        rounded(&d, places);
+        if (v == 0 || (d.exponent >= -4 && d.exponent < places)) put_fixed(text, &d, places - 1 - d.exponent, flags, width);
+        else put_scientific(text, &d, places - 1, flags, width);
+    }
+}
+
+// The number or character for a part, without the spaces up to the width.
+struct array *zjar_format_number(const struct array *parts, int32_t at, const struct object *object) {
+    const int32_t *part = (const int32_t *)parts->elements + at;
+    int32_t c = part[conversion], flags = part[part_flags];
+    int64_t width = part[part_width];
+    struct text text = {0};
+    if (c == 'c') {
+        uint16_t units[2];
+        put(&text, units, (size_t)units_for((int32_t)whole_in(object), units));
+        return string_of(&text);
+    }
+    char kind = boxed(object);
+    char digits[32];
+    if (c == 'o' || c == 'x') {
+        int64_t v = whole_in(object);
+        uint64_t bits = kind == 'B' ? (uint8_t)v : kind == 'S' ? (uint16_t)v : kind == 'I' ? (uint32_t)v : (uint64_t)v;
+        if ((flags & alternate) != 0) put_text(&text, c == 'x' ? "0x" : "0");
+        int count = snprintf(digits, sizeof digits, c == 'x' ? "%llx" : "%llo", (unsigned long long)bits);
+        put_digits(&text, digits, count, count, flags, width);
+    } else {
+        double v = kind == 'F' ? *(const float *)(object + 1) : kind == 'D' ? *(const double *)(object + 1) : 0;
+        bool negative = c == 'd' ? whole_in(object) < 0 : signbit(v) != 0 && !isnan(v);
+        bool enclosed = negative && (flags & parentheses) != 0;
+        if (enclosed) put_text(&text, "(");
+        else if (negative) put_text(&text, "-");
+        else if (!isnan(v)) put_text(&text, (flags & plus) != 0 ? "+" : (flags & space) != 0 ? " " : "");
+        width -= enclosed;
+        if (c == 'd') {
+            int64_t whole = whole_in(object);
+            int count = snprintf(digits, sizeof digits, "%llu", (unsigned long long)(negative ? -(uint64_t)whole : (uint64_t)whole));
+            put_digits(&text, digits, count, count, flags, width);
+        } else if (isnan(v) || isinf(v)) {
+            put_text(&text, isnan(v) ? "NaN" : "Infinity");
+        } else {
+            put_floating(&text, fabs(v), part, width);
+        }
+        if (enclosed) put_text(&text, ")");
+    }
+    if ((flags & upper) != 0) {
+        for (size_t i = 0; i < text.length; i++) {
+            if (text.units[i] >= 'a' && text.units[i] <= 'z') text.units[i] -= 0x20;
+        }
+    }
+    return string_of(&text);
+}

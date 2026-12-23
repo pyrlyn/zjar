@@ -11,6 +11,7 @@ const classfile = @import("classfile.zig");
 const library = @import("library.zig");
 const streams = @import("streams.zig");
 const arrays = @import("arrays.zig");
+const formatter = @import("formatter.zig");
 const Entry = library.Entry;
 const Method = library.Method;
 const Op = library.Op;
@@ -272,6 +273,10 @@ const print_writer: Entry = .{
             code("write", "(" ++ S ++ ")V", flat(.{ missing(1, "Cannot invoke \"String.length()\" because \"s\" is null"), a(0), a(1), iconst_0, a(1), virtual(library.string, "length", "()I"), own("write", string_range), @"return" })),
             code("println", "()V", quiet(flat(.{ load(out), @as(Op, .{ .string = "\n" }), virtual(streams.writer_name, "write", "(" ++ S ++ ")V"), load(flushes), branch(ifeq, 1), flush }))),
             code("flush", "()V", quiet(flush)),
+            // False if it is closed, which is an error.
+            code("-open", "()Z", flat(.{ load(out), branch(ifnull, 0), iconst_1, ireturn, target(0), set(trouble, iconst_1), iconst_0, ireturn })),
+            // After a format.
+            code("-end", "()V", quiet(flat(.{ load(flushes), branch(ifeq, 1), flush }))),
             // `out` stays if it cannot be closed.
             code("close", "()V", flat(.{
                 target(0),              load(out), branch(ifnull, 1), load(out),                     close_writer,
@@ -285,7 +290,7 @@ const print_writer: Entry = .{
                 load(above_stream),       virtual(stream_name, "checkError", "()Z"), ireturn,         target(2),           load(trouble),
                 ireturn,
             })),
-        } ++ marks(print_writer_name) ++ appends(print_writer_name));
+        } ++ marks(print_writer_name) ++ appends(print_writer_name) ++ formatter.formats(print_writer_name, &.{ a(0), own("-open", "()Z") }, &.{ a(0), own("-end", "()V") }));
         for (printed) |of| {
             const print = "(" ++ of ++ ")V";
             const text: []const Op = switch (of[0]) {
@@ -469,7 +474,7 @@ pub const print_stream: Entry = .{
                 a(1), branch(ifnonnull, 0), .{ .string = "null" }, astore(1), target(0), a(0), a(1), i(2), i(3), .{ .interface = .{ .class = "java/lang/CharSequence", .name = "subSequence", .descriptor = "(II)" ++ CS } }, own("append", "(" ++ CS ++ ")" ++ P), areturn,
             }),
             code("append", "(C)" ++ P, &.{ a(0), i(1), own("print", "(C)V"), a(0), areturn }),
-        } ++ marks(stream_name) ++ library.appendable(stream_name));
+        } ++ marks(stream_name) ++ library.appendable(stream_name) ++ formatter.formats(stream_name, &(load(how) ++ [_]Op{ a(0), virtual(target_name, "-open", "(" ++ P ++ ")Z") }), &.{}));
         for (printed) |of| {
             const is_chars = of[0] == '[';
             const is_text = std.mem.eql(u8, of, S);
@@ -498,9 +503,9 @@ const target_entry: Entry = .{
     .name = target_name,
     .flags = acc.super | acc.abstract,
     .methods = methods: {
-        var methods: [8]Method = undefined;
+        var methods: [9]Method = undefined;
         methods[0] = streams.constructor("()V", acc.public, &.{});
-        for (methods[1..], [_][2][]const u8{ .{ "-text", "(" ++ P ++ S ++ "I)V" }, .{ "-text", "(" ++ P ++ "[CI)V" }, .{ "-write", "(" ++ P ++ "I)V" }, .{ "-write", "(" ++ P ++ "[BII)V" }, .{ "-flush", "(" ++ P ++ ")V" }, .{ "-close", "(" ++ P ++ ")V" }, .{ "-error", "(" ++ P ++ ")Z" } }) |*method, is_a| {
+        for (methods[1..], [_][2][]const u8{ .{ "-text", "(" ++ P ++ S ++ "I)V" }, .{ "-text", "(" ++ P ++ "[CI)V" }, .{ "-write", "(" ++ P ++ "I)V" }, .{ "-write", "(" ++ P ++ "[BII)V" }, .{ "-flush", "(" ++ P ++ ")V" }, .{ "-close", "(" ++ P ++ ")V" }, .{ "-error", "(" ++ P ++ ")Z" }, .{ "-open", "(" ++ P ++ ")Z" } }) |*method, is_a| {
             method.* = .{ .name = is_a[0], .descriptor = is_a[1], .body = .abstract };
         }
         const final = methods;
@@ -548,6 +553,7 @@ const standard: Entry = .{
             code("-flush", "(" ++ P ++ ")V", flat(.{ flush, @"return" })),
             code("-close", "(" ++ P ++ ")V", flat(.{ load(is_error), static(standard_name, "-close", "(Z)V"), @"return" })),
             code("-error", "(" ++ P ++ ")Z", flat(.{ load(is_error), static(standard_name, "-failed", "(Z)Z"), ireturn })),
+            code("-open", "(" ++ P ++ ")Z", flat(.{ is_closed, branch(ifne, 0), iconst_1, ireturn, target(0), load(is_error), static(standard_name, "-lost", "(Z)V"), iconst_0, ireturn })),
             .{ .flags = acc.private | acc.static, .name = "-there", .descriptor = "(" ++ S ++ ")V", .body = .{ .native = .{ .fails = .{ .check = "zjar_is_null", .throw = "no_text" } } } },
             .{ .flags = acc.private | acc.static, .name = "-chars", .descriptor = "([C)" ++ S, .body = .{ .native = .{ .symbol = "zjar_string_of_chars", .fails = .{ .check = "zjar_is_null", .throw = "no_buffer" } } } },
             native("-write", "(ZI)V", "zjar_write_byte"),
@@ -598,6 +604,7 @@ const ordinary: Entry = .{
                 put(filter_name, filtered), @"return",                  handlerOf(1, 2, io_exception), pop,       failed,        branch(goto, 2),
                 handler(1, 2),              back,                       athrow,
             }))),
+            code("-open", "(" ++ P ++ ")Z", &.{ a(1), virtual(stream_name, "-open", "()Z"), ireturn }),
             code("-error", "(" ++ P ++ ")Z", flat(.{
                 to,        branch(ifnull, 0), a(1),                                      virtual(stream_name, "flush", "()V"),
                 target(0), to,                is(stream_name),                           branch(ifeq, 1),
@@ -668,15 +675,15 @@ fn within(comptime there_is: []const Op, comptime array: u8) []const Op {
     return flat(.{ there_is, i(2), branch(iflt, 0), i(3), branch(iflt, 0), i(2), a(array), arraylength, i(3), isub, branch(if_icmple, 1), target(0), throwNew(no_index), target(1) });
 }
 
-fn throwNew(comptime class: []const u8) []const Op {
+pub fn throwNew(comptime class: []const u8) []const Op {
     return new(class, "()V", &.{}) ++ [_]Op{athrow};
 }
 
-fn missing(comptime number: u8, comptime message: []const u8) []const Op {
+pub fn missing(comptime number: u8, comptime message: []const u8) []const Op {
     return &.{ a(number), .{ .string = message }, static("java/util/Arrays", "-need", "(Ljava/lang/Object;" ++ S ++ ")V") };
 }
 
-fn handlerOf(comptime from: u8, comptime to: u8, comptime class: []const u8) Op {
+pub fn handlerOf(comptime from: u8, comptime to: u8, comptime class: []const u8) Op {
     return .{ .handler = .{ .from = from, .to = to, .class = class } };
 }
 
@@ -688,7 +695,7 @@ fn is(comptime class: []const u8) Op {
     return .{ .class = .{ .opcode = 0xc1, .name = class } };
 }
 
-const utf_8: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = C } };
+pub const utf_8: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = C } };
 const add_suppressed = virtual("java/lang/Throwable", "addSuppressed", "(" ++ throwable ++ ")V");
 const get_chars = virtual(library.string, "getChars", "(II[CI)V");
 const flush_output = virtual(streams.output_name, "flush", "()V");
