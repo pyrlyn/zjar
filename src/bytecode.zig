@@ -24,6 +24,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const classfile = @import("classfile.zig");
+const dynamic_zig = @import("dynamic.zig");
 const npe = @import("npe.zig");
 const opcode = @import("opcode.zig");
 const program = @import("program.zig");
@@ -1586,6 +1587,13 @@ fn exec(
             const dynamic = cf.constants[cp].invoke_dynamic;
             const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
             const takes = try paramDescriptors(arena, descriptor);
+            for (cf.calls) |call| if (call.constant == cp) {
+                if (!acceptsDescriptor(world, descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+                var args = std.mem.reverseIterator(takes);
+                while (args.next()) |param| try w.popDescriptor(param);
+                if (resultOf(descriptor) != null) try w.pushDescriptor(resultDescriptor(descriptor));
+                return .{ .call = .{ .class_name = call.class_name, .method_name = dynamic_zig.method_name, .descriptor = descriptor, .interface = false } };
+            };
             const args = try w.textOf(takes) orelse return mark(spot, code, in, error.UnsupportedOpcode);
             const parts = try concatenation(arena, cf, dynamic, descriptor, args) orelse return mark(spot, code, in, error.UnsupportedOpcode);
             var left = std.mem.reverseIterator(takes);
@@ -1622,6 +1630,10 @@ fn exec(
     }
 }
 
+pub const concat_class = "java/lang/invoke/StringConcatFactory";
+pub const concat_name = "makeConcatWithConstants";
+pub const concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
+
 /// What an `invokedynamic` puts together if its bootstrap method is
 /// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
 /// Null if it is another one, or if that one would refuse the call.
@@ -1632,9 +1644,9 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
     if (handle.kind != invoke_static or cf.constants[handle.reference] != .methodref) return null;
     const method = cf.constants[handle.reference].methodref;
     const signature = cf.constants[method.name_and_type].name_and_type;
-    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, "java/lang/invoke/StringConcatFactory") or
-        !std.mem.eql(u8, cf.utf8(signature.name), "makeConcatWithConstants") or
-        !std.mem.eql(u8, cf.utf8(signature.descriptor), "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;") or
+    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or
+        !std.mem.eql(u8, cf.utf8(signature.name), concat_name) or
+        !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor) or
         !std.mem.eql(u8, resultDescriptor(descriptor), "Ljava/lang/String;")) return null;
     var constants = bootstrap.arguments;
     if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;

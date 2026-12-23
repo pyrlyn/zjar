@@ -12,10 +12,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const acc = classfile.acc;
 
-const Entry = struct {
+pub const Entry = struct {
     name: []const u8,
     /// Null only for `Object`.
     super: ?[]const u8 = object,
@@ -24,6 +25,7 @@ const Entry = struct {
     methods: []const Method = &.{},
     interfaces: []const []const u8 = &.{},
     flags: u16 = acc.public | acc.super,
+    max_stack: u16 = 9,
 };
 
 /// What a constructor of an exception takes. All but those of `Throwable`
@@ -58,7 +60,7 @@ const Method = struct {
     direct: ?Native = null,
 };
 
-const Op = union(enum) {
+pub const Op = union(enum) {
     /// An instruction without operands.
     byte: u8,
     /// `ldc_w` of a string.
@@ -75,6 +77,9 @@ const Op = union(enum) {
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     /// `invokeinterface` of a method without arguments or with an `int`.
     interface: struct { class: []const u8, name: []const u8, descriptor: []const u8 },
+    /// What `javac` writes for `+`, with the start of the descriptor up to the
+    /// last argument.
+    text: struct { recipe: []const u8, takes: []const u8 },
 };
 
 /// A method that is no bytecode. It borrows its arguments, and a reference
@@ -131,7 +136,7 @@ pub const is_instance = "-is";
 pub const constants_of = "-constants";
 
 /// The methods that ask one thing, in the order of the bits of `flags`.
-pub const class_questions = [_][]const u8{ "isInterface", "isArray", "isPrimitive", "isEnum", "isAnnotation", "isSynthetic", "isMemberClass", "isLocalClass", "isAnonymousClass" };
+pub const class_questions = [_][]const u8{ "isInterface", "isArray", "isPrimitive", "isEnum", "isAnnotation", "isSynthetic", "isMemberClass", "isLocalClass", "isAnonymousClass", "isRecord" };
 pub const array_flag = 1 << 1;
 pub const primitive_flag = 1 << 2;
 pub const enum_flag = 1 << 3;
@@ -963,6 +968,13 @@ fn field(opcode: u8, of: classfile.Field) Op {
 }
 
 pub const enumeration = "java/lang/Enum";
+pub const record = "java/lang/Record";
+const record_methods = [_]Method{
+    .{ .flags = acc.protected, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } },
+    .{ .flags = acc.public | acc.abstract, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .abstract },
+    .{ .flags = acc.public | acc.abstract, .name = "hashCode", .descriptor = "()I", .body = .abstract },
+    .{ .flags = acc.public | acc.abstract, .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .abstract },
+};
 const enum_name = hidden("name", "Ljava/lang/String;");
 const ordinal = hidden("ordinal", "I");
 
@@ -1038,6 +1050,21 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
         .methods = wrapperMethods(of, name) ++ own,
         .interfaces = &.{"java/lang/Comparable"},
         .flags = acc.public | acc.super | acc.final,
+    };
+}
+
+/// The class for the values of a primitive type.
+pub fn boxOf(of: u8) []const u8 {
+    return switch (of) {
+        'B' => "java/lang/Byte",
+        'C' => "java/lang/Character",
+        'D' => "java/lang/Double",
+        'F' => "java/lang/Float",
+        'I' => integer,
+        'J' => long,
+        'S' => "java/lang/Short",
+        'Z' => "java/lang/Boolean",
+        else => unreachable,
     };
 }
 
@@ -1641,6 +1668,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = class, .fields = class_fields, .methods = class_methods, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
+    .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
@@ -1804,37 +1832,41 @@ pub const Thrown = enum {
 
 pub fn classes(arena: Allocator) error{OutOfMemory}![]const classfile.ClassFile {
     const out = try arena.alloc(classfile.ClassFile, entries.len);
-    for (entries, out) |entry, *cf| {
-        var writer: Writer = .{ .arena = arena, .name = entry.name };
-        try writer.constants.append(arena, .unused);
-        var methods: std.ArrayList(classfile.Method) = .empty;
-        for (entry.constructors) |constructor| try methods.append(arena, try writer.method(try constructorOf(arena, entry, constructor)));
-        for (entry.methods) |m| try methods.append(arena, try writer.method(m));
-        const this_class = try writer.class(entry.name);
-        const interfaces = try arena.alloc(u16, entry.interfaces.len);
-        for (entry.interfaces, interfaces) |name, *index| index.* = try writer.class(name);
-        const super_class = if (entry.super) |super| try writer.class(super) else 0;
-        cf.* = .{
-            .minor = 0,
-            .major = 61,
-            .constants = writer.constants.items,
-            .access_flags = entry.flags,
-            .this_class = this_class,
-            .super_class = super_class,
-            .interfaces = interfaces,
-            .fields = entry.fields,
-            .methods = methods.items,
-            .attributes = &.{},
-            .bootstrap_methods = &.{},
-        };
-    }
+    for (entries, out) |entry, *cf| cf.* = try classOf(arena, entry);
     return out;
+}
+
+pub fn classOf(arena: Allocator, entry: Entry) error{OutOfMemory}!classfile.ClassFile {
+    var writer: Writer = .{ .arena = arena, .name = entry.name, .max_stack = entry.max_stack };
+    try writer.constants.append(arena, .unused);
+    var methods: std.ArrayList(classfile.Method) = .empty;
+    for (entry.constructors) |constructor| try methods.append(arena, try writer.method(try constructorOf(arena, entry, constructor)));
+    for (entry.methods) |m| try methods.append(arena, try writer.method(m));
+    const this_class = try writer.class(entry.name);
+    const interfaces = try arena.alloc(u16, entry.interfaces.len);
+    for (entry.interfaces, interfaces) |name, *index| index.* = try writer.class(name);
+    const super_class = if (entry.super) |super| try writer.class(super) else 0;
+    return .{
+        .minor = 0,
+        .major = 61,
+        .constants = writer.constants.items,
+        .access_flags = entry.flags,
+        .this_class = this_class,
+        .super_class = super_class,
+        .interfaces = interfaces,
+        .fields = entry.fields,
+        .methods = methods.items,
+        .attributes = &.{},
+        .bootstrap_methods = writer.bootstrap_methods.items,
+    };
 }
 
 const Writer = struct {
     arena: Allocator,
     name: []const u8,
+    max_stack: u16,
     constants: std.ArrayList(classfile.Constant) = .empty,
+    bootstrap_methods: std.ArrayList(classfile.BootstrapMethod) = .empty,
 
     fn method(w: *Writer, m: Method) error{OutOfMemory}!classfile.Method {
         const slots = classfile.methodDescriptorSlots(m.descriptor).? + @intFromBool(m.flags & acc.static == 0);
@@ -1892,6 +1924,11 @@ const Writer = struct {
                     try out.appendSlice(w.arena, &.{ 0xb9, @intCast(index >> 8), @truncate(index), if (i.descriptor[1] == ')') 1 else 2, 0 });
                     continue;
                 },
+                .text => |text| {
+                    const index = try w.concatenation(text.recipe, text.takes);
+                    try out.appendSlice(w.arena, &.{ 0xba, @intCast(index >> 8), @truncate(index), 0, 0 });
+                    continue;
+                },
             };
             const index = try w.add(constant);
             try out.appendSlice(w.arena, &.{ opcode, @intCast(index >> 8), @truncate(index) });
@@ -1902,7 +1939,7 @@ const Writer = struct {
         }
         const number: [2]u8 = .{ @intCast(frame_count >> 8), @truncate(frame_count) };
         return .{
-            .max_stack = 9,
+            .max_stack = w.max_stack,
             .max_locals = slots,
             .code = out.items,
             .code_offset = 0,
@@ -1912,11 +1949,26 @@ const Writer = struct {
         };
     }
 
+    fn concatenation(w: *Writer, recipe: []const u8, takes: []const u8) !u16 {
+        const method_ref = try w.add(.{ .methodref = try w.member(bytecode.concat_class, bytecode.concat_name, bytecode.concat_descriptor) });
+        const arguments = try w.arena.alloc(u16, 1);
+        arguments[0] = try w.add(.{ .string = try w.add(.{ .utf8 = recipe }) });
+        try w.bootstrap_methods.append(w.arena, .{
+            .method_ref = try w.add(.{ .method_handle = .{ .kind = 6, .reference = method_ref } }),
+            .arguments = arguments,
+        });
+        return w.add(.{ .invoke_dynamic = .{
+            .bootstrap = @intCast(w.bootstrap_methods.items.len - 1),
+            .name_and_type = try w.signature(bytecode.concat_name, try std.mem.concat(w.arena, u8, &.{ takes, ")Ljava/lang/String;" })),
+        } });
+    }
+
     fn member(w: *Writer, class_name: []const u8, name: []const u8, descriptor: []const u8) !classfile.MemberRef {
-        const class_index = try w.class(class_name);
-        const name_index = try w.add(.{ .utf8 = name });
-        const descriptor_index = try w.add(.{ .utf8 = descriptor });
-        return .{ .class = class_index, .name_and_type = try w.add(.{ .name_and_type = .{ .name = name_index, .descriptor = descriptor_index } }) };
+        return .{ .class = try w.class(class_name), .name_and_type = try w.signature(name, descriptor) };
+    }
+
+    fn signature(w: *Writer, name: []const u8, descriptor: []const u8) !u16 {
+        return w.add(.{ .name_and_type = .{ .name = try w.add(.{ .utf8 = name }), .descriptor = try w.add(.{ .utf8 = descriptor }) } });
     }
 
     fn class(w: *Writer, name: []const u8) !u16 {

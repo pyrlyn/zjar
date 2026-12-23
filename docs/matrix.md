@@ -64,7 +64,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ModuleMainClass` | ignored | As `Module` |
 | `NestHost` | used | Decides whether a private method of another class can be called |
 | `NestMembers` | used | As `NestHost` |
-| `Record` | checked | Read only by reflection |
+| `Record` | tested | [[support#Records]]. `isRecord` looks whether it is there |
 | `PermittedSubclasses` | checked | That a subclass is in the list is not checked |
 
 ## Features
@@ -105,6 +105,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `clone` of an array | tested | [[support#Arrays]] |
 | `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
+| Records | tested | [[support#Records]] |
 | Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | Any other JDK method | unsupported | |

@@ -217,7 +217,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb5` | `putfield` | see [Objects](#objects) |
 | `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
 | `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
-| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values) |
+| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values) and [records](#records) |
 | `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
@@ -426,11 +426,28 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 
 The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
 
+### Records
+
+A record is a final class whose superclass is `java/lang/Record` (JVMS 4.7.30). `javac` writes its fields, constructor and accessors as in other classes. In `equals`, `hashCode` and `toString`, unless the program has its own, it writes an `invokedynamic` of `java/lang/runtime/ObjectMethods.bootstrap` (JVMS 6.5, `invokedynamic`; 4.7.23). The JVM makes the code for it while the program runs. zjar writes a class with that code when it compiles the program, and the instruction becomes a call of a static method there.
+
+The results are those of Java 17:
+
+- `equals` compares the last component first. Primitive values are compared with `==`, except `float` and `double`, for which `compare` decides: NaN equals NaN, and 0.0 does not equal -0.0. Objects are compared with `Objects.equals`.
+- `hashCode` starts with 0, and each component from first to last makes it 31 times what it was plus the hash code of the component. The specification leaves this open. Java 17 does it.
+- `toString` is the simple name of the class and each component with its name, as `Point[x=1, y=2]`.
+- `Class.isRecord` is true for a final class with this superclass and a `Record` attribute.
+
+A record with a component that can hold the record itself, as an `Object` or a record of the same type, is a possible [cycle](arc-weak-policy.md) and needs a line in the [ownership file](#ownership-file), although its final fields allow none.
+
+The instruction is refused (`UnsupportedOpcode`) when its arguments are not what `javac` writes: when a component is not read from a field of the record, or its name has a `%` or one of the characters U+0001 and U+0002. `getRecordComponents` is refused as [the rest of reflection](#class-objects).
+
+The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, `fixtures/negative/record-getter` and the unit tests in `src/dynamic.zig`.
+
 ### Class objects
 
 `Main.class`, `int[].class`, `int.class` (which is the field `Integer.TYPE`) and `getClass` give the object of `java/lang/Class` (JVMS 4.4.1, 5.1 and 6.5, `ldc`). There is one for each class, array type and primitive type, so `==` compares them. The compiler writes them into the program as constants, only those that the program can get, and they are never freed. Loading one does not initialize its class (JVMS 5.5).
 
-- The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass` and `isAnonymousClass`. What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
+- The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
@@ -583,7 +600,7 @@ A constant is part of the program's data and is never freed. Its reference count
 - The result is always a new string, as in Java, also for `"" + s`.
 - The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
 
-Lambdas, method references and each other `invokedynamic` are refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+Lambdas, method references and each other `invokedynamic`, except that of [records](#records), are refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
 
 #### Printing
 

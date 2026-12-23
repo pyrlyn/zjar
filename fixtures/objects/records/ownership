@@ -1,0 +1,3 @@
+# Final fields, set before anything can see the object.
+acyclic com/example/Main$All
+acyclic com/example/Main$Pair

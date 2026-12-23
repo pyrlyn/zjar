@@ -14,6 +14,7 @@ const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
+const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
 pub const java_17_major: u16 = 61;
@@ -783,6 +784,9 @@ fn loadInner(
     }
     const in_jar = classes.items.len;
     for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
+    for (0..in_jar) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
+        try classes.append(arena, .{ .entry_name = classes.items[i].entry_name, .cf = cf });
+    };
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded };
     for (loaded, 0..) |*c, i| {
@@ -1795,6 +1799,7 @@ fn memberAccessible(world: *const Classes, from: *const classfile.ClassFile, to:
 /// Nest host of `cf` (JVMS 5.4.4). A claimed host counts only when it is in
 /// the same package and lists `cf` as a member; otherwise `cf` is its own.
 fn nestHost(world: *const Classes, cf: *const classfile.ClassFile) []const u8 {
+    if (cf.host) |host| return nestHost(world, &world.list[world.find(host).?].cf);
     const own = cf.thisName();
     const claim = attribute(cf, "NestHost") orelse return own;
     if (claim.len != 2) return own;
@@ -1834,8 +1839,6 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
     const inner = innerClass(cf);
     const local = attribute(cf, "EnclosingMethod") != null;
     const package = try binaryName(arena, packageOf(name));
-    const is_top = !local and inner.outer == null;
-    const simple = if (is_top) full[if (package.len == 0) 0 else package.len + 1..] else inner.name orelse "";
     const access = inner.flags orelse cf.access_flags;
     var flags: u32 = 0;
     for ([_]bool{
@@ -1848,8 +1851,18 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         !local and inner.outer != null,
         local and inner.name != null,
         local and inner.name == null,
+        access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and attribute(cf, "Record") != null,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
-    return .{ .texts = .{ full, simple, full, try canonicalName(world, name), package }, .flags = flags };
+    return .{ .texts = .{ full, try simpleName(arena, cf), full, try canonicalName(world, name), package }, .flags = flags };
+}
+
+/// Without the classes that it is in. Empty for an anonymous class.
+pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile) error{OutOfMemory}![]const u8 {
+    const inner = innerClass(cf);
+    if (inner.outer != null or attribute(cf, "EnclosingMethod") != null) return inner.name orelse "";
+    const name = cf.thisName();
+    const package = packageOf(name);
+    return binaryName(arena, name[if (package.len == 0) 0 else package.len + 1..]);
 }
 
 /// Null for a class in a method, and for what is in one. An outer class need

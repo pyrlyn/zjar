@@ -145,6 +145,9 @@ pub const Method = struct {
 
 pub const BootstrapMethod = struct { method_ref: u16, arguments: []const u16 };
 
+/// The class that dynamic.zig wrote for a `CONSTANT_InvokeDynamic` entry.
+pub const WrittenCall = struct { constant: u16, class_name: []const u8 };
+
 pub const ClassFile = struct {
     minor: u16,
     major: u16,
@@ -158,6 +161,10 @@ pub const ClassFile = struct {
     methods: []const Method,
     attributes: []const Attribute,
     bootstrap_methods: []const BootstrapMethod,
+    calls: []const WrittenCall = &.{},
+    /// For a class that dynamic.zig wrote: the one with the instruction, whose
+    /// private members it can use.
+    host: ?[]const u8 = null,
 
     /// Internal name of a validated `CONSTANT_Class` entry.
     pub fn className(cf: *const ClassFile, index: u16) []const u8 {
