@@ -853,7 +853,7 @@ These are refused:
 - The constructors with the name of a file or of a charset, or with a `File`, and `getEncoding` (`UnsupportedInvoke`).
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, and `standard-output` for `setOut` and `setIn`, and the refusals `writer-*`, `stream-constructor` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
 
 #### Formats
 

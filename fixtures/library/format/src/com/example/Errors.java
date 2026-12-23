@@ -19,7 +19,7 @@ import java.util.UnknownFormatFlagsException;
 final class Errors {
     private static final String[] FORMATS = {
         // The end, and what is no conversion.
-        "", "abc", "%", "abc%", "%q", "%5", "%5.", "%5.3", "%.d", "%-", "% ", "%$d", "%1$", "%-1$5d", "%1$1$d", "%1 d", "%\u00e9", "%\ud83d\ude00", "%\0", "%d\0%d", "%ll", "%Lx", "%D", "%F", "%N", "%O", "%i", "a%zb", "%[", "%`", "%{", "%@",
+        "", "abc", "%", "abc%", "%q", "%5", "%5.", "%5.3", "%.d", "%-", "% ", "%$d", "%1$", "%-1$5d", "%1$1$d", "%1 d", "%\u00e9", "%\ud83d\ude00", "%\0", "%\0d", "%d\0%d", "%ll", "%Lx", "%D", "%F", "%N", "%O", "%i", "a%zb", "%[", "%`", "%{", "%@",
         "%t", "%T", "%tq", "%Tq", "%t%", "%t1", "%5t", "%hd", "%tYd",
         // Numbers of arguments.
         "%d %d", "%1$d %1$d", "%2$d %1$d %d %d %d %d", "%<d", "%d %<d", "%2$s %s %<s %s %s", "%0$d", "%01$d", "%0005$d", "%4$d", "%2147483647$d", "%2147483648$d", "%99999999999999999999$d", "%1$<s", "%<1$s", "%s%<<s", "%5<s", "%s%<5s",

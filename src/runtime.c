@@ -3155,7 +3155,6 @@ int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
 }
 
 int32_t zjar_resource_available(const struct resource_stream *stream) {
-    if (stream->resource->kind == deflated && stream->closed) return 0;
     // zjar takes no file that is too long for this.
     return stream->rest < 0 ? 0 : (int32_t)stream->rest;
 }
@@ -3319,7 +3318,7 @@ struct array *zjar_parse_format(const struct array *string, const struct array *
         } else {
             part[conversion] = c;
             // Only these have an upper-case form.
-            if ((part[part_flags] & date) == 0 && c != 0 && strchr("BHSCXEGA", c) != NULL) {
+            if ((part[part_flags] & date) == 0 && strchr("BHSCXEGA", c) != NULL) {
                 part[conversion] = c | 0x20;
                 part[part_flags] |= upper;
             }
@@ -3548,7 +3547,7 @@ static void put_floating(struct text *text, double v, const int32_t part[part_si
         // `places` is the count of all digits here.
         if (places == 0) places = 1;
         rounded(&d, places);
-        if (v == 0 || (d.exponent >= -4 && d.exponent < places)) put_fixed(text, &d, places - 1 - d.exponent, flags, width);
+        if (d.exponent >= -4 && d.exponent < places) put_fixed(text, &d, places - 1 - d.exponent, flags, width);
         else put_scientific(text, &d, places - 1, flags, width);
     }
 }
