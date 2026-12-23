@@ -2068,7 +2068,7 @@ test "docs/matrix.md lists the attributes with a check as such" {
         const name = parts.next().?;
         const state = parts.next().?;
         // These have a parser of their own instead of an entry in Known.
-        const parsed = for ([_][]const u8{ "Code", "StackMapTable", "BootstrapMethods" }) |own| {
+        const parsed = for ([_][]const u8{ "Code", "StackMapTable", "BootstrapMethods", "Module", "ModulePackages", "ModuleMainClass" }) |own| {
             if (std.mem.eql(u8, own, name)) break true;
         } else false;
         const known = std.meta.stringToEnum(Parser.Known, name);
