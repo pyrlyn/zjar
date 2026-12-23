@@ -556,6 +556,10 @@ pub const InstOp = union(enum) {
     /// The constant in modified UTF-8. `index` is into `Program.strings`,
     /// filled by the loader.
     string: struct { text: []const u8, index: usize = 0 },
+    /// The object of `java/lang/Class` for a class or an array, or for the
+    /// primitive type of `library.primitiveType`. `index` is into
+    /// `Program.class_objects`, filled by the loader.
+    class: struct { class_name: []const u8, index: usize = 0 },
     load: Var,
     store: Var,
     iinc: struct { local: u16, by: i16 },
@@ -1161,6 +1165,11 @@ fn exec(
             if (index != 0 and index < cf.constants.len and cf.constants[index] == .string) {
                 try w.push(.{ .object = library.string });
                 return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
+            }
+            if (classNameAt(cf, index)) |name| {
+                if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
+                try w.push(.{ .object = library.class });
+                return .{ .class = .{ .class_name = name } };
             }
             const v = try intConstant(cf, index, spot, code, in);
             try w.push(.int);

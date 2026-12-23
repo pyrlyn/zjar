@@ -40,8 +40,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Code` | used | With the [[support#Exceptions|exception table]] |
 | `StackMapTable` | used | Drives the verifier in reachable methods. In others it is not read |
 | `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
-| `InnerClasses` | checked | Read only by reflection |
-| `EnclosingMethod` | checked | Read only by reflection |
+| `InnerClasses` | checked | Read for the names of [[support#Class objects|class objects]] |
+| `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `Synthetic` | checked | No effect at run time |
 | `Signature` | checked | The constant index is checked, the signature syntax is not. Read only by reflection |
 | `SourceFile` | checked | Would name the file in a stack trace. zjar prints none |
@@ -95,13 +95,15 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Constructors of `String` from `byte[]`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
-| `enum` with `values()`, `switch` and `compareTo` | tested | [[support#Enums]]. `valueOf` and `getDeclaringClass` are unsupported |
+| `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |
+| `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
+| `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]]. Without the streams of `chars` and `codePoints` |
 | `clone` of an array | tested | [[support#Arrays]] |
-| `getClass`, `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
+| `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Lambdas, method references and other dynamic calls | unsupported | bootstrap methods, plan.md section 3.2 |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |

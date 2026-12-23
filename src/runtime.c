@@ -355,8 +355,11 @@ struct type {
     const uint8_t *holds;
     // The weak fields that the class declares follow in `references`.
     int64_t weak_count;
+    // The object of java.lang.Class, if the program can get it.
+    struct object *class;
 };
-_Static_assert(sizeof(struct type) == 72, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 80, "llvm_emit.zig");
+_Static_assert(offsetof(struct type, class) == 72, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, holds) == 56, "llvm_emit.zig");
 

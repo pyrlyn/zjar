@@ -66,8 +66,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x08` | `iconst_5` | |
 | `0x10` | `bipush` | |
 | `0x11` | `sipush` | |
-| `0x12` | `ldc` | `int`, `float` and [string](#strings) constants only |
-| `0x13` | `ldc_w` | `int`, `float` and [string](#strings) constants only |
+| `0x12` | `ldc` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
+| `0x13` | `ldc_w` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
 | `0x15` | `iload` | |
 | `0x1a` | `iload_0` | |
 | `0x1b` | `iload_1` | |
@@ -409,7 +409,7 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
 
-`clone` of an object that is no [array](#arrays), `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`), and so is `getClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. Nothing calls a `finalize` that a class declares. Java does not promise that either.
+`getClass` returns a [class object](#class-objects). `clone` of an object that is no [array](#arrays), `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
 
 The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
 
@@ -420,11 +420,25 @@ The tests are [the object fixtures](../fixtures/objects/), the `null-field` prog
 An `enum` is a class below `java/lang/Enum` with a static field for each constant, and works like other classes: with fields, constructors, interfaces, methods, and constants that have a body. `values()` and a `switch` on a constant are bytecode that `javac` writes.
 
 - `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
-- `valueOf` is refused where the program can reach it (`UnsupportedConstant`), and so is `getDeclaringClass` (`UnsupportedSignature`), because there are no objects of `java/lang/Class`. `EnumMap` and `EnumSet` are not there.
+- `valueOf` and `getDeclaringClass` are there, with the exceptions and messages of Java 17. As in Java, `valueOf` finds no constants while the initializer of the `enum` still runs. `EnumMap` and `EnumSet` are not there.
 - `Enum` implements `Comparable`, but not `Serializable` or `Constable`.
 - An `enum` with a field that can hold one of its own constants can form a [cycle](#objects).
 
-The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), and the refusals `enum-*`, `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
+
+### Class objects
+
+`Main.class`, `int[].class`, `int.class` (which is the field `Integer.TYPE`) and `getClass` give the object of `java/lang/Class` (JVMS 4.4.1, 5.1 and 6.5, `ldc`). There is one for each class, array type and primitive type, so `==` compares them. The compiler writes them into the program as constants, only those that the program can get, and they are never freed. Loading one does not initialize its class (JVMS 5.5).
+
+- The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass` and `isAnonymousClass`. What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
+- `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
+- `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
+- A class that zjar does not have is refused (`UnsupportedType`).
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+
+Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
+
+The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Wrapper classes
 
@@ -514,7 +528,7 @@ A program has one thread, so a `synchronized` block or method never waits.
 - A `synchronized` method runs like any other.
 - The rules for structured locking (JVMS 2.11.10) are not enforced, which the specification allows. Java 17 throws an `IllegalMonitorStateException` when a method returns and has not unlocked an object, or unlocks one that its caller has locked. `javac` never produces such code.
 
-`synchronized (Main.class)` is refused, because there are no objects of `java/lang/Class`. So are `wait` and `notify`.
+`synchronized (Main.class)` locks the [class object](#class-objects). `wait` and `notify` are refused.
 
 The tests are the fixtures [`monitors`](../fixtures/exceptions/monitors/src/com/example/Main.java) and [`monitor-pairs`](../fixtures/exceptions/monitor-pairs/Gen.java).
 

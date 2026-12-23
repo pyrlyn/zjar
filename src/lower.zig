@@ -54,6 +54,8 @@ pub const Val = union(enum) {
     /// Index into `Ir.strings`. The object is there from the start and is never
     /// freed, so nothing has to count it.
     string: usize,
+    /// The same for `Ir.class_objects`.
+    class: usize,
     /// Defined by a phi or a body instruction. Printed as `%vN`.
     inst,
 };
@@ -233,6 +235,8 @@ pub const Func = struct {
     /// None if nothing calls it like this, because it is `native`.
     blocks: []Block,
     native: ?library.Native = null,
+    /// Is `library.constants_of`, and has no blocks.
+    constants: bool = false,
     /// Of `NullPointerException`s.
     messages: []const []const u8 = &.{},
     /// Released before the first block, whose frame drops them.
@@ -249,6 +253,7 @@ pub const Ir = struct {
     array_table: []const ?usize = &.{},
     tests: []const program.Test = &.{},
     strings: []const []const u8 = &.{},
+    class_objects: []const program.ClassObject = &.{},
     args: ?program.Args = null,
     /// Names of weak fields.
     weak: []const []const u8 = &.{},
@@ -318,7 +323,7 @@ fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Contex
     if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods };
     const methods = try arena.alloc(bool, loaded.methods.len);
     const inits = try arena.alloc(bool, loaded.inits.len);
-    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else false;
+    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.constants;
     @memset(inits, false);
     const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits };
     var changed = true;
@@ -359,6 +364,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .array_table = loaded.array_table,
         .tests = loaded.tests,
         .strings = loaded.strings,
+        .class_objects = loaded.class_objects,
         .args = loaded.args,
         .weak = loaded.weak,
         .inits = loaded.inits,
@@ -371,7 +377,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
 
 fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context) LowerError!Func {
     const insts = method.insts;
-    if (method.native) |native| return .{
+    if (method.native != null or method.constants) return .{
         .class_name = method.class_name,
         .method_name = method.method_name,
         .descriptor = method.descriptor,
@@ -379,7 +385,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .result = bytecode.resultOf(method.descriptor),
         .vals = &.{},
         .blocks = &.{},
-        .native = native,
+        .native = method.native,
+        .constants = method.constants,
     };
     if (insts.len == 0) return error.BadIr;
     const nlocals = insts[0].locals.len;
@@ -496,6 +503,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                 .fconst => |bits| try push(&stack, arena, try addVal(&vals, arena, .{ .fconst = bits })),
                 .null => try push(&stack, arena, try addVal(&vals, arena, .null)),
                 .string => |string| try push(&stack, arena, try addVal(&vals, arena, .{ .string = string.index })),
+                .class => |class| try push(&stack, arena, try addVal(&vals, arena, .{ .class = class.index })),
                 .load => |local| {
                     const from = locals[local.slot];
                     if (from.v == null) return error.BadIr;
