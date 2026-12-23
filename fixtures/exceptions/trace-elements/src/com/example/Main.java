@@ -23,6 +23,17 @@ public class Main {
         }
     }
 
+    /** Java keeps the trace for later, and so its elements are no leak. */
+    static class Broken {
+        static int value = broken();
+
+        static int broken() {
+            RuntimeException e = new RuntimeException("broken");
+            e.setStackTrace(new StackTraceElement[] {new StackTraceElement("a.B", "c", "D.java", 7)});
+            throw e;
+        }
+    }
+
     static class Text extends RuntimeException {
         @Override
         public String toString() {
@@ -104,5 +115,11 @@ public class Main {
         refuses(() -> new StackTraceElement(null, "c", "D.java", 7));
         refuses(() -> new StackTraceElement("a.B", null, "D.java", 7));
         refuses(() -> new StackTraceElement("loader", "module", "version", null, null, "D.java", 7));
+
+        try {
+            System.out.println(Broken.value);
+        } catch (ExceptionInInitializerError failed) {
+            failed.getCause().printStackTrace(System.out);
+        }
     }
 }
