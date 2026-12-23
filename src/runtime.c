@@ -1098,12 +1098,11 @@ struct array *zjar_trace_name(const struct throwable *exception, int32_t index, 
     return known;
 }
 
+// Two methods with one name can share a line. A class has one file.
 static bool same_frame(int64_t a, int64_t b) {
     const struct frame *one = &zjar_frames[a >> 32], *other = &zjar_frames[b >> 32];
     if ((int32_t)a != (int32_t)b) return false;
-    if (one == other) return true;
-    if (strcmp(one->class_name, other->class_name) != 0 || strcmp(one->method, other->method) != 0) return false;
-    return one->file == NULL || other->file == NULL ? one->file == other->file : strcmp(one->file, other->file) == 0;
+    return strcmp(one->class_name, other->class_name) == 0 && strcmp(one->method, other->method) == 0;
 }
 
 // The lines of a trace, each after a line break. The last ones that are also in
