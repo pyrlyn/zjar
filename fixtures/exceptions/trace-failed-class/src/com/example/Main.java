@@ -40,8 +40,21 @@ public class Main {
         static int value = fail(new AssertionError(7));
     }
 
+    static class ByLibrary {
+        static String value = "text".concat(none);
+    }
+
+    static class BySet {
+        static int value = fail(placed(new IllegalStateException("set")));
+    }
+
     static class Below extends ByNull {
         static int own = 3;
+    }
+
+    static Throwable placed(Throwable thrown) {
+        thrown.setStackTrace(new StackTraceElement[] {new StackTraceElement("some.Where", "else", "Where.java", 3)});
+        return thrown;
     }
 
     static int which(int which) {
@@ -62,13 +75,15 @@ public class Main {
             case 4 -> ByText.value;
             case 5 -> ByCause.value;
             case 6 -> ByError.value;
+            case 7 -> ByLibrary.value.length();
+            case 8 -> BySet.value;
             default -> Below.own;
         };
     }
 
     public static void main(String[] args) {
         for (int round = 0; round < 3; round++) {
-            for (int which = 0; which < 8; which++) {
+            for (int which = 0; which < 10; which++) {
                 try {
                     System.out.println(use(which));
                 } catch (Throwable e) {

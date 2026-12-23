@@ -61,7 +61,43 @@ public final class Main {
         }
     }
 
+    /** Its field is set late, so zjar cannot see that the chain has an end. */
+    static final class Chain implements Sum {
+        Sum next;
+
+        public int value() {
+            return next == null ? 1 : 1 + next.value();
+        }
+    }
+
+    static void link(Chain chain, Sum next) {
+        chain.next = next;
+    }
+
+    static void put(Object[] array, Object value) {
+        array[0] = value;
+    }
+
+    static int late() {
+        Sum chain = null;
+        Object[] nested = null;
+        for (int i = 0; i < 5; i++) {
+            Chain longer = new Chain();
+            link(longer, chain);
+            chain = longer;
+            Object[] outer = new Object[1];
+            put(outer, nested);
+            nested = outer;
+        }
+        int depth = 0;
+        for (Object[] at = nested; at != null; at = (Object[]) at[0]) {
+            depth++;
+        }
+        return 10 * chain.value() + depth;
+    }
+
     public static void main(String[] args) {
+        System.out.println(late());
         Items items = new Items();
         for (int i = 0; i < 9; i++) {
             Sum sum = new Number(i);
