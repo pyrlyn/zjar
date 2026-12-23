@@ -1324,11 +1324,12 @@ fn sipush(comptime v: i16) [3]Op {
     return .{ .{ .byte = 0x11 }, .{ .byte = pattern >> 8 }, .{ .byte = pattern & 0xFF } };
 }
 
-/// A static method of any class.
+/// A virtual method of any class.
 fn virtualOf(class_name: []const u8, name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb6, .class = class_name, .name = name, .descriptor = descriptor } };
 }
 
+/// A static method of any class.
 fn staticOf(class_name: []const u8, name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .class = class_name, .name = name, .descriptor = descriptor } };
 }
