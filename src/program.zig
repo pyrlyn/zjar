@@ -14,6 +14,7 @@ const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
+const construction = @import("construction.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
@@ -374,10 +375,10 @@ fn isForeignProtected(cf: *const classfile.ClassFile, owner: *const classfile.Cl
 }
 
 const Job = struct { class_index: usize, method_index: usize };
-const FieldAt = struct { class_index: usize, field_index: usize };
+const FieldAt = bytecode.FieldAt;
 
 /// A method that is called for objects of some classes.
-const Called = struct {
+pub const Called = struct {
     /// What the instruction names. Its objects can be assigned to the class.
     const Key = struct { method: Job, class: usize };
 
@@ -937,6 +938,7 @@ fn loadInner(
                     try link(gpa, diag, &world, &plan, target.class_index);
                     _ = try plan.addClass(&world, target.class_index);
                     const declares = &loaded[target.class_index];
+                    field.declared = .{ .class_index = target.class_index, .field_index = target.member_index };
                     field.offset = declares.offsets[target.member_index];
                     if (declares.isWeak(target.member_index)) field.weak = try plan.addWeak(declares, target.member_index);
                     continue;
@@ -980,7 +982,7 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
-    if (try possibleCycle(&world, &plan)) |cycle| {
+    if (try possibleCycle(&world, &plan, try construction.changing(arena, methods.items, plan.called.items))) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
@@ -1398,17 +1400,25 @@ const Graph = struct {
 /// The graph has a node for each class and array that the program makes
 /// objects of, which leads to the types of its fields or elements, and a node
 /// for each type, which leads to the objects that a field of that type can
-/// hold. A strongly connected component is a possible cycle. The result names
+/// hold. A strongly connected component is a possible cycle if something in it
+/// can change once others know the object: a field in `changing`, the elements
+/// of an array, or what `addSuppressed` and `initCause` write. The result names
 /// the fields in the first one.
-fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
+fn possibleCycle(world: *const Classes, plan: *const Plan, changing: construction.Changing) !?Cycle {
     const arena = world.arena;
     const n = world.list.len;
     var graph: Graph = .{ .world = world };
+    var changes: std.ArrayList(struct { from: usize, to: usize }) = .empty;
     try graph.edges.appendNTimes(arena, .empty, graph.arrays() + plan.arrays.items.len);
     const throwable = world.find(library.throwable).?;
-    const links = for (world.list[throwable].cf.methods, 0..) |*method, i| {
-        if (library.links(method.name) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
-    } else false;
+    var links = false;
+    // The cause that a constructor takes was known before the new object.
+    var links_late = false;
+    for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
+        if (library.links(method.name, method.descriptor)) links = true;
+        if (library.linksLate(method.name)) links_late = true;
+    }
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
         var types = (try world.supersOf(i)).set.iterator(.{});
@@ -1418,9 +1428,14 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
             if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
             if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
-            if (ty == throwable and links) try graph.connect(i, n + throwable);
+            if (ty == throwable and links) {
+                try graph.connect(i, n + throwable);
+                if (links_late) try changes.append(arena, .{ .from = i, .to = n + throwable });
+            }
             for (0..world.list[ty].cf.fields.len) |field| {
-                if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
+                const held = try graph.heldNode(&world.list[ty], field) orelse continue;
+                try graph.connect(i, held);
+                if (changing.contains(.{ .class_index = ty, .field_index = field })) try changes.append(arena, .{ .from = i, .to = held });
             }
         }
         // What cannot be in a cycle needs no edge to anything.
@@ -1430,7 +1445,11 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
         if (graph.arrayOf(array.name) == null) continue;
         for (world.acyclic_arrays.items) |wide| {
             if (try bytecode.fits(world, .{ .object = array.name }, .{ .object = wide }) == .yes) break;
-        } else try graph.connect(node, (try graph.typeNode(bytecode.componentOf(array.name))).?);
+        } else {
+            const held = (try graph.typeNode(bytecode.componentOf(array.name))).?;
+            try graph.connect(node, held);
+            try changes.append(arena, .{ .from = node, .to = held });
+        }
     }
     // All types of arrays are known now.
     for (plan.arrays.items, graph.arrays()..) |array, node| {
@@ -1445,6 +1464,11 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
         }
     }
     const component = try components(arena, graph.edges.items);
+    const possible = try arena.alloc(bool, component.len);
+    @memset(possible, false);
+    for (changes.items) |change| {
+        if (component[change.from] == component[change.to]) possible[component[change.to]] = true;
+    }
     var found: ?usize = null;
     var first: ?*const Loaded = null;
     var named: usize = 0;
@@ -1454,7 +1478,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
         for (class.cf.fields, 0..) |*field, at_field| {
             const held = try graph.heldNode(class, at_field) orelse continue;
             // Of a class without objects.
-            if (held >= component.len) continue;
+            if (held >= component.len or !possible[component[held]]) continue;
             if (found) |at| if (component[held] != at) continue;
             for (graph.edges.items[n + declared].items) |i| {
                 if (component[i] == component[held]) break;

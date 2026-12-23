@@ -351,7 +351,13 @@ Objects are counted and freed [like arrays](#arrays), and what an object holds g
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This concerns lists and trees, whether or not they ever form a cycle, most uses of an instance field of type `Object`, and every `new Object[n]`. The [ownership file](#ownership-file) answers it.
+This concerns lists and trees whose links change, whether or not they ever form a cycle, many uses of an instance field of type `Object`, and every `new Object[n]`. The [ownership file](#ownership-file) answers it.
+
+##### Fields that are set once
+
+A chain does not count when every field in it is only set by constructors, for the object that they make, and before anything else knows this object. An object must be known before a field can refer to it. So in a circle of such fields each object would have got its field before the one that refers to it did, and that cannot go round. Immutable lists and trees, inner classes with their outer object and most [records](#records) need no ownership file for this reason. `final` does not matter: zjar looks at all reachable code that writes the field.
+
+A constructor lets others know the object when it stores `this` in a field, a static field, an array or a local variable, passes it as an argument, or throws it. Calling a method on `this` does so if the method does, or any method that overrides it. After that, each field that the constructor writes counts as one that changes. So does a field whose value may be `this`, and one that a method writes, even if only a constructor calls it. The elements of an array always count as changing.
 
 #### Ownership file
 
@@ -366,7 +372,7 @@ acyclic [Ljava/lang/Object;
 - **`weak`** says that a field does not keep its object. It names the class that declares the field, the field and its descriptor, as the `PossibleCycle` message does. It must be an instance field with a reference.
 - **`acyclic`** says that no object of a class, its subclasses or the classes that implement an interface is ever part of a cycle. For the type of an array, it says so of the arrays that can be assigned to it. `java/lang/Object` alone is not accepted.
 
-A program needs enough declarations that no possible cycle is left. A list whose nodes have only a `next` needs one `acyclic`. With a `previous` too, that one has to be weak first: the two together are a cycle, and `acyclic` alone would be wrong. A declaration that does not fit the JAR is malformed input: `BadDeclaration`, `NoSuchClass`, `NoSuchField`, `StaticField` or `PrimitiveField`, with the line.
+A program needs enough declarations that no possible cycle is left. A list whose nodes have only a `next` that changes needs one `acyclic`. With a `previous` too, that one has to be weak first: the two together are a cycle, and `acyclic` alone would be wrong. A declaration that does not fit the JAR is malformed input: `BadDeclaration`, `NoSuchClass`, `NoSuchField`, `StaticField` or `PrimitiveField`, with the line.
 
 A wrong declaration shows when the program runs:
 
@@ -380,7 +386,7 @@ A wrong declaration shows when the program runs:
 
 An object in a weak field gives its own references back when it is freed, but its memory stays until no weak field holds it. A program that uses a weak field needs 8 more bytes for each object, and other programs need none. Objects are freed one after the other, so a long list does not need a deep stack.
 
-The tests are the object fixtures `weak-fields` and `acyclic`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
+The tests are the object fixtures `weak-fields`, `acyclic` and `set-once`, the refusals `late-field`, `array-cycle-record` and `suppressed-cycle-once`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
 
 ### Method calls
 
@@ -422,7 +428,7 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 - `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
 - `valueOf` and `getDeclaringClass` are there, with the exceptions and messages of Java 17. As in Java, `valueOf` finds no constants while the initializer of the `enum` still runs. `EnumMap` and `EnumSet` are not there.
 - `Enum` implements `Comparable`, but not `Serializable` or `Constable`.
-- An `enum` with a field that can hold one of its own constants can form a [cycle](#objects).
+- An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
 
 The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
 
@@ -437,7 +443,7 @@ The results are those of Java 17:
 - `toString` is the simple name of the class and each component with its name, as `Point[x=1, y=2]`.
 - `Class.isRecord` is true for a final class with this superclass and a `Record` attribute.
 
-A record with a component that can hold the record itself, as an `Object` or a record of the same type, is a possible [cycle](arc-weak-policy.md) and needs a line in the [ownership file](#ownership-file), although its final fields allow none.
+Its fields are [set once](#fields-that-are-set-once), so a record can hold records of the same type without an ownership file. Only an array, or a field of another class that changes, can close a circle through it.
 
 The instruction is refused (`UnsupportedOpcode`) when its arguments are not what `javac` writes: when a component is not read from a field of the record, or its name has a `%` or one of the characters U+0001 and U+0002. `getRecordComponents` is refused as [the rest of reflection](#class-objects).
 

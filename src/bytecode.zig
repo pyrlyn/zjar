@@ -475,12 +475,16 @@ pub const Call = struct {
     }
 };
 
+/// A field, as indices into `Classes.list` and the fields of that class.
+pub const FieldAt = struct { class_index: usize, field_index: usize };
+
 /// A use of a field of an object.
 pub const Field = struct {
     class_name: []const u8,
     name: []const u8,
     descriptor: []const u8,
-    /// Of the field in the object. Filled by the loader.
+    /// The loader fills this in, and `offset`: where it is in the object.
+    declared: FieldAt = .{ .class_index = 0, .field_index = 0 },
     offset: u32 = 0,
     /// Index into `Program.weak`, if the field is weak. Filled by the loader.
     weak: ?usize = null,

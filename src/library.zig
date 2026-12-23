@@ -761,19 +761,14 @@ const throwable_methods = [_]Method{
     helper("-seen", "(Ljava/lang/Throwable;)Z", .{ .symbol = "zjar_seen" }),
     helper("-line", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;", .{ .symbol = "zjar_report_line" }),
     .{ .name = "initCause", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .body = .{ .code = &.{
-        aload_0,   field(0xb4, has_cause), branch(ifeq, 0),
-        aload_0,   aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
-        athrow,    target(0),              aload_1,
-        aload_0,   branch(if_acmpne, 1),   .{ .string = "Self-causation not permitted" },
-        aload_0,   itself,                 athrow,
-        target(1), aload_0,                aload_1,
-        set_cause, aload_0,                areturn,
-    } } },
-    // The cause, which only a constructor or `initCause` sets.
-    .{ .flags = acc.private, .name = "-set", .descriptor = "(Ljava/lang/Throwable;)V", .body = .{ .code = &.{
-        aload_0,   aload_1,  field(0xb5, cause),
-        aload_0,   iconst_1, field(0xb5, has_cause),
-        @"return",
+        aload_0,                field(0xb4, has_cause), branch(ifeq, 0),
+        aload_0,                aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
+        athrow,                 target(0),              aload_1,
+        aload_0,                branch(if_acmpne, 1),   .{ .string = "Self-causation not permitted" },
+        aload_0,                itself,                 athrow,
+        target(1),              aload_0,                aload_1,
+        field(0xb5, cause),     aload_0,                iconst_1,
+        field(0xb5, has_cause), aload_0,                areturn,
     } } },
     .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 0) } ++ fill ++ [_]Op{ target(0), @"return" }) } },
     .{ .flags = acc.private | acc.static, .name = "-overwritten", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;", .body = .{
@@ -820,7 +815,6 @@ const throwable_methods = [_]Method{
     helper("-count", "(Ljava/lang/Throwable;)I", .{ .symbol = "zjar_suppressed_count" }),
     helper("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;", .{ .symbol = "zjar_suppressed" }),
 };
-const set_cause: Op = .{ .call = .{ .opcode = 0xb7, .name = "-set", .descriptor = "(Ljava/lang/Throwable;)V" } };
 const seen: Op = static("-seen", "(Ljava/lang/Throwable;)Z");
 const rest: Op = static("-rest", "(Ljava/lang/Throwable;Ljava/lang/String;)V");
 const enclosed: Op = static("-enclosed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V");
@@ -2003,8 +1997,8 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
     const ops: []const Op = if (entry.fields.len != 0) switch (takes) {
         .nothing => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{@"return"}),
         .message => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), @"return" }),
-        .message_and_cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), aload_0, aload_2, set_cause, @"return" }),
-        .cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, describe, field(0xb5, message), aload_0, aload_1, set_cause, @"return" }),
+        .message_and_cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), aload_0, aload_2, field(0xb5, cause), aload_0, iconst_1, field(0xb5, has_cause), @"return" }),
+        .cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, describe, field(0xb5, message), aload_0, aload_1, field(0xb5, cause), aload_0, iconst_1, field(0xb5, has_cause), @"return" }),
         .all => &([_]Op{ aload_0, plain, aload_0 } ++ iload_4 ++ [_]Op{
             static("-fill", "(Ljava/lang/Throwable;Z)V"),
             aload_0,
@@ -2012,7 +2006,10 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
             field(0xb5, message),
             aload_0,
             aload_2,
-            set_cause,
+            field(0xb5, cause),
+            aload_0,
+            iconst_1,
+            field(0xb5, has_cause),
             aload_0,
             iload_3,
             iconst_1,
@@ -2036,11 +2033,12 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 pub const throwable = "java/lang/Throwable";
 
 /// Whether this method of `Throwable` makes one exception hold another.
-pub fn links(name: []const u8) bool {
-    return std.mem.eql(u8, name, "-set") or linksLate(name);
+pub fn links(name: []const u8, descriptor: []const u8) bool {
+    return linksLate(name) or std.mem.eql(u8, name, "<init>") and std.mem.indexOf(u8, descriptor, throwable) != null;
 }
 
-/// The same for one that exists already. So exceptions can hold each other.
+/// The same for one that others know already. So exceptions can hold each
+/// other.
 pub fn linksLate(name: []const u8) bool {
     return std.mem.eql(u8, name, "initCause") or std.mem.eql(u8, name, "addSuppressed");
 }
@@ -2096,8 +2094,8 @@ test "only the methods in links make a library object hold one of the program" {
         for (entry.methods) |m| {
             if (m.body != .code) continue;
             for (m.body.code) |op| {
-                if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name));
-                if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name));
+                if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name, m.descriptor));
+                if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name, m.descriptor));
             }
         }
     }

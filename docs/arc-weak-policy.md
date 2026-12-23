@@ -29,7 +29,9 @@ Java has no weak fields: every reference field is strong, and the JVM reclaims c
 
 AOT is closed-world: every class is known at build time. The compiler builds a **strong-field graph** with one node per class. Each instance reference field adds an edge to every class that can be stored in it, meaning the declared type and its loaded subtypes. Array fields (`[L…;`) count as references to their element classes. Weak fields add no edge.
 
-Every strongly connected component of this graph is a **possible cycle**. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
+Every strongly connected component of this graph is a **possible cycle**, unless none of its edges can change once others know the object. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
+
+An edge that cannot change is a field that only constructors write, for the object that they make, and before that object is stored or passed anywhere ([[support#Fields that are set once]]). A circle of such edges alone is impossible: each object in it would have to be complete before the one that refers to it, all the way round. This is a proof about the whole program and not a guess, so it needs no declaration and makes nothing weak. Elements of arrays can always change, and so can the links that `initCause` and `addSuppressed` make. The cause that a constructor takes cannot: it was known before the new exception.
 
 ### 3. Every possible cycle needs an explicit answer
 
