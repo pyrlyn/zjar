@@ -9,9 +9,10 @@
 //! refuses exception handlers: a zero divisor always ends the program with
 //! an uncaught `ArithmeticException` (plan.md section 12).
 //!
-//! `getstatic` and `invokevirtual` are marked supported only so the
-//! `System.out.println` patterns can be recognized. Any other use is
-//! refused by the verifier, not by this table.
+//! `getstatic` and `putstatic` are supported for fields of primitive types.
+//! The other `getstatic` and every `invokevirtual` in the subset belong to
+//! `System.out.println`. Any other use is refused by the verifier, not by
+//! this table.
 
 const Form = enum {
     /// Not an instruction. Includes the reserved debugger and implementation-defined bytes.
@@ -97,7 +98,7 @@ const supported = blk: {
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
         0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
-        0xb2, // getstatic, only java/lang/System.out
+        0xb2, 0xb3, // getstatic, putstatic
         0xb6, // invokevirtual, only PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
     };

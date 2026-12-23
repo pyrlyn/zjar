@@ -22,7 +22,7 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 151 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 51. All of them are decoded, so code that is not reachable may use them.
+The 152 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 50. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
@@ -58,7 +58,6 @@ The 151 instructions in [[support#Instructions]] are tested: `mise run test` fai
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xb0` | `areturn` | unsupported | references, plan.md section 3.3 |
-| `0xb3` | `putstatic` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xb4` | `getfield` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xb5` | `putfield` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xb7` | `invokespecial` | unsupported | dispatch, plan.md section 3.2 |
@@ -84,7 +83,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 
 | Attribute | State | Note |
 | --- | --- | --- |
-| `ConstantValue` | checked | A static field with a value needs `getstatic`, which is unsupported except for `System.out` |
+| `ConstantValue` | used | The first value of a static field of a primitive type |
 | `Code` | used | A method with an exception table is refused when it is reachable |
 | `StackMapTable` | used | Drives the verifier in reachable methods. In others it is not read |
 | `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
@@ -125,8 +124,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Static calls | tested | Overloads, inheritance, nestmates and access checks. Interface methods are unsupported |
 | `ArithmeticException` that nothing catches | tested | First line of the message and exit code 1. No stack trace |
 | Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
-| Class initializers | unsupported | An empty one is accepted |
-| Objects, fields, arrays, strings | unsupported | plan.md section 3.3 |
+| Class initialization | tested | [[support#Static fields and initialization]] |
+| Static fields of primitive types | tested | Reference types are unsupported |
+| Objects, instance fields, arrays, strings | unsupported | plan.md section 3.3 |
 | Reference counting | unsupported | The policy is adopted: [[arc-weak-policy]] |
 | Virtual, interface and dynamic calls | unsupported | Only `println` of `System.out` |
 | `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |

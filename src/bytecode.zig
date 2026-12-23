@@ -277,8 +277,19 @@ pub const Narrow = enum {
     short,
     boolean,
 
+    /// What a constant of this type in the class file stands for.
+    pub fn of(n: Narrow, v: i32) i32 {
+        return switch (n) {
+            .byte => @as(i8, @truncate(v)),
+            .char => @as(u16, @truncate(@as(u32, @bitCast(v)))),
+            .short => @as(i16, @truncate(v)),
+            .boolean => v & 1,
+        };
+    }
+
     /// The narrowing `ireturn` does for a method with this descriptor
-    /// (JVMS 6.5 ireturn), or null when the result is an int.
+    /// (JVMS 6.5 ireturn), or null when the result is an int. `putstatic`
+    /// does the same for a field.
     pub fn ofResult(desc: []const u8) ?Narrow {
         return switch (desc[desc.len - 1]) {
             'B' => .byte,
@@ -301,6 +312,24 @@ pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
     descriptor: []const u8,
+    /// Index into `Program.inits` of what may still have to run before the
+    /// call. Filled by the loader.
+    init: ?usize = null,
+};
+
+/// A use of a static field of a primitive type.
+pub const StaticField = struct {
+    class_name: []const u8,
+    name: []const u8,
+    descriptor: []const u8,
+    /// Index into `Program.fields`. Filled by the loader.
+    index: usize = 0,
+    /// As in `Call`.
+    init: ?usize = null,
+
+    pub fn prim(f: StaticField) Prim {
+        return Prim.of(f.descriptor[0]).?;
+    }
 };
 
 /// `slot` is the first one for a long or a double.
@@ -330,6 +359,8 @@ pub const InstOp = union(enum) {
     ret,
     ret_value: Prim,
     push_out,
+    get_static: StaticField,
+    put_static: StaticField,
     println: Prim,
     call: Call,
 };
@@ -374,6 +405,15 @@ fn paramChars(desc: []const u8) []const u8 {
 pub fn resultOf(desc: []const u8) ?Prim {
     if (std.mem.indexOfScalar(u8, desc, ')').? + 2 != desc.len) return null;
     return Prim.of(desc[desc.len - 1]);
+}
+
+test "a constant is narrowed as putstatic narrows a value" {
+    const eq = std.testing.expectEqual;
+    try eq(@as(i32, -56), Narrow.byte.of(200));
+    try eq(@as(i32, 0xfffe), Narrow.char.of(-2));
+    try eq(@as(i32, -25536), Narrow.short.of(40000));
+    try eq(@as(i32, 1), Narrow.boolean.of(3));
+    try eq(@as(i32, 0), Narrow.boolean.of(2));
 }
 
 const Raw = struct {
@@ -886,12 +926,22 @@ fn exec(
         },
         0xb2 => {
             const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
+            if (Prim.of(field.descriptor[0])) |ty| {
+                try w.pushPrim(ty);
+                return .{ .get_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
+            }
             if (!std.mem.eql(u8, field.class_name, "java/lang/System") or
                 !std.mem.eql(u8, field.name, "out") or
                 !std.mem.eql(u8, field.descriptor, "Ljava/io/PrintStream;"))
                 return mark(spot, code, in, error.UnsupportedField);
             try w.push(.{ .object = "java/io/PrintStream" });
             return .push_out;
+        },
+        0xb3 => {
+            const field = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .field, spot, code, in);
+            const ty = Prim.of(field.descriptor[0]) orelse return mark(spot, code, in, error.UnsupportedField);
+            try w.popPrim(ty);
+            return .{ .put_static = .{ .class_name = field.class_name, .name = field.name, .descriptor = field.descriptor } };
         },
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);

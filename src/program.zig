@@ -59,9 +59,34 @@ pub const VerifiedMethod = struct {
     insts: []const bytecode.Inst,
 };
 
+/// Storage of one static field. Every class has at most one copy of its
+/// fields, so this is one global.
+pub const StaticField = struct {
+    class_name: []const u8,
+    name: []const u8,
+    ty: bytecode.Prim,
+    /// The value of its `ConstantValue` attribute, or 0. No instruction can
+    /// see that it is there before the class is initialized.
+    bits: u64,
+};
+
+/// What initializing one class runs (JVMS 5.5), once, on the first use.
+/// Classes that run nothing have none.
+pub const ClassInit = struct {
+    class_name: []const u8,
+    /// Indices into `Program.inits`: the superclass and then interfaces.
+    before: []const usize,
+    /// Index into `Program.methods` of `<clinit>`.
+    clinit: ?usize,
+};
+
 pub const Program = struct {
     arena: std.heap.ArenaAllocator,
     methods: []VerifiedMethod,
+    fields: []const StaticField = &.{},
+    inits: []const ClassInit = &.{},
+    /// Runs before `main`. Index into `inits`.
+    main_init: ?usize = null,
     /// The entry class is not major 61.0, so the subset was not checked.
     skipped: bool = false,
 
@@ -73,8 +98,10 @@ pub const Program = struct {
 const Loaded = struct {
     entry_name: []const u8,
     cf: classfile.ClassFile,
-    /// Number of the superclass walk that initialized this class; 0 is none.
+    /// Number of the superclass walk that checked this class; 0 is none.
     init_walk: usize = 0,
+    /// Index into `Plan.inits`, once it was checked and if it runs anything.
+    init: ?usize = null,
 };
 
 /// The classes the JVM could load from the JAR, by internal name. An entry
@@ -89,6 +116,44 @@ const Classes = struct {
 };
 
 const Job = struct { class_index: usize, method_index: usize };
+const FieldAt = struct { class_index: usize, field_index: usize };
+
+/// What the reachable code needs, in the order in which it was found.
+const Plan = struct {
+    arena: Allocator,
+    /// Parallel to `Program.methods`.
+    jobs: std.ArrayList(Job) = .empty,
+    job_at: std.AutoHashMapUnmanaged(Job, usize) = .empty,
+    fields: std.ArrayList(StaticField) = .empty,
+    field_at: std.AutoHashMapUnmanaged(FieldAt, usize) = .empty,
+    inits: std.ArrayList(ClassInit) = .empty,
+    walks: usize = 0,
+
+    fn addMethod(p: *Plan, job: Job) !usize {
+        const known = try p.job_at.getOrPut(p.arena, job);
+        if (!known.found_existing) {
+            known.value_ptr.* = p.jobs.items.len;
+            try p.jobs.append(p.arena, job);
+        }
+        return known.value_ptr.*;
+    }
+
+    fn addField(p: *Plan, world: *const Classes, at: FieldAt) !usize {
+        const known = try p.field_at.getOrPut(p.arena, at);
+        if (!known.found_existing) {
+            known.value_ptr.* = p.fields.items.len;
+            const cf = &world.list[at.class_index].cf;
+            const field = &cf.fields[at.field_index];
+            try p.fields.append(p.arena, .{
+                .class_name = cf.thisName(),
+                .name = field.name,
+                .ty = (bytecode.StaticField{ .class_name = "", .name = "", .descriptor = field.descriptor }).prim(),
+                .bits = initialValue(cf, field),
+            });
+        }
+        return known.value_ptr.*;
+    }
+};
 
 const Loc = struct {
     entry: []const u8,
@@ -112,6 +177,9 @@ pub fn load(
         return .{
             .arena = arena,
             .methods = result.methods,
+            .fields = result.fields,
+            .inits = result.inits,
+            .main_init = result.main_init,
             .skipped = result.skipped,
         };
     } else |err| {
@@ -120,7 +188,13 @@ pub fn load(
     }
 }
 
-const Inner = struct { methods: []VerifiedMethod, skipped: bool };
+const Inner = struct {
+    methods: []VerifiedMethod = &.{},
+    fields: []const StaticField = &.{},
+    inits: []const ClassInit = &.{},
+    main_init: ?usize = null,
+    skipped: bool = false,
+};
 
 fn loadInner(
     gpa: Allocator,
@@ -190,7 +264,7 @@ fn loadInner(
         return error.EntryNotFound;
     };
     if (!isBaseline(&loaded[entry_index].cf)) {
-        return .{ .methods = &.{}, .skipped = true };
+        return .{ .skipped = true };
     }
     if (world.find(loaded[entry_index].cf.thisName()) != entry_index) {
         try publish(gpa, diag, .{
@@ -221,18 +295,17 @@ fn loadInner(
         return error.MissingCode;
     }
 
-    var jobs: std.ArrayList(Job) = .empty;
-    try jobs.append(arena, main);
+    var plan: Plan = .{ .arena = arena };
+    _ = try plan.addMethod(main);
     // The launcher initializes the class it was given, also when that class
     // inherits main.
-    try initialize(gpa, diag, &world, entry_index, std.math.maxInt(usize));
+    try initialize(gpa, diag, &world, &plan, entry_index);
     var methods: std.ArrayList(VerifiedMethod) = .empty;
     var ji: usize = 0;
-    while (ji < jobs.items.len) : (ji += 1) {
-        const job = jobs.items[ji];
+    while (ji < plan.jobs.items.len) : (ji += 1) {
+        const job = plan.jobs.items[ji];
         const class = &loaded[job.class_index];
         const method = &class.cf.methods[job.method_index];
-        try initialize(gpa, diag, &world, job.class_index, ji + 1);
         var spot: bytecode.Spot = .{};
         const insts = bytecode.verify(arena, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
@@ -254,11 +327,20 @@ fn loadInner(
             .insts = insts,
         });
         for (insts) |*in| {
-            const call = switch (in.op) {
-                .call => |*c| c,
+            const target: usize = (switch (in.op) {
+                .call => |*call| if (resolve(&world, job.class_index, call.*)) |found| called: {
+                    // Later stages look the method up by the class that declares it.
+                    call.class_name = loaded[found.class_index].cf.thisName();
+                    _ = try plan.addMethod(found);
+                    break :called found.class_index;
+                } else |err| err,
+                .get_static, .put_static => |*field| if (resolveField(arena, &world, job, field.*, in.op == .put_static)) |found| used: {
+                    field.index = try plan.addField(&world, found);
+                    break :used found.class_index;
+                } else |err| err,
                 else => continue,
-            };
-            const target = resolve(&world, job.class_index, call.*) catch |err| {
+            }) catch |err| {
+                if (err == error.OutOfMemory) return err;
                 try publish(gpa, diag, .{
                     .entry = class.entry_name,
                     .class_name = class.cf.thisName(),
@@ -266,23 +348,32 @@ fn loadInner(
                     .method_descriptor = method.descriptor,
                     .bytecode_offset = in.at,
                     .class_file_offset = if (method.code) |code| code.code_offset + in.at else null,
-                    .opcode_name = "invokestatic",
+                    .opcode_name = switch (in.op) {
+                        .get_static => "getstatic",
+                        .put_static => "putstatic",
+                        else => "invokestatic",
+                    },
                 });
                 return err;
             };
-            // Later stages look the method up by the class that declares it.
-            call.class_name = loaded[target.class_index].cf.thisName();
-            var known = false;
-            for (jobs.items) |prev| {
-                if (prev.class_index == target.class_index and prev.method_index == target.method_index) {
-                    known = true;
-                    break;
-                }
+            try initialize(gpa, diag, &world, &plan, target);
+            // While a method of a class runs, the initialization of the class
+            // and its superclasses has started, and one thread never waits for
+            // its own (JVMS 5.5, step 3).
+            const needed = if (isSubclass(&world, job.class_index, target)) null else loaded[target].init;
+            switch (in.op) {
+                .call => |*call| call.init = needed,
+                .get_static, .put_static => |*field| field.init = needed,
+                else => unreachable,
             }
-            if (!known) try jobs.append(arena, target);
         }
     }
-    return .{ .methods = methods.items, .skipped = false };
+    return .{
+        .methods = methods.items,
+        .fields = plan.fields.items,
+        .inits = plan.inits.items,
+        .main_init = loaded[entry_index].init,
+    };
 }
 
 /// The `main` that the Java launcher runs for class `index`, its own or an
@@ -303,28 +394,93 @@ fn findMain(world: *const Classes, index: usize) classfile.MainError!Job {
     return result;
 }
 
-/// Checks what the JVM runs when it initializes class `index` (JVMS 5.5):
-/// the static initializers of the class, its superclasses and, to be safe,
-/// every interface above them. The subset has none of these, so anything but
-/// an empty initializer is refused. Leaving one out would change the program.
-fn initialize(gpa: Allocator, diag: *Diag, world: *const Classes, index: usize, walk: usize) !void {
+/// Checks the classes that the JVM loads to initialize class `index`, and
+/// plans what it runs then (JVMS 5.5): the initializers of the superclasses,
+/// of some interfaces and of the class. A class that was planned stays so.
+fn initialize(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: usize) !void {
+    plan.walks += 1;
+    var chain: std.ArrayList(usize) = .empty;
+    defer chain.deinit(gpa);
     var at: ?usize = index;
     while (at) |i| {
         const class = &world.list[i];
-        if (class.init_walk == walk) return refuseClass(gpa, diag, class, error.BadSuperclass); // its own superclass
-        if (class.init_walk != 0) return; // checked for an earlier class
-        class.init_walk = walk;
-        try checkInitializer(gpa, diag, class);
+        if (class.init_walk == plan.walks) return refuseClass(gpa, diag, class, error.BadSuperclass); // its own superclass
+        if (class.init_walk != 0) break; // checked for an earlier class
+        class.init_walk = plan.walks;
+        try chain.append(gpa, i);
+        try checkVersion(gpa, diag, class);
         for (class.cf.interfaces) |iface| {
             try checkInterfaces(gpa, diag, world, class, class.cf.className(iface));
         }
-        const super = class.cf.superName() orelse return;
-        if (std.mem.eql(u8, super, "java/lang/Object")) return;
+        const super = class.cf.superName() orelse break;
+        if (std.mem.eql(u8, super, "java/lang/Object")) break;
         at = world.find(super) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass);
         const above = &world.list[at.?].cf;
         if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(&class.cf, above))
             return refuseClass(gpa, diag, class, error.BadSuperclass);
     }
+    while (chain.pop()) |i| try planInit(world, plan, i);
+}
+
+/// Sets `init` of a class that was checked and whose superclass is planned.
+fn planInit(world: *const Classes, plan: *Plan, index: usize) !void {
+    const class = &world.list[index];
+    if (class.init != null) return; // an interface of an earlier class
+    var before: std.ArrayList(usize) = .empty;
+    if (class.cf.access_flags & classfile.acc.interface == 0) {
+        if (world.find(class.cf.superName() orelse "")) |super| {
+            if (world.list[super].init) |init| try before.append(plan.arena, init);
+        }
+        try planInterfaces(world, plan, class, &before);
+    }
+    const clinit: ?usize = if (methodIndex(&class.cf, "<clinit>", "()V")) |method_index| run: {
+        const code = class.cf.methods[method_index].code.?; // the parser requires a body
+        if (code.exception_table.len == 0 and std.mem.eql(u8, code.code, "\xb1")) break :run null;
+        break :run try plan.addMethod(.{ .class_index = index, .method_index = method_index });
+    } else null;
+    if (before.items.len == 0 and clinit == null) return;
+    class.init = plan.inits.items.len;
+    try plan.inits.append(plan.arena, .{ .class_name = class.cf.thisName(), .before = before.items, .clinit = clinit });
+}
+
+/// JVMS 5.5, step 7: an interface of a class is initialized with it when it
+/// declares a method that is neither abstract nor static. Those above an
+/// interface come before it, in the order of the `interfaces` tables.
+fn planInterfaces(world: *const Classes, plan: *Plan, class: *const Loaded, before: *std.ArrayList(usize)) error{OutOfMemory}!void {
+    const Step = struct { index: usize, leaving: bool };
+    var steps: std.ArrayList(Step) = .empty;
+    var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    const direct = class.cf.interfaces;
+    for (0..direct.len) |i| {
+        const index = world.find(class.cf.className(direct[direct.len - 1 - i])).?; // checkInterfaces found them all
+        try steps.append(plan.arena, .{ .index = index, .leaving = false });
+    }
+    while (steps.pop()) |step| {
+        const cf = &world.list[step.index].cf;
+        if (step.leaving) {
+            for (cf.methods) |m| {
+                if (m.access_flags & (classfile.acc.abstract | classfile.acc.static) == 0) break;
+            } else continue;
+            try planInit(world, plan, step.index);
+            if (world.list[step.index].init) |init| try before.append(plan.arena, init);
+            continue;
+        }
+        if ((try seen.getOrPut(plan.arena, step.index)).found_existing) continue;
+        try steps.append(plan.arena, .{ .index = step.index, .leaving = true });
+        for (0..cf.interfaces.len) |i| {
+            const index = world.find(cf.className(cf.interfaces[cf.interfaces.len - 1 - i])).?;
+            try steps.append(plan.arena, .{ .index = index, .leaving = false });
+        }
+    }
+}
+
+fn isSubclass(world: *const Classes, index: usize, of: usize) bool {
+    var at = index;
+    for (0..world.list.len) |_| {
+        if (at == of) return true;
+        at = world.find(world.list[at].cf.superName() orelse return false) orelse return false;
+    }
+    return false;
 }
 
 fn checkInterfaces(gpa: Allocator, diag: *Diag, world: *const Classes, user: *const Loaded, name: []const u8) !void {
@@ -339,7 +495,7 @@ fn checkInterfaces(gpa: Allocator, diag: *Diag, world: *const Classes, user: *co
         if ((try seen.getOrPut(gpa, i)).found_existing) continue;
         const class = &world.list[i];
         if (class.cf.access_flags & classfile.acc.interface == 0) return refuseClass(gpa, diag, user, error.BadSuperclass);
-        try checkInitializer(gpa, diag, class);
+        try checkVersion(gpa, diag, class);
         for (class.cf.interfaces) |next| {
             try pending.append(gpa, world.find(class.cf.className(next)) orelse return refuseClass(gpa, diag, class, error.UnsupportedSuperclass));
         }
@@ -351,7 +507,7 @@ fn refuseClass(gpa: Allocator, diag: *Diag, class: *const Loaded, err: anyerror)
     return err;
 }
 
-fn checkInitializer(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
+fn checkVersion(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
     if (!isBaseline(&class.cf)) {
         try publish(gpa, diag, .{
             .entry = class.entry_name,
@@ -360,19 +516,39 @@ fn checkInitializer(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
         });
         return error.ClassVersionNotBaseline;
     }
-    const clinit = class.cf.findMethod("<clinit>", "()V") orelse return;
-    const code = clinit.code.?; // the parser requires a body
-    if (code.exception_table.len != 0 or !std.mem.eql(u8, code.code, "\xb1")) {
-        try publish(gpa, diag, .{
-            .entry = class.entry_name,
-            .class_name = class.cf.thisName(),
-            .method_name = clinit.name,
-            .method_descriptor = clinit.descriptor,
-            .bytecode_offset = 0,
-            .class_file_offset = code.code_offset,
-        });
-        return error.UnsupportedClassInitializer;
-    }
+}
+
+/// The value of a static field before `<clinit>` runs, as stored: narrowed
+/// and as the bits of its type (JVMS 4.7.2).
+fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) u64 {
+    const data = for (field.attributes) |a| {
+        if (std.mem.eql(u8, a.name, "ConstantValue")) break a.data;
+    } else return 0;
+    return switch (cf.constants[std.mem.readInt(u16, data[0..2], .big)]) { // the parser checked the kind
+        .integer => |v| @as(u32, @bitCast(if (bytecode.Narrow.ofResult(field.descriptor)) |to| to.of(v) else v)),
+        .long => |v| @bitCast(v),
+        .float => |bits| bits,
+        .double => |bits| bits,
+        else => 0,
+    };
+}
+
+/// Resolves a static field (JVMS 5.4.3.2): the class itself, then its
+/// interfaces, then its superclass, each in the same way.
+fn resolveField(arena: Allocator, world: *const Classes, user: Job, ref: bytecode.StaticField, put: bool) !FieldAt {
+    const cf = &world.list[user.class_index].cf;
+    const named = world.find(ref.class_name) orelse return error.UnresolvedField;
+    if (!classAccessible(cf, &world.list[named].cf)) return error.IllegalAccess;
+    const found = (try findField(world, named, ref, arena)) orelse return error.UnresolvedField;
+    const owner = &world.list[found.class_index].cf;
+    const flags = owner.fields[found.field_index].access_flags;
+    if (flags & classfile.acc.static == 0) return error.BadFieldRef;
+    if (!memberAccessible(world, cf, owner, flags)) return error.IllegalAccess;
+    // Only the initializer of its own class can set a final field.
+    if (put and flags & classfile.acc.final != 0 and
+        (found.class_index != user.class_index or !std.mem.eql(u8, cf.methods[user.method_index].name, "<clinit>")))
+        return error.IllegalAccess;
+    return found;
 }
 
 /// Resolves a static call (JVMS 5.4.3.3): the method may be declared in a
@@ -388,7 +564,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
         if (methodIndex(cf, call.method_name, call.descriptor)) |method_index| {
             const method = &cf.methods[method_index];
             if (method.access_flags & classfile.acc.static == 0) return error.BadMethodRef;
-            if (!methodAccessible(world, caller, cf, method.access_flags)) return error.IllegalAccess;
+            if (!memberAccessible(world, caller, cf, method.access_flags)) return error.IllegalAccess;
             if (method.code == null) return error.MissingCode;
             return .{ .class_index = class_index, .method_index = method_index };
         }
@@ -397,11 +573,32 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     return error.UnresolvedMethod;
 }
 
+/// `null` also when the search leaves the JAR.
+fn findField(world: *const Classes, start: usize, ref: bytecode.StaticField, arena: Allocator) !?FieldAt {
+    var pending: std.ArrayList(usize) = .empty;
+    var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    try pending.append(arena, start);
+    while (pending.pop()) |index| {
+        if ((try seen.getOrPut(arena, index)).found_existing) continue;
+        const cf = &world.list[index].cf;
+        for (cf.fields, 0..) |f, field_index| {
+            if (std.mem.eql(u8, f.name, ref.name) and std.mem.eql(u8, f.descriptor, ref.descriptor))
+                return .{ .class_index = index, .field_index = field_index };
+        }
+        // The last one appended is searched first.
+        if (world.find(cf.superName() orelse "")) |super| try pending.append(arena, super);
+        for (0..cf.interfaces.len) |i| {
+            if (world.find(cf.className(cf.interfaces[cf.interfaces.len - 1 - i]))) |next| try pending.append(arena, next);
+        }
+    }
+    return null;
+}
+
 fn classAccessible(from: *const classfile.ClassFile, to: *const classfile.ClassFile) bool {
     return to.access_flags & classfile.acc.public != 0 or samePackage(from.thisName(), to.thisName());
 }
 
-fn methodAccessible(world: *const Classes, from: *const classfile.ClassFile, to: *const classfile.ClassFile, flags: u16) bool {
+fn memberAccessible(world: *const Classes, from: *const classfile.ClassFile, to: *const classfile.ClassFile, flags: u16) bool {
     if (flags & classfile.acc.public != 0) return true;
     if (flags & classfile.acc.private != 0)
         return std.mem.eql(u8, nestHost(world, from), nestHost(world, to));
@@ -508,7 +705,7 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         // Whatever verifies must also lower.
-        _ = try @import("lower.zig").lower(arena.allocator(), p.methods);
+        _ = try @import("lower.zig").lower(arena.allocator(), &p);
     } else |err| switch (err) {
         error.OutOfMemory => return err,
         else => switch (diagnostic.kindOf(err)) {

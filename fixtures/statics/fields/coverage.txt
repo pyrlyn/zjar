@@ -1,0 +1,12 @@
+Main.defaults:()V * getstatic
+Main.set:(I)V arg=-129 putstatic
+Main.set:(I)V arg=70000 putstatic
+Main.loop:(I)I * getstatic putstatic
+Main.recurse:(I)I arg=50 getstatic putstatic
+Ops.getB:()B * getstatic
+Ops.putB:(I)V arg=70000 putstatic
+Ops.putZ:(I)V * putstatic
+Ops.putC:(I)V arg=-70000 putstatic
+Ops.putS:(I)V arg=-70000 putstatic
+Ops.interfaceFirst:()I * getstatic
+Ops.byDescriptor:()I * getstatic

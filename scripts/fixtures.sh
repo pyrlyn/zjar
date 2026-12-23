@@ -229,7 +229,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/throws/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -341,9 +341,9 @@ check_fixture() {
             fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         fi
         if [ -n "$exception" ]; then
-            # Only the first line: zjar prints no stack trace.
-            printf '%s\n' "$(head -n 1 "$work/oracle.stderr")" | cmp -s - "$native.stderr" \
-                || fail "$suite/$name: native stderr (--opt $opt) is not the first line of the JVM's: $(cat "$native.stderr")"
+            # zjar prints no stack trace. Its lines start with a tab.
+            grep -v '^	' "$work/oracle.stderr" | cmp -s - "$native.stderr" \
+                || fail "$suite/$name: native stderr (--opt $opt) is not the JVM's without the stack trace: $(cat "$native.stderr")"
         else
             cmp -s "$work/oracle.stderr" "$native.stderr" \
                 || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM"
@@ -406,7 +406,8 @@ if [ "$extra" != 0 ]; then
 fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
-    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits || fail "incomplete instruction coverage"
+    "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
+    "$out"/statics/*/hits || fail "incomplete instruction coverage"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"
@@ -529,7 +530,7 @@ check_refusal() {
     fixture_jar "$dir" "$neg" "$name"
     while IFS= read -r needle; do
         case $needle in
-        *'invalid entry point'*) code=2 ;;
+        *'invalid entry point'* | *'malformed input'*) code=2 ;;
         *'unsupported input'*) code=3 ;;
         *) fail "$name: no expected exit code for $needle" ;;
         esac

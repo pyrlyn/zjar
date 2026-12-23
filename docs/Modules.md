@@ -60,7 +60,8 @@ decides which method signatures are in the subset. It depends on `classfile.zig`
 ### program.zig
 
 [src/program.zig](../src/program.zig) loads one JAR and verifies the methods reachable from
-`main`. `load` returns a `Program` with the verified methods. It resolves `invokestatic` targets
+`main`. `load` returns a `Program` with the verified methods, the static fields they use and what
+initializing each class runs (`ClassInit`). It resolves `invokestatic`, `getstatic` and `putstatic`
 in the same JAR, checks access and superclasses, and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
 `zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
@@ -76,7 +77,7 @@ depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 [src/llvm_emit.zig](../src/llvm_emit.zig) writes the IR as textual LLVM IR. `emit` is the entry
 point. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
-depends on `lower.zig`, `bytecode.zig` and `text.zig`.
+depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
 ### link.zig
 
