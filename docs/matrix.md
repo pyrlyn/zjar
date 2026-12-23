@@ -89,9 +89,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String` and arrays of them and of primitive types |
 | String constants, the arguments of `main` | tested | [[support#Strings]]. Interned, stored, passed, cast, printed |
-| `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo`, `concat`, `toString` and `valueOf` of `String`, `switch` on a string | tested | [[support#Strings]] |
+| Methods of `String` that search, cut, join and replace, `switch` on a string | tested | [[support#Strings]] lists them |
+| `CharSequence` and `Comparable` | tested | [[support#Strings]]. Without `chars` and `codePoints` |
 | `+` with a string | tested | [[support#Text of values]]. Of primitive types, `String` and other objects |
-| Other methods and constructors of `String` | unsupported | plan.md section 3.3 |
+| Constructors of `String`, upper and lower case, `split`, `format`, regular expressions | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `getClass`, `clone`, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |

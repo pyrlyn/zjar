@@ -80,6 +80,8 @@ pub const VerifiedMethod = struct {
     /// None if it is `native`.
     insts: []const bytecode.Inst,
     native: ?library.Native = null,
+    /// What a call that can only reach this method does instead.
+    direct: ?library.Native = null,
 };
 
 /// A class that the program makes objects of, or a superclass of one.
@@ -807,6 +809,7 @@ fn loadInner(
             .receiver = method.access_flags & classfile.acc.static == 0,
             .insts = insts,
             .native = native,
+            .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) else null,
         });
         if (loaded[job.class_index].library and library.linksLate(loaded[job.class_index].cf.methods[job.method_index].name)) try plan.addReport(&world);
         for (insts) |*in| {

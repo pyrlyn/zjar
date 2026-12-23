@@ -1,8 +1,8 @@
 package com.example;
 
-/** The interfaces of String are not there. */
+/** String has more interfaces in Java than here. */
 public final class Main {
-    static int test(CharSequence s) {
+    static int test(java.io.Serializable s) {
         return s == null ? 1 : 0;
     }
 

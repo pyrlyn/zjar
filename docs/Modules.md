@@ -66,7 +66,8 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 ### library.zig
 
 [src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
-their fields and methods, and makes a class file for each: `Object`, `String`, `System`,
+their fields and methods, and makes a class file for each: `Object`, `String` and its
+interfaces, `System`,
 `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
 `src/runtime.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.

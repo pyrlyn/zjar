@@ -440,9 +440,20 @@ A program can use string constants and the arguments of `main` as values of type
 - A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
 - `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
 
-These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat`, `toString` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+These methods of `String` are there, with the results and exceptions of Java 17:
 
-Every other method and every constructor of `String` is refused (`UnsupportedInvoke`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+- `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
+- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains` and `regionMatches` without `ignoreCase`
+- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
+- `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
+
+Where Java 17 returns the string itself or the constant `""` instead of a new string, so does zjar, and `==` shows no difference. A character above U+FFFF is found as the pair of units that it is.
+
+A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+
+`String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
+
+Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split` and `format`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
 
@@ -479,7 +490,7 @@ A program can throw and catch its own subclasses and these classes of `java.base
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
-`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the [streams](#printing). The two interfaces are the only ones of the JDK that a class can implement.
+`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the [streams](#printing). Apart from [`CharSequence` and `Comparable`](#strings), these two are the only interfaces of the JDK that a class can implement.
 
 With these methods, exceptions can hold each other in a circle without a field of the program: `a.addSuppressed(b); b.initCause(a)`. That is not refused, since each `try` with resources could do it, and hardly any does. Java prints such a circle and so does zjar, but its objects are never freed. With `--opt none` they are reported at exit, like [a wrong declaration](#ownership-file).
 

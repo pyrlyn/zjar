@@ -863,7 +863,43 @@ struct throwable *zjar_throw_char_at(const struct array *string, int32_t index) 
     return made(string_index, &text);
 }
 
+struct throwable *zjar_throw_range(int32_t begin, int32_t end, int32_t length) {
+    struct text text = {0};
+    put_text(&text, "begin ");
+    put_long(&text, begin);
+    put_text(&text, ", end ");
+    put_long(&text, end);
+    put_text(&text, ", length ");
+    put_long(&text, length);
+    return made(string_index, &text);
+}
+
+struct throwable *zjar_throw_part(int32_t offset, int32_t count, int32_t length) {
+    struct text text = {0};
+    put_text(&text, "offset ");
+    put_long(&text, offset);
+    put_text(&text, ", count ");
+    put_long(&text, count);
+    put_text(&text, ", length ");
+    put_long(&text, length);
+    return made(string_index, &text);
+}
+
 // The null is the argument. The message names a variable of the Java library.
+struct throwable *zjar_throw_missing(const struct object *argument, const struct array *message) {
+    (void)argument;
+    struct text text = {0};
+    put_string(&text, message);
+    return made(null_pointer, &text);
+}
+
+struct throwable *zjar_throw_join(const struct array *delimiter, const struct array *strings) {
+    (void)strings;
+    return zjar_throw_null(delimiter == NULL && strings->length > 1
+        ? "Cannot invoke \"String.length()\" because \"delimiter\" is null"
+        : "Cannot invoke \"String.length()\" because \"el\" is null");
+}
+
 struct throwable *zjar_throw_compare(const struct array *string, const struct array *other) {
     (void)string, (void)other;
     return zjar_throw_null("Cannot read field \"value\" because \"anotherString\" is null");
@@ -921,6 +957,193 @@ struct array *zjar_string_concat(struct array *string, const struct array *other
     memcpy(both->elements, string->elements, (size_t)string->length * sizeof(uint16_t));
     memcpy(both->elements + (size_t)string->length * sizeof(uint16_t), other->elements, (size_t)other->length * sizeof(uint16_t));
     return both;
+}
+
+static struct array *kept(struct array *string) {
+    string->object.count++;
+    return string;
+}
+
+static struct array *string_from(const uint16_t *units, size_t length) {
+    struct array *string = new_string(length);
+    if (length != 0) memcpy(string->elements, units, length * sizeof *units);
+    return string;
+}
+
+// `empty` is the constant "". The part is inside the string.
+struct array *zjar_string_cut(struct array *string, int32_t begin, int32_t end, struct array *empty) {
+    if (begin == 0 && end == string->length) return kept(string);
+    if (begin == end) return kept(empty);
+    return string_from(units_of(string) + begin, (size_t)(end - begin));
+}
+
+// As `Character.isWhitespace` of Java 17. No surrogate is part of a space.
+static bool is_space(uint16_t unit) {
+    return (unit >= 0x9 && unit <= 0xD) || (unit >= 0x1C && unit <= 0x20) || unit == 0x1680
+        || (unit >= 0x2000 && unit <= 0x200A && unit != 0x2007) || unit == 0x2028 || unit == 0x2029
+        || unit == 0x205F || unit == 0x3000;
+}
+
+int32_t zjar_string_is_blank(const struct array *string) {
+    int32_t i = 0;
+    while (i < string->length && is_space(units_of(string)[i])) i++;
+    return i == string->length;
+}
+
+struct array *zjar_string_strip(struct array *string, int32_t ends, struct array *empty) {
+    const uint16_t *units = units_of(string);
+    int32_t begin = 0, end = string->length;
+    if (ends == 0) {
+        while (begin < end && units[begin] <= ' ') begin++;
+        while (begin < end && units[end - 1] <= ' ') end--;
+        return zjar_string_cut(string, begin, end, empty);
+    }
+    // Only `strip` returns the constant for another empty string.
+    if (ends == 3 && end == 0) return kept(empty);
+    if (ends & 1) while (begin < end && is_space(units[begin])) begin++;
+    if (ends & 2) while (begin < end && is_space(units[end - 1])) end--;
+    return zjar_string_cut(string, begin, end, empty);
+}
+
+int32_t zjar_string_matches(const struct array *string, int32_t at, const struct array *other, int32_t from, int32_t length) {
+    if (at < 0 || from < 0 || at > (int64_t)string->length - length || from > (int64_t)other->length - length) return 0;
+    return length <= 0 || memcmp(units_of(string) + at, units_of(other) + from, (size_t)length * sizeof(uint16_t)) == 0;
+}
+
+int32_t zjar_string_starts(const struct array *string, const struct array *prefix, int32_t at) {
+    return zjar_string_matches(string, at, prefix, 0, prefix->length);
+}
+
+// A character above U+FFFF is a pair of units. Any other number is in no string.
+static int32_t units_for(int32_t character, uint16_t units[2]) {
+    if (character < 0 || character > 0x10FFFF) return 0;
+    if (character <= 0xFFFF) {
+        units[0] = (uint16_t)character;
+        return 1;
+    }
+    units[0] = (uint16_t)(0xD800 + ((character - 0x10000) >> 10));
+    units[1] = (uint16_t)(0xDC00 + ((character - 0x10000) & 0x3FF));
+    return 2;
+}
+
+// The first of the places from `from` up to `end` where the units are, or -1.
+static int32_t first_of(const uint16_t *string, int32_t from, int32_t end, const uint16_t *units, int32_t count) {
+    for (int32_t i = from; i <= end - count; i++) {
+        if (string[i] == units[0] && memcmp(string + i, units, (size_t)count * sizeof *units) == 0) return i;
+    }
+    return -1;
+}
+
+static int32_t last_of(const uint16_t *string, int32_t from, const uint16_t *units, int32_t count) {
+    for (int32_t i = from; i >= 0; i--) {
+        if (string[i] == units[0] && memcmp(string + i, units, (size_t)count * sizeof *units) == 0) return i;
+    }
+    return -1;
+}
+
+int32_t zjar_string_find(const struct array *string, int32_t character, int32_t from) {
+    uint16_t units[2];
+    int32_t count = units_for(character, units);
+    return count == 0 ? -1 : first_of(units_of(string), from < 0 ? 0 : from, string->length, units, count);
+}
+
+int32_t zjar_string_find_last(const struct array *string, int32_t character, int32_t from) {
+    uint16_t units[2];
+    int32_t count = units_for(character, units), most = string->length - count;
+    return count == 0 ? -1 : last_of(units_of(string), from < most ? from : most, units, count);
+}
+
+int32_t zjar_string_index(const struct array *string, const struct array *other, int32_t from) {
+    if (from < 0) from = 0;
+    if (from > string->length) from = string->length;
+    return other->length == 0 ? from : first_of(units_of(string), from, string->length, units_of(other), other->length);
+}
+
+int32_t zjar_string_last_index(const struct array *string, const struct array *other, int32_t from) {
+    int32_t most = string->length - other->length;
+    if (from > most) from = most;
+    if (from < 0) return -1;
+    return other->length == 0 ? from : last_of(units_of(string), from, units_of(other), other->length);
+}
+
+struct array *zjar_string_replace_char(struct array *string, int32_t old, int32_t new) {
+    uint16_t unit = (uint16_t)old;
+    int32_t i = old == new ? -1 : first_of(units_of(string), 0, string->length, &unit, 1);
+    if (i < 0) return kept(string);
+    struct array *result = string_from(units_of(string), (size_t)string->length);
+    uint16_t *units = (uint16_t *)result->elements;
+    for (; i < result->length; i++) {
+        if (units[i] == unit) units[i] = (uint16_t)new;
+    }
+    return result;
+}
+
+struct array *zjar_string_replace(struct array *string, const struct array *target, const struct array *with, struct array *empty) {
+    const uint16_t *units = units_of(string);
+    if (target->length == 1 && with->length == 1) return zjar_string_replace_char(string, units_of(target)[0], units_of(with)[0]);
+    int32_t end = string->length, step = target->length;
+    // An empty target is before each unit and at the end.
+    int32_t at = step == 0 ? 0 : first_of(units, 0, end, units_of(target), step);
+    if (at < 0) return kept(string);
+    size_t count = step == 0 ? (size_t)end + 1 : 0;
+    for (int32_t i = at; step != 0 && i >= 0; i = first_of(units, i + step, end, units_of(target), step)) count++;
+    size_t length = (size_t)end - count * (size_t)step;
+    if (with->length != 0 && count > (INT32_MAX - length) / (size_t)with->length) out_of_memory();
+    length += count * (size_t)with->length;
+    if (length == 0) return kept(empty);
+    struct array *result = new_string(length);
+    uint16_t *out = (uint16_t *)result->elements;
+    int32_t done = 0;
+    for (; count != 0; count--) {
+        memcpy(out, units + done, (size_t)(at - done) * sizeof *out);
+        out += at - done;
+        memcpy(out, with->elements, (size_t)with->length * sizeof *out);
+        out += with->length;
+        done = at + step;
+        if (count != 1) at = step == 0 ? at + 1 : first_of(units, done, end, units_of(target), step);
+    }
+    memcpy(out, units + done, (size_t)(end - done) * sizeof *out);
+    return result;
+}
+
+// The count is not negative.
+struct array *zjar_string_repeat(struct array *string, int32_t count, struct array *empty) {
+    if (count == 1) return kept(string);
+    if (count == 0 || string->length == 0) return kept(empty);
+    struct array *result = new_string((size_t)string->length * (size_t)count);
+    size_t size = (size_t)string->length * sizeof(uint16_t);
+    for (int32_t i = 0; i < count; i++) memcpy(result->elements + (size_t)i * size, string->elements, size);
+    return result;
+}
+
+void zjar_string_copy(const struct array *string, int32_t begin, int32_t end, struct array *chars, int32_t at) {
+    memcpy(chars->elements + (size_t)at * sizeof(uint16_t), units_of(string) + begin, (size_t)(end - begin) * sizeof(uint16_t));
+}
+
+// Fills an array of that length and returns it.
+struct array *zjar_string_chars(const struct array *string, struct array *chars) {
+    zjar_string_copy(string, 0, string->length, chars, 0);
+    return kept(chars);
+}
+
+struct array *zjar_string_of_part(const struct array *chars, int32_t offset, int32_t count) {
+    return string_from((const uint16_t *)chars->elements + offset, (size_t)count);
+}
+
+bool zjar_joins_null(const struct array *delimiter, const struct array *strings) {
+    for (int32_t i = 0; i < strings->length; i++) {
+        if (((struct array **)strings->elements)[i] == NULL) return true;
+    }
+    return delimiter == NULL && strings->length > 1;
+}
+
+struct array *zjar_string_join(const struct array *delimiter, const struct array *strings) {
+    struct text text = {0};
+    for (int32_t i = 0; i < strings->length; i++) {
+        if (i != 0) put_string(&text, delimiter);
+        put_string(&text, ((struct array **)strings->elements)[i]);
+    }
+    return string_of(&text);
 }
 
 struct array *zjar_text_end(void) {

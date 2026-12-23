@@ -55,6 +55,9 @@ const Method = struct {
     /// Where the branches in the code lead, in order: with locals of the types
     /// at the start and an empty stack.
     frames: []const u8 = &.{},
+    /// A call that can only reach this method does this instead, and so does
+    /// not count its arguments.
+    direct: ?Native = null,
 };
 
 const Op = union(enum) {
@@ -68,12 +71,15 @@ const Op = union(enum) {
     branch: struct { opcode: u8, offset: i16 },
     /// Of the class with this name, or of this one.
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
+    /// `invokeinterface` of a method without arguments.
+    interface: struct { class: []const u8, name: []const u8, descriptor: []const u8 },
 };
 
 /// A method that is no bytecode. It borrows its arguments, and a reference
 /// that it returns has a count for the caller.
 pub const Native = struct {
-    symbol: []const u8,
+    /// Null if there is nothing to do after the check. Then it returns nothing.
+    symbol: ?[]const u8 = null,
     /// llvm_emit.zig always defines it.
     in_ir: bool = false,
     /// Before the call, for the same arguments: the function `check` tells
@@ -107,19 +113,29 @@ fn helper(name: []const u8, descriptor: []const u8, native_code: Native) Method 
     return .{ .flags = acc.private | acc.static, .name = name, .descriptor = descriptor, .body = .{ .native = native_code } };
 }
 
+/// A method that returns an `int`, `char` or `boolean` from native code and can
+/// be in the table of a class. The helper takes `this` as an argument too.
+fn wrapped(comptime name: []const u8, comptime descriptor: []const u8, comptime helper_descriptor: []const u8, comptime loads: []const Op, comptime native_code: Native) [2]Method {
+    return .{
+        .{ .name = name, .descriptor = descriptor, .direct = native_code, .body = .{ .code = loads ++ [_]Op{ static("-" ++ name, helper_descriptor), ireturn } } },
+        helper("-" ++ name, helper_descriptor, native_code),
+    };
+}
+
 /// Calls a method of the same class.
 fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = [_]Method{
-    .{ .name = "length", .descriptor = "()I", .body = .{ .native = .{ .symbol = "zjar_length", .in_ir = true } } },
-    .{ .name = "isEmpty", .descriptor = "()Z", .body = .{ .native = .{ .symbol = "zjar_is_empty", .in_ir = true } } },
-    .{ .name = "charAt", .descriptor = "(I)C", .body = .{ .native = .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } } } },
-    .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, static("-equals", "(Ljava/lang/String;Ljava/lang/Object;)Z"), ireturn } } },
-    helper("-equals", "(Ljava/lang/String;Ljava/lang/Object;)Z", .{ .symbol = "zjar_string_equals" }),
-    .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, static("-hash", "(Ljava/lang/String;)I"), ireturn } } },
-    helper("-hash", "(Ljava/lang/String;)I", .{ .symbol = "zjar_string_hash" }),
+const string_methods = wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+    wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
+    wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
+    wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
+    wrapped("hashCode", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_string_hash" }) ++ [_]Method{
+    .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .code = &.{
+        aload_0,                                                                                      aload_1, .{ .class = .{ .opcode = 0xc0, .name = string } },
+        .{ .call = .{ .opcode = 0xb6, .name = "compareTo", .descriptor = "(Ljava/lang/String;)I" } }, ireturn,
+    } } },
     .{ .name = "compareTo", .descriptor = "(Ljava/lang/String;)I", .body = .{ .native = .{ .symbol = "zjar_string_compare", .fails = .{ .check = "zjar_is_not_there", .throw = "compare" } } } },
     .{ .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_concat", .fails = .{ .check = "zjar_is_not_there", .throw = "concat" } } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, areturn } } },
@@ -144,6 +160,132 @@ const string_methods = [_]Method{
             },
         },
     },
+};
+
+const length: Op = static("-length", "(Ljava/lang/String;)I");
+const empty: Op = .{ .string = "" };
+const cut: Op = static("-cut", "(Ljava/lang/String;IILjava/lang/String;)Ljava/lang/String;");
+const strip: Op = static("-strip", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;");
+const starts: Op = static("-starts", "(Ljava/lang/String;Ljava/lang/String;I)Z");
+const index_of: Op = static("-index", "(Ljava/lang/String;Ljava/lang/String;I)I");
+const last_index_of: Op = static("-last", "(Ljava/lang/String;Ljava/lang/String;I)I");
+const begin_end: Op = static("-begin-end", "(III)V");
+const offset_count: Op = static("-offset-count", "(III)V");
+
+/// Pushes the argument, after the check that Java makes for it by using it.
+fn need(comptime load: Op, comptime text: []const u8) [4]Op {
+    return .{ load, .{ .string = text ++ " is null" }, static("-need", "(Ljava/lang/Object;Ljava/lang/String;)V"), load };
+}
+
+/// Java also returns the string itself or the constant "" where it can.
+const search_methods = [_]Method{
+    // Throws a NullPointerException with the text if the object is null.
+    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", .{ .fails = .{ .check = "zjar_is_nothing", .throw = "missing" } }),
+    // Of a string with this length: from here to there, or so many from here.
+    helper("-begin-end", "(III)V", .{ .fails = .{ .check = "zjar_is_no_range", .throw = "range" } }),
+    helper("-offset-count", "(III)V", .{ .fails = .{ .check = "zjar_is_no_part", .throw = "part" } }),
+
+    .{ .name = "substring", .descriptor = "(I)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, iload_1,                                                                                       aload_0,
+        length,  .{ .call = .{ .opcode = 0xb6, .name = "substring", .descriptor = "(II)Ljava/lang/String;" } }, areturn,
+    } } },
+    .{ .name = "substring", .descriptor = "(II)Ljava/lang/String;", .body = .{ .code = &.{
+        iload_1, iload_2, aload_0, length, begin_end,
+        aload_0, iload_1, iload_2, empty,  cut,
+        areturn,
+    } } },
+    .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .{ .code = &.{
+        aload_0, iload_1, iload_2, .{ .call = .{ .opcode = 0xb6, .name = "substring", .descriptor = "(II)Ljava/lang/String;" } }, areturn,
+    } } },
+    helper("-cut", "(Ljava/lang/String;IILjava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_cut" }),
+    .{ .name = "trim", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iconst_0, empty, strip, areturn } } },
+    .{ .name = "strip", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iconst_3, empty, strip, areturn } } },
+    .{ .name = "stripLeading", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iconst_1, empty, strip, areturn } } },
+    .{ .name = "stripTrailing", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iconst_2, empty, strip, areturn } } },
+    // 1 for the start, 2 for the end, 0 for both as `trim` does it.
+    helper("-strip", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_strip" }),
+    .{ .name = "isBlank", .descriptor = "()Z", .body = .{ .native = .{ .symbol = "zjar_string_is_blank" } } },
+
+    .{ .name = "startsWith", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"String.length()\" because \"prefix\"") ++ [_]Op{ iconst_0, starts, ireturn }) } },
+    .{ .name = "startsWith", .descriptor = "(Ljava/lang/String;I)Z", .frames = &.{6}, .body = .{ .code = &([_]Op{ iload_2, branch(ifge, 5), iconst_0, ireturn, aload_0 } ++ need(aload_1, "Cannot invoke \"String.length()\" because \"prefix\"") ++ [_]Op{ iload_2, starts, ireturn }) } },
+    .{ .name = "endsWith", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"String.length()\" because \"suffix\"") ++ [_]Op{ aload_0, length, aload_1, length, isub, starts, ireturn }) } },
+    helper("-starts", "(Ljava/lang/String;Ljava/lang/String;I)Z", .{ .symbol = "zjar_string_starts" }),
+    .{ .name = "regionMatches", .descriptor = "(ILjava/lang/String;II)Z", .body = .{ .code = &([_]Op{ aload_0, iload_1 } ++ need(aload_2, "Cannot read field \"value\" because \"other\"") ++ [_]Op{iload_3} ++ iload_4 ++ [_]Op{ static("-matches", "(Ljava/lang/String;ILjava/lang/String;II)Z"), ireturn }) } },
+    helper("-matches", "(Ljava/lang/String;ILjava/lang/String;II)Z", .{ .symbol = "zjar_string_matches" }),
+
+    .{ .name = "indexOf", .descriptor = "(I)I", .body = .{ .code = &.{ aload_0, iload_1, iconst_0, static("-find", "(Ljava/lang/String;II)I"), ireturn } } },
+    .{ .name = "indexOf", .descriptor = "(II)I", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("-find", "(Ljava/lang/String;II)I"), ireturn } } },
+    helper("-find", "(Ljava/lang/String;II)I", .{ .symbol = "zjar_string_find" }),
+    .{ .name = "lastIndexOf", .descriptor = "(I)I", .body = .{ .code = &.{ aload_0, iload_1, aload_0, length, static("-find-last", "(Ljava/lang/String;II)I"), ireturn } } },
+    .{ .name = "lastIndexOf", .descriptor = "(II)I", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("-find-last", "(Ljava/lang/String;II)I"), ireturn } } },
+    helper("-find-last", "(Ljava/lang/String;II)I", .{ .symbol = "zjar_string_find_last" }),
+    .{ .name = "indexOf", .descriptor = "(Ljava/lang/String;)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"String.coder()\" because \"str\"") ++ [_]Op{ iconst_0, index_of, ireturn }) } },
+    .{ .name = "indexOf", .descriptor = "(Ljava/lang/String;I)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"tgtStr\"") ++ [_]Op{ iload_2, index_of, ireturn }) } },
+    helper("-index", "(Ljava/lang/String;Ljava/lang/String;I)I", .{ .symbol = "zjar_string_index" }),
+    .{ .name = "lastIndexOf", .descriptor = "(Ljava/lang/String;)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"tgtStr\"") ++ [_]Op{ aload_0, length, last_index_of, ireturn }) } },
+    .{ .name = "lastIndexOf", .descriptor = "(Ljava/lang/String;I)I", .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot read field \"value\" because \"tgtStr\"") ++ [_]Op{ iload_2, last_index_of, ireturn }) } },
+    helper("-last", "(Ljava/lang/String;Ljava/lang/String;I)I", .{ .symbol = "zjar_string_last_index" }),
+    .{ .name = "contains", .descriptor = "(Ljava/lang/CharSequence;)Z", .frames = &.{22}, .body = .{ .code = &([_]Op{aload_0} ++ need(aload_1, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"s\"") ++ [_]Op{
+        sequence_text, .{ .call = .{ .opcode = 0xb6, .name = "indexOf", .descriptor = "(Ljava/lang/String;)I" } }, branch(iflt, 5), iconst_1, ireturn, iconst_0, ireturn,
+    }) } },
+
+    .{ .name = "replace", .descriptor = "(CC)Ljava/lang/String;", .body = .{ .native = .{ .symbol = "zjar_string_replace_char" } } },
+    .{ .name = "replace", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;", .body = .{ .code = &([_]Op{aload_0} ++
+        need(aload_1, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"target\"") ++ [_]Op{sequence_text} ++
+        need(aload_2, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"replacement\"") ++ [_]Op{
+        sequence_text, static("-replace", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn,
+    }) } },
+    .{ .flags = acc.private | acc.static, .name = "-replace", .descriptor = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &([_]Op{aload_0} ++
+        need(aload_1, "Cannot invoke \"String.length()\" because \"trgtStr\"") ++
+        need(aload_2, "Cannot invoke \"String.length()\" because \"replStr\"") ++ [_]Op{
+        empty, static("-replaced", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn,
+    }) } },
+    helper("-replaced", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_replace" }),
+    .{ .name = "repeat", .descriptor = "(I)Ljava/lang/String;", .frames = &.{22}, .body = .{ .code = [_]Op{ iload_1, branch(ifge, 21) } ++
+        new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ .{ .string = "count is negative: " }, iload_1, valueOfInt, .{ .call = .{ .opcode = 0xb6, .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;" } } }) ++ [_]Op{
+        athrow, aload_0, iload_1, empty, static("-repeated", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;"), areturn,
+    } } },
+    helper("-repeated", "(Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_repeat" }),
+
+    .{ .name = "toCharArray", .descriptor = "()[C", .body = .{ .code = &.{ aload_0, aload_0, length, newarray, char, static("-filled", "(Ljava/lang/String;[C)[C"), areturn } } },
+    helper("-filled", "(Ljava/lang/String;[C)[C", .{ .symbol = "zjar_string_chars" }),
+    .{ .name = "getChars", .descriptor = "(II[CI)V", .body = .{ .code = &([_]Op{ iload_1, iload_2, aload_0, length, begin_end } ++ iload_4 ++ [_]Op{ iload_2, iload_1, isub } ++
+        need(aload_3, "Cannot read the array length because \"dst\"") ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, aload_3 } ++ iload_4 ++
+        [_]Op{ static("-copy", "(Ljava/lang/String;II[CI)V"), @"return" }) } },
+    helper("-copy", "(Ljava/lang/String;II[CI)V", .{ .symbol = "zjar_string_copy" }),
+    .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([C)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, static("valueOf", "([C)Ljava/lang/String;"), areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "copyValueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, iload_1, iload_2, static("valueOf", "([CII)Ljava/lang/String;"), areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "valueOf", .descriptor = "([CII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_1, iload_2 } ++
+        need(aload_0, "Cannot read the array length because \"value\"") ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, static("-part", "([CII)Ljava/lang/String;"), areturn }) } },
+    helper("-part", "([CII)Ljava/lang/String;", .{ .symbol = "zjar_string_of_part" }),
+
+    .{ .flags = acc.public | acc.static | acc.varargs, .name = "join", .descriptor = "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"delimiter\"") ++ [_]Op{sequence_text} ++
+        need(aload_1, "Cannot read the array length because \"elements\"") ++ [_]Op{
+        arraylength, .{ .class = .{ .opcode = 0xbd, .name = string } },                                      aload_1,
+        iconst_0,    static("-texts", "([Ljava/lang/String;[Ljava/lang/CharSequence;I)[Ljava/lang/String;"), static("-join", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;"),
+        areturn,
+    }) } },
+    // The texts of the elements from this index on.
+    .{ .flags = acc.private | acc.static, .name = "-texts", .descriptor = "([Ljava/lang/String;[Ljava/lang/CharSequence;I)[Ljava/lang/String;", .frames = &.{ 0, 8 }, .body = .{ .code = &.{
+        iload_2, aload_1, arraylength, branch(if_icmplt, 5), aload_0,           areturn,
+        aload_0, iload_2, aload_1,     iload_2,              aaload,            .{ .call = .{ .opcode = 0xb8, .name = "valueOf", .descriptor = "(Ljava/lang/Object;)Ljava/lang/String;" } },
+        aastore, iinc,    slot_2,      by_1,                 branch(goto, -20),
+    } } },
+    helper("-join", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_join", .fails = .{ .check = "zjar_joins_null", .throw = "join" } }),
+};
+const sequence = "java/lang/CharSequence";
+const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
+const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
+
+/// Without `chars` and `codePoints`, which make streams.
+const sequence_methods = [_]Method{
+    .{ .name = "length", .descriptor = "()I", .body = .abstract },
+    .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
+    .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
+    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .abstract },
+    .{ .name = "isEmpty", .descriptor = "()Z", .frames = &.{11}, .body = .{ .code = &.{
+        aload_0, .{ .interface = .{ .class = sequence, .name = "length", .descriptor = "()I" } }, branch(ifne, 5), iconst_1, ireturn, iconst_0, ireturn,
+    } } },
 };
 
 fn valueOf(comptime descriptor: []const u8, comptime name: []const u8) Method {
@@ -387,6 +529,10 @@ fn branch(opcode: u8, offset: i16) Op {
     return .{ .branch = .{ .opcode = opcode, .offset = offset } };
 }
 const ifeq = 0x99;
+const ifne = 0x9a;
+const iflt = 0x9b;
+const ifge = 0x9c;
+const if_icmplt = 0xa1;
 const if_acmpne = 0xa6;
 const goto = 0xa7;
 const ifnonnull = 0xc7;
@@ -394,15 +540,27 @@ const ifnonnull = 0xc7;
 const aconst_null: Op = .{ .byte = 0x01 };
 const iconst_0: Op = .{ .byte = 0x03 };
 const iconst_1: Op = .{ .byte = 0x04 };
+const iconst_2: Op = .{ .byte = 0x05 };
+const iconst_3: Op = .{ .byte = 0x06 };
 const iload_0: Op = .{ .byte = 0x1a };
 const iload_1: Op = .{ .byte = 0x1b };
+const iload_2: Op = .{ .byte = 0x1c };
 const lload_1: Op = .{ .byte = 0x1f };
 const fload_1: Op = .{ .byte = 0x23 };
 const dload_1: Op = .{ .byte = 0x27 };
 const iload_3: Op = .{ .byte = 0x1d };
 const iload_4: [2]Op = .{ .{ .byte = 0x15 }, .{ .byte = 4 } };
 const astore_0: Op = .{ .byte = 0x4b };
+const aaload: Op = .{ .byte = 0x32 };
+const aastore: Op = .{ .byte = 0x53 };
+const isub: Op = .{ .byte = 0x64 };
 const ixor: Op = .{ .byte = 0x82 };
+const iinc: Op = .{ .byte = 0x84 };
+const slot_2: Op = .{ .byte = 2 };
+const by_1: Op = .{ .byte = 1 };
+const arraylength: Op = .{ .byte = 0xbe };
+const newarray: Op = .{ .byte = 0xbc };
+const char: Op = .{ .byte = 5 };
 const athrow: Op = .{ .byte = 0xbf };
 const pop: Op = .{ .byte = 0x57 };
 const dup: Op = .{ .byte = 0x59 };
@@ -410,6 +568,7 @@ const @"return": Op = .{ .byte = 0xb1 };
 const aload_0: Op = .{ .byte = 0x2a };
 const aload_1: Op = .{ .byte = 0x2b };
 const aload_2: Op = .{ .byte = 0x2c };
+const aload_3: Op = .{ .byte = 0x2d };
 const areturn: Op = .{ .byte = 0xb0 };
 const ireturn: Op = .{ .byte = 0xac };
 const describe: Op = .{ .call = .{ .opcode = 0xb8, .name = "-describe", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/String;" } };
@@ -426,7 +585,9 @@ const close: Method = .{ .name = "close", .descriptor = "()V", .body = .abstract
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &string_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
@@ -509,10 +670,21 @@ fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
 
 /// What a method of a class that comes from here is, if it is not bytecode.
 pub fn native(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
+    const m = methodOf(class_name, name, descriptor) orelse return null;
+    return if (m.body == .native) m.body.native else null;
+}
+
+/// What a call that can only reach the method does, if it does not call it.
+pub fn direct(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
+    const m = methodOf(class_name, name, descriptor) orelse return null;
+    return if (m.body == .native) m.body.native else m.direct;
+}
+
+fn methodOf(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Method {
     for (entries) |entry| {
         if (!std.mem.eql(u8, entry.name, class_name)) continue;
         for (entry.methods) |m| {
-            if (m.body == .native and std.mem.eql(u8, m.name, name) and std.mem.eql(u8, m.descriptor, descriptor)) return m.body.native;
+            if (std.mem.eql(u8, m.name, name) and std.mem.eql(u8, m.descriptor, descriptor)) return m;
         }
     }
     return null;
@@ -632,6 +804,11 @@ const Writer = struct {
                 },
                 .field => |f| .{ f.opcode, classfile.Constant{ .fieldref = try w.member(f.class orelse w.name, f.name, f.descriptor) } },
                 .call => |c| .{ c.opcode, classfile.Constant{ .methodref = try w.member(c.class orelse w.name, c.name, c.descriptor) } },
+                .interface => |i| {
+                    const index = try w.add(.{ .interface_methodref = try w.member(i.class, i.name, i.descriptor) });
+                    try out.appendSlice(w.arena, &.{ 0xb9, @intCast(index >> 8), @truncate(index), 1, 0 });
+                    continue;
+                },
             };
             const index = try w.add(constant);
             try out.appendSlice(w.arena, &.{ opcode, @intCast(index >> 8), @truncate(index) });

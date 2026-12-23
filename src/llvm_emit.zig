@@ -64,6 +64,11 @@ const object_code =
     \\declare ptr @zjar_throw_no_value(ptr) nounwind cold
     \\declare ptr @zjar_throw_no_buffer(ptr) nounwind cold
     \\declare ptr @zjar_throw_no_text(ptr) nounwind cold
+    \\declare ptr @zjar_throw_missing(ptr, ptr) nounwind cold
+    \\declare ptr @zjar_throw_range(i32, i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_part(i32, i32, i32) nounwind cold
+    \\declare ptr @zjar_throw_join(ptr, ptr) nounwind cold
+    \\declare zeroext i1 @zjar_joins_null(ptr, ptr) nounwind
     \\
     \\define internal void @zjar_retain(ptr %object) {
     \\  %null = icmp eq ptr %object, null
@@ -138,6 +143,26 @@ const object_code =
     \\define internal i1 @zjar_is_null(ptr %argument) {
     \\  %null = icmp eq ptr %argument, null
     \\  ret i1 %null
+    \\}
+    \\
+    \\define internal i1 @zjar_is_nothing(ptr %argument, ptr %text) {
+    \\  %null = icmp eq ptr %argument, null
+    \\  ret i1 %null
+    \\}
+    \\
+    \\define internal i1 @zjar_is_no_range(i32 %begin, i32 %end, i32 %length) {
+    \\  %late = icmp ugt i32 %begin, %end
+    \\  %long = icmp ugt i32 %end, %length
+    \\  %no = or i1 %late, %long
+    \\  ret i1 %no
+    \\}
+    \\
+    \\define internal i1 @zjar_is_no_part(i32 %offset, i32 %count, i32 %length) {
+    \\  %most = sub i32 %length, %count
+    \\  %long = icmp ugt i32 %count, %length
+    \\  %late = icmp ugt i32 %offset, %most
+    \\  %no = or i1 %long, %late
+    \\  ret i1 %no
     \\}
     \\
     \\define internal i1 @zjar_is_not_there(ptr %this, ptr %argument) {
@@ -523,10 +548,11 @@ fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches:
     if (f.native) |native| {
         // Two methods can have one function.
         const declared = for (funcs[0..index]) |other| {
-            if (other.native) |it| if (std.mem.eql(u8, it.symbol, native.symbol)) break true;
-        } else native.in_ir;
+            const it = other.native orelse continue;
+            if (std.mem.eql(u8, it.symbol orelse continue, native.symbol orelse break true)) break true;
+        } else native.in_ir or native.symbol == null;
         if (declared) return w.writeAll("\n");
-        try w.print("declare {s} @{s}(", .{ tyName(f.result), native.symbol });
+        try w.print("declare {s} @{s}(", .{ tyName(f.result), native.symbol.? });
         for (f.params, 0..) |ty, p| try w.print("{s}{s}", .{ if (p == 0) "" else ", ", tyName(ty) });
         return w.writeAll(") nounwind\n\n");
     }
@@ -683,9 +709,10 @@ fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches:
                     try writeArgs(w, f, n.args, n.types);
                     try checks.pass(checks.of(ei).?);
                 }
+                const symbol = n.native.symbol orelse continue;
                 try w.writeAll("  ");
                 if (n.dst) |dst| try w.print("%v{d} = ", .{dst});
-                try w.print("call {s} @{s}(", .{ tyName(n.result), n.native.symbol });
+                try w.print("call {s} @{s}(", .{ tyName(n.result), symbol });
                 try writeArgs(w, f, n.args, n.types);
             },
             .init => |init| if (checks.of(ei)) |to| {
