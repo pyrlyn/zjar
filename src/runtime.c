@@ -559,8 +559,11 @@ void zjar_text_string(const struct array *string) {
 
 // Java waits for the other half when the text ends with the first half of a
 // surrogate pair. If the program ends without more text, it is never written.
+static struct text waiting[2];
+static bool closed[2];
+
 static void print(bool is_error, const uint16_t *units, size_t length) {
-    static struct text waiting[2];
+    if (closed[is_error]) return;
     struct text *text = &waiting[is_error];
     put(text, units, length);
     if (text->length == 0) return;
@@ -578,6 +581,15 @@ void zjar_write(int32_t is_error, const struct array *string, int32_t line) {
     if (line != 0) put_text(&written, "\n");
     print(is_error != 0, written.units, written.length);
     written.length = 0;
+}
+
+// Later text is lost, as in Java. Half a character that waits is not.
+void zjar_close(int32_t is_error) {
+    FILE *file = is_error != 0 ? stderr : stdout;
+    write_units(file, waiting[is_error].units, waiting[is_error].length);
+    fflush(file);
+    waiting[is_error].length = 0;
+    closed[is_error] = true;
 }
 
 // Those without a count whose own references are not released yet.
@@ -683,6 +695,16 @@ struct throwable {
     struct object object;
     struct array *message;
     struct throwable *cause;
+    // A cause was given, which can be null.
+    bool has_cause;
+    bool unsuppressing;
+    struct suppressed *first, *last;
+};
+
+struct suppressed {
+    struct object object;
+    struct throwable *exception;
+    struct suppressed *next;
 };
 
 static bool is_a(const struct object *object, const char *class_name) {
@@ -751,6 +773,7 @@ struct array *zjar_there(struct array *string) {
 static struct throwable *made(enum thrown which, struct text *message) {
     struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
     exception->message = string_of(message);
+    exception->has_cause = which == initializer;
     return exception;
 }
 
@@ -948,6 +971,31 @@ struct array *zjar_throwable_text(const struct throwable *exception, const struc
     return string_of(&text);
 }
 
+// The message of `initCause` for an exception that has a cause.
+struct array *zjar_overwrite(const struct array *cause) {
+    struct text text = {0};
+    put_text(&text, "Can't overwrite cause with ");
+    if (cause == NULL) put_text(&text, "null"); else put_string(&text, cause);
+    return string_of(&text);
+}
+
+int32_t zjar_suppressed_count(const struct throwable *exception) {
+    int32_t count = 0;
+    for (const struct suppressed *link = exception->first; link != NULL; link = link->next) count++;
+    return count;
+}
+
+// Fills an array of that length and returns it.
+struct array *zjar_suppressed(struct array *all, const struct throwable *exception) {
+    struct throwable **element = (struct throwable **)all->elements;
+    for (const struct suppressed *link = exception->first; link != NULL; link = link->next) {
+        link->exception->object.count++;
+        *element++ = link->exception;
+    }
+    all->object.count++;
+    return all;
+}
+
 static struct array *index_message(const char *start, int64_t index) {
     struct text text = {0};
     put_text(&text, start);
@@ -986,6 +1034,7 @@ struct throwable *zjar_failed(struct throwable *exception, struct text **failure
     if (is_a(&exception->object, "java/lang/Error")) return exception;
     struct throwable *wrapper = (struct throwable *)zjar_new_object(zjar_thrown_types[initializer]);
     wrapper->cause = exception;
+    wrapper->has_cause = true;
     return wrapper;
 }
 
@@ -996,6 +1045,7 @@ struct throwable *zjar_throw_no_class(const char *name, const struct text *failu
     put(&why, failure->units, failure->length);
     struct throwable *exception = made(no_class, &text);
     exception->cause = made(initializer, &why);
+    exception->has_cause = true;
     return exception;
 }
 
@@ -1016,24 +1066,28 @@ __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) 
     exit(1);
 }
 
-// For the report of an exception that has methods of its own. The calls that
-// report the earlier exceptions hold them, so no other one gets their address.
-int32_t zjar_seen(const struct throwable *exception) {
-    static const struct throwable **seen;
+// For the report of an exception that has methods of its own. It keeps what it
+// has seen: `getCause` can make an exception that nothing else holds, and one
+// made after that would get its address. The program ends with the report.
+int32_t zjar_seen(struct throwable *exception) {
+    static struct throwable **seen;
     static size_t count;
     for (size_t i = 0; i < count; i++) {
         if (seen[i] == exception) return 1;
     }
-    const struct throwable **more = realloc(seen, (count + 1) * sizeof *seen);
+    struct throwable **more = realloc(seen, (count + 1) * sizeof *seen);
     if (more == NULL) abort();
     seen = more;
+    exception->object.count++;
     seen[count++] = exception;
     return 0;
 }
 
-struct array *zjar_caption(const struct array *string, int32_t circular) {
+struct array *zjar_report_line(const struct array *prefix, const struct array *caption, const struct array *string, int32_t circular) {
     struct text text = {0};
-    put_text(&text, circular ? "Caused by: [CIRCULAR REFERENCE: " : "Caused by: ");
+    put_string(&text, prefix);
+    put_string(&text, caption);
+    if (circular) put_text(&text, "[CIRCULAR REFERENCE: ");
     if (string == NULL) put_text(&text, "null"); else put_string(&text, string);
     if (circular) put_text(&text, "]");
     return string_of(&text);

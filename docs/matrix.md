@@ -80,7 +80,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
 | Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 25 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
-| Suppressed exceptions, stack traces, `initCause` | unsupported | `try` with resources needs `addSuppressed` |
+| Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
+| Stack traces | unsupported | `getStackTrace`, `printStackTrace` |
 | Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |

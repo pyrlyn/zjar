@@ -507,6 +507,13 @@ const Plan = struct {
         return known.value_ptr.*;
     }
 
+    /// The report of the runtime calls nothing of the program, and knows only
+    /// causes that end.
+    fn addReport(p: *Plan, world: *const Classes) !void {
+        p.catches = true;
+        p.report = try p.addMethod(findMethod(world, world.find(library.throwable).?, library.report, "(Ljava/lang/Throwable;)V").?);
+    }
+
     fn addField(p: *Plan, world: *const Classes, at: FieldAt) !usize {
         const known = try p.field_at.getOrPut(p.arena, at);
         if (!known.found_existing) {
@@ -801,6 +808,7 @@ fn loadInner(
             .insts = insts,
             .native = native,
         });
+        if (loaded[job.class_index].library and library.linksLate(loaded[job.class_index].cf.methods[job.method_index].name)) try plan.addReport(&world);
         for (insts) |*in| {
             if (in.handlers.len != 0) plan.catches = true;
             for (in.handlers) |handler| {
@@ -1041,12 +1049,8 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         if (class.library or !isSubclass(world, i, throwable)) continue;
         for (class.cf.methods) |m| {
             if (m.access_flags & (classfile.acc.static | classfile.acc.private) != 0) continue;
-            if (library.isFinal(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
             if (library.isTrace(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.UnsupportedThrowableMethod);
-            if (library.isInReport(m.name, m.descriptor)) {
-                plan.catches = true;
-                plan.report = try plan.addMethod(findMethod(world, throwable, library.report, "(Ljava/lang/Throwable;)V").?);
-            }
+            if (library.isInReport(m.name, m.descriptor)) try plan.addReport(world);
         }
     }
 }
@@ -1281,8 +1285,8 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     var graph: Graph = .{ .world = world };
     try graph.edges.appendNTimes(arena, .empty, graph.arrays() + plan.arrays.items.len);
     const throwable = world.find(library.throwable).?;
-    const gives_cause = for (world.list[throwable].cf.methods, 0..) |*method, i| {
-        if (library.setsCause(method.name, method.descriptor) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
+    const links = for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (library.links(method.name) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
     } else false;
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
@@ -1293,7 +1297,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
             if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
             if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
-            if (ty == throwable and gives_cause) try graph.connect(i, n + throwable);
+            if (ty == throwable and links) try graph.connect(i, n + throwable);
             for (0..world.list[ty].cf.fields.len) |field| {
                 if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
             }
