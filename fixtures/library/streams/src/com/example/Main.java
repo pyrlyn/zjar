@@ -403,6 +403,8 @@ public final class Main {
     }
 
     public static void main(String[] args) throws IOException {
+        // The input is empty. So much does not go through the buffer.
+        System.out.println(System.in.read(new byte[8192]) + " " + System.in.read(new byte[9000], 3, 8500) + " " + System.in.read());
         byte[] bytes = new byte[70];
         for (int i = 0; i < bytes.length; i++) {
             bytes[i] = (byte) (i * 5);
