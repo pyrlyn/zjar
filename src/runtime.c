@@ -2445,7 +2445,7 @@ struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t cou
 
 // Puts the bytes of a character, and counts them. A half of a surrogate pair
 // gives what stands for a character that the charset does not have.
-static int put_character(unsigned char put[4], uint32_t character, enum charset charset) {
+static int encode_character(unsigned char put[4], uint32_t character, enum charset charset) {
     if ((character & 0xFFFFF800) == 0xD800) character = charset > utf_8 ? 0xFFFD : '?';
     if (charset == utf_8) return put_utf_8(put, character);
     if (charset < utf_8) {
@@ -2474,7 +2474,7 @@ static int64_t encode(const struct array *string, enum charset charset, unsigned
         uint32_t character = units[i];
         unsigned char put[4];
         if ((character & 0xFC00) == 0xD800 && i + 1 < string->length && (units[i + 1] & 0xFC00) == 0xDC00) character = pair_of(character, units[++i]);
-        int count = put_character(put, character, charset);
+        int count = encode_character(put, character, charset);
         if (bytes != NULL) memcpy(bytes + size, put, (size_t)count);
         size += count;
     }
@@ -2522,7 +2522,7 @@ int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t t
             if (!alone) character = pair_of(character, units[after++]);
         }
         unsigned char put[4];
-        int count = put_character(put, character, now);
+        int count = encode_character(put, character, now);
         if (count > end - at) break;
         memcpy(out + at, put, (size_t)count);
         at += count;

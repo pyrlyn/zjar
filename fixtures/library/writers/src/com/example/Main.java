@@ -44,5 +44,6 @@ public final class Main {
         Writers.run();
         PrintWriters.run();
         PrintStreams.run();
+        Halves.run();
     }
 }
