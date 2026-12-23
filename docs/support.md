@@ -47,7 +47,7 @@ The entry point is the `main` that `java -jar` runs: the public `main(String[])`
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
+Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ### Class-file versions
 
@@ -883,7 +883,7 @@ The tests are the library fixtures `format` for each conversion and each kind of
 
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
-- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
@@ -909,10 +909,18 @@ If a class that the program uses overrides one of the methods that the report ca
 These are refused:
 
 - Every other method and constructor of the exception classes (`UnsupportedInvoke`).
-- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`: when no memory is left the native program prints it and ends. A handler for `VirtualMachineError`, `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
 
 There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+
+### Stack overflow
+
+Recursion that never ends throws a `StackOverflowError` that a program can catch, as in Java (JVMS 2.5.2). Each method that can call itself, directly or through others, compares the stack pointer with a limit before its first instruction. The stack has 16 MB, whatever `ulimit -s` says, and the last one is for the methods that do not compare and for the functions of the runtime. How deep a program gets depends on the size of its frames, so it differs from the JVM, as it does between two JVMs. The trace starts at the call that did not fit, as in Java code that HotSpot has compiled. In interpreted code HotSpot puts the method that was called first.
+
+On Apple silicon at `--opt speed`, `fib(43)`, which does nothing but call itself, took 4 to 14 % longer with the comparison, and adding up a tree of two million objects took as long as before.
+
+The tests are the fixtures [stack-overflow](../fixtures/exceptions/stack-overflow/src/com/example/Main.java) and its namesake among the [failing programs](../fixtures/throws/).
 
 ### Stack traces
 

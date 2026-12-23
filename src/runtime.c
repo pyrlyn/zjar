@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -843,6 +844,7 @@ enum thrown {
     class_cast,
     negative_size,
     monitor_state,
+    stack_overflow,
     initializer,
     no_class,
 };
@@ -1277,6 +1279,10 @@ void zjar_unlock(struct object *object) {
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;
     return (struct throwable *)zjar_new_object(zjar_thrown_types[monitor_state]);
+}
+
+struct throwable *zjar_throw_too_deep(void) {
+    return made(stack_overflow, NULL);
 }
 
 struct throwable *zjar_throw_store(const struct object *object) {
@@ -3207,11 +3213,20 @@ int64_t zjar_time(void) {
 
 extern void zjar_entry(void);
 
+// A method that can call itself throws when the stack pointer is below this.
+// The rest is for the functions that do not look, as those that make and print
+// the exception. The stack has 16 MB, which the linker of Zig writes into the
+// program, whatever `ulimit -s` says.
+uintptr_t zjar_stack_limit;
+enum { stack_reserve = 1 << 20 };
+
 int main(int argc, char **argv) {
     argument_count = argc;
     arguments = argv;
     // As in Java, text that nobody reads does not end the program.
     signal(SIGPIPE, SIG_IGN);
+    pthread_t self = pthread_self();
+    zjar_stack_limit = (uintptr_t)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self) + stack_reserve;
     zjar_entry();
 #ifdef ZJAR_REPORT_LEAKS
     report_leaks();

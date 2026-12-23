@@ -105,7 +105,7 @@ The JAR must have a `Main-Class` (or be given `--main-class`), contain only clas
 supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
 
 The compiled program differs from the JVM in three documented ways: it reads and writes
-strings as UTF-8 whatever the locale, neither a stack overflow nor a lack of memory can be caught, and stack
+strings as UTF-8 whatever the locale, a lack of memory cannot be caught, and stack
 traces leave out the methods of `java.base`.
 
 ## Exit codes

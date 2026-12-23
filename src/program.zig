@@ -98,6 +98,8 @@ pub const VerifiedMethod = struct {
     direct: ?library.Native = null,
     /// Is `library.constants_of`, which llvm_emit.zig writes.
     constants: bool = false,
+    /// Whether it can run again before it returns.
+    recursive: bool = false,
     /// Null if stack traces leave the method out.
     trace: ?Trace = null,
 
@@ -1103,6 +1105,7 @@ fn loadInner(
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
     }
+    try markRecursive(arena, methods.items, plan.called.items);
     var array_table: []const ?usize = &.{};
     const selectors = try plan.selectors(&world, &array_table);
     for (plan.classes.items) |*class| class.object = plan.class_objects.getIndex(class.name);
@@ -1573,6 +1576,27 @@ fn wraps(world: *const Classes, class: usize, cause: usize) bool {
     const initializer = world.find(library.Thrown.initializer.className()) orelse return false;
     if (world.find(library.Thrown.no_class.className())) |no_class| if (isSubclass(world, class, no_class)) return cause == initializer;
     return isSubclass(world, class, initializer) and !isSubclass(world, cause, world.find("java/lang/Error").?);
+}
+
+/// Finds the methods that can call themselves, directly or not. A static
+/// initializer runs once, so what it calls repeats nothing.
+fn markRecursive(arena: Allocator, methods: []VerifiedMethod, called: []const Called) !void {
+    const edges = try arena.alloc(std.ArrayList(usize), methods.len);
+    @memset(edges, .empty);
+    for (methods, edges) |method, *to| for (method.insts) |in| switch (in.op) {
+        .call => |call| switch (call.target) {
+            .method => |target| try to.append(arena, target),
+            .selector => |selector| for (called[selector].versions.items) |version| try to.append(arena, version.func.?),
+        },
+        else => {},
+    };
+    const component = try components(arena, edges);
+    const sizes = try arena.alloc(usize, methods.len);
+    @memset(sizes, 0);
+    for (component) |in| sizes[in] += 1;
+    for (methods, component, edges, 0..) |*method, in, to, i| {
+        method.recursive = sizes[in] > 1 or std.mem.findScalar(usize, to.items, i) != null;
+    }
 }
 
 /// How many fields of a possible cycle the message lists.
@@ -2140,6 +2164,39 @@ test "only the library calls the helpers in the library" {
     const helper: bytecode.Call = .{ .class_name = stream, .method_name = "-standard", .descriptor = "(Z)L" ++ stream ++ ";", .how = .static, .interface = false };
     _ = try resolve(&world, world.find("java/lang/System").?, helper);
     try t.expectError(error.UnsupportedInvoke, resolve(&world, own, helper));
+}
+
+test "the methods that can call themselves" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Per method what it calls, and whether it can call itself.
+    const methods = [_]struct { []const bytecode.Call.Target, bool }{
+        .{ &.{ .{ .method = 1 }, .{ .method = 2 }, .{ .method = 4 }, .{ .selector = 1 } }, false },
+        .{ &.{ .{ .method = 6 }, .{ .method = 1 } }, true },
+        // Through each other.
+        .{ &.{.{ .method = 3 }}, true },
+        .{ &.{ .{ .method = 6 }, .{ .method = 2 } }, true },
+        // Through one of the methods that objects have.
+        .{ &.{.{ .selector = 0 }}, true },
+        .{ &.{.{ .method = 4 }}, true },
+        // Is called twice, by some that repeat.
+        .{ &.{}, false },
+        // Only an object has it.
+        .{ &.{.{ .selector = 1 }}, true },
+    };
+    var called: [2]Called = @splat(.{ .key = undefined, .from = undefined, .at = 0 });
+    try called[0].versions.appendSlice(a, &.{ .{ .class = 0, .func = 6 }, .{ .class = 1, .func = 5 } });
+    try called[1].versions.append(a, .{ .class = null, .func = 7 });
+    var verified: [methods.len]VerifiedMethod = undefined;
+    for (methods, &verified) |method, *out| {
+        const insts = try a.alloc(bytecode.Inst, method[0].len + 1);
+        for (method[0], insts[0..method[0].len], 0..) |target, *in, i| in.* = .{ .at = @intCast(i), .leader = i == 0, .op = .{ .call = .{ .class_name = "A", .method_name = "m", .descriptor = "()V", .how = .static, .target = target } } };
+        insts[method[0].len] = .{ .at = @intCast(method[0].len), .leader = method[0].len == 0, .op = .ret };
+        out.* = .{ .entry_name = "", .class_name = "A", .method_name = "m", .descriptor = "()V", .insts = insts };
+    }
+    try markRecursive(a, &verified, &called);
+    for (methods, verified) |method, out| try t.expectEqual(method[1], out.recursive);
 }
 
 test "an array that can hold itself is refused" {

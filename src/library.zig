@@ -112,7 +112,12 @@ pub const Native = struct {
     /// whether to throw what `zjar_throw_<throw>` makes. llvm_emit.zig defines
     /// the one and declares the other.
     fails: ?struct { check: []const u8, throw: []const u8 } = null,
+    /// The trace of what it throws starts at the caller of the method.
+    outside: bool = false,
 };
+
+/// Comes first in each method that can call itself, directly or not.
+pub const check_stack: Native = .{ .fails = .{ .check = "zjar_is_deep", .throw = "too_deep" }, .outside = true };
 
 /// `monitorenter` and `monitorexit`, for an object that is not null.
 pub const lock: Native = .{ .symbol = "zjar_lock", .in_ir = true };
@@ -1879,6 +1884,8 @@ const entries = [_]Entry{
     .{ .name = "java/util/NoSuchElementException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/Error", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/AssertionError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message_and_cause }, .methods = &assertion_methods },
+    .{ .name = "java/lang/VirtualMachineError", .super = "java/lang/Error", .constructors = four, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = "java/lang/StackOverflowError", .super = "java/lang/VirtualMachineError", .constructors = two },
     .{ .name = "java/lang/LinkageError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message, .message_and_cause } },
     .{ .name = "java/lang/IncompatibleClassChangeError", .super = "java/lang/LinkageError", .constructors = two },
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
@@ -1967,6 +1974,7 @@ pub const Thrown = enum {
     class_cast,
     negative_size,
     monitor_state,
+    stack_overflow,
     /// The last two only if the program can catch what an initializer throws.
     initializer,
     no_class,
@@ -1981,6 +1989,7 @@ pub const Thrown = enum {
             .class_cast => "java/lang/ClassCastException",
             .negative_size => "java/lang/NegativeArraySizeException",
             .monitor_state => "java/lang/IllegalMonitorStateException",
+            .stack_overflow => "java/lang/StackOverflowError",
             .initializer => "java/lang/ExceptionInInitializerError",
             .no_class => "java/lang/NoClassDefFoundError",
         };

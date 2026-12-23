@@ -80,6 +80,16 @@ const object_code =
     \\declare ptr @zjar_throw_at(i32, i32) nounwind cold
     \\declare ptr @zjar_throw_index(ptr, i32) nounwind cold
     \\declare ptr @zjar_throw_not_locked(ptr) nounwind cold
+    \\declare ptr @zjar_throw_too_deep() nounwind cold
+    \\@zjar_stack_limit = external global i64
+    \\declare i64 @llvm.read_register.i64(metadata)
+    \\!0 = !{!"sp"}
+    \\define internal i1 @zjar_is_deep() {
+    \\  %pointer = call i64 @llvm.read_register.i64(metadata !0)
+    \\  %limit = load i64, ptr @zjar_stack_limit
+    \\  %is = icmp ult i64 %pointer, %limit
+    \\  ret i1 %is
+    \\}
     \\declare ptr @zjar_throw_slice(i32, i32, i32) nounwind cold
     \\declare ptr @zjar_throw_copy(ptr, i32, ptr, i32, i32) nounwind cold
     \\declare ptr @zjar_throw_copy_start(ptr, i32, i32) nounwind cold
@@ -925,7 +935,7 @@ fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches:
                         try writeArgs(w, f, n.args, n.types, null);
                         try checks.fail();
                         try w.print("{s}(", .{fails.throw});
-                        try writeArgs(w, f, n.args, n.types, checks.record);
+                        try writeArgs(w, f, n.args, n.types, if (n.native.outside) .{} else checks.record);
                         try checks.pass(checks.of(ei).?);
                     }
                     const symbol = n.native.symbol orelse continue;
