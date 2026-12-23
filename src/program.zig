@@ -200,7 +200,7 @@ fn loadInner(
         return error.WrongClassName;
     }
 
-    const main_method = classfile.findMain(&loaded[entry_index].cf) catch |err| {
+    const main = findMain(&world, entry_index) catch |err| {
         try publish(gpa, diag, .{
             .entry = loaded[entry_index].entry_name,
             .class_name = loaded[entry_index].cf.thisName(),
@@ -209,11 +209,12 @@ fn loadInner(
         });
         return err;
     };
-    const main_index = methodIndex(&loaded[entry_index].cf, main_method.name, main_method.descriptor).?;
+    const main_class = &loaded[main.class_index];
+    const main_method = &main_class.cf.methods[main.method_index];
     if (main_method.code == null) {
         try publish(gpa, diag, .{
-            .entry = loaded[entry_index].entry_name,
-            .class_name = loaded[entry_index].cf.thisName(),
+            .entry = main_class.entry_name,
+            .class_name = main_class.cf.thisName(),
             .method_name = main_method.name,
             .method_descriptor = main_method.descriptor,
         });
@@ -221,7 +222,10 @@ fn loadInner(
     }
 
     var jobs: std.ArrayList(Job) = .empty;
-    try jobs.append(arena, .{ .class_index = entry_index, .method_index = main_index });
+    try jobs.append(arena, main);
+    // The launcher initializes the class it was given, also when that class
+    // inherits main.
+    try initialize(gpa, diag, &world, entry_index, std.math.maxInt(usize));
     var methods: std.ArrayList(VerifiedMethod) = .empty;
     var ji: usize = 0;
     while (ji < jobs.items.len) : (ji += 1) {
@@ -279,6 +283,24 @@ fn loadInner(
         }
     }
     return .{ .methods = methods.items, .skipped = false };
+}
+
+/// The `main` that the Java launcher runs for class `index`, its own or an
+/// inherited one.
+fn findMain(world: *const Classes, index: usize) classfile.MainError!Job {
+    var result: classfile.MainError = error.MainMethodNotFound;
+    var at = index;
+    for (0..world.list.len) |_| {
+        const cf = &world.list[at].cf;
+        if (classfile.findMain(cf)) |m| {
+            return .{ .class_index = at, .method_index = methodIndex(cf, m.name, m.descriptor).? };
+        } else |err| if (result == error.MainMethodNotFound) {
+            result = err;
+        }
+        if (!classfile.inheritsMain(cf)) break;
+        at = world.find(cf.superName() orelse break) orelse break;
+    }
+    return result;
 }
 
 /// Checks what the JVM runs when it initializes class `index` (JVMS 5.5):

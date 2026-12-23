@@ -2,7 +2,8 @@
 //!
 //! Follows the JAR File Specification: lines end in CRLF, LF or CR; a line
 //! that starts with a single space continues the previous header; the main
-//! section ends at the first blank line. Header names are compared
+//! section ends at the first blank line. A last line without a line end is
+//! ignored, as Java ignores it. Header names are compared
 //! case-insensitively. Duplicate names in the main section are refused rather
 //! than resolved by guessing which one wins.
 
@@ -12,6 +13,7 @@ pub const Error = error{
     InvalidHeader,
     InvalidHeaderName,
     ContinuationWithoutHeader,
+    UnterminatedContinuation,
     DuplicateHeader,
     InvalidUtf8,
     OutOfMemory,
@@ -61,12 +63,15 @@ const LineIter = struct {
     bytes: []const u8,
     pos: usize = 0,
     line_no: usize = 0,
+    /// Whether the last line returned had a line end.
+    terminated: bool = true,
 
     fn next(it: *LineIter) ?[]const u8 {
         if (it.pos >= it.bytes.len) return null;
         const start = it.pos;
         while (it.pos < it.bytes.len and it.bytes[it.pos] != '\r' and it.bytes[it.pos] != '\n') it.pos += 1;
         const line = it.bytes[start..it.pos];
+        it.terminated = it.pos < it.bytes.len;
         if (it.pos < it.bytes.len) {
             if (it.bytes[it.pos] == '\r' and it.pos + 1 < it.bytes.len and it.bytes[it.pos + 1] == '\n') it.pos += 1;
             it.pos += 1;
@@ -94,6 +99,11 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, err_line: ?*usize) Error
 
     while (it.next()) |line| {
         if (line.len == 0) break; // end of main section
+        if (!it.terminated) {
+            // Java 17 refuses the manifest only when the line continues another.
+            if (line[0] == ' ') return error.UnterminatedContinuation;
+            break;
+        }
         if (line[0] == ' ') {
             if (attrs.items.len == 0) return error.ContinuationWithoutHeader;
             try value.appendSlice(a, line[1..]);
@@ -126,14 +136,28 @@ test "CRLF manifest with folded Main-Class" {
     try t.expectEqual(@as(usize, 3), m.attributes.len);
 }
 
-test "LF and CR line endings, no trailing newline" {
-    var m1 = try parse(t.allocator, "Main-Class: A\nMulti-Release: true", null);
+test "LF and CR line endings" {
+    var m1 = try parse(t.allocator, "Main-Class: A\nMulti-Release: true\n", null);
     defer m1.deinit();
     try t.expectEqualStrings("true", m1.get("Multi-Release").?);
     var m2 = try parse(t.allocator, "Main-Class: A\rClass-Path: lib/x.jar\r", null);
     defer m2.deinit();
     try t.expectEqualStrings("lib/x.jar", m2.get("class-path").?);
     try t.expectEqualStrings("A", m2.get("Main-Class").?);
+}
+
+test "a last line without a line end is ignored" {
+    var m = try parse(t.allocator, "Created-By: x\nMain-Class: A", null);
+    defer m.deinit();
+    try t.expectEqualStrings("x", m.get("Created-By").?);
+    try t.expect(m.mainClass() == null);
+    var line: usize = 0;
+    try t.expectError(error.UnterminatedContinuation, parse(t.allocator, "Main-Class: A\n B", &line));
+    try t.expectEqual(@as(usize, 2), line);
+    // Only the main section counts.
+    var sections = try parse(t.allocator, "Main-Class: A\n\nName: x\n y", null);
+    defer sections.deinit();
+    try t.expectEqualStrings("A", sections.mainClass().?);
 }
 
 test "Main-Class is trimmed as the Java launcher trims it" {

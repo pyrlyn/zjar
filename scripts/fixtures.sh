@@ -240,6 +240,9 @@ check_fixture() {
     suite=$(basename "$(dirname "$dir")")
     work="$out/$suite/$name"
     context="method=main instruction=invokestatic"
+    # The class that declares main, when Main inherits it.
+    entry=com/example/Main
+    if [ -f "$dir/entry.txt" ]; then entry=$(cat "$dir/entry.txt"); fi
     exception=
     if [ -f "$dir/expected.exception" ]; then
         exception=$(cat "$dir/expected.exception")
@@ -288,9 +291,9 @@ check_fixture() {
         || fail "$suite/$name: zjar inspect failed: $(cat "$work/inspect.stderr")"
     grep -qx 'main-class: com.example.Main' "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report the main class"
-    grep -qxF 'entry-point: com/example/Main.main([Ljava/lang/String;)V' "$work/inspect.stdout" \
+    grep -qxF "entry-point: $entry.main([Ljava/lang/String;)V" "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not report the entry point"
-    grep -qxF '  com/example/Main.main([Ljava/lang/String;)V' "$work/inspect.stdout" \
+    grep -qxF "  $entry.main([Ljava/lang/String;)V" "$work/inspect.stdout" \
         || fail "$suite/$name: inspect did not reach main: $(sed -n '/^reachable:/,/^methods:/p' "$work/inspect.stdout")"
     if [ "$name" = loop-branch-call ]; then
         for method in 'com/example/Util.isEven(I)Z' 'com/example/Util.square(I)I' 'com/example/Util.factorial(I)I'; do
@@ -446,7 +449,7 @@ grep -qF 'bad-class.jar!/com/example/Main.class: class-file offset ' "$neg/stder
     || fail "truncated class error does not name the entry and offset: $(cat "$neg/stderr")"
 
 # An invalid --main-class value is a command-line error.
-expect_failure 1 inspect "$first_jar" --main-class com/example/Main
+expect_failure 1 inspect "$first_jar" --main-class com..example.Main
 grep -q BadMainClassName "$neg/stderr" || fail "bad --main-class not reported: $(cat "$neg/stderr")"
 echo "fixtures: ok: negative CLI checks"
 
@@ -476,7 +479,7 @@ refuse_build 2 missing-class "$first_jar" 'com/example/Gone.class: com.example.G
     --main-class com.example.Gone
 refuse_build 1 missing-archive "$neg/missing.jar" 'I/O error: cannot read archive: FileNotFound'
 
-refuse_build 1 bad-override "$first_jar" 'BadMainClassName' --main-class com/example/Main
+refuse_build 1 bad-override "$first_jar" 'BadMainClassName' --main-class com..example.Main
 
 # Make the pinned Zig fail in the child process without changing the installation.
 (
@@ -544,9 +547,31 @@ side_by_side check_refusal "$root"/fixtures/negative/*/
 echo "fixtures: ok: $count negative fixtures"
 
 # A malformed name from the manifest is an input error, unlike a bad CLI override.
-printf 'Main-Class: com/example/Main\n' >"$neg/manifest.txt"
+printf 'Main-Class: com..example.Main\n' >"$neg/manifest.txt"
 jar --create --file "$neg/bad-name.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
 refuse_build 2 bad-name "$neg/bad-name.jar" 'BadMainClassName'
+
+# `java -jar` takes a name with slashes too, and ignores a last line without a
+# line end. The jar tool rewrites manifests, so perl writes this entry.
+manifest_jar() {
+    perl -MIO::Compress::Zip=:all -e '
+        my ($out, $text, $class) = @ARGV;
+        open my $f, "<:raw", $class or die; local $/; my $bytes = <$f>;
+        my $z = IO::Compress::Zip->new($out, Name => "META-INF/MANIFEST.MF") or die;
+        $z->print($text); $z->newStream(Name => "com/example/Main.class") or die;
+        $z->print($bytes); $z->close or die;
+    ' "$neg/$1.jar" "$2" "$out/m1/entry-loop/classes/com/example/Main.class" || fail "$1: no jar"
+}
+slashes='Main-Class: com/example/Main
+'
+manifest_jar slashes "$slashes"
+bounded java -jar "$neg/slashes.jar" >"$neg/slashes.java" || fail "java refused slashes in Main-Class"
+bounded "$zjar" build "$neg/slashes.jar" -o "$neg/slashes" || fail "zjar refused slashes in Main-Class"
+sandboxed "$neg/slashes" | cmp -s "$neg/slashes.java" - || fail "slashes: native stdout differs from the JVM"
+manifest_jar no-line-end 'Main-Class: com.example.Main'
+if bounded java -jar "$neg/no-line-end.jar" >/dev/null 2>&1; then fail "java took a Main-Class without a line end"; fi
+refuse_build 2 no-line-end "$neg/no-line-end.jar" 'invalid entry point: MainClassMissing'
+echo "fixtures: ok: Main-Class as java -jar reads it"
 
 # The manifest is checked even when --main-class names the entry class.
 for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
