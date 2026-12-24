@@ -216,8 +216,9 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 - Describe CI workflows in CUE and generate the GitHub Actions YAML from it; check in CI that the committed YAML matches the CUE source.
 - Install Zig 0.17.1, the JDK and CUE through mise at the pinned versions. The AOT job uses `zig clang` and `zig cc` without a separate LLVM installation.
 - Run on GitHub-hosted runners. The first target is macOS arm64, so the milestone 1 job needs a macOS arm64 runner; add other hosts only when they are in scope.
-- Trigger CI on `pull_request` and `workflow_dispatch`, not on pushes to `main`.
-- Branch protection requires the GitHub Actions check `macOS arm64` to pass on a branch up to date with `main` before merging. This applies to administrators too. If `main` advances, update the PR branch and rerun the check.
+- Trigger CI on `pull_request` (opened, reopened or marked ready for review, never a draft) and `workflow_dispatch`, which a `/ci` comment on the pull request starts. Not on pushes to `main` or to the pull request.
+- Order: the check of the generated YAML on Linux, then the macOS job. A failed job stops the rest.
+- Branch protection requires the GitHub Actions check `macOS arm64` to pass on a branch up to date with `main` before merging. This applies to administrators too. If `main` advances, update the PR branch and rerun the check with `/ci`.
 - Do not add security-scan workflows.
 - CI builds the compiler and fixture JARs from source, runs unit, differential, negative and a bounded fuzz smoke run, performs the binary checks, and records the commit SHA, target, installed toolchain versions and which coverage ran. Platform skips are reported by name, not counted as passes.
 
