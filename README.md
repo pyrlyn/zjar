@@ -51,7 +51,7 @@ See [CLI exit codes](docs/support.md#cli-exit-codes) for examples. These codes a
 
 ## Build and test
 
-[mise.toml](mise.toml) pins Zig 0.17.1, Temurin JDK 17 (fixtures and oracle only) and CUE (CI generation).
+[mise.toml](mise.toml) pins Zig 0.17.1, Temurin JDK 17 (fixtures and oracle, and later [the library JAR](plan.md#35-java-class-library-and-launcher); neither `zig build` nor a compiled program needs it) and CUE (CI generation).
 
 AOT builds need no separate LLVM installation. `zjar build` uses the same Zig 0.17.1 executable that built zjar. `zig clang` compiles textual LLVM IR into an arm64 object. `zig cc` compiles the C entry shim and links the Mach-O executable.
 
