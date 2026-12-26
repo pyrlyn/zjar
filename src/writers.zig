@@ -51,9 +51,9 @@ const encoding: Entry = .{
     .super = streams.writer_name,
     // Up to where a write that failed has left room, the first half of a
     // surrogate pair that waits for the other or 0, and the charset, which
-    // changes with the mark for the order of the bytes. There are no bytes after
-    // `close`.
-    .fields = &.{ coded_to, bytes, at, limit, high, charset },
+    // changes with the mark for the order of the bytes, and the one that the
+    // program chose. There are no bytes after `close`.
+    .fields = &.{ coded_to, bytes, at, limit, high, charset, chosen },
     .methods = methods: {
         const its = Of(encoding_name);
         const load = its.load;
@@ -67,8 +67,14 @@ const encoding: Entry = .{
                 a(0),  a(1),                              special(streams.writer_name, "<init>", "(Ljava/lang/Object;)V"),
                 a(2),  @as(Op, .{ .string = "charset" }), there,
                 pop,   set(coded_to, a(1)),               set(charset, [_]Op{ a(2), kind }),
-                start, @"return",
+                start, set(chosen, load(charset)),        @"return",
             })),
+            code("<init>", "(" ++ O ++ S ++ ")V", flat(.{
+                a(1),                          static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), pop,
+                a(0),                          a(1),                                                                                    a(2),
+                library.charsetOf("ofStream"), special(encoding_name, "<init>", "(" ++ O ++ C ++ ")V"),                                 @"return",
+            })),
+            code("getEncoding", "()" ++ S, flat(.{ load(bytes), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(chosen), library.old_name, areturn })),
             // Of a `PrintStream`, which encodes for itself.
             private("<init>", "(" ++ C ++ "Z)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(charset, [_]Op{ a(1), kind }), start, @"return" })),
             code("-to", "()" ++ O, flat(.{ load(coded_to), areturn })),
@@ -134,6 +140,7 @@ const at = library.hidden("-at", "I");
 const limit = library.hidden("-limit", "I");
 const high = library.hidden("-high", "I");
 const charset = library.hidden("-charset", "I");
+const chosen = library.hidden("-chosen", "I");
 const kind = virtual("java/nio/charset/Charset", "-kind", "()I");
 const some = static(encoding_name, "-some", "([CII[BIIIIZ)J");
 const close_after = static(encoding_name, "-close", "(" ++ throwable ++ "Ljava/io/Closeable;)V");
@@ -447,6 +454,11 @@ pub const print_stream: Entry = .{
         var methods: []const Method = &([_]Method{
             code("<init>", "(" ++ O ++ ")V", &.{ a(0), a(1), iconst_0, special(stream_name, "<init>", "(" ++ O ++ "Z)V"), @"return" }),
             code("<init>", "(" ++ O ++ "Z)V", &.{ a(0), a(1), i(2), utf_8, special(stream_name, "<init>", all), @"return" }),
+            code("<init>", "(" ++ O ++ "Z" ++ S ++ ")V", flat(.{
+                a(1),                          @as(Op, .{ .string = "Null output stream" }), there,     pop,
+                a(0),                          a(1),                                         i(2),      a(3),
+                library.charsetOf("ofStream"), special(stream_name, "<init>", all),          @"return",
+            })),
             code("<init>", all, flat(.{
                 a(3),                                                     @as(Op, .{ .string = "charset" }),                                                 there,                                            pop,
                 a(1),                                                     @as(Op, .{ .string = "Null output stream" }),                                      there,                                            pop,

@@ -97,7 +97,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
 | `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are refused when the program runs |
-| Charsets by name | unsupported | plan.md section 3.3 |
+| `Charset.forName`, `isSupported`, `aliases`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. Six charsets. The other 167 of Java are refused when the program runs |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
@@ -118,7 +118,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
-| `Scanner` | tested | [[support#Scanner]]. No files, no charsets by name, and no groups after a number |
+| `Scanner` | tested | [[support#Scanner]]. No files, and no groups after a number |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |

@@ -54,6 +54,10 @@ const entry: Entry = .{
         code("<init>", "(" ++ A ++ L ++ ")V", flat(.{ a(0), object_init, set(in_locale, a(2)), a(1), branch(ifnonnull, 0), set(to, new(builder, "()V", &.{})), @"return", target(0), set(to, a(1)), @"return" })),
         code("<init>", "(Ljava/io/PrintStream;)V", &.{ a(0), a(1), static("java/util/Objects", "requireNonNull", "(" ++ Object ++ ")" ++ Object), as("java/lang/Appendable"), root, first, @"return" }),
         code("<init>", "(" ++ O ++ ")V", &.{ a(0), a(1), utf_8, root, special(formatter, "<init>", "(" ++ O ++ C ++ L ++ ")V"), @"return" }),
+        code("<init>", "(" ++ O ++ S ++ ")V", &.{ a(0), a(1), a(2), root, special(formatter, "<init>", "(" ++ O ++ S ++ L ++ ")V"), @"return" }),
+        code("<init>", "(" ++ O ++ S ++ L ++ ")V", flat(.{
+            a(0), new("java/io/BufferedWriter", "(Ljava/io/Writer;)V", new("java/io/OutputStreamWriter", "(" ++ O ++ S ++ ")V", &.{ a(1), a(2) })), a(3), first, @"return",
+        })),
         code("<init>", "(" ++ O ++ C ++ L ++ ")V", flat(.{
             a(0), new("java/io/BufferedWriter", "(Ljava/io/Writer;)V", new("java/io/OutputStreamWriter", "(" ++ O ++ C ++ ")V", &.{ a(1), a(2) })), a(3), first, @"return",
         })),

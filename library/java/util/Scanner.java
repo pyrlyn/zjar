@@ -9,6 +9,8 @@ import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.UnsupportedCharsetException;
 import java.util.function.Consumer;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
@@ -92,6 +94,19 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner(InputStream source) {
         this(new InputStreamReader(source));
+    }
+
+    public Scanner(InputStream source, String charsetName) {
+        this(source, named(charsetName));
+    }
+
+    private static Charset named(String charsetName) {
+        Objects.requireNonNull(charsetName, "charsetName");
+        try {
+            return Charset.forName(charsetName);
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
+            throw new IllegalArgumentException(e);
+        }
     }
 
     public Scanner(InputStream source, Charset charset) {

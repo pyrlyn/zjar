@@ -868,7 +868,7 @@ Every other method and constructor of `String` is refused (`UnsupportedInvoke`),
 
 `java/util/regex/Pattern`, `Matcher`, `MatchResult` and `PatternSyntaxException` have all their methods of Java 17. `matches`, `split`, `replaceAll` and `replaceFirst` of `String` use them, with any pattern. They are written in Java ([[Build#Library JAR]]), by zjar's own code: a pattern becomes a list of instructions, and a match keeps the places to go back to in an array. JVMS does not describe them, so the tests compare with Java 17: which patterns are right, the description and the index of an error, the matches and their groups, `hitEnd` and `requireEnd`, and which characters are in the classes with a name.
 
-These are refused with an `UnsupportedOperationException` when the program compiles the pattern: `\X`, `\b{g}`, `\N{...}` and the flag `CANON_EQ`.
+These are refused with an `UnsupportedOperationException` when the program compiles the pattern: `\X`, `\b{g}`, `\N{...}` and the flag `CANON_EQ`. The fixture [`limits`](../fixtures/limits/src/com/example/Main.java) has them.
 
 These things differ from Java:
 
@@ -890,7 +890,11 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 `java/nio/charset/Charset` has `name`, `displayName`, `toString`, `hashCode`, `equals`, `compareTo`, `canEncode`, `isRegistered` and `defaultCharset`.
 
-A charset with a name that is known only when the program runs is refused (`UnsupportedInvoke`), also `UTF-8`: `Charset.forName`, `getBytes(String)` and `new String(byte[], String)`. Java has many more charsets, and zjar could not tell a name that Java lacks from one that only zjar lacks. Encoders, decoders and buffers are refused too.
+`Charset.forName`, `isSupported`, `aliases` and `contains` find and compare the six charsets by the names and aliases that Java has, in upper or lower case. So do `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner` with a name. A name that Java does not have gives the exception of Java.
+
+Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Encoders, decoders, buffers and `availableCharsets` are refused when it is compiled.
+
+The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset-names` and [`limits`](../fixtures/limits/src/com/example/Main.java), which has what is refused at run time, and the refusals `charset-*`.
 
 #### StringBuilder
 
@@ -955,7 +959,7 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 
 These are refused:
 
-- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with the name of a charset or a number (`UnsupportedInvoke`). `toString(Charset)` works for [the six charsets](#bytes-and-charsets).
+- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
 - Every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from [readers](#readers) and [writers](#writers-and-print-streams).
 
 The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
@@ -971,7 +975,6 @@ The tests are the library fixtures `streams`, `stream-sequences`, `writers` and 
 These are refused:
 
 - Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` has no method, so a program can name the type but not read from it.
-- `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
 - `Reader.nullReader` and `Writer.nullWriter`.
 
@@ -983,7 +986,7 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 These are refused:
 
-- The constructors for a `File`, a `Path` or a channel, and those that name a charset with a `String` (`UnsupportedInvoke`). `new Scanner(in, StandardCharsets.UTF_8)` works.
+- The constructors for a `File`, a `Path` or a channel (`UnsupportedInvoke`).
 
 These things differ from Java:
 
@@ -994,7 +997,7 @@ These things differ from Java:
 
 To read 300,000 numbers of up to six digits with `nextInt` takes about 0.16 s, twice as long as in Java. `BufferedReader` is faster in both.
 
-The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 14 calls) and `scanner-input` in [fixtures/library](../fixtures/library/), and the refusal `scanner-charset-name`.
+The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 14 calls) and `scanner-input` in [fixtures/library](../fixtures/library/).
 
 #### Writers and print streams
 
@@ -1006,7 +1009,7 @@ A writer or stream that nobody flushes loses what it still has at the end of the
 
 These are refused:
 
-- The constructors with the name of a file or of a charset, or with a `File`, and `getEncoding` (`UnsupportedInvoke`).
+- The constructors with the name of a file or with a `File` (`UnsupportedInvoke`).
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
 The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
@@ -1019,7 +1022,7 @@ Numbers have the digits of Java 17, which are not always those of the exact valu
 
 - `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
 - A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
-- `new Formatter` with the name of a file or of a charset, or with a `File`, is refused (`UnsupportedInvoke`).
+- `new Formatter` with the name of a file or with a `File` is refused (`UnsupportedInvoke`).
 
 The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls, and the refusal `formatter-file`.
 

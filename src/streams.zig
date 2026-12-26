@@ -399,6 +399,7 @@ const to_bytes: Entry = .{
             code("toByteArray", "()[B", flat(.{ load(buf), load(count), copy_of, areturn })),
             code("size", "()I", flat(.{ load(count), ireturn })),
             code("toString", "()" ++ S, flat(.{ new(library.string, "([BII)V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count))), areturn })),
+            code("toString", "(" ++ S ++ ")" ++ S, flat(.{ new(library.string, "([BII" ++ S ++ ")V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count) ++ [_]Op{a(1)})), areturn })),
             code("toString", "(Ljava/nio/charset/Charset;)" ++ S, flat(.{ new(library.string, "([BIILjava/nio/charset/Charset;)V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count) ++ [_]Op{a(1)})), areturn })),
             code("close", "()V", &.{@"return"}),
         };
@@ -583,6 +584,12 @@ const decoding: Entry = .{
                 a(0),             a(2),      virtual("java/nio/charset/Charset", "-kind", "()I"),     store(coded), a(0),                 load(coded),
                 store(coded_now), @"return",
             }) } },
+            code("<init>", "(" ++ I ++ S ++ ")V", flat(.{
+                a(1),                          static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), pop,
+                a(0),                          a(1),                                                                                    a(2),
+                library.charsetOf("ofStream"), special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"),                                 @"return",
+            })),
+            code("getEncoding", "()" ++ S, flat(.{ load(from), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(coded), library.old_name, areturn })),
             private("-open", "()V", flat(.{ load(from), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
             // Two characters, as in Java, because a pair must fit.
             with(&.{ "[C", "I" }, code("read", "()I", flat(.{

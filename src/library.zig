@@ -488,7 +488,13 @@ const search_methods = [_]Method{
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_3, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), iload_1, iload_2 } ++
         need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, aload_3, kind_of, decoded, areturn } } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
+        [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/lang/String;)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, iload_1, iload_2, aload_3, charsetOf("ofText"), static(make_string, "([BIILjava/nio/charset/Charset;)Ljava/lang/String;"), areturn,
+    } } },
     .{ .name = "getBytes", .descriptor = "()[B", .body = .{ .code = &.{ aload_0, bipush, utf_8, encoded, areturn } } },
+    .{ .name = "getBytes", .descriptor = "(Ljava/lang/String;)[B", .body = .{ .code = &.{ aload_0, aload_1, charsetOf("ofText"), kind_of, encoded, areturn } } },
     .{ .name = "getBytes", .descriptor = "(Ljava/nio/charset/Charset;)[B", .body = .{ .code = [_]Op{ aload_1, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), aload_0, aload_1, kind_of, encoded, areturn } } },
     helper("-decoded", "([BIII)Ljava/lang/String;", .{ .symbol = "zjar_decode" }),
@@ -1617,12 +1623,23 @@ fn charsetNamed(name: []const u8) classfile.Field {
     return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "Ljava/nio/charset/Charset;", .attributes = &.{} };
 }
 
-/// Java knows many more charsets by name, so nothing here finds one by name.
+/// Finds a charset by its name, or fails.
+pub fn charsetOf(comptime method: []const u8) Op {
+    return staticOf(charset_names, method, "(Ljava/lang/String;)Ljava/nio/charset/Charset;");
+}
+/// The old name of a charset, which `getEncoding` gives.
+pub const old_name: Op = staticOf(charset_names, "oldName", "(I)Ljava/lang/String;");
+const charset_names = "java/nio/charset/CharsetNames";
+
 const charset_methods = [_]Method{
     .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, charset_name), aload_0, iload_2, field(0xb5, charset_kind), @"return" } } },
     .{ .name = "-kind", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), ireturn } } },
     // The strings of zjar programs are UTF-8 everywhere.
     .{ .flags = acc.public | acc.static, .name = "defaultCharset", .descriptor = "()Ljava/nio/charset/Charset;", .body = .{ .code = &.{ .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = "Ljava/nio/charset/Charset;" } }, areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "forName", .descriptor = "(Ljava/lang/String;)Ljava/nio/charset/Charset;", .body = .{ .code = &.{ aload_0, charsetOf("forName"), areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "isSupported", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &.{ aload_0, staticOf(charset_names, "isSupported", "(Ljava/lang/String;)Z"), ireturn } } },
+    .{ .name = "contains", .descriptor = "(Ljava/nio/charset/Charset;)Z", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), aload_1, staticOf(charset_names, "contains", "(ILjava/nio/charset/Charset;)Z"), ireturn } } },
+    .{ .flags = acc.public | acc.final, .name = "aliases", .descriptor = "()Ljava/util/Set;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), staticOf(charset_names, "aliases", "(I)Ljava/util/Set;"), areturn } } },
     .{ .name = "name", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "displayName", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },

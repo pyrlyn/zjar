@@ -15,6 +15,11 @@ cmp "$work/Scripts.java" library/java/util/regex/Scripts.java || {
     echo "library: library/java/util/regex/Scripts.java is not what scripts/PatternTables.java prints" >&2
     exit 1
 }
+java scripts/CharsetNames.java >"$work/OtherCharsets.java"
+cmp "$work/OtherCharsets.java" library/java/nio/charset/OtherCharsets.java || {
+    echo "library: library/java/nio/charset/OtherCharsets.java is not what scripts/CharsetNames.java prints" >&2
+    exit 1
+}
 find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # The names of variables are in the messages of a NullPointerException.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"

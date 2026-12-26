@@ -528,6 +528,19 @@ for dir in "$root"/fixtures/ownership/*/; do
 done
 echo "fixtures: ok: wrong answers in an ownership file show"
 
+# What zjar refuses only when the program runs. All of it works in Java.
+limits="$out/limits"
+fixture_jar "$root/fixtures/limits" "$limits" limits
+bounded java -jar "$limits/limits.jar" >"$limits/oracle.stdout" || fail "limits: Java exited $?"
+if grep -v ' works$' "$limits/oracle.stdout"; then fail "limits: Java refuses it too"; fi
+for opt in none speed; do
+    bounded "$zjar" build "$limits/limits.jar" -o "$limits/$opt" --opt "$opt" || fail "limits: zjar build --opt $opt failed"
+    sandboxed "$limits/$opt" >"$limits/$opt.stdout" 2>"$limits/$opt.stderr" || fail "limits: native exit $? (--opt $opt)"
+    cmp "$root/fixtures/limits/native.stdout" "$limits/$opt.stdout" || fail "limits: another answer (--opt $opt)"
+    [ ! -s "$limits/$opt.stderr" ] || fail "limits: $(cat "$limits/$opt.stderr")"
+done
+echo "fixtures: ok: what is refused at run time says so"
+
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"
 mkdir -p "$neg"
