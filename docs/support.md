@@ -900,7 +900,7 @@ These things differ from Java:
 
 A program that uses a pattern is about 400 KB larger, because of the names and tables for the characters of Unicode. A search takes up to 8 times as long as in Java after its compiler has worked on it, and to compile a short pattern takes about a microsecond.
 
-The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matching`, `regex-methods`, `regex-edits` and `regex-classes` in [fixtures/library](../fixtures/library/).
+The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matching`, `regex-methods`, `regex-edits`, `regex-classes`, `regex-sets`, `regex-scripts` and `regex-more-scripts` in [fixtures/library](../fixtures/library/).
 
 #### Bytes and charsets
 
