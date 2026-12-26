@@ -119,11 +119,18 @@ pub const Native = struct {
 /// Comes first in each method that can call itself, directly or not.
 pub const check_stack: Native = .{ .fails = .{ .check = "zjar_is_deep", .throw = "too_deep" }, .outside = true };
 
+/// Lets another thread have its turn if one has waited for some time.
+pub const poll: Native = .{ .symbol = "zjar_poll", .in_ir = true };
+
 /// `monitorenter` and `monitorexit`, for an object that is not null.
+/// Before a `native` method that is `synchronized`: waits until no other thread
+/// has locked the object. The method itself cannot lose the turn.
+pub const await_unlocked: Native = .{ .symbol = "zjar_await_unlocked", .in_ir = true };
 pub const lock: Native = .{ .symbol = "zjar_lock", .in_ir = true };
 pub const unlock: Native = .{ .symbol = "zjar_unlock", .in_ir = true, .fails = .{ .check = "zjar_is_not_locked", .throw = "not_locked" } };
 
 pub const object = "java/lang/Object";
+pub const thread = "java/lang/Thread";
 pub const string = "java/lang/String";
 pub const print_stream = "java/io/PrintStream";
 
@@ -146,6 +153,11 @@ const object_methods = [_]Method{
         .{ .call = .{ .opcode = 0xb6, .name = "hashCode", .descriptor = "()I" } }, static("-text", "(Ljava/lang/Object;I)Ljava/lang/String;"),
         areturn,
     } } },
+    waits("notify", "()V", &.{ aload_0, iconst_0, staticOf(thread, "notifyFor", "(Ljava/lang/Object;Z)V") }),
+    waits("notifyAll", "()V", &.{ aload_0, iconst_1, staticOf(thread, "notifyFor", "(Ljava/lang/Object;Z)V") }),
+    waits("wait", "()V", &.{ aload_0, lconst_0, staticOf(thread, "waitOn", "(Ljava/lang/Object;J)V") }),
+    waits("wait", "(J)V", &.{ aload_0, lload_1, staticOf(thread, "waitOn", "(Ljava/lang/Object;J)V") }),
+    waits("wait", "(JI)V", &.{ aload_0, lload_1, iload_3, staticOf(thread, "waitOn", "(Ljava/lang/Object;JI)V") }),
     helper("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z", .{ .symbol = "zjar_same" }),
     helper("-hash", "(Ljava/lang/Object;)I", .{ .symbol = "zjar_identity_hash" }),
     helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = clone_symbol }),
@@ -153,6 +165,9 @@ const object_methods = [_]Method{
     .{ .flags = acc.public | acc.final, .name = "getClass", .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{ aload_0, static(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;"), areturn } }, .direct = class_of_object },
     helper(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;", class_of_object),
 };
+fn waits(comptime name: []const u8, comptime descriptor: []const u8, comptime code_of: []const Op) Method {
+    return .{ .flags = acc.public | acc.final, .name = name, .descriptor = descriptor, .body = .{ .code = code_of ++ [_]Op{@"return"} } };
+}
 const class_of_object: Native = .{ .symbol = "zjar_class_of", .in_ir = true };
 
 pub const class = "java/lang/Class";
@@ -795,7 +810,7 @@ const system_methods = [_]Method{
     // For the library, of bytes and characters: construction.zig sees that
     // these copy no references.
     .{ .flags = acc.static, .name = "-copy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = copy_symbol, .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
-    .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .native = .{ .symbol = "zjar_exit" } } },
+    .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .code = &.{ iload_0, staticOf("java/lang/Shutdown", "exit", "(I)V"), @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "nanoTime", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_nano_time" } } },
     .{ .flags = acc.public | acc.static, .name = "currentTimeMillis", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_time" } } },
     .{ .flags = acc.public | acc.static, .name = "identityHashCode", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .native = .{ .symbol = "zjar_identity_hash" } } },
@@ -828,6 +843,24 @@ const path_calls = "java/nio/file/PathCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+    .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
+    .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
+    .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },
+    .{ thread, "turn", "()V", "zjar_thread_turn" },
+    .{ thread, "sleepFor", "(J)V", "zjar_thread_sleep" },
+    .{ thread, "park", "(J)V", "zjar_thread_park" },
+    .{ thread, "unpark", "(J)V", "zjar_thread_unpark" },
+    .{ thread, "interrupt", "(J)V", "zjar_thread_interrupt" },
+    .{ thread, "rename", "(JLjava/lang/String;)V", "zjar_thread_rename" },
+    .{ thread, "state", "(J)I", "zjar_thread_state" },
+    .{ thread, "everyone", "([Ljava/lang/Thread;)I", "zjar_thread_all" },
+    .{ thread, "trace", "(Ljava/lang/Throwable;J)V", "zjar_thread_trace" },
+    .{ thread, "waitForOthers", "()V", "zjar_thread_finish" },
+    .{ thread, "isLocked", "(Ljava/lang/Object;)Z", "zjar_thread_has_locked" },
+    .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },
+    .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
+    .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
     .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },
@@ -1042,6 +1075,7 @@ const ifnonnull = 0xc7;
 const aconst_null: Op = .{ .byte = 0x01 };
 const iconst_0: Op = .{ .byte = 0x03 };
 const iconst_1: Op = .{ .byte = 0x04 };
+const lconst_0: Op = .{ .byte = 0x09 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
 const lmul: Op = .{ .byte = 0x69 };
@@ -1987,6 +2021,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/ClassCastException", .super = "java/lang/RuntimeException", .constructors = two },
     .{ .name = "java/lang/IllegalArgumentException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/NumberFormatException", .super = "java/lang/IllegalArgumentException", .constructors = two },
+    .{ .name = "java/lang/IllegalThreadStateException", .super = "java/lang/IllegalArgumentException", .constructors = two },
     .{ .name = "java/lang/IllegalMonitorStateException", .super = "java/lang/RuntimeException", .constructors = two },
     .{ .name = "java/lang/IllegalStateException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/IndexOutOfBoundsException", .super = "java/lang/RuntimeException", .constructors = &.{ .nothing, .message, .int, .long }, .methods = &.{ indexMessage("(I)Ljava/lang/String;", "zjar_index_message"), indexMessage("(J)Ljava/lang/String;", "zjar_long_index_message") } },
@@ -2165,7 +2200,7 @@ const Writer = struct {
                 .native => acc.native,
                 .code => 0,
                 .abstract => acc.abstract,
-            }),
+            }) | if (locks(w.name, m)) acc.synchronized else 0,
             .name = m.name,
             .descriptor = m.descriptor,
             .arg_slots = @intCast(slots),
@@ -2411,6 +2446,51 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 }
 
 pub const throwable = "java/lang/Throwable";
+
+/// Whether the runtime sees to it that the field holds nothing when the thread
+/// has ended. So a circle through it does not last, unless nobody starts the
+/// thread.
+pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
+    if (!std.mem.eql(u8, class_name, thread)) return false;
+    for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
+    return false;
+}
+
+/// Whether the method locks its object. In Java it is `synchronized` or locks
+/// the object in its code. A reader or writer locks another one if that was
+/// given to it as its `lock`; here it is always the object itself.
+fn locks(class_name: []const u8, m: Method) bool {
+    if (m.body == .abstract or m.flags & (acc.static | acc.private) != 0 or m.name[0] == '<' or m.name[0] == '-') return false;
+    if (std.mem.eql(u8, class_name, throwable)) {
+        for ([_][]const u8{ "fillInStackTrace", "getCause", "initCause", "getSuppressed", "addSuppressed" }) |other| if (std.mem.eql(u8, m.name, other)) return true;
+        return false;
+    }
+    // Java calls `valueOf` before it locks the stream.
+    if (std.mem.eql(u8, m.descriptor, "(Ljava/lang/Object;)V")) return false;
+    for ([_][]const u8{
+        buffer,
+        "java/io/BufferedInputStream",
+        "java/io/BufferedOutputStream",
+        "java/io/BufferedReader",
+        "java/io/BufferedWriter",
+        "java/io/ByteArrayInputStream",
+        "java/io/ByteArrayOutputStream",
+        "java/io/InputStreamReader",
+        "java/io/OutputStreamWriter",
+        "java/io/PrintStream",
+        "java/io/PrintWriter",
+        "java/io/StringReader",
+        "java/io/StringWriter",
+        "java/io/Writer",
+    }) |other| if (std.mem.eql(u8, class_name, other)) return true;
+    return false;
+}
+
+/// Whether other threads must not see what a method of this class has done so
+/// far. It never loses the turn, not even in a loop.
+pub fn isAtomic(class_name: []const u8) bool {
+    return std.mem.startsWith(u8, class_name, "java/util/concurrent/atomic/") or std.mem.startsWith(u8, class_name, "java/util/concurrent/ConcurrentHashMap");
+}
 
 /// Whether the fields of this class can lead to an object of the program, as
 /// fields of the program do. `links` tells it of the exceptions, `Class` leads

@@ -27,8 +27,9 @@ import java.util.function.ToLongBiFunction;
 import java.util.function.ToLongFunction;
 
 /**
- * For the one thread that there is. The entries come in the order of Java, also while the map changes. They do not refer
- * to each other: a bucket is a list of places in {@code nodes}.
+ * The entries come in the order of Java, also while the map changes. They do not refer to each other: a bucket is a list
+ * of places in {@code nodes}. Another thread can have its turn only where a method here calls the program, or waits for
+ * a lock (`isAtomic` in library.zig). Who does so while it changes a bucket has locked the first node of the bucket.
  */
 public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V>, Serializable {
     private static final long serialVersionUID = 1;
@@ -36,9 +37,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     private static final int LAST_CAPACITY = 1 << 30;
     private static final int LONG_BUCKET = 8;
     private static final int ENOUGH_BUCKETS = 64;
-    /** In {@code buckets}: a function computes the first value. */
-    private static final int RESERVED = -1;
-
     /** There is none before the first entry. */
     private transient Table<K, V> table;
     private transient int free;
@@ -50,7 +48,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
     /** Another one takes its place when it grows, so that whoever goes through a bucket finds the entries that follow. */
     private static final class Table<K, V> {
-        /** The first place of each bucket. 0 is no place. */
+        /** The first place of each bucket. 0 is no place. Below 0, a function computes the first value. */
         final int[] buckets;
         Node<K, V>[] nodes;
         /** The place after each one in its bucket, or after a free one the next free one. */
@@ -74,6 +72,8 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         final int at;
         V value;
         boolean gone;
+        /** The first one of a bucket that a thread is changing. That thread has locked this. */
+        boolean held;
 
         Node(int hash, K key, V value, int at) {
             this.hash = hash;
@@ -139,10 +139,29 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         while (capacity > threshold && table.buckets.length < LAST_CAPACITY) grow();
     }
 
+    /** The first node of the bucket or null. That of a reserved one has no key. */
+    private static <K, V> Node<K, V> firstOf(Table<K, V> table, int i) {
+        return table.buckets[i] == 0 ? null : table.nodes[Math.abs(table.buckets[i])];
+    }
+
+    /** Whether no other thread is changing a bucket. If one was, this has waited for it, and the table can be another. */
+    private boolean isFree(boolean reservable) {
+        Table<K, V> all = table;
+        for (int i = 0; i < all.buckets.length; i++) {
+            Node<K, V> first = firstOf(all, i);
+            if (first == null || !first.held) continue;
+            synchronized (first) {
+                if (!first.held) return false;
+            }
+            if (!reservable && all.buckets[i] < 0) throw recursive();
+        }
+        return true;
+    }
+
     private void grow() {
+        if (!isFree(false)) return;
         int[] old = table.buckets;
         int size = old.length;
-        for (int first : old) if (first == RESERVED) throw recursive();
         Node<K, V>[] nodes = Arrays.copyOf(table.nodes, table.nodes.length);
         int[] next = Arrays.copyOf(table.next, nodes.length);
         put(new Table<>(size * 2, nodes, next));
@@ -173,12 +192,22 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
     }
 
-    /** The place of the entry with the key, or 0. */
-    private int find(Object key) {
+    /** The entry with the key or null. */
+    private Node<K, V> find(Object key) {
         int hash = spread(key.hashCode());
-        if (table == null) return 0;
-        for (int at = table.buckets[hash & table.buckets.length - 1]; at > 0; at = table.next[at]) if (table.nodes[at].holds(hash, key)) return at;
-        return 0;
+        for (;;) {
+            Table<K, V> all = table;
+            if (all == null) return null;
+            int at = all.buckets[hash & all.buckets.length - 1];
+            while (at > 0) {
+                Node<K, V> node = all.nodes[at];
+                if (node.holds(hash, key)) return node;
+                // `equals` of the program has let another thread change the bucket.
+                if (node.gone || table != all) break;
+                at = all.next[at];
+            }
+            if (at <= 0) return null;
+        }
     }
 
     private int place(int hash, K key, V value) {
@@ -197,34 +226,79 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return at;
     }
 
+    private void free(int at) {
+        table.nodes[at] = null;
+        table.next[at] = free;
+        free = at;
+    }
+
+    /** Adds an entry behind {@code end}, or as the first one if that is null. The bucket has no other thread. */
+    private void add(int i, Node<K, V> end, int hash, K key, V value) {
+        int at = place(hash, key, value);
+        if (end == null) table.buckets[i] = at;
+        else table.next[end.at] = at;
+        count++;
+    }
+
+    /** Takes the entry out if it is still there. */
+    private void unlink(Node<K, V> node) {
+        if (node.gone || table.nodes.length <= node.at || table.nodes[node.at] != node) return;
+        int i = node.hash & table.buckets.length - 1;
+        int before = 0;
+        for (int at = table.buckets[i]; at != node.at; at = table.next[at]) before = at;
+        if (before == 0) table.buckets[i] = table.next[node.at];
+        else table.next[before] = table.next[node.at];
+        node.gone = true;
+        free(node.at);
+        count--;
+    }
+
+    /** After an entry was added or found behind so many others. The thread has locked nothing for this change. */
+    private void settle(int length) {
+        if (length >= LONG_BUCKET) longBucket();
+        while (count >= threshold && table.buckets.length < LAST_CAPACITY) grow();
+    }
+
     private V put(K key, V value, boolean onlyIfAbsent) {
         if (key == null || value == null) throw new NullPointerException();
-        int hash = spread(key.hashCode());
-        makeFirst();
-        int[] buckets = table.buckets;
-        int i = hash & buckets.length - 1;
-        if (buckets[i] == RESERVED) throw recursive();
-        int length = 0;
-        int end = 0;
-        V old = null;
-        for (int at = buckets[i]; at != 0 && old == null; at = table.next[at]) {
-            Node<K, V> node = table.nodes[at];
-            length++;
-            end = at;
-            if (!node.holds(hash, key)) continue;
-            old = node.value;
-            if (!onlyIfAbsent) node.value = value;
+        return put(spread(key.hashCode()), key, value, onlyIfAbsent);
+    }
+
+    private V put(int hash, K key, V value, boolean onlyIfAbsent) {
+        for (;;) {
+            makeFirst();
+            Table<K, V> all = table;
+            int i = hash & all.buckets.length - 1;
+            Node<K, V> first = firstOf(all, i);
+            if (first == null) {
+                add(i, null, hash, key, value);
+                settle(0);
+                return null;
+            }
+            int length = 0;
+            V old = null;
+            synchronized (first) {
+                if (table != all || firstOf(all, i) != first) continue;
+                if (all.buckets[i] < 0) throw recursive();
+                boolean held = first.held;
+                first.held = true;
+                try {
+                    Node<K, V> end = null;
+                    for (int at = all.buckets[i]; at != 0 && old == null; at = all.next[at]) {
+                        end = all.nodes[at];
+                        length++;
+                        if (!end.holds(hash, key)) continue;
+                        old = end.value;
+                        if (!onlyIfAbsent) end.value = value;
+                    }
+                    if (old == null) add(i, end, hash, key, value);
+                } finally {
+                    first.held = held;
+                }
+            }
+            settle(length);
+            return old;
         }
-        if (old == null) {
-            int at = place(hash, key, value);
-            if (end == 0) buckets[i] = at;
-            else table.next[end] = at;
-        }
-        if (length >= LONG_BUCKET) longBucket();
-        if (old != null) return old;
-        count++;
-        while (count >= threshold && table.buckets.length < LAST_CAPACITY) grow();
-        return null;
     }
 
     private void longBucket() {
@@ -234,33 +308,33 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     /** Puts {@code value} in place of the one of the entry with the key, or removes it. */
     private V replaceNode(Object key, V value, boolean match, Object expected) {
         int hash = spread(key.hashCode());
-        if (table == null) return null;
-        int[] buckets = table.buckets;
-        int[] next = table.next;
-        int i = hash & buckets.length - 1;
-        if (buckets[i] == RESERVED) throw recursive();
-        int before = 0;
-        for (int at = buckets[i]; at != 0; at = next[at]) {
-            Node<K, V> node = table.nodes[at];
-            if (node.holds(hash, key)) {
-                V old = node.value;
-                if (match && expected != old && !expected.equals(old)) return null;
-                if (value != null) {
-                    node.value = value;
-                    return old;
+        for (;;) {
+            Table<K, V> all = table;
+            if (all == null) return null;
+            int i = hash & all.buckets.length - 1;
+            Node<K, V> first = firstOf(all, i);
+            if (first == null) return null;
+            synchronized (first) {
+                if (table != all || firstOf(all, i) != first) continue;
+                if (all.buckets[i] < 0) throw recursive();
+                boolean held = first.held;
+                first.held = true;
+                try {
+                    for (int at = all.buckets[i]; at != 0; at = all.next[at]) {
+                        Node<K, V> node = all.nodes[at];
+                        if (!node.holds(hash, key)) continue;
+                        V old = node.value;
+                        if (match && expected != old && !expected.equals(old)) return null;
+                        if (value != null) node.value = value;
+                        else unlink(node);
+                        return old;
+                    }
+                    return null;
+                } finally {
+                    first.held = held;
                 }
-                if (before == 0) buckets[i] = next[at];
-                else next[before] = next[at];
-                node.gone = true;
-                table.nodes[at] = null;
-                next[at] = free;
-                free = at;
-                count--;
-                return old;
             }
-            before = at;
         }
-        return null;
     }
 
     public int size() {
@@ -272,12 +346,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     public V get(Object key) {
-        int at = find(key);
-        return at == 0 ? null : table.nodes[at].value;
+        Node<K, V> node = find(key);
+        return node == null ? null : node.value;
     }
 
     public boolean containsKey(Object key) {
-        return find(key) != 0;
+        return find(key) != null;
     }
 
     public boolean containsValue(Object value) {
@@ -302,6 +376,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
     public void clear() {
         if (table == null) return;
+        while (!isFree(true)) {}
         table = new Table<>(table.buckets.length);
         count = 0;
         last = 0;
@@ -381,8 +456,8 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     public V getOrDefault(Object key, V defaultValue) {
-        int at = find(key);
-        return at == 0 ? defaultValue : table.nodes[at].value;
+        Node<K, V> node = find(key);
+        return node == null ? defaultValue : node.value;
     }
 
     public void forEach(BiConsumer<? super K, ? super V> action) {
@@ -410,86 +485,108 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
     }
 
-    /** Puts what a function computes for a key without an entry. */
-    private V computeFirst(K key, int hash, BiFunction<? super K, ? super V, ? extends V> function) {
-        Table<K, V> all = table;
-        int i = hash & all.buckets.length - 1;
-        if (all.buckets[i] == 0) {
-            all.buckets[i] = RESERVED;
+    /** What {@code compute} does for a key that has an entry, or that has none. */
+    private static final int ONLY_ABSENT = 1, ONLY_PRESENT = 2, MERGE = 3, ALWAYS = 4;
+
+    private V compute(int what, K key, V given, BiFunction<? super K, ? super V, ? extends V> function) {
+        int hash = spread(key.hashCode());
+        for (;;) {
+            makeFirst();
+            Table<K, V> all = table;
+            int i = hash & all.buckets.length - 1;
+            Node<K, V> first = firstOf(all, i);
+            if (first == null) {
+                if (what == ONLY_PRESENT) return null;
+                V value = given;
+                if (what == MERGE) add(i, null, hash, key, given);
+                else value = computeFirst(all, i, hash, key, function);
+                settle(0);
+                return value;
+            }
+            int length = 0;
+            V value;
+            synchronized (first) {
+                if (table != all || firstOf(all, i) != first) continue;
+                if (all.buckets[i] < 0) throw recursive();
+                boolean held = first.held;
+                first.held = true;
+                try {
+                    Node<K, V> found = null, end = null;
+                    for (int at = all.buckets[i]; at != 0 && found == null; at = all.next[at]) {
+                        end = all.nodes[at];
+                        length++;
+                        if (end.holds(hash, key)) found = end;
+                    }
+                    if (found != null) {
+                        if (what == ONLY_ABSENT) {
+                            value = found.value;
+                        } else {
+                            value = function.apply(key, found.value);
+                            if (value != null) found.value = value;
+                            else unlink(found);
+                        }
+                    } else if (what == ONLY_PRESENT) {
+                        value = null;
+                    } else {
+                        value = what == MERGE ? given : function.apply(key, null);
+                        boolean same = table == all && !end.gone;
+                        if (value != null) {
+                            if (same && all.next[end.at] != 0) throw recursive();
+                            if (same) add(i, end, hash, key, value);
+                            else put(hash, key, value, true);
+                        }
+                    }
+                } finally {
+                    first.held = held;
+                }
+            }
+            settle(length);
+            return value;
+        }
+    }
+
+    /** Reserves the bucket, which has no entries, while the function runs. */
+    private V computeFirst(Table<K, V> all, int i, int hash, K key, BiFunction<? super K, ? super V, ? extends V> function) {
+        int at = place(hash, null, null);
+        Node<K, V> first = all.nodes[at];
+        all.buckets[i] = -at;
+        synchronized (first) {
+            first.held = true;
             V value;
             try {
                 value = function.apply(key, null);
             } finally {
-                if (all.buckets[i] == RESERVED) all.buckets[i] = 0;
+                first.held = false;
+                if (table == all) {
+                    all.buckets[i] = 0;
+                    free(at);
+                }
             }
-            if (value != null) put(key, value, true);
+            // Only `clear` in the function gives another table.
+            if (value != null && table == all) add(i, null, hash, key, value);
+            else if (value != null) put(hash, key, value, true);
             return value;
         }
-        int end = all.buckets[i];
-        while (all.next[end] != 0) end = all.next[end];
-        Node<K, V> node = all.nodes[end];
-        V value = function.apply(key, null);
-        if (value == null) return null;
-        if (table == all && !node.gone && all.next[end] != 0) throw recursive();
-        put(key, value, true);
-        return value;
-    }
-
-    /** The place of the entry with the key, or 0. The bucket is not reserved. */
-    private int findFree(Object key, int hash) {
-        if (table == null) return 0;
-        int at = table.buckets[hash & table.buckets.length - 1];
-        if (at == RESERVED) throw recursive();
-        while (at != 0 && !table.nodes[at].holds(hash, key)) at = table.next[at];
-        return at;
     }
 
     public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
         if (key == null || mappingFunction == null) throw new NullPointerException();
-        int hash = spread(key.hashCode());
-        makeFirst();
-        int at = findFree(key, hash);
-        return at != 0 ? table.nodes[at].value : computeFirst(key, hash, (absent, none) -> mappingFunction.apply(absent));
-    }
-
-    /** What was computed gets into the entry, which is removed without. */
-    private V computed(Node<K, V> node, V value) {
-        if (value != null) node.value = value;
-        else if (!node.gone) replaceNode(node.key, null, false, null);
-        return value;
+        return compute(ONLY_ABSENT, key, null, (absent, none) -> mappingFunction.apply(absent));
     }
 
     public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         if (key == null || remappingFunction == null) throw new NullPointerException();
-        int hash = spread(key.hashCode());
-        makeFirst();
-        int at = findFree(key, hash);
-        if (at == 0) return null;
-        Node<K, V> node = table.nodes[at];
-        return computed(node, remappingFunction.apply(key, node.value));
+        return compute(ONLY_PRESENT, key, null, remappingFunction);
     }
 
     public V compute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         if (key == null || remappingFunction == null) throw new NullPointerException();
-        int hash = spread(key.hashCode());
-        makeFirst();
-        int at = findFree(key, hash);
-        if (at == 0) return computeFirst(key, hash, remappingFunction);
-        Node<K, V> node = table.nodes[at];
-        return computed(node, remappingFunction.apply(key, node.value));
+        return compute(ALWAYS, key, null, remappingFunction);
     }
 
     public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> remappingFunction) {
         if (key == null || value == null || remappingFunction == null) throw new NullPointerException();
-        int hash = spread(key.hashCode());
-        makeFirst();
-        int at = findFree(key, hash);
-        if (at == 0) {
-            put(key, value, true);
-            return value;
-        }
-        Node<K, V> node = table.nodes[at];
-        return computed(node, remappingFunction.apply(node.value, value));
+        return compute(MERGE, key, value, (same, old) -> remappingFunction.apply(old, value));
     }
 
     public boolean contains(Object value) {

@@ -26,10 +26,14 @@
 #include <unistd.h>
 
 // Java throws this one like any other, but here nothing can catch it.
-__attribute__((noreturn)) static void out_of_memory(void) {
+__attribute__((noreturn)) static void end_without(const char *what) {
     fflush(stdout);
-    fputs("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n", stderr);
+    fprintf(stderr, "Exception in thread \"main\" java.lang.OutOfMemoryError: %s\n", what);
     exit(1);
+}
+
+__attribute__((noreturn)) static void out_of_memory(void) {
+    end_without("Java heap space");
 }
 
 // Text that grows, in UTF-16.
@@ -981,16 +985,24 @@ static int32_t value_of(const struct place *place) {
 enum { most_frames = 1024 };
 static const struct type trace_type = {.name = "long[]", .size = sizeof(int64_t)};
 
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside);
+
 // Where the program is now, without the methods that make the exception. If an
 // initializer failed and nothing can catch that, `outside` leaves it out too.
 static struct array *trace_for(const struct throwable *exception, bool outside) {
+    return trace_from(__builtin_frame_address(0), exception, outside);
+}
+
+// The same from this place on a stack, and with all methods if there is no
+// exception.
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside) {
     static int64_t frames[most_frames];
     int32_t count = 0;
-    enum { filling, constructing, running } skipped = filling;
+    enum { filling, constructing, running } skipped = exception == NULL ? running : filling;
     if (calls.all == NULL) read_records();
     // On arm64 each frame starts with the address of the one before, and then
     // the address to return to.
-    for (void *const *frame = __builtin_frame_address(0); frame != NULL; frame = *frame) {
+    for (; frame != NULL; frame = *frame) {
         const struct record *record = calls.all[slot_of((uint64_t)frame[1])].record;
         if (record == NULL) continue;
         // The first three places are LLVM's own. The method of the call is last.
@@ -1221,6 +1233,19 @@ struct throwable *zjar_throw_size(int32_t size) {
     return made(negative_size, &text);
 }
 
+// How much of a stack is for the functions that do not look at the limit, as
+// those that make and print an exception.
+enum { stack_reserve = 1 << 20 };
+// A method that can call itself throws when the stack pointer is below this.
+uintptr_t zjar_stack_limit;
+
+#ifdef ZJAR_THREADS
+#include "threads.c"
+#else
+struct thread;
+static struct thread *leave_turn(void) { return NULL; }
+static void enter_turn(struct thread *self) { (void)self; }
+
 // The objects that the only thread has locked, each once for each time. They
 // have a count, so that no other object gets the address of one.
 static struct {
@@ -1257,6 +1282,7 @@ void zjar_unlock(struct object *object) {
     memmove(locked.objects + at, locked.objects + at + 1, (locked.count - at) * sizeof(struct object *));
     object->count--;
 }
+#endif
 
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;
@@ -2501,7 +2527,12 @@ struct throwable *zjar_failed(struct throwable *exception, struct failure **know
     put_text(&failure->text, "Exception ");
     if (exception->computed) put_name(&failure->text, exception->object.type->name);
     else put_exception(&failure->text, exception);
-    put_text(&failure->text, " [in thread \"main\"]");
+    put_text(&failure->text, " [in thread \"");
+#ifdef ZJAR_THREADS
+    if (current->name != NULL) put_string(&failure->text, current->name); else
+#endif
+    put_text(&failure->text, "main");
+    put_text(&failure->text, "\"]");
     retain((struct object *)(failure->trace = exception->trace));
     retain((struct object *)(failure->elements = exception->elements));
     failure->next = failures;
@@ -3317,8 +3348,10 @@ static bool more_files(void) {
 
 static int opened(char *text, int flags, mode_t mode) {
     int file;
+    struct thread *self = leave_turn();
     do file = open(text, flags | O_CLOEXEC, mode);
     while (file < 0 && (errno == EINTR || (errno == EMFILE && more_files())));
+    enter_turn(self);
     return file;
 }
 
@@ -3348,19 +3381,26 @@ int32_t zjar_file_close(int32_t file) {
 }
 
 int32_t zjar_file_sync(int32_t file) {
-    return fsync(file) == 0 ? 0 : -errno;
+    struct thread *self = leave_turn();
+    int failed = fsync(file);
+    enter_turn(self);
+    return failed == 0 ? 0 : -errno;
 }
 
 int32_t zjar_file_read(int32_t file, struct array *bytes, int32_t offset, int32_t count) {
     ssize_t size;
+    struct thread *self = leave_turn();
     do size = read(file, bytes->elements + offset, (size_t)count);
     while (size < 0 && errno == EINTR);
+    enter_turn(self);
     return size < 0 ? -errno : (int32_t)size;
 }
 
 int32_t zjar_file_write(int32_t file, const struct array *bytes, int32_t offset, int32_t count) {
     while (count > 0) {
+        struct thread *self = leave_turn();
         ssize_t size = write(file, bytes->elements + offset, (size_t)count);
+        enter_turn(self);
         if (size < 0 && errno != EINTR) return -errno;
         if (size > 0) {
             offset += (int32_t)size;
@@ -3585,22 +3625,22 @@ struct array *zjar_variable(int32_t at) {
 
 extern void zjar_entry(void);
 
-// A method that can call itself throws when the stack pointer is below this.
-// The rest is for the functions that do not look, as those that make and print
-// the exception. The stack has 16 MB, which the linker of Zig writes into the
-// program, whatever `ulimit -s` says.
-uintptr_t zjar_stack_limit;
-enum { stack_reserve = 1 << 20 };
-
 int main(int argc, char **argv) {
     argument_count = argc;
     arguments = argv;
     // As in Java, text that nobody reads does not end the program.
     signal(SIGPIPE, SIG_IGN);
+    // The stack has 16 MB, which the linker of Zig writes into the program,
+    // whatever `ulimit -s` says.
     pthread_t self = pthread_self();
     zjar_stack_limit = (uintptr_t)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self) + stack_reserve;
+#ifdef ZJAR_THREADS
+    current->limit = zjar_stack_limit;
+#endif
     zjar_entry();
-#ifdef ZJAR_REPORT_LEAKS
+#if defined(ZJAR_REPORT_LEAKS) && defined(ZJAR_THREADS)
+    if (end_threads()) report_leaks();
+#elif defined(ZJAR_REPORT_LEAKS)
     report_leaks();
 #endif
     return 0;

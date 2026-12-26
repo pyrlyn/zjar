@@ -1,6 +1,6 @@
 package java.lang;
 
-/** Without threads there are no hooks, and there are no other processes. */
+/** There are no other processes. */
 public class Runtime {
     private static final Runtime currentRuntime = new Runtime();
 
@@ -15,7 +15,15 @@ public class Runtime {
     }
 
     public void halt(int status) {
-        System.exit(status);
+        Shutdown.halt(status);
+    }
+
+    public void addShutdownHook(Thread hook) {
+        Shutdown.Hooks.add(hook);
+    }
+
+    public boolean removeShutdownHook(Thread hook) {
+        return Shutdown.Hooks.remove(hook);
     }
 
     public int availableProcessors() {

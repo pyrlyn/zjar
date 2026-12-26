@@ -27,7 +27,7 @@ public class Random implements RandomGenerator, Serializable {
         return (seed ^ 0x5DEECE66DL) & (1L << 48) - 1;
     }
 
-    public void setSeed(long seed) {
+    public synchronized void setSeed(long seed) {
         this.seed = first(seed);
         haveNextNextGaussian = false;
     }
@@ -76,7 +76,7 @@ public class Random implements RandomGenerator, Serializable {
     }
 
     /** Two at a time, from a point in the circle. */
-    public double nextGaussian() {
+    public synchronized double nextGaussian() {
         if (haveNextNextGaussian) {
             haveNextNextGaussian = false;
             return nextNextGaussian;

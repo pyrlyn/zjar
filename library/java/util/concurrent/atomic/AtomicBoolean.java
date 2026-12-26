@@ -2,7 +2,7 @@ package java.util.concurrent.atomic;
 
 import java.io.Serializable;
 
-/** For the one thread that there is. */
+/** No method here can lose the turn (`isAtomic` in library.zig), unless it calls the program. */
 public class AtomicBoolean implements Serializable {
     private static final long serialVersionUID = 1;
 
