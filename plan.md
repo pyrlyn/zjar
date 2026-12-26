@@ -106,6 +106,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - [`Math`, `StrictMath` and `Objects`](docs/support.md#math-and-objects) are done (`fixtures/library`), with the results of fdlibm for `sin`, `exp`, `pow` and the like.
 - [`Random` and `RandomGenerator`](docs/support.md#random-numbers) are done with the numbers of Java for each seed (`fixtures/library/random*`), except what `RandomGenerator` calls Gaussian and exponential.
 - [Regular expressions](docs/support.md#patterns) are done with `java/util/regex` and the methods of `String` (`fixtures/strings/patterns`, `fixtures/library/regex-*`). `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are open.
+- [Properties, the environment and `Runtime`](docs/support.md#system) are done (`fixtures/library/system-properties`), without hooks and other processes.
 - [`Scanner`](docs/support.md#scanner) is done for texts, streams and readers (`fixtures/library/scanner*`). Files are open.
 - [`System.exit`, the two clocks and three small methods](docs/support.md#system) are done (`fixtures/library/system`, `fixtures/exceptions/exit*`).
 - [`Arrays` and `System.arraycopy`](docs/support.md#methods-for-arrays) are done (`fixtures/library/arrays` and `array-*`), except what needs a class that is known only when the program runs.

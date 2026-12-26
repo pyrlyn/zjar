@@ -3,8 +3,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -15,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -3212,6 +3216,41 @@ int64_t zjar_nano_time(void) {
 
 int64_t zjar_time(void) {
     return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000);
+}
+
+// The numbers in SystemValues.java say what is asked for.
+static struct array *text_of(const char *text) {
+    if (text == NULL) return NULL;
+    return decode((const unsigned char *)text, (const unsigned char *)text + strlen(text), utf_8);
+}
+
+struct array *zjar_system_text(int32_t which) {
+    char text[PATH_MAX];
+    size_t size = sizeof text;
+    // As in Java, not what HOME, USER and TMPDIR say.
+    const struct passwd *user = which == 1 || which == 2 ? getpwuid(getuid()) : NULL;
+    switch (which) {
+        case 0: return text_of(sysctlbyname("kern.osproductversion", text, &size, NULL, 0) == 0 ? text : NULL);
+        case 1: return text_of(user == NULL ? "?" : user->pw_name);
+        case 2: return text_of(user == NULL ? "?" : user->pw_dir);
+        case 3: return text_of(getcwd(text, sizeof text));
+        default:
+            size = confstr(_CS_DARWIN_USER_TEMP_DIR, text, sizeof text);
+            return text_of(size > 0 && size <= sizeof text ? text : P_tmpdir);
+    }
+}
+
+int64_t zjar_system_number(int32_t which) {
+    if (which == 0) return sysconf(_SC_NPROCESSORS_ONLN);
+    if (which == 1) return (int64_t)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE);
+    malloc_statistics_t all;
+    malloc_zone_statistics(NULL, &all);
+    return (int64_t)(which == 2 ? all.size_allocated : all.size_in_use);
+}
+
+extern char **environ;
+struct array *zjar_variable(int32_t at) {
+    return text_of(environ[at]);
 }
 
 extern void zjar_entry(void);

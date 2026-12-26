@@ -375,7 +375,7 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Runtime`, is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Process`, is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not there is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
@@ -599,11 +599,11 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 
 - `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
-- `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
-- Every other method is refused (`UnsupportedInvoke`), as `Integer.decode`, `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
+- Every other method is refused (`UnsupportedInvoke`), as `Character.getName` and `Double.toHexString`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
 - They implement `Comparable` and `Serializable`, but not `Constable` or `ConstantDesc`.
 
 The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
@@ -793,7 +793,7 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to any other class, as `Runtime` or `Runtime[]`, is refused (`UnsupportedType`).
+- A cast to any other class, as `Process` or `Process[]`, is refused (`UnsupportedType`).
 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
@@ -809,7 +809,29 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 - `lineSeparator` gives `"\n"`.
 - `gc` does nothing: an object is freed when the last reference to it goes.
 
-Every other method, as `getProperty` and `getenv`, is refused (`UnsupportedInvoke`), and so is `Runtime`.
+- `getenv` gives a variable of the environment, or all of them in a map that cannot be changed. It is the environment at the time of the first call. The map has the order of Java if the names are ASCII.
+- `getProperty`, `setProperty`, `clearProperty`, `getProperties` and `setProperties` work as in Java, and so do `Integer.getInteger`, `Long.getLong` and `Boolean.getBoolean`.
+
+A compiled program has no Java around it, so it has only these properties:
+
+| Property | Value |
+| --- | --- |
+| `os.name`, `os.arch`, `os.version` | `Mac OS X`, `aarch64` and the version of macOS, as in Java |
+| `user.name`, `user.home`, `user.dir`, `java.io.tmpdir` | As in Java: from the account and the system, not from `USER`, `HOME` and `TMPDIR` |
+| `file.separator`, `path.separator`, `line.separator` | `/`, `:` and a line feed |
+| `file.encoding`, `native.encoding` | `UTF-8` |
+| `java.version`, `java.specification.version`, `java.vm.specification.version` | `17`: the version of Java that the program was written for |
+| `java.class.version` | `61.0` |
+| `java.vendor`, `java.vm.name` | `zjar` |
+| `java.class.path` | Empty: the classes are in the program |
+
+Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
+
+`Runtime` has `getRuntime`, `exit`, `halt`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these.
+
+Every other method of the two, as `System.console`, `System.getLogger`, `Runtime.addShutdownHook`, `Runtime.exec` and `Runtime.version`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+
+The tests are the fixture [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and the refusals `system-method` and `runtime-version`.
 
 ### Arrays and marker interfaces
 
