@@ -99,6 +99,7 @@ const object_code =
     \\declare void @zjar_lock(ptr) nounwind
     \\declare void @zjar_unlock(ptr) nounwind
     \\declare zeroext i1 @zjar_joins_null(ptr, ptr) nounwind
+    \\declare zeroext i1 @zjar_is_no_index(i32, i32) nounwind
     \\
     \\define internal void @zjar_retain(ptr %object) {
     \\  %null = icmp eq ptr %object, null

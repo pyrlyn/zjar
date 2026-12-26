@@ -1446,7 +1446,7 @@ const pair_methods = [_]Method{
     helper("-move", "([CIIII)I", .{ .symbol = "zjar_move_characters" }),
     forPackage(helper("-move", "(Ljava/lang/String;IIII)I", .{ .symbol = "zjar_move_characters" })),
     forPackage(helper("-has-no", "(II)Z", .{ .symbol = "zjar_has_no_index" })),
-    forPackage(helper("-index", "(II)V", .{ .fails = .{ .check = "zjar_has_no_index", .throw = "at" } })),
+    forPackage(helper("-index", "(II)V", .{ .fails = .{ .check = "zjar_is_no_index", .throw = "at" } })),
     forPackage(hiddenMethod("-within", "(III)V", [_]Op{ iload_0, iload_1, iload_2, staticOf(builder, "-is-range", "(III)Z"), branch(ifne, 0) } ++ no_place ++ [_]Op{ target(0), @"return" })),
     forPackage(hiddenMethod("-found", "(I)I", [_]Op{ iload_0, branch(ifge, 0) } ++ no_place ++ [_]Op{ target(0), iload_0, ireturn })),
 
