@@ -118,6 +118,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `Scanner` | tested | [[support#Scanner]]. No files, no charsets by name, and no groups after a number |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |

@@ -510,7 +510,7 @@ const lock_constructor = constructorOf(library.object, "()V", "(Ljava/lang/Objec
 
 const reader: Entry = .{
     .name = reader_name,
-    .interfaces = interfaces,
+    .interfaces = &.{ "java/lang/Readable", "java/io/Closeable" },
     .fields = &.{skipped},
     .flags = abstract_flags,
     .methods = &.{

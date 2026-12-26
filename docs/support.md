@@ -41,7 +41,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner) | Files, sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -970,12 +970,31 @@ The tests are the library fixtures `streams`, `stream-sequences`, `writers` and 
 
 These are refused:
 
-- Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
+- Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` has no method, so a program can name the type but not read from it.
 - `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
 - `Reader.nullReader` and `Writer.nullWriter`.
 
 The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+
+#### Scanner
+
+`java/util/Scanner` reads a `String`, an `InputStream` or a `Reader`. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
+
+These are refused:
+
+- The constructors for a `File`, a `Path` or a channel, and those that name a charset with a `String` (`UnsupportedInvoke`). `new Scanner(in, StandardCharsets.UTF_8)` works.
+
+These things differ from Java:
+
+- A scanner begins with [`Locale.ROOT`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
+- After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
+- A `Readable` of the program that is no `Reader` gives an `UnsupportedOperationException`.
+- Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
+
+To read 300,000 numbers of up to six digits with `nextInt` takes about 0.16 s, twice as long as in Java. `BufferedReader` is faster in both.
+
+The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 14 calls) and `scanner-input` in [fixtures/library](../fixtures/library/), and the refusal `scanner-charset-name`.
 
 #### Writers and print streams
 
