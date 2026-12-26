@@ -57,12 +57,9 @@ pub const entries = entries: {
         interfaceOf(package ++ "BinaryOperator", &(choice("minBy", ifle) ++ choice("maxBy", ifge)), &.{package ++ "BiFunction"}),
         interfaceOf(comparator, &comparator_methods, &.{}),
         natural,
-        reverse,
-        reversed_other,
         nulls,
         case_order,
         case_order_constant,
-        .{ .name = "java/util/Collections", .methods = &collections_methods },
     };
     for (consumers) |it| {
         const name = package ++ it[0];
@@ -328,54 +325,6 @@ const natural: Entry = .{ .name = natural_name, .super = library.enumeration, .f
     .{ .name = "reversed", .descriptor = "()" ++ C, .body = .{ .code = &.{ only("java/util/Collections$ReverseComparator"), areturn } } },
 } };
 const natural_name = "java/util/Comparators$NaturalOrderComparator";
-
-const reverse = ordering("java/util/Collections$ReverseComparator", &.{
-    plain,
-    makeOnly("java/util/Collections$ReverseComparator"),
-    .{ .name = "compare", .descriptor = full("(OO)I"), .body = .{ .code = &([_]Op{ aload_1, as_comparable, pop, aload_2, as_comparable, pop } ++ needed(aload_2, "c2") ++ [_]Op{ as_comparable, aload_1, compare_to, ireturn }) } },
-    .{ .name = "reversed", .descriptor = "()" ++ C, .body = .{ .code = &.{ only(natural.name), areturn } } },
-}, &.{instance});
-
-const reversed_field: classfile.Field = .{ .access_flags = acc.final, .name = "cmp", .descriptor = C, .attributes = &.{} };
-const reversed_name = "java/util/Collections$ReverseComparator2";
-const get_other: Op = .{ .field = .{ .opcode = 0xb4, .class = reversed_name, .name = "cmp", .descriptor = C } };
-const is_reversed: Op = .{ .class = .{ .opcode = 0xc1, .name = reversed_name } };
-const as_reversed: Op = .{ .class = .{ .opcode = 0xc0, .name = reversed_name } };
-const reversed_other = ordering(reversed_name, &.{
-    .{ .flags = 0, .name = "<init>", .descriptor = "(" ++ C ++ ")V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, .{ .field = .{ .opcode = 0xb5, .name = "cmp", .descriptor = C } }, @"return" } } },
-    .{ .name = "compare", .descriptor = full("(OO)I"), .body = .{ .code = &.{ aload_0, get_other, aload_2, aload_1, compare, ireturn } } },
-    .{ .name = "equals", .descriptor = full("(O)Z"), .body = .{ .code = &.{
-        aload_1,   aload_0,   branch(if_acmpne, 0), iconst_1,        ireturn,
-        target(0), aload_1,   is_reversed,          branch(ifeq, 1), aload_0,
-        get_other, aload_1,   as_reversed,          get_other,       on(comparator, "equals", "(O)Z"),
-        ireturn,   target(1), iconst_0,             ireturn,
-    } } },
-    .{
-        .name = "hashCode",
-        .descriptor = "()I",
-        .body = .{
-            .code = &.{
-                aload_0, get_other, .{ .call = .{ .opcode = 0xb6, .class = library.object, .name = "hashCode", .descriptor = "()I" } },
-                .{ .byte = 0x03 }, .{ .byte = 0x02 }, .{ .byte = 0x10 }, .{ .byte = 31 }, .{ .byte = 0x78 }, .{ .byte = 0x60 }, // 0 + (-1 << 31)
-                .{ .byte = 0x82 }, ireturn, // ixor
-            },
-        },
-    },
-    .{ .name = "reversed", .descriptor = "()" ++ C, .body = .{ .code = &.{ aload_0, get_other, areturn } } },
-}, &.{reversed_field});
-
-const collections_methods = [_]Method{
-    static("reverseOrder", "()" ++ C, &.{ only(reverse.name), areturn }),
-    static("reverseOrder", "(" ++ C ++ ")" ++ C, &([_]Op{
-        aload_0,            branch(ifnonnull, 0), only(reverse.name), areturn,
-        target(0),          aload_0,              only(reverse.name), branch(if_acmpne, 1),
-        only(natural.name), areturn,              target(1),          aload_0,
-        only(natural.name), branch(if_acmpne, 2), only(reverse.name), areturn,
-        target(2),          aload_0,              is_reversed,        branch(ifeq, 3),
-        aload_0,            as_reversed,          get_other,          areturn,
-        target(3),
-    } ++ [_]Op{ .{ .class = .{ .opcode = 0xbb, .name = reversed_name } }, dup, aload_0, .{ .call = .{ .opcode = 0xb7, .class = reversed_name, .name = "<init>", .descriptor = "(" ++ C ++ ")V" } }, areturn })),
-};
 
 const nulls_name = "java/util/Comparators$NullComparator";
 const nulls_first: Op = .{ .field = .{ .opcode = 0xb4, .class = nulls_name, .name = "nullFirst", .descriptor = "Z" } };

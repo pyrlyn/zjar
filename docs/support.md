@@ -572,7 +572,7 @@ The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, 
 - A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
 - A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
 
-These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and `Collections.reverseOrder`. The JAR can have others.
+These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and [`Collections.reverseOrder`](#collections). The JAR can have others.
 
 A lambda in a field can hold the object that has the field, when it uses `this` or a variable that leads there. That is a possible cycle, refused as `PossibleCycle` unless the [fields are set once](#fields-that-are-set-once) or the [ownership file](#ownership-file) answers it. The classes of lambdas have no names there, so the answer is a `weak` field of the JAR or, when no object of that interface ever leads back to itself, a line as `acyclic java/lang/Runnable`.
 
@@ -675,6 +675,10 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 `java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
 
+`java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
+
+`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and `unmodifiableCollection`, `unmodifiableList`, `unmodifiableSet` and `unmodifiableMap`. `java/util/Enumeration` is there too.
+
 `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
 
 These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
@@ -691,7 +695,7 @@ These things differ from Java:
 - The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
-These are refused: the methods named above, and all other collections and maps.
+These are refused: the methods named above, the methods of `Collections` with `synchronized`, `checked`, `Sorted` or `Navigable` in their names, `asLifoQueue`, and all other collections and maps.
 
 The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
 

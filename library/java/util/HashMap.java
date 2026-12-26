@@ -24,7 +24,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     /** The first place of each bucket. 0 is no place. There are no buckets before the first entry. */
     private transient int[] buckets;
-    private transient Node<K, V>[] nodes;
+    transient Node<K, V>[] nodes;
     /** The place after each one in its bucket. */
     private transient int[] next;
     /** The first {@code freeCount} are places of removed entries. */
@@ -32,7 +32,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     private transient int freeCount;
     /** The last place that was ever taken. */
     private transient int last;
-    private transient int size;
+    transient int size;
     transient int modCount;
     /** The table grows when there are more entries. Without buckets: how many there will be, or 0. */
     private int threshold;
@@ -93,8 +93,19 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     public HashMap(Map<? extends K, ? extends V> m) {
         loadFactor = LOAD_FACTOR;
-        putEach(m);
+        putEach(m, false);
     }
+
+    /** A LinkedHashMap keeps the order of its entries with these. This one is told of each new entry. */
+    void added(int at) {}
+
+    /** After a new entry. A constructor does not call it. */
+    void addedLast() {}
+
+    /** Something read or wrote the entry. */
+    void used(int at) {}
+
+    void removed(int at) {}
 
     /** The smallest one that is not less. */
     private static int powerOfTwo(int count) {
@@ -113,11 +124,12 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return node.hash == hash && (node.key == key || key != null && key.equals(node.key));
     }
 
-    private Node<K, V> find(Object key) {
+    /** The place of the entry with the key, or 0. */
+    final int find(Object key) {
         int hash = hash(key);
-        if (buckets == null) return null;
-        for (int at = buckets[hash & buckets.length - 1]; at != 0; at = next[at]) if (holds(nodes[at], hash, key)) return nodes[at];
-        return null;
+        if (buckets == null) return 0;
+        for (int at = buckets[hash & buckets.length - 1]; at != 0; at = next[at]) if (holds(nodes[at], hash, key)) return at;
+        return 0;
     }
 
     private void grow() {
@@ -177,7 +189,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return at;
     }
 
-    private V put(K key, V value, boolean onlyIfAbsent) {
+    private V put(K key, V value, boolean onlyIfAbsent, boolean constructed) {
         int hash = hash(key);
         if (buckets == null) grow();
         int i = hash & buckets.length - 1;
@@ -188,6 +200,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             if (holds(node, hash, key)) {
                 V old = node.value;
                 if (!onlyIfAbsent || old == null) node.value = value;
+                used(at);
                 return old;
             }
             end = at;
@@ -196,9 +209,11 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         int at = place(new Node<>(hash, key, value));
         if (end == 0) buckets[i] = at;
         else next[end] = at;
+        added(at);
         if (length >= LONG_BUCKET && buckets.length < ENOUGH_BUCKETS) grow();
         modCount++;
         if (++size > threshold) grow();
+        if (constructed) addedLast();
         return null;
     }
 
@@ -211,9 +226,11 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         int at = place(new Node<>(hash, key, value));
         next[at] = buckets[i];
         buckets[i] = at;
+        added(at);
         if (length >= LONG_BUCKET - 1 && buckets.length < ENOUGH_BUCKETS) grow();
         modCount++;
         size++;
+        addedLast();
     }
 
     private void growLate() {
@@ -221,7 +238,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     /** Removes the entry with the key, and with {@code value} if {@code match}. */
-    private Node<K, V> take(int hash, Object key, boolean match, Object value) {
+    final Node<K, V> take(int hash, Object key, boolean match, Object value) {
         if (buckets == null) return null;
         int i = hash & buckets.length - 1;
         int before = 0;
@@ -236,6 +253,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
                 release(at);
                 modCount++;
                 size--;
+                removed(at);
                 return node;
             }
             before = at;
@@ -249,7 +267,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         free[freeCount++] = at;
     }
 
-    private void putEach(Map<? extends K, ? extends V> m) {
+    final void putEach(Map<? extends K, ? extends V> m, boolean constructed) {
         int count = m.size();
         if (count <= 0) return;
         if (buckets == null) {
@@ -259,10 +277,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         } else {
             while (count > threshold && buckets.length < LAST_CAPACITY) grow();
         }
-        for (Map.Entry<? extends K, ? extends V> entry : m.entrySet()) put(entry.getKey(), entry.getValue(), false);
+        for (Map.Entry<? extends K, ? extends V> entry : m.entrySet()) put(entry.getKey(), entry.getValue(), false, constructed);
     }
 
-    private void same(int expected) {
+    final void same(int expected) {
         if (modCount != expected) throw new ConcurrentModificationException();
     }
 
@@ -275,20 +293,20 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     public V get(Object key) {
-        Node<K, V> node = find(key);
-        return node == null ? null : node.value;
+        int at = find(key);
+        return at == 0 ? null : nodes[at].value;
     }
 
     public boolean containsKey(Object key) {
-        return find(key) != null;
+        return find(key) != 0;
     }
 
     public V put(K key, V value) {
-        return put(key, value, false);
+        return put(key, value, false, true);
     }
 
     public void putAll(Map<? extends K, ? extends V> m) {
-        putEach(m);
+        putEach(m, true);
     }
 
     public V remove(Object key) {
@@ -325,12 +343,12 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     public V getOrDefault(Object key, V defaultValue) {
-        Node<K, V> node = find(key);
-        return node == null ? defaultValue : node.value;
+        int at = find(key);
+        return at == 0 ? defaultValue : nodes[at].value;
     }
 
     public V putIfAbsent(K key, V value) {
-        return put(key, value, true);
+        return put(key, value, true, true);
     }
 
     public boolean remove(Object key, Object value) {
@@ -338,75 +356,85 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     public boolean replace(K key, V oldValue, V newValue) {
-        Node<K, V> node = find(key);
-        if (node == null || !AbstractMap.same(node.value, oldValue)) return false;
-        node.value = newValue;
+        int at = find(key);
+        if (at == 0 || !AbstractMap.same(nodes[at].value, oldValue)) return false;
+        nodes[at].value = newValue;
+        used(at);
         return true;
     }
 
     public V replace(K key, V value) {
-        Node<K, V> node = find(key);
-        return node == null ? null : node.setValue(value);
+        int at = find(key);
+        if (at == 0) return null;
+        V old = nodes[at].setValue(value);
+        used(at);
+        return old;
+    }
+
+    /** Where there is an entry already. */
+    private void set(int at, K key, V value) {
+        if (value == null) {
+            remove(key);
+            return;
+        }
+        nodes[at].value = value;
+        used(at);
     }
 
     public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
         if (mappingFunction == null) throw new NullPointerException();
         growLate();
-        Node<K, V> node = find(key);
-        if (node != null && node.value != null) return node.value;
+        int at = find(key);
+        if (at != 0 && nodes[at].value != null) {
+            used(at);
+            return nodes[at].value;
+        }
         int expected = modCount;
         V value = mappingFunction.apply(key);
         same(expected);
         if (value == null) return null;
-        if (node != null) node.value = value;
+        if (at != 0) set(at, key, value);
         else putFirst(key, value);
         return value;
     }
 
     public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         if (remappingFunction == null) throw new NullPointerException();
-        Node<K, V> node = find(key);
-        if (node == null || node.value == null) return null;
+        int at = find(key);
+        if (at == 0 || nodes[at].value == null) return null;
         int expected = modCount;
-        V value = remappingFunction.apply(key, node.value);
+        V value = remappingFunction.apply(key, nodes[at].value);
         same(expected);
-        if (value != null) node.value = value;
-        else remove(key);
+        set(at, key, value);
         return value;
     }
 
     public V compute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         if (remappingFunction == null) throw new NullPointerException();
         growLate();
-        Node<K, V> node = find(key);
+        int at = find(key);
         int expected = modCount;
-        V value = remappingFunction.apply(key, node == null ? null : node.value);
+        V value = remappingFunction.apply(key, at == 0 ? null : nodes[at].value);
         same(expected);
-        if (node == null) {
-            if (value != null) putFirst(key, value);
-        } else if (value != null) {
-            node.value = value;
-        } else {
-            remove(key);
-        }
+        if (at != 0) set(at, key, value);
+        else if (value != null) putFirst(key, value);
         return value;
     }
 
     public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> remappingFunction) {
         if (value == null || remappingFunction == null) throw new NullPointerException();
         growLate();
-        Node<K, V> node = find(key);
-        if (node == null) {
+        int at = find(key);
+        if (at == 0) {
             putFirst(key, value);
             return value;
         }
-        if (node.value != null) {
+        if (nodes[at].value != null) {
             int expected = modCount;
-            value = remappingFunction.apply(node.value, value);
+            value = remappingFunction.apply(nodes[at].value, value);
             same(expected);
         }
-        if (value != null) node.value = value;
-        else remove(key);
+        set(at, key, value);
         return value;
     }
 
@@ -421,12 +449,25 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     /** Tells of a change only after the last entry, as Java does. */
-    private void each(Consumer<Node<K, V>> action) {
+    void each(Consumer<Node<K, V>> action) {
         if (size == 0) return;
         int expected = modCount;
         int[] all = buckets;
         for (int first : all) for (int at = first; at != 0; at = next[at]) if (nodes[at] != null) action.accept(nodes[at]);
         same(expected);
+    }
+
+    /** What the three views go through. A LinkedHashMap has other ones. */
+    Iterator<K> eachKey() {
+        return new KeyIterator();
+    }
+
+    Iterator<V> eachValue() {
+        return new ValueIterator();
+    }
+
+    Iterator<Map.Entry<K, V>> eachEntry() {
+        return new EntryIterator();
     }
 
     private abstract class HashIterator {
@@ -494,7 +535,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         }
 
         public Iterator<K> iterator() {
-            return new KeyIterator();
+            return eachKey();
         }
 
         public boolean contains(Object o) {
@@ -521,7 +562,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         }
 
         public Iterator<V> iterator() {
-            return new ValueIterator();
+            return eachValue();
         }
 
         public boolean contains(Object o) {
@@ -544,14 +585,14 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         }
 
         public Iterator<Map.Entry<K, V>> iterator() {
-            return new EntryIterator();
+            return eachEntry();
         }
 
         public boolean contains(Object o) {
             if (!(o instanceof Map.Entry)) return false;
             Map.Entry<?, ?> entry = (Map.Entry<?, ?>) o;
-            Node<K, V> node = find(entry.getKey());
-            return node != null && node.equals(entry);
+            int at = find(entry.getKey());
+            return at != 0 && nodes[at].equals(entry);
         }
 
         public boolean remove(Object o) {

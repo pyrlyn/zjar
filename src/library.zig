@@ -2417,8 +2417,6 @@ test "the classes that inherit methods of interfaces do so in Java" {
     const checked = [_]struct { []const u8, usize }{
         .{ "java/lang/String$CaseInsensitiveComparator", 7 },
         .{ "java/util/Arrays$NaturalOrder", 7 },
-        .{ "java/util/Collections$ReverseComparator", 6 },
-        .{ "java/util/Collections$ReverseComparator2", 6 },
         .{ "java/util/Comparators$NaturalOrderComparator", 6 },
         .{ "java/util/Comparators$NullComparator", 5 },
         .{ "java/util/Random", 7 },

@@ -96,7 +96,7 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 ### functions.zig
 
 [src/functions.zig](../src/functions.zig) has the entries of `library.zig` for the interfaces that lambdas use: those of
-`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
+`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make, without those of `Collections`, which are in the library JAR. It depends on
 `classfile.zig` and `library.zig`.
 
 ### arrays.zig

@@ -5,6 +5,8 @@ import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -94,8 +96,7 @@ public class Main {
         show(map);
     }
 
-    private static void sets() {
-        Set<String> set = new HashSet<>();
+    private static void sets(Set<String> set) {
         List<String> words = new ArrayList<>();
         for (int i = 0; i < 300; i++) {
             String word = Integer.toString(RANDOM.nextInt(1 << RANDOM.nextInt(12)), 36);
@@ -117,7 +118,15 @@ public class Main {
         for (int i = 0; i < 8; i++) maps(14, 1, new HashMap<>(1 << i % 3, 9f), 20);
         maps(35, 5, new HashMap<>(1, 0.3f), 500);
         maps(100, 200, new HashMap<>(0, 100f), 700);
-        sets();
+        maps(40, 100, new LinkedHashMap<>(), 500);
+        maps(40, 100, new LinkedHashMap<>(4, 0.75f, true), 700);
+        maps(30, 90, new LinkedHashMap<>(16, 0.75f, true) {
+            protected boolean removeEldestEntry(Map.Entry<Key, Integer> eldest) {
+                return size() > 12;
+            }
+        }, 700);
+        sets(new HashSet<>());
+        sets(new LinkedHashSet<>());
         Map<Key, Integer> map = new HashMap<>();
         for (int i = 1; i < 12; i++) map.put(new Key(i, i % 7), i);
         int[] seen = {0};
