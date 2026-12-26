@@ -715,7 +715,7 @@ The tests are the fixtures [`collections/optional`](../fixtures/collections/opti
 
 ### Streams
 
-`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector`, and `Collectors` without the methods whose names end in `Concurrent`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
+`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector`, and `Collectors` without the methods whose names end in `Concurrent`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, `BufferedReader.lines`, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
 
 An element goes through the operations at the same time as in Java, so what `peek` prints and how many elements a `limit` or a `findFirst` asks for is the same. So are the sums of `double` values, the characteristics and sizes that a `Spliterator` tells, and the exceptions with their messages.
 
@@ -727,7 +727,7 @@ These things differ from Java:
 
 A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
 
-These are refused: `Collectors.groupingByConcurrent`, `toConcurrentMap` and the streams of `Random`, `BufferedReader`, `Pattern` and `Matcher`.
+These are refused: `Collectors.groupingByConcurrent`, `toConcurrentMap` and the streams of `Random`, `Pattern` and `Matcher`.
 
 The tests are the fixtures in [fixtures/streams](../fixtures/streams/), and the refusal `collectors-concurrent` in [fixtures/negative](../fixtures/negative/).
 
@@ -907,7 +907,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. `checkError` tells of it, and of text after `close`.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
 
 #### Streams of bytes
 
@@ -942,7 +942,7 @@ The tests are the library fixtures `streams`, `stream-sequences`, `writers` and 
 
 These are refused:
 
-- `BufferedReader.lines` and everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
+- Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
 - `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
 - `Reader.nullReader` and `Writer.nullWriter`.
@@ -983,7 +983,7 @@ The tests are the library fixtures `format` for each conversion and each kind of
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
-- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
+- `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

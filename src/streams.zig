@@ -773,6 +773,8 @@ const lines: Entry = .{
                 slot('\r'),                                   branch(if_icmpne, 7),           set(skip_lf, iconst_1), target(7),                              a(1),                                                               virtual(builder_name, "toString", "()" ++ S),
                 areturn,
             }))),
+            // library/java/io/ReaderLines.java
+            code("lines", "()Ljava/util/stream/Stream;", &.{ a(0), static("java/io/ReaderLines", "lines", "(L" ++ lines_name ++ ";)Ljava/util/stream/Stream;"), areturn }),
             with(&.{ "J", "I" }, code("skip", "(J)J", flat(.{
                 iconst_0,        istore(5),     l(1),            lstore(3),              not_negative,    open,
                 target(1),       l(3),          lconst_0,        lcmp,                   branch(ifle, 4), more,
