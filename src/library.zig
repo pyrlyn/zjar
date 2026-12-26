@@ -824,6 +824,7 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
 }
 
 const file_calls = "java/io/FileCalls";
+const path_calls = "java/nio/file/PathCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
@@ -844,6 +845,22 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ file_calls, "names", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_names" },
     .{ file_calls, "real", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_real" },
     .{ file_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
+    .{ path_calls, "open", "(Ljava/lang/String;II)I", "zjar_path_open" },
+    .{ path_calls, "close", "(I)I", "zjar_file_close" },
+    .{ path_calls, "read", "(I[BII)I", "zjar_file_read" },
+    .{ path_calls, "write", "(I[BII)I", "zjar_file_write" },
+    .{ path_calls, "move", "(IJ)J", "zjar_file_move" },
+    .{ path_calls, "size", "(I)J", "zjar_path_size" },
+    .{ path_calls, "state", "(Ljava/lang/String;Z[J)I", "zjar_path_state" },
+    .{ path_calls, "access", "(Ljava/lang/String;I)I", "zjar_path_access" },
+    .{ path_calls, "change", "(Ljava/lang/String;II)I", "zjar_path_change" },
+    .{ path_calls, "times", "(Ljava/lang/String;Z[J)I", "zjar_path_times" },
+    .{ path_calls, "both", "(Ljava/lang/String;Ljava/lang/String;I)I", "zjar_path_both" },
+    .{ path_calls, "names", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_names" },
+    .{ path_calls, "target", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_target" },
+    .{ path_calls, "real", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_real" },
+    .{ path_calls, "marks", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
+    .{ path_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
 };
 
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
@@ -1697,6 +1714,7 @@ const charset_methods = [_]Method{
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), ofString("hashCode", "()I"), ireturn } } },
     .{ .name = "newDecoder", .descriptor = "()Ljava/nio/charset/CharsetDecoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardDecoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetDecoder;"), areturn } } },
+    .{ .name = "newEncoder", .descriptor = "()Ljava/nio/charset/CharsetEncoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardEncoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetEncoder;"), areturn } } },
     .{ .name = "canEncode", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "isRegistered", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, charset_name) } ++

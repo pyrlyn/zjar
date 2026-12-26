@@ -15,6 +15,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.UnsupportedCharsetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.function.Consumer;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
@@ -136,6 +138,18 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner(File source, Charset charset) throws IOException {
         this(source, charset.newDecoder());
+    }
+
+    public Scanner(Path source) throws IOException {
+        this(Files.newInputStream(source));
+    }
+
+    public Scanner(Path source, String charsetName) throws IOException {
+        this(Objects.requireNonNull(source), named(charsetName));
+    }
+
+    public Scanner(Path source, Charset charset) throws IOException {
+        this(Files.newInputStream(source), charset);
     }
 
     /** Here bytes that are no text end the input, as in Java, where a stream gives U+FFFD for them. */

@@ -1014,7 +1014,7 @@ const ineg: Op = .{ .byte = 0x74 };
 pub const i2c: Op = .{ .byte = 0x92 };
 const iushr: Op = .{ .byte = 0x7c };
 pub const iand = arrays.iand;
-const ior: Op = .{ .byte = 0x80 };
+pub const ior: Op = .{ .byte = 0x80 };
 const i2b: Op = .{ .byte = 0x91 };
 pub const iinc = arrays.iinc;
 pub const by_1 = arrays.by_1;

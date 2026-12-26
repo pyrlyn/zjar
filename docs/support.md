@@ -914,7 +914,7 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 `Charset.forName`, `isSupported`, `aliases` and `contains` find and compare the six charsets by the names and aliases that Java has, in upper or lower case. So do `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner` with a name. A name that Java does not have gives the exception of Java.
 
-Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Encoders, decoders, buffers and `availableCharsets` are refused when it is compiled.
+Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Buffers and `availableCharsets` are refused when it is compiled. Decoders and encoders are only for [readers](#readers) and [writers](#writers-and-print-streams).
 
 The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset-names` and [`limits`](../fixtures/limits/src/com/example/Main.java), which has what is refused at run time, and the refusals `charset-*`.
 
@@ -1000,9 +1000,28 @@ One thing differs: a stream that the program does not close keeps its file open 
 
 These are refused:
 
-- `getChannel`, `toURI`, `toURL`, `toPath`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+- `getChannel`, `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
 
 The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`, and the refusal `file-channel`.
+
+#### Paths
+
+`java.nio.file` has `Path`, `Paths`, `Files`, `FileSystems.getDefault()` with its `FileSystem`, `PathMatcher` for `glob:` and `regex:`, `DirectoryStream`, `FileVisitor`, the options and the exceptions. `java.nio.file.attribute` has `BasicFileAttributes`, `PosixFileAttributes`, `PosixFilePermission`, `PosixFilePermissions`, `FileAttribute` and `FileTime`, and `java/util/concurrent/TimeUnit` its conversions. They work as in Java 17 on macOS, and are written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe them, so the tests compare with Java 17 what a program sees: results, what is in the files and directories after each call, and exceptions with their messages.
+
+- `Files` creates, deletes, copies and moves files, directories and links, also to another volume, reads and writes them whole, as lines or as streams, and walks through trees of them.
+- A directory gives its files in the order of the system, as in Java.
+- Names of files that are not ASCII go to the system with letters and marks apart, and come back with both in one, as Java does on macOS. zjar loads CoreFoundation for that, and only then.
+- Texts are read and written strictly. What is no text, or what the charset does not have, throws a `CharacterCodingException`. For `readString` it gives the lengths that Java gives there, which are not those of its decoder.
+- A stream that the program does not close keeps its file open until the program ends, as for [`File`](#files).
+
+These are refused:
+
+- Channels, as `newByteChannel`, and `WatchService`.
+- `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
+- Other file systems, as one for a ZIP file.
+- `FileTime.toInstant` and `from(Instant)`, as there is no `java.time` yet, and the methods of `TimeUnit` that wait.
+
+The tests are the library fixtures `paths` for names and matchers, `file-times`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `byte-channel`, `path-uri` and `file-attribute`.
 
 #### Readers
 
@@ -1024,11 +1043,11 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 #### Scanner
 
-`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader` or a [`File`](#files). In a file, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
+`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader`, a [`File`](#files) or a [`Path`](#paths). In a `File`, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
 
 These are refused:
 
-- The constructors for a `Path` or a channel (`UnsupportedInvoke`).
+- The constructor for a channel.
 
 These things differ from Java:
 
@@ -1047,13 +1066,15 @@ The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 
 
 `OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
 
+A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. The encoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it.
+
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
 These are refused:
 
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `charset-encoder`, `stream-method` and `system-err`.
 
 #### Formats
 

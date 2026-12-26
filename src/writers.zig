@@ -74,6 +74,11 @@ const encoding: Entry = .{
                 a(0),                          a(1),                                                                                    a(2),
                 library.charsetOf("ofStream"), special(encoding_name, "<init>", "(" ++ O ++ C ++ ")V"),                                 @"return",
             })),
+            code("<init>", "(" ++ O ++ E ++ ")V", flat(.{
+                a(0),                                                                                  a(1),                special(streams.writer_name, "<init>", "(Ljava/lang/Object;)V"),
+                set(chosen, [_]Op{ a(2), static(encoders, "charsetOf", "(" ++ E ++ ")" ++ C), kind }), set(coded_to, a(1)), set(charset, flat(.{ load(chosen), a(2), static(encoders, "action", "(" ++ E ++ ")I"), ior })),
+                start,                                                                                 @"return",
+            })),
             code("getEncoding", "()" ++ S, flat(.{ load(bytes), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(chosen), library.old_name, areturn })),
             // Of a `PrintStream`, which encodes for itself.
             private("<init>", "(" ++ C ++ "Z)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(charset, [_]Op{ a(1), kind }), start, @"return" })),
@@ -93,16 +98,16 @@ const encoding: Entry = .{
             // already. The field has it without the bit that says so, for what
             // comes after a write that fails.
             with(&.{ "J", "I" }, code("-code", "([CIIZ)V", flat(.{
-                lconst_0,                                                       lstore(5),       load(high),          istore(7),
-                target(0),                                                      a(1),            i(2),                i(3),
-                load(bytes),                                                    load(at),        load(limit),         load(charset),
-                i(7),                                                           i(4),            some,                lstore(5),
-                i(2),                                                           part(0),         iadd,                istore(2),
-                set(at, part(16)),                                              part(32),        istore(7),           set(charset, part(48)),
-                set(high, [_]Op{ i(7), sipush, slot(0xFB), slot(0xFF), iand }), i(2),            i(3),                branch(if_icmplt, 1),
-                i(4),                                                           branch(ifeq, 2), i(7),                branch(ifeq, 2),
-                target(1),                                                      a(0),            own("-send", "()V"), branch(goto, 0),
-                target(2),                                                      @"return",
+                lconst_0,                                                       lstore(5),            load(high),                        istore(7),
+                target(0),                                                      a(1),                 i(2),                              i(3),
+                load(bytes),                                                    load(at),             load(limit),                       load(charset),
+                i(7),                                                           i(4),                 some,                              lstore(5),
+                i(2),                                                           part(0),              iadd,                              istore(2),
+                set(at, part(16)),                                              part(32),             istore(7),                         set(charset, flat(.{ part(48), sipush, slot(0x0F), slot(0xFF), iand })),
+                set(high, [_]Op{ i(7), sipush, slot(0xFB), slot(0xFF), iand }), part(48),             static(encoders, "check", "(I)V"), i(2),
+                i(3),                                                           branch(if_icmplt, 1), i(4),                              branch(ifeq, 2),
+                i(7),                                                           branch(ifeq, 2),      target(1),                         a(0),
+                own("-send", "()V"),                                            branch(goto, 0),      target(2),                         @"return",
             }))),
             native("-some", "([CII[BIIIIZ)J", "zjar_encode_some"),
             // What a write that fails had to do is lost, and there is only so much
@@ -141,6 +146,8 @@ const limit = library.hidden("-limit", "I");
 const high = library.hidden("-high", "I");
 const charset = library.hidden("-charset", "I");
 const chosen = library.hidden("-chosen", "I");
+const encoders = "java/nio/charset/StandardEncoder";
+const E = "Ljava/nio/charset/CharsetEncoder;";
 const kind = virtual("java/nio/charset/Charset", "-kind", "()I");
 const some = static(encoding_name, "-some", "([CII[BIIIIZ)J");
 const close_after = static(encoding_name, "-close", "(" ++ throwable ++ "Ljava/io/Closeable;)V");
@@ -767,6 +774,7 @@ const isub = streams.isub;
 const lshr = streams.lshr;
 const i2c = streams.i2c;
 const iand = streams.iand;
+const ior = streams.ior;
 const iinc = streams.iinc;
 const by_1 = streams.by_1;
 const l2i = streams.l2i;

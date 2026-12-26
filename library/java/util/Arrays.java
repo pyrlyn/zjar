@@ -23,6 +23,10 @@ public class Arrays {
 
     public static native boolean[] copyOf(boolean[] original, int newLength);
 
+    public static native byte[] copyOf(byte[] original, int newLength);
+
+    public static native int mismatch(byte[] a, int aFromIndex, int aToIndex, byte[] b, int bFromIndex, int bToIndex);
+
     public static native char[] copyOf(char[] original, int newLength);
 
     public static native long[] copyOf(long[] original, int newLength);

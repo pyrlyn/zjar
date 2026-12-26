@@ -2,6 +2,7 @@
 // of values, uncaught exceptions, and the arrays.
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -2743,14 +2744,23 @@ static int64_t encode(const struct array *string, enum charset charset, unsigned
 // If a write fails, Java has the half before the characters again, or the last
 // of those that follow it, until what comes after that is encoded too. Such a
 // half that is encoded already has the bit `encoded` here.
+//
+// Above the charset are two bits each for what to do with a half without the
+// other one, and with a character that the charset does not have: 0 puts what
+// stands for one, 1 stops and 2 leaves it out. Where it stops, the next two bits
+// of the result are 1 for such a half, or one more than the number of characters.
 int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t to, struct array *bytes, int32_t at, int32_t end, int32_t charset, int32_t half, int32_t last) {
     enum { encoded = 0x400 };
     const uint16_t *units = characters == NULL ? NULL : units_of(characters);
     unsigned char *out = (unsigned char *)bytes->elements;
     int32_t next = from;
-    enum charset now = (enum charset)charset;
+    enum charset now = (enum charset)(charset & 0xFF);
+    const int32_t actions = charset & 0xF00;
+    int64_t problem = 0;
     bool waits = half != 0 && (half & encoded) == 0;
     while (next < to || (last && waits)) {
+        // Java looks for room first with this charset only.
+        if (now == iso_8859_1 && at == end) break;
         // As in Java, before a half of a pair that stays.
         if (now == utf_16) {
             if (end - at < 2) break;
@@ -2761,10 +2771,9 @@ int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t t
         uint32_t character = waits ? (uint32_t)half : units[next];
         int32_t after = next + !waits;
         bool alone = false;
+        const int32_t before = half;
         if ((character & 0xFC00) == 0xD800) {
             if (after == to && !last) {
-                // Java looks for room first with this charset only.
-                if (now == iso_8859_1 && at == end) break;
                 half = (int32_t)character;
                 waits = true;
                 next = after;
@@ -2776,6 +2785,16 @@ int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t t
         }
         unsigned char put[4];
         int count = encode_character(put, character, now);
+        if (actions != 0) {
+            bool lone = (character & 0xFFFFF800) == 0xD800, unknown = !lone && now < utf_8 && character > (now == us_ascii ? 0x7F : 0xFF);
+            int32_t action = lone ? actions >> 8 & 3 : unknown ? actions >> 10 : 0;
+            if (action == 1) {
+                half = before;
+                problem = lone ? 1 : character > 0xFFFF ? 3 : 2;
+                break;
+            }
+            if (action == 2) count = 0;
+        }
         if (count > end - at) break;
         memcpy(out + at, put, (size_t)count);
         at += count;
@@ -2784,7 +2803,7 @@ int64_t zjar_encode_some(const struct array *characters, int32_t from, int32_t t
         half = alone && half != 0 ? half | encoded : 0;
     }
     if (!waits && next == to) half = 0;
-    return (int64_t)now << 48 | (int64_t)half << 32 | (int64_t)at << 16 | (next - from);
+    return problem << 60 | (int64_t)(now | actions) << 48 | (int64_t)half << 32 | (int64_t)at << 16 | (next - from);
 }
 
 // Negative, so that no array is made, if no array can have that many.
@@ -3258,6 +3277,30 @@ static char *path_of(const struct array *path) {
     return text;
 }
 
+// The text with each character and its marks in one, or apart, as macOS has the
+// names of files. CoreFoundation does this, as in Java. It is only loaded for a
+// name that is not ASCII.
+struct array *zjar_path_marks(const struct array *string, int32_t apart) {
+    void *library = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
+    if (library == NULL) return kept((struct array *)string);
+    typedef struct { long at, size; } range;
+    void *(*make)(void *, long) = (void *(*)(void *, long))dlsym(library, "CFStringCreateMutable");
+    void (*append)(void *, const uint16_t *, long) = (void (*)(void *, const uint16_t *, long))dlsym(library, "CFStringAppendCharacters");
+    void (*change)(void *, long) = (void (*)(void *, long))dlsym(library, "CFStringNormalize");
+    long (*size)(const void *) = (long (*)(const void *))dlsym(library, "CFStringGetLength");
+    void (*get)(const void *, range, uint16_t *) = (void (*)(const void *, range, uint16_t *))dlsym(library, "CFStringGetCharacters");
+    void (*release)(const void *) = (void (*)(const void *))dlsym(library, "CFRelease");
+    void *text = make(NULL, 0);
+    append(text, units_of(string), string->length);
+    enum { form_d = 0, form_c = 2 };
+    change(text, apart ? form_d : form_c);
+    long length = size(text);
+    struct array *result = new_string((size_t)length);
+    get(text, (range){ 0, length }, (uint16_t *)result->elements);
+    release(text);
+    return result;
+}
+
 static int32_t failure(char *path, bool failed) {
     int error = errno;
     free(path);
@@ -3272,12 +3315,17 @@ static bool more_files(void) {
     return setrlimit(RLIMIT_NOFILE, &limit) == 0;
 }
 
+static int opened(char *text, int flags, mode_t mode) {
+    int file;
+    do file = open(text, flags | O_CLOEXEC, mode);
+    while (file < 0 && (errno == EINTR || (errno == EMFILE && more_files())));
+    return file;
+}
+
 int32_t zjar_file_open(const struct array *path, int32_t how) {
     static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL };
     char *text = path_of(path);
-    int file;
-    do file = open(text, flags[how] | O_CLOEXEC, 0666);
-    while (file < 0 && (errno == EINTR || (errno == EMFILE && more_files())));
+    int file = opened(text, flags[how], 0666);
     int32_t failed = failure(text, file < 0);
     struct stat status;
     if (file >= 0 && how == 0 && fstat(file, &status) == 0 && S_ISDIR(status.st_mode)) {
@@ -3385,39 +3433,149 @@ int32_t zjar_file_rename(const struct array *from, const struct array *to) {
     return result;
 }
 
-struct array *zjar_file_names(const struct array *path) {
-    char *text = path_of(path);
+static struct array *names_in(char *text, int32_t *error) {
     DIR *directory = opendir(text);
+    int failed = errno;
     free(text);
-    if (directory == NULL) return NULL;
+    if (directory == NULL) {
+        *error = -failed;
+        return NULL;
+    }
     char *names = NULL;
     size_t size = 0;
     for (struct dirent *entry; (entry = readdir(directory)) != NULL;) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
         size_t length = strlen(entry->d_name);
-        char *more = realloc(names, size + length + 1);
+        char *more = realloc(names, size + length + 2);
         if (more == NULL) out_of_memory();
         names = more;
         memcpy(names + size, entry->d_name, length);
-        names[size + length] = '/';
+        memcpy(names + size + length, "/", 2);
         size += length + 1;
     }
     closedir(directory);
-    struct array *all = decode((const unsigned char *)names, (const unsigned char *)names + size, utf_8);
+    struct array *all = text_of(names == NULL ? "" : names);
     free(names);
     return all;
 }
 
-struct array *zjar_file_real(const struct array *path) {
+static struct array *shown(struct array *name) {
+    if (name == NULL) return NULL;
+    for (int32_t i = 0; i < name->length; i++) {
+        if (units_of(name)[i] < 0x80) continue;
+        struct array *whole = zjar_path_marks(name, false);
+        zjar_free(&name->object);
+        return whole;
+    }
+    return name;
+}
+
+struct array *zjar_file_names(const struct array *path) {
+    int32_t error;
+    return shown(names_in(path_of(path), &error));
+}
+
+static struct array *real_of(char *text, int32_t *error) {
     char real[PATH_MAX];
-    char *text = path_of(path);
     bool there = realpath(text, real) != NULL;
-    free(text);
+    *error = failure(text, !there);
     return text_of(there ? real : NULL);
+}
+
+struct array *zjar_file_real(const struct array *path) {
+    int32_t error;
+    return shown(real_of(path_of(path), &error));
 }
 
 struct array *zjar_file_problem(int32_t error) {
     return text_of(strerror(error));
+}
+
+// The files of PathCalls.java.
+// The empty path is the directory where the program is.
+static char *place_of(const struct array *path) {
+    char *text = path_of(path);
+    if (*text != 0) return text;
+    free(text);
+    text = strdup(".");
+    if (text == NULL) out_of_memory();
+    return text;
+}
+
+int32_t zjar_path_open(const struct array *path, int32_t how, int32_t mode) {
+    static const int also[] = { 0, 0, O_APPEND, O_TRUNC, O_CREAT, O_CREAT | O_EXCL, O_SYNC, O_DSYNC, O_NOFOLLOW };
+    int flags = how & 2 ? O_WRONLY : O_RDONLY;
+    for (int bit = 2; bit < 9; bit++) flags |= how >> bit & 1 ? also[bit] : 0;
+    char *text = place_of(path);
+    int file = opened(text, flags, (mode_t)mode);
+    int32_t failed = failure(text, file < 0);
+    return file < 0 ? failed : file;
+}
+
+int64_t zjar_path_size(int32_t file) {
+    struct stat status;
+    return fstat(file, &status) == 0 ? status.st_size : -errno;
+}
+
+int32_t zjar_path_state(const struct array *path, int32_t follow, struct array *into) {
+    struct stat status;
+    char *text = place_of(path);
+    int32_t failed = failure(text, (follow ? stat : lstat)(text, &status) != 0);
+    if (failed != 0) return failed;
+    const int64_t all[] = {
+        status.st_mode, status.st_size, status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec, status.st_atimespec.tv_sec, status.st_atimespec.tv_nsec,
+        status.st_birthtimespec.tv_sec, status.st_birthtimespec.tv_nsec, status.st_dev, (int64_t)status.st_ino,
+    };
+    memcpy(into->elements, all, sizeof all);
+    return 0;
+}
+
+int32_t zjar_path_access(const struct array *path, int32_t what) {
+    char *text = place_of(path);
+    return failure(text, access(text, what) != 0);
+}
+
+int32_t zjar_path_change(const struct array *path, int32_t what, int32_t mode) {
+    char *text = place_of(path);
+    switch (what) {
+        case 0: return failure(text, mkdir(text, (mode_t)mode) != 0);
+        case 1: return failure(text, rmdir(text) != 0);
+        case 2: return failure(text, unlink(text) != 0);
+        default: return failure(text, chmod(text, (mode_t)mode) != 0);
+    }
+}
+
+int32_t zjar_path_times(const struct array *path, int32_t follow, const struct array *times) {
+    const int64_t *all = (const int64_t *)times->elements;
+    struct timespec both[2] = { { .tv_sec = all[0], .tv_nsec = all[1] }, { .tv_sec = all[2], .tv_nsec = all[3] } };
+    char *text = place_of(path);
+    return failure(text, utimensat(AT_FDCWD, text, both, follow ? 0 : AT_SYMLINK_NOFOLLOW) != 0);
+}
+
+int32_t zjar_path_both(const struct array *from, const struct array *to, int32_t what) {
+    static int (*const calls[])(const char *, const char *) = { rename, link, symlink };
+    char *old = what == 2 ? path_of(from) : place_of(from), *new = place_of(to);
+    int32_t result = failure(old, calls[what](old, new) != 0);
+    free(new);
+    return result;
+}
+
+struct array *zjar_path_names(const struct array *path, struct array *error) {
+    return names_in(place_of(path), (int32_t *)error->elements);
+}
+
+struct array *zjar_path_target(const struct array *path, struct array *error) {
+    char target[PATH_MAX + 1];
+    char *text = place_of(path);
+    ssize_t size = readlink(text, target, PATH_MAX);
+    *(int32_t *)error->elements = failure(text, size < 0);
+    if (size < 0) return NULL;
+    target[size] = 0;
+    return text_of(target);
+}
+
+struct array *zjar_path_real(const struct array *path, struct array *error) {
+    return real_of(place_of(path), (int32_t *)error->elements);
 }
 
 extern char **environ;
