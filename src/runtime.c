@@ -348,7 +348,7 @@ static void put_name(const char *name) {
 
 // Whether the class comes with Java and not from the JAR.
 static bool is_builtin(const char *name) {
-    return name[0] == '[' || strcmp(name, "java/lang/Object") == 0;
+    return name[0] == '[' || strcmp(name, "java/lang/Object") == 0 || strcmp(name, "java/io/PrintStream") == 0;
 }
 
 static const char builtin[] = "module java.base of loader 'bootstrap'";
@@ -419,7 +419,7 @@ extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
 
 // `System.out` starts with this count, and no program can take that many away.
-// It is not a real object: it has no type.
+// It is not made with `allocate`.
 #define constant_count (INT64_C(1) << 62)
 static bool is_constant(const struct object *object) {
     return object->count > constant_count / 2;
