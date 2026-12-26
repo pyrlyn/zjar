@@ -393,8 +393,9 @@ static void deallocate(struct object *object) {
 #endif
 }
 
-// A string constant starts with this count, and no program can take that many
-// away. It has nothing in front, as `allocate` did not make it.
+// `System.out` and string constants start with this count, and no program can
+// take that many away. They have nothing in front, as `allocate` did not make
+// them.
 #define constant_count (INT64_C(1) << 62)
 static bool is_constant(const struct object *object) {
     return object->count > constant_count / 2;
