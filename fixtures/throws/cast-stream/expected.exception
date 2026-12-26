@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.ClassCastException: class java.io.PrintStream cannot be cast to class com.example.Main$Box (java.io.PrintStream is in module java.base of loader 'bootstrap'; com.example.Main$Box is in unnamed module of loader 'app')
