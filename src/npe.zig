@@ -186,7 +186,7 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
     switch (op) {
         // Java names what was cast.
         .nop, .iinc, .goto, .ret, .check_cast => {},
-        .iconst, .fconst, .string, .null, .push_out, .new_object => pushes = 1,
+        .iconst, .fconst, .string, .null, .new_object => pushes = 1,
         .lconst, .dconst => pushes = 2,
         .load => |v| pushes = v.ty.slots(),
         .store => |v| pops = v.ty.slots(),
@@ -238,7 +238,10 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
         .ret_value => |ty| pops = ty.slots(),
         .get_static => |f| pushes = f.prim().slots(),
         .put_static => |f| pops = f.prim().slots(),
-        .println => |ty| pops = @as(usize, ty.slots()) + 1,
+        .text => |text| {
+            pops = text.slots();
+            pushes = 1;
+        },
         .call => |c| {
             pops = @intFromBool(c.receiver()) + try argumentSlots(arena, c);
             if (bytecode.resultOf(c.descriptor)) |ty| pushes = ty.slots();

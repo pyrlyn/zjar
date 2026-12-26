@@ -28,8 +28,9 @@ timeout_s=30
 jar_date=2026-01-01T00:00:00Z
 
 # Runs a command with a wall-clock limit (macOS has no coreutils `timeout`).
+# `mise` ignores SIGPIPE, and a program would inherit that.
 bounded() {
-    perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$timeout_s" "$@"
+    perl -e '$SIG{PIPE} = "DEFAULT"; alarm shift; exec @ARGV or die "exec: $!"' "$timeout_s" "$@"
 }
 
 fail() {
@@ -411,7 +412,7 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits "$out"/objects/object-arrays/hits "$out"/exceptions/handlers/hits "$out"/exceptions/unusual/hits "$out"/strings/literals/hits "$out"/strings/constant-value/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits "$out"/objects/calls/hits "$out"/objects/special-calls/hits "$out"/objects/interfaces/hits "$out"/objects/interface-rules/hits "$out"/objects/casts/hits "$out"/objects/object-arrays/hits "$out"/exceptions/handlers/hits "$out"/exceptions/unusual/hits "$out"/strings/literals/hits "$out"/strings/constant-value/hits "$out"/strings/concat/hits || fail "incomplete instruction coverage"
 
 # The same program with arguments: none, empty, longer than one byte per
 # character, and bytes that are not UTF-8, which become U+FFFD.
@@ -434,6 +435,16 @@ one
 one two three
 "$euro" "$broken" "$long" -version '' ' a  b '
 EOF
+
+# Output into a pipe that nobody reads.
+work="$out/strings/streams"
+mkfifo "$work/pipe"
+exec 3<>"$work/pipe" 4>"$work/pipe" 3>&-
+bounded java -jar "$work/streams.jar" >&4 2>&4 || fail "strings/streams: Java exited $? without a reader"
+for opt in none speed; do
+    sandboxed "$work/native-$opt" >&4 2>&4 || fail "strings/streams: native exit $? without a reader (--opt $opt)"
+done
+exec 4>&-
 echo "fixtures: ok: main gets the arguments of the command line"
 
 # Some of the objects that this program makes stay, and no field leads to them.
