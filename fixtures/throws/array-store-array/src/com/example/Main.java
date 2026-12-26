@@ -1,6 +1,6 @@
 package com.example;
 
-/** Java throws an ArrayStoreException for the store. zjar has no such check yet and refuses it. */
+/** An array of arrays holds only its own kind, also when it is used as an `Object[]`. */
 public final class Main {
     private Main() {
     }

@@ -7,7 +7,7 @@ tags:
 
 # Policy: weak fields and cycles under ARC
 
-Status: **adopted, implemented in part.** Arrays and objects are counted, and rule 5 reports them when they leak ([[support#Arrays]], [[support#Objects]]). Rules 2 and 3 refuse a program with a possible cycle, and `inspect` reports the same; every field in the message is a candidate for a weak one. There is no ownership file yet, so no answer to rule 3 can be given, and rules 1 and 4 wait for it. The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3. Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
+Status: **adopted, implemented for the classes of the application.** Arrays and objects are counted, and rule 5 reports them when they leak ([[support#Arrays]], [[support#Objects]]). Rules 2 and 3 refuse a program with a possible cycle, and `inspect` reports the same; every field in the message is a candidate for a weak one. [[support#Ownership file]] describes the file of rule 1 and what rule 4 does. Not there yet: declarations for library classes, since zjar has no library, and the hash of the file in the build metadata, since a build writes none. The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3. Still open: whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
@@ -36,7 +36,7 @@ Every strongly connected component of this graph is a **possible cycle**. It sho
 For each possible cycle reachable from `main`, the ownership file must give one of two answers:
 
 - **break it:** declare a field on the cycle weak (rule 1), or
-- **assert it acyclic:** `acyclic com/example/Node`, meaning the owner states that instances never form a reference cycle at runtime. Lists, trees with parent pointers already weak, and immutable values are typical.
+- **assert it acyclic:** `acyclic com/example/Node`, meaning the owner states that instances never form a reference cycle at runtime. It can name the type of an array too, since an `Object[]` can hold itself without any field. Lists, trees with parent pointers already weak, and immutable values are typical.
 
 **Decided (2026-12-20):** a possible cycle with no answer makes `build` fail with exit 3 (outside the supported subset). It does not only warn. The error names the classes and fields of the component and suggests candidates. This is strict on purpose: the alternative is an unbounded leak that nobody chose.
 
@@ -44,7 +44,7 @@ For each possible cycle reachable from `main`, the ownership file must give one 
 
 ### 4. Weak fields are zeroing and checked
 
-- A weak field never dangles. When its referent is freed, the slot reads as cleared, as with Swift `weak` and Objective-C `__weak`. The likely implementation is a side-table entry per weakly referenced object, which is what Swift uses.
+- A weak field never dangles. When its referent is freed, the slot reads as cleared, as with Swift `weak` and Objective-C `__weak`. A freed object keeps its memory until no weak slot holds it, with a second count for those.
 - A slot the **program** set to `null` and a slot the **runtime** cleared are different states. Reading a runtime-cleared slot means Zjar freed an object that Java would still keep. That is a broken declaration, not Java behavior. The runtime then stops the program with a diagnostic naming the field and the declaration, and returns a dedicated exit status. It never hands the program a `null` that Java could not have produced. Swift's `unowned` traps in the same way when it is read after deinit.
 - The check stays on in optimized builds. A cheaper unchecked mode could be considered later, but only as an explicit opt-in with its own name, never as a default.
 
@@ -78,7 +78,7 @@ plan.md section 12 records, on 2026-12-20:
 
 They are recorded as two entries: the first for rule 3, the second for all rules, including rule 6 (suggestions are text only).
 
-Still open: whether rule 4's check may be turned off, and the file format and name of the ownership file.
+Still open: whether rule 4's check may be turned off. The file has the format of the examples above and any name, since `--ownership` names it; the owner has not confirmed that.
 
 ## References
 

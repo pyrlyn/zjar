@@ -1,12 +1,12 @@
 package com.example;
 
-/** One instruction makes an array of arrays of objects. It is refused. */
+/** One instruction makes an array of arrays of a class that is not in the JAR. */
 public final class Main {
     private Main() {
     }
 
     static int size(int n) {
-        Object[][] a = new Object[n][2];
+        String[][] a = new String[n][2];
         return a.length;
     }
 

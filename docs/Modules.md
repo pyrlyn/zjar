@@ -70,7 +70,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 initializing each class runs (`ClassInit`), the layout and the method
 tables of the classes it makes objects of (`Class`), and where a virtual call finds its method
 (`Selector`, [[support#Method calls]]). It resolves methods and fields
-in the same JAR, checks access and superclasses, refuses classes whose objects could form a cycle ([[arc-weak-policy]]), and records the location of a failure in its
+in the same JAR, checks access and superclasses, reads the ownership file, refuses classes whose objects could form a cycle that it does not answer ([[arc-weak-policy]]), and records the location of a failure in its
 `Diag`. `Policy.require_java_17` is set by `build` and left unset by `inspect`. It depends on
 `zip.zig`, `classfile.zig`, `bytecode.zig` and `diagnostic.zig`.
 
@@ -152,7 +152,8 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
-| `fixtures/runtime/` | A C program that leaks, to check the leak report of the runtime |
+| `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
+| `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

@@ -1,0 +1,2 @@
+acyclic com/example/Main$Sum
+acyclic [Ljava/lang/Object;

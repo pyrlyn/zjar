@@ -48,6 +48,7 @@ pub const Options = struct {
     /// Entry class given on the command line (`--main-class`); overrides
     /// the manifest's `Main-Class`.
     main_class: ?[]const u8 = null,
+    ownership: ?program.Ownership = null,
 };
 
 pub const Error = zip.Error || manifest.Error || classfile.Error || std.Io.Writer.Error || error{BadMainClassName};
@@ -159,7 +160,7 @@ pub fn run(
     if (entry_name) |name| {
         var vdiag: program.Diag = .{};
         defer vdiag.deinit(gpa);
-        if (program.load(gpa, bytes, name, .{}, &vdiag)) |loaded| {
+        if (program.load(gpa, bytes, name, .{ .ownership = opts.ownership }, &vdiag)) |loaded| {
             var prog = loaded;
             defer prog.deinit();
             if (prog.skipped or prog.methods.len == 0) {

@@ -1,0 +1,6 @@
+Main.swap:([Lcom/example/Main$Square;ILcom/example/Main$Square;)Lcom/example/Main$Square; * aaload aastore
+Main.store:([Ljava/lang/Object;Ljava/lang/Object;)I * aastore arraylength
+Main.make:(I)[Lcom/example/Main$Square; * anewarray areturn
+Main.types:(Ljava/lang/Object;)I * instanceof
+Main.rows:(I)I * multianewarray anewarray aastore aaload
+Main.cast:(Ljava/lang/Object;)I * checkcast arraylength
