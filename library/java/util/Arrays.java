@@ -3,6 +3,10 @@ package java.util;
 import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import java.util.stream.DoubleStream;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 /**
  * Only the nested classes go into the JAR. Arrays itself is in src/arrays.zig, asList too: what is
@@ -14,6 +18,27 @@ public class Arrays {
     public static native int[] copyOf(int[] original, int newLength);
 
     public static native boolean[] copyOf(boolean[] original, int newLength);
+
+    public static native long[] copyOf(long[] original, int newLength);
+
+    public static native double[] copyOf(double[] original, int newLength);
+
+    public static native void sort(int[] a, int fromIndex, int toIndex);
+
+    public static native void sort(long[] a, int fromIndex, int toIndex);
+
+    public static native void sort(double[] a, int fromIndex, int toIndex);
+
+    @SafeVarargs
+    public static native <T> List<T> asList(T... a);
+
+    public static native <T> Stream<T> stream(T[] array);
+
+    public static native IntStream stream(int[] array);
+
+    public static native LongStream stream(long[] array);
+
+    public static native DoubleStream stream(double[] array);
 
     public static native void fill(int[] a, int val);
 
@@ -104,6 +129,11 @@ public class Arrays {
         @Override
         public Iterator<E> iterator() {
             return new ArrayItr<>(elements);
+        }
+
+        @Override
+        public Spliterator<E> spliterator() {
+            return Spliterators.spliterator(elements, Spliterator.ORDERED);
         }
     }
 

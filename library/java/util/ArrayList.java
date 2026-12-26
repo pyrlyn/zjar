@@ -472,4 +472,30 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
             return changed;
         }
     }
+
+    public Spliterator<E> spliterator() {
+        return new Each();
+    }
+
+    private final class Each extends Spliterators.Places<E> {
+        Each() {
+            super(ORDERED | SIZED | SUBSIZED);
+        }
+
+        int count() {
+            return size;
+        }
+
+        E at(int index) {
+            return ArrayList.this.at(index);
+        }
+
+        int changes() {
+            return modCount;
+        }
+
+        Spliterators.Places<E> again() {
+            return new Each();
+        }
+    }
 }

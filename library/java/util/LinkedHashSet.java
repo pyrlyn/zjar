@@ -21,4 +21,8 @@ public class LinkedHashSet<E> extends HashSet<E> implements Set<E>, Cloneable, S
         super(Math.max(2 * c.size(), 11), 0.75f, true);
         addAll(c);
     }
+
+    public Spliterator<E> spliterator() {
+        return Spliterators.spliterator(this, Spliterator.DISTINCT | Spliterator.ORDERED);
+    }
 }

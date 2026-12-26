@@ -120,6 +120,18 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements Map<K, V> {
         same(expected);
     }
 
+    Spliterator<K> splitKeys(Set<K> keys) {
+        return Spliterators.spliterator(keys, Spliterator.SIZED | Spliterator.ORDERED | Spliterator.DISTINCT);
+    }
+
+    Spliterator<V> splitValues(Collection<V> values) {
+        return Spliterators.spliterator(values, Spliterator.SIZED | Spliterator.ORDERED);
+    }
+
+    Spliterator<Map.Entry<K, V>> splitEntries(Set<Map.Entry<K, V>> entries) {
+        return Spliterators.spliterator(entries, Spliterator.SIZED | Spliterator.ORDERED | Spliterator.DISTINCT);
+    }
+
     Iterator<K> eachKey() {
         return new LinkedKeyIterator();
     }

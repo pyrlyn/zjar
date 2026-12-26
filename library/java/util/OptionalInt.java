@@ -3,6 +3,7 @@ package java.util;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /** An {@code int} or none. */
 public final class OptionalInt {
@@ -75,5 +76,9 @@ public final class OptionalInt {
 
     public String toString() {
         return isPresent ? "OptionalInt[" + value + "]" : "OptionalInt.empty";
+    }
+
+    public IntStream stream() {
+        return isPresent() ? IntStream.of(getAsInt()) : IntStream.empty();
     }
 }

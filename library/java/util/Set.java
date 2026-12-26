@@ -86,4 +86,8 @@ public interface Set<E> extends Collection<E> {
         if (coll instanceof ImmutableCollections.SetN) return (Set<E>) coll;
         return (Set<E>) new ImmutableCollections.SetN<>(new HashSet<>(coll).toArray());
     }
+
+    default Spliterator<E> spliterator() {
+        return Spliterators.spliterator(this, Spliterator.DISTINCT);
+    }
 }

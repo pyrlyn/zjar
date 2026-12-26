@@ -281,7 +281,7 @@ fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
     wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
     wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
@@ -511,8 +511,17 @@ const sequence = "java/lang/CharSequence";
 const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
 const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
 
-/// Without `chars` and `codePoints`, which make streams.
-const sequence_methods = [_]Method{
+/// The streams of a text. They are written in Java, in library/java/lang/TextStreams.java.
+fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime names: []const []const u8) [names.len]Method {
+    var out: [names.len]Method = undefined;
+    for (&out, names) |*to, name| {
+        const result = if (std.mem.eql(u8, name, "lines")) ")Ljava/util/stream/Stream;" else ")Ljava/util/stream/IntStream;";
+        to.* = .{ .name = name, .descriptor = "(" ++ result, .body = .{ .code = &.{ aload_0, staticOf("java/lang/TextStreams", name ++ suffix, "(L" ++ of ++ ";" ++ result), areturn } } };
+    }
+    return out;
+}
+
+const sequence_methods = textStreams(sequence, "Of", &.{ "chars", "codePoints" }) ++ [_]Method{
     .{ .name = "length", .descriptor = "()I", .body = .abstract },
     .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
     .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
@@ -668,7 +677,7 @@ const builder_methods = [_]Method{
         iinc,    slot_1,  by_1,                                                                             iinc,
         slot_4,  by_1,    branch(goto, 0),
     }) } },
-} ++ appendable(builder) ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
+} ++ appendable(builder) ++ textStreams(sequence, "Late", &.{ "chars", "codePoints" }) ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/StringBuilder;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_builder_char_at", .in_ir = true, .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } });
 
 /// `StringBuffer` has the methods of `StringBuilder`. Its locks change nothing

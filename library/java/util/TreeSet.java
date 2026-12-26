@@ -139,4 +139,8 @@ public class TreeSet<E> extends AbstractSet<E> implements NavigableSet<E>, Clone
         Map.Entry<E, ?> entry = m.pollLastEntry();
         return entry == null ? null : entry.getKey();
     }
+
+    public Spliterator<E> spliterator() {
+        return m.navigableKeySet().spliterator();
+    }
 }

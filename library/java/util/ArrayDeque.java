@@ -306,4 +306,37 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
         for (int i = 0; i < size; i++) a[i] = (T) at(i);
         return a;
     }
+
+    public Spliterator<E> spliterator() {
+        return new Each();
+    }
+
+    private final class Each extends Spliterators.Places<E> {
+        Each() {
+            super(NONNULL | ORDERED | SIZED | SUBSIZED);
+        }
+
+        int count() {
+            return size;
+        }
+
+        E at(int index) {
+            return found(index);
+        }
+
+        int changes() {
+            return 0;
+        }
+
+        Spliterators.Places<E> again() {
+            return new Each();
+        }
+    }
+
+    /** Java finds no element where one was taken meanwhile. */
+    private E found(int index) {
+        E element = index < size ? at(index) : null;
+        if (element == null) throw new ConcurrentModificationException();
+        return element;
+    }
 }

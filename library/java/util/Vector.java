@@ -443,4 +443,30 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         if (modCount != expected) throw new ConcurrentModificationException();
         modCount++;
     }
+
+    public Spliterator<E> spliterator() {
+        return new Each();
+    }
+
+    private final class Each extends Spliterators.Places<E> {
+        Each() {
+            super(ORDERED | SIZED | SUBSIZED);
+        }
+
+        int count() {
+            return elementCount;
+        }
+
+        E at(int index) {
+            return elementAt(index);
+        }
+
+        int changes() {
+            return modCount;
+        }
+
+        Spliterators.Places<E> again() {
+            return new Each();
+        }
+    }
 }

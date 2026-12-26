@@ -5,12 +5,25 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import jdk.internal.access.JavaUtilCollectionAccess;
+import jdk.internal.access.SharedSecrets;
 
 /** What the methods {@code of} and {@code copyOf} of List, Set and Map return. They have no null, and nothing changes them. */
 class ImmutableCollections {
     private static final List<Object> EMPTY = new ListN<>(new Object[0]);
 
+    static {
+        SharedSecrets.setJavaUtilCollectionAccess(new Access());
+    }
+
     private ImmutableCollections() {}
+
+    private static final class Access implements JavaUtilCollectionAccess {
+        @SuppressWarnings("unchecked")
+        public <E> List<E> listFromTrustedArrayNullsAllowed(Object[] array) {
+            return new ListN<>((E[]) array, true);
+        }
+    }
 
     @SuppressWarnings("unchecked")
     static <E> List<E> empty() {
@@ -105,19 +118,24 @@ class ImmutableCollections {
             return size() == 0;
         }
 
+        /** Whether it can have a null, and can be asked for it. */
+        boolean allowsNull() {
+            return false;
+        }
+
         public boolean contains(Object o) {
             return indexOf(o) >= 0;
         }
 
         public int indexOf(Object o) {
-            Objects.requireNonNull(o);
-            for (int i = 0, size = size(); i < size; i++) if (o.equals(get(i))) return i;
+            if (!allowsNull()) Objects.requireNonNull(o);
+            for (int i = 0, size = size(); i < size; i++) if (Objects.equals(o, get(i))) return i;
             return -1;
         }
 
         public int lastIndexOf(Object o) {
-            Objects.requireNonNull(o);
-            for (int i = size() - 1; i >= 0; i--) if (o.equals(get(i))) return i;
+            if (!allowsNull()) Objects.requireNonNull(o);
+            for (int i = size() - 1; i >= 0; i--) if (Objects.equals(o, get(i))) return i;
             return -1;
         }
 
@@ -164,7 +182,7 @@ class ImmutableCollections {
 
         public int hashCode() {
             int hash = 1;
-            for (int i = 0, size = size(); i < size; i++) hash = 31 * hash + get(i).hashCode();
+            for (int i = 0, size = size(); i < size; i++) hash = 31 * hash + Objects.hashCode(get(i));
             return hash;
         }
 
@@ -242,6 +260,10 @@ class ImmutableCollections {
             this.size = size;
         }
 
+        boolean allowsNull() {
+            return whole.allowsNull();
+        }
+
         public E get(int index) {
             return whole.get(from + Objects.checkIndex(index, size));
         }
@@ -282,15 +304,39 @@ class ImmutableCollections {
         public int size() {
             return second == null ? 1 : 2;
         }
+
+        /** The others compare the references first. */
+        public int indexOf(Object o) {
+            Objects.requireNonNull(o);
+            if (o.equals(first)) return 0;
+            return second != null && o.equals(second) ? 1 : -1;
+        }
+
+        public int lastIndexOf(Object o) {
+            Objects.requireNonNull(o);
+            if (second != null && o.equals(second)) return 1;
+            return o.equals(first) ? 0 : -1;
+        }
     }
 
     static final class ListN<E> extends AbstractImmutableList<E> implements Serializable {
         private static final long serialVersionUID = 1L;
 
         private final transient E[] elements;
+        /** That of a stream. */
+        private final boolean allowsNull;
 
         ListN(E[] elements) {
+            this(elements, false);
+        }
+
+        ListN(E[] elements, boolean allowsNull) {
             this.elements = elements;
+            this.allowsNull = allowsNull;
+        }
+
+        boolean allowsNull() {
+            return allowsNull;
         }
 
         public E get(int index) {

@@ -3,6 +3,7 @@ package java.util;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
+import java.util.stream.DoubleStream;
 
 /** A {@code double} or none. */
 public final class OptionalDouble {
@@ -75,5 +76,9 @@ public final class OptionalDouble {
 
     public String toString() {
         return isPresent ? "OptionalDouble[" + value + "]" : "OptionalDouble.empty";
+    }
+
+    public DoubleStream stream() {
+        return isPresent() ? DoubleStream.of(getAsDouble()) : DoubleStream.empty();
     }
 }

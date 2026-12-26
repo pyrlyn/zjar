@@ -525,6 +525,57 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         }
     }
 
+    /** What the spliterators of the three views are. They tell of a change as Java does, and have no parts. */
+    Spliterator<K> splitKeys(Set<K> keys) {
+        return new Each<>(Spliterator.SIZED | Spliterator.DISTINCT, node -> node.key);
+    }
+
+    Spliterator<V> splitValues(Collection<V> values) {
+        return new Each<>(Spliterator.SIZED, node -> node.value);
+    }
+
+    Spliterator<Map.Entry<K, V>> splitEntries(Set<Map.Entry<K, V>> entries) {
+        return new Each<>(Spliterator.SIZED | Spliterator.DISTINCT, node -> node);
+    }
+
+    private final class Each<T> extends Spliterators.Walk<T> {
+        private final Function<Node<K, V>, T> part;
+        private int[] all;
+        private int bucket;
+        private int following;
+        /** In Java it does not go down. */
+        private int count;
+
+        Each(int characteristics, Function<Node<K, V>, T> part) {
+            super(characteristics);
+            this.part = part;
+        }
+
+        void start() {
+            all = buckets;
+            count = size;
+        }
+
+        boolean more() {
+            while (following == 0 && bucket < all.length) following = all[bucket++];
+            return following != 0 && nodes[following] != null;
+        }
+
+        T take() {
+            Node<K, V> node = nodes[following];
+            following = next[following];
+            return part.apply(node);
+        }
+
+        long left() {
+            return count;
+        }
+
+        int changes() {
+            return modCount;
+        }
+    }
+
     private final class KeySet extends AbstractSet<K> {
         public int size() {
             return size;
@@ -536,6 +587,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
         public Iterator<K> iterator() {
             return eachKey();
+        }
+
+        public Spliterator<K> spliterator() {
+            return splitKeys(this);
         }
 
         public boolean contains(Object o) {
@@ -565,6 +620,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             return eachValue();
         }
 
+        public Spliterator<V> spliterator() {
+            return splitValues(this);
+        }
+
         public boolean contains(Object o) {
             return containsValue(o);
         }
@@ -586,6 +645,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
         public Iterator<Map.Entry<K, V>> iterator() {
             return eachEntry();
+        }
+
+        public Spliterator<Map.Entry<K, V>> spliterator() {
+            return splitEntries(this);
         }
 
         public boolean contains(Object o) {

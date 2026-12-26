@@ -76,6 +76,8 @@ const methods = methods: {
     @setEvalBranchQuota(100_000);
     var all: []const Method = &(general ++ of_objects ++ sorting ++ deep);
     for ("ZBCSIJFD") |of| all = all ++ primitive(of);
+    all = all ++ streams(objects, "java/util/Spliterator", "java/util/stream/Stream");
+    for ("IJD", [_][]const u8{ "Int", "Long", "Double" }) |of, name| all = all ++ streams("[" ++ .{of}, "java/util/Spliterator$Of" ++ name, "java/util/stream/" ++ name ++ "Stream");
     break :methods all;
 };
 
@@ -117,6 +119,18 @@ fn illegal(comptime recipe: []const u8) [7]Op {
 /// Checks the range in these two parameters as Java does.
 fn slice(comptime load: Op, comptime from: u8, comptime message: []const u8) []const Op {
     return &([_]Op{ i(from), i(from + 1) } ++ need(load, message) ++ [_]Op{ arraylength, static("-slice", "(III)V") });
+}
+
+/// Written in Java, in library/java/util/ArrayStreams.java.
+fn streams(comptime of: []const u8, comptime spliterator: []const u8, comptime stream: []const u8) []const Method {
+    var out: []const Method = &.{};
+    for ([_][]const u8{ "spliterator", "stream" }, [_][]const u8{ spliterator, stream }) |name, result| {
+        for ([_][]const u8{ "", "II" }, [_][]const Op{ &.{a(0)}, &.{ a(0), i(1), i(2) } }) |range, load| {
+            const descriptor = "(" ++ of ++ range ++ ")L" ++ result ++ ";";
+            out = out ++ [_]Method{code(name, descriptor, load ++ [_]Op{ .{ .call = .{ .opcode = 0xb8, .class = "java/util/ArrayStreams", .name = name, .descriptor = descriptor } }, areturn })};
+        }
+    }
+    return out;
 }
 
 fn primitive(comptime of: u8) []const Method {

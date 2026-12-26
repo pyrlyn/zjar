@@ -104,12 +104,13 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
-| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `stream` or `parallelPrefix` |
-| `ArrayList`, `List.of`, `Arrays.asList`, `Iterable`, `Iterator`, `Collection`, `List`, `AbstractList` | tested | [[support#Collections]]. A list that could hold itself needs an answer in an [[support#Ownership file]]. No streams |
-| `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Collections`, `Map`, `Set`, `Map.of`, `Set.of`, `AbstractMap`, `AbstractSet` | tested | [[support#Collections]]. In the order of Java. No streams, and no synchronized or checked views |
-| `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]]. No streams |
-| `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java. No streams |
-| `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]]. No streams |
+| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
+| `ArrayList`, `List.of`, `Arrays.asList`, `Iterable`, `Iterator`, `Collection`, `List`, `AbstractList` | tested | [[support#Collections]]. A list that could hold itself needs an answer in an [[support#Ownership file]] |
+| `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Collections`, `Map`, `Set`, `Map.of`, `Set.of`, `AbstractMap`, `AbstractSet` | tested | [[support#Collections]]. In the order of Java. No synchronized or checked views |
+| `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
+| `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
+| `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
+| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. In one thread. No `Concurrent` collectors |
 | `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]]. No streams |
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |

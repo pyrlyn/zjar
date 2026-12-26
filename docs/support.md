@@ -661,7 +661,7 @@ The tests are the fixtures in [fixtures/library](../fixtures/library/) and the r
 
 These are refused:
 
-- `ints`, `longs` and `doubles`, because there are no streams.
+- `ints`, `longs` and `doubles`.
 - `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
 - `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
 
@@ -669,21 +669,21 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 ### Collections
 
-`java/util/ArrayList` has all its methods of Java 17 but `clone`, `spliterator`, `stream` and `parallelStream`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
+`java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
 
 `List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
 
-`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
+`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
 
 `java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
 
 `java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable views of all collections and maps. `java/util/Enumeration` is there too.
 
-`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
+`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
 
-`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
+`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
 
-`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
 
 `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
 
@@ -705,13 +705,31 @@ These things differ from Java:
 
 These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
 
 ### Optional values and joined texts
 
-`java/util/Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` have all their methods of Java 17 but `stream`. `java/util/StringJoiner` and `java/util/StringTokenizer` are complete. Their exceptions have Java's messages. They are written in Java, like the [collections](#collections).
+`java/util/Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` have all their methods of Java 17. `java/util/StringJoiner` and `java/util/StringTokenizer` are complete. Their exceptions have Java's messages. They are written in Java, like the [collections](#collections).
 
 The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
+
+### Streams
+
+`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector`, and `Collectors` without the methods whose names end in `Concurrent`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
+
+An element goes through the operations at the same time as in Java, so what `peek` prints and how many elements a `limit` or a `findFirst` asks for is the same. So are the sums of `double` values, the characteristics and sizes that a `Spliterator` tells, and the exceptions with their messages.
+
+These things differ from Java:
+
+- A parallel stream works in one thread and in the order of its elements. Java promises no order there, only that the result is the same.
+- `trySplit` returns null for more spliterators: those of the maps and sets, and those of a stream with operations.
+- The classes behind the interfaces have other names.
+
+A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
+
+These are refused: `Collectors.groupingByConcurrent`, `toConcurrentMap` and the streams of `Random`, `BufferedReader`, `Pattern` and `Matcher`.
+
+The tests are the fixtures in [fixtures/streams](../fixtures/streams/), and the refusal `collectors-concurrent` in [fixtures/negative](../fixtures/negative/).
 
 ### Methods for arrays
 
@@ -727,9 +745,9 @@ Sorting objects is stable. Up to 31 elements, it compares the same elements in t
 - the order in which the comparator is called, and so which of several exceptions comes first and where the elements are after it. None is lost.
 - a comparator that contradicts itself gives some order. Java can throw an `IllegalArgumentException` with the message "Comparison method violates its general contract!", but does not promise to.
 
-[`asList`](#collections) is there too.
+[`asList`](#collections), `stream` and `spliterator` are there too ([streams](#streams)).
 
-These are refused: `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
+These are refused: `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
 
 `System.arraycopy` copies between any two arrays, also within one array. It throws what Java throws, with the same message, for null, for something that is no array, for types that do not fit and for places outside of the array. If an element does not fit the other array, those before it are copied (JLS 10.5 has the same check for one element). One message can differ: for arrays of two types where no object of the program has the one, zjar can say that an element does not fit where Java says that the types do not.
 

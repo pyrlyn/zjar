@@ -121,7 +121,12 @@ public interface List<E> extends Collection<E> {
 
     @SuppressWarnings("unchecked")
     static <E> List<E> copyOf(Collection<? extends E> coll) {
-        if (coll instanceof ImmutableCollections.AbstractImmutableList && !(coll instanceof ImmutableCollections.SubList)) return (List<E>) coll;
+        if (coll instanceof ImmutableCollections.AbstractImmutableList && !(coll instanceof ImmutableCollections.SubList)
+                && !((ImmutableCollections.AbstractImmutableList<?>) coll).allowsNull()) return (List<E>) coll;
         return ImmutableCollections.copyOf(coll.toArray());
+    }
+
+    default Spliterator<E> spliterator() {
+        return this instanceof RandomAccess ? new Spliterators.OfList<>(this) : Spliterators.spliterator(this, Spliterator.ORDERED);
     }
 }

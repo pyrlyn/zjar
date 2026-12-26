@@ -379,4 +379,52 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
         for (int at = after[0]; at != 0; at = after[at]) a[i++] = (T) items[at];
         return a;
     }
+
+    public Spliterator<E> spliterator() {
+        return new Each();
+    }
+
+    private final class Each extends Spliterators.Walk<E> {
+        private int next;
+        private int left;
+        private int batch;
+
+        Each() {
+            super(ORDERED | SIZED | SUBSIZED);
+        }
+
+        void start() {
+            next = after[0];
+            left = size;
+        }
+
+        boolean more() {
+            return left > 0 && next != 0;
+        }
+
+        E take() {
+            int at = next;
+            next = after[at];
+            left--;
+            return item(at);
+        }
+
+        long left() {
+            return left;
+        }
+
+        int changes() {
+            return modCount;
+        }
+
+        public Spliterator<E> trySplit() {
+            begin();
+            if (left <= 1 || next == 0) return null;
+            Object[] part = new Object[Math.min(left, Math.min(batch + Spliterators.MORE, Spliterators.MOST))];
+            int count = 0;
+            do part[count++] = take(); while (count < part.length && next != 0);
+            batch = count;
+            return Spliterators.spliterator(part, 0, count, ORDERED);
+        }
+    }
 }

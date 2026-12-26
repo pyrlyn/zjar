@@ -1889,7 +1889,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     return found;
 }
 
-fn comesWithZjar(world: *const Classes, index: usize) bool {
+/// Whether the class is of the library, or a lambda in one that is.
+pub fn comesWithZjar(world: *const Classes, index: usize) bool {
     const class = &world.list[index];
     return class.library or if (class.cf.host) |host| world.list[world.find(host).?].library else false;
 }

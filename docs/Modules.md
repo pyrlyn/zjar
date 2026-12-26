@@ -261,6 +261,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/lambdas/` | Lambdas and method references, the interfaces of `java/util/function` and comparators |
+| `fixtures/streams/` | The operations of `java/util/stream`, collectors, spliterators, and sources that the program writes |
 | `fixtures/collections/` | `ArrayList`, classes of the program that extend `AbstractList` and the like, and lists in a tree |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |

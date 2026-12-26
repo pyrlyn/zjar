@@ -280,4 +280,30 @@ public class PriorityQueue<E> extends AbstractQueue<E> implements Serializable {
         for (int i = 0, count = size; i < count; i++) action.accept(at(i));
         if (modCount != expected) throw new ConcurrentModificationException();
     }
+
+    public final Spliterator<E> spliterator() {
+        return new Each();
+    }
+
+    private final class Each extends Spliterators.Places<E> {
+        Each() {
+            super(NONNULL | SIZED | SUBSIZED);
+        }
+
+        int count() {
+            return size;
+        }
+
+        E at(int index) {
+            return PriorityQueue.this.at(index);
+        }
+
+        int changes() {
+            return modCount;
+        }
+
+        Spliterators.Places<E> again() {
+            return new Each();
+        }
+    }
 }

@@ -3,6 +3,7 @@ package java.util;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.LongStream;
 
 /** A {@code long} or none. */
 public final class OptionalLong {
@@ -75,5 +76,9 @@ public final class OptionalLong {
 
     public String toString() {
         return isPresent ? "OptionalLong[" + value + "]" : "OptionalLong.empty";
+    }
+
+    public LongStream stream() {
+        return isPresent() ? LongStream.of(getAsLong()) : LongStream.empty();
     }
 }

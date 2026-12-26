@@ -7,6 +7,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 @SuppressWarnings({"rawtypes", "unchecked"})
 public class Collections {
@@ -208,6 +211,21 @@ public class Collections {
 
         UnmodifiableCollection(Collection<? extends E> c) {
             this.c = Objects.requireNonNull(c);
+        }
+
+        @SuppressWarnings("unchecked")
+        public Spliterator<E> spliterator() {
+            return (Spliterator<E>) c.spliterator();
+        }
+
+        @SuppressWarnings("unchecked")
+        public Stream<E> stream() {
+            return (Stream<E>) c.stream();
+        }
+
+        @SuppressWarnings("unchecked")
+        public Stream<E> parallelStream() {
+            return (Stream<E>) c.parallelStream();
         }
 
         public int size() {
@@ -781,6 +799,62 @@ public class Collections {
             };
         }
 
+        @SuppressWarnings("unchecked")
+        public Spliterator<Map.Entry<K, V>> spliterator() {
+            return new EntrySpliterator<>((Spliterator<Map.Entry<K, V>>) c.spliterator());
+        }
+
+        public Stream<Map.Entry<K, V>> stream() {
+            return StreamSupport.stream(spliterator(), false);
+        }
+
+        public Stream<Map.Entry<K, V>> parallelStream() {
+            return StreamSupport.stream(spliterator(), true);
+        }
+
+        private static final class EntrySpliterator<K, V> implements Spliterator<Map.Entry<K, V>> {
+            private final Spliterator<Map.Entry<K, V>> s;
+
+            EntrySpliterator(Spliterator<Map.Entry<K, V>> s) {
+                this.s = s;
+            }
+
+            public boolean tryAdvance(Consumer<? super Map.Entry<K, V>> action) {
+                Objects.requireNonNull(action);
+                return s.tryAdvance(entry -> action.accept(new UnmodifiableEntry<>(entry)));
+            }
+
+            public void forEachRemaining(Consumer<? super Map.Entry<K, V>> action) {
+                Objects.requireNonNull(action);
+                s.forEachRemaining(entry -> action.accept(new UnmodifiableEntry<>(entry)));
+            }
+
+            public Spliterator<Map.Entry<K, V>> trySplit() {
+                Spliterator<Map.Entry<K, V>> part = s.trySplit();
+                return part == null ? null : new EntrySpliterator<>(part);
+            }
+
+            public long estimateSize() {
+                return s.estimateSize();
+            }
+
+            public long getExactSizeIfKnown() {
+                return s.getExactSizeIfKnown();
+            }
+
+            public int characteristics() {
+                return s.characteristics();
+            }
+
+            public boolean hasCharacteristics(int characteristics) {
+                return s.hasCharacteristics(characteristics);
+            }
+
+            public Comparator<? super Map.Entry<K, V>> getComparator() {
+                return s.getComparator();
+            }
+        }
+
         public void forEach(Consumer<? super Map.Entry<K, V>> action) {
             Objects.requireNonNull(action);
             c.forEach(entry -> action.accept(new UnmodifiableEntry<>(entry)));
@@ -924,6 +998,10 @@ public class Collections {
             return emptyIterator();
         }
 
+        public Spliterator<E> spliterator() {
+            return Spliterators.emptySpliterator();
+        }
+
         public int size() {
             return 0;
         }
@@ -957,6 +1035,10 @@ public class Collections {
 
         public ListIterator<E> listIterator() {
             return emptyListIterator();
+        }
+
+        public Spliterator<E> spliterator() {
+            return Spliterators.emptySpliterator();
         }
 
         public int size() {
@@ -1105,6 +1187,11 @@ public class Collections {
         }
     }
 
+    private static <T> Spliterator<T> singletonSpliterator(T element) {
+        int known = Spliterator.SIZED | Spliterator.SUBSIZED | Spliterator.IMMUTABLE | Spliterator.DISTINCT | Spliterator.ORDERED;
+        return Spliterators.spliterator(new Object[] {element}, element == null ? known : known | Spliterator.NONNULL);
+    }
+
     private static final class SingletonSet<E> extends AbstractSet<E> implements Serializable {
         private static final long serialVersionUID = 1;
         @SuppressWarnings("serial")
@@ -1116,6 +1203,10 @@ public class Collections {
 
         public Iterator<E> iterator() {
             return new SingletonIterator<>(element);
+        }
+
+        public Spliterator<E> spliterator() {
+            return singletonSpliterator(element);
         }
 
         public int size() {
@@ -1150,6 +1241,10 @@ public class Collections {
 
         public Iterator<E> iterator() {
             return new SingletonIterator<>(element);
+        }
+
+        public Spliterator<E> spliterator() {
+            return singletonSpliterator(element);
         }
 
         public int size() {
@@ -1291,6 +1386,18 @@ public class Collections {
         CopiesList(int n, E e) {
             this.n = n;
             element = e;
+        }
+
+        public Stream<E> stream() {
+            return IntStream.range(0, n).mapToObj(i -> element);
+        }
+
+        public Stream<E> parallelStream() {
+            return IntStream.range(0, n).parallel().mapToObj(i -> element);
+        }
+
+        public Spliterator<E> spliterator() {
+            return stream().spliterator();
         }
 
         public int size() {
@@ -1447,6 +1554,18 @@ public class Collections {
             q.clear();
         }
 
+        public Spliterator<E> spliterator() {
+            return q.spliterator();
+        }
+
+        public Stream<E> stream() {
+            return q.stream();
+        }
+
+        public Stream<E> parallelStream() {
+            return q.parallelStream();
+        }
+
         public int size() {
             return q.size();
         }
@@ -1523,6 +1642,18 @@ public class Collections {
 
         public void clear() {
             m.clear();
+        }
+
+        public Spliterator<E> spliterator() {
+            return m.keySet().spliterator();
+        }
+
+        public Stream<E> stream() {
+            return m.keySet().stream();
+        }
+
+        public Stream<E> parallelStream() {
+            return m.keySet().parallelStream();
         }
 
         public int size() {

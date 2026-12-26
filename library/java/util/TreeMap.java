@@ -3,6 +3,7 @@ package java.util;
 import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -539,7 +540,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     }
 
     public Collection<V> values() {
-        return super.values();
+        return new Values<>(this);
     }
 
     public Set<Map.Entry<K, V>> entrySet() {
@@ -954,6 +955,12 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             return map.entries(false);
         }
 
+        public Spliterator<Map.Entry<K, V>> spliterator() {
+            if (map.descending || !map.fromStart || !map.toEnd) return super.spliterator();
+            int known = Spliterator.SIZED | Spliterator.DISTINCT | Spliterator.SORTED | Spliterator.ORDERED;
+            return map.m.each(known, true, node -> node, (a, b) -> map.m.compare(a.getKey(), b.getKey()));
+        }
+
         public int size() {
             return map.size();
         }
@@ -988,6 +995,138 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
     }
 
+    private static final class Values<V> extends AbstractCollection<V> {
+        private final TreeMap<?, V> m;
+
+        Values(TreeMap<?, V> m) {
+            this.m = m;
+        }
+
+        public Iterator<V> iterator() {
+            Entries<?, V> entries = m.all(false).entries(false);
+            return new Iterator<>() {
+                public boolean hasNext() {
+                    return entries.hasNext();
+                }
+
+                public V next() {
+                    return entries.next().value;
+                }
+
+                public void remove() {
+                    entries.remove();
+                }
+            };
+        }
+
+        public int size() {
+            return m.size;
+        }
+
+        public boolean contains(Object o) {
+            return m.containsValue(o);
+        }
+
+        public void clear() {
+            m.clear();
+        }
+
+        public Spliterator<V> spliterator() {
+            return m.each(Spliterator.SIZED | Spliterator.ORDERED, true, node -> node.value, null);
+        }
+    }
+
+    /** Goes through all entries, in one direction or the other. It has no parts. */
+    private <T> Spliterator<T> each(int characteristics, boolean up, Function<Node<K, V>, T> part, Comparator<? super T> order) {
+        return new Each<>(this, characteristics, up, part, order);
+    }
+
+    private static final class Each<K, V, T> extends Spliterators.Walk<T> {
+        private final TreeMap<K, V> map;
+        private final boolean up;
+        private final Function<Node<K, V>, T> part;
+        private final Comparator<? super T> order;
+        private int next;
+        /** In Java it does not go down. */
+        private int count;
+
+        Each(TreeMap<K, V> map, int characteristics, boolean up, Function<Node<K, V>, T> part, Comparator<? super T> order) {
+            super(characteristics);
+            this.map = map;
+            this.up = up;
+            this.part = part;
+            this.order = order;
+        }
+
+        void start() {
+            next = map.end(up ? 0 : 1);
+            count = map.size;
+        }
+
+        boolean more() {
+            return next != 0 && map.nodes[next] != null;
+        }
+
+        T take() {
+            Node<K, V> node = map.nodes[next];
+            next = map.step(next, up ? 1 : 0);
+            return part.apply(node);
+        }
+
+        long left() {
+            return count;
+        }
+
+        int changes() {
+            return map.modCount;
+        }
+
+        public Comparator<? super T> getComparator() {
+            if (!hasCharacteristics(SORTED)) throw new IllegalStateException();
+            return order;
+        }
+    }
+
+    /** The keys of a part of a map. Java does not count them before. */
+    private static final class SomeKeys<K> implements Spliterator<K> {
+        private final Iterator<K> keys;
+        private final NavigableMap<K, ?> map;
+        private final boolean sorted;
+
+        SomeKeys(Iterator<K> keys, NavigableMap<K, ?> map, boolean sorted) {
+            this.keys = keys;
+            this.map = map;
+            this.sorted = sorted;
+        }
+
+        public Spliterator<K> trySplit() {
+            return null;
+        }
+
+        public boolean tryAdvance(Consumer<? super K> action) {
+            if (!keys.hasNext()) return false;
+            action.accept(keys.next());
+            return true;
+        }
+
+        public void forEachRemaining(Consumer<? super K> action) {
+            while (keys.hasNext()) action.accept(keys.next());
+        }
+
+        public long estimateSize() {
+            return Long.MAX_VALUE;
+        }
+
+        public int characteristics() {
+            return DISTINCT | ORDERED | (sorted ? SORTED : 0);
+        }
+
+        public Comparator<? super K> getComparator() {
+            if (!sorted) throw new IllegalStateException();
+            return map.comparator();
+        }
+    }
+
     private static final class KeySet<E> extends AbstractSet<E> implements NavigableSet<E> {
         private final NavigableMap<E, ?> m;
 
@@ -1002,6 +1141,18 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
         public Iterator<E> iterator() {
             return keys(false);
+        }
+
+        public Spliterator<E> spliterator() {
+            return split(m);
+        }
+
+        private static <E, V> Spliterator<E> split(NavigableMap<E, V> m) {
+            SubMap<E, V> map = m instanceof TreeMap ? ((TreeMap<E, V>) m).all(false) : (SubMap<E, V>) m;
+            if (!map.fromStart || !map.toEnd) return new SomeKeys<>(new Keys<>(map.entries(false)), m, !map.descending);
+            int known = Spliterator.SIZED | Spliterator.DISTINCT | Spliterator.ORDERED;
+            if (map.descending) return map.m.each(known, false, node -> node.key, null);
+            return map.m.each(known | Spliterator.SORTED, true, node -> node.key, map.m.comparator);
         }
 
         public Iterator<E> descendingIterator() {
