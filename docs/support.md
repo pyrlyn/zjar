@@ -455,7 +455,7 @@ A field of type `Object` can hold any object, but mostly the program puts only a
 - a list of lists of numbers, if one `new` makes the outer list and another one the inner ones
 - two nodes from two `new` instructions, of which the first refers to the second
 
-The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
+The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. Those that a static method of the library makes, as `List.of`, are told apart by the place of the call, as if it were a `new`. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
 
 ##### Fields that are set once
 
@@ -671,6 +671,8 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 `java/util/ArrayList` has all its methods of Java 17 but `clone`, `spliterator`, `stream` and `parallelStream`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
 
+`List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
+
 These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
 
 - A list that is part of a possible cycle needs an answer in the [ownership file](#ownership-file). `java/util/ArrayList.elements:[Ljava/lang/Object;` in a `PossibleCycle` message is the array with the elements. zjar tells apart the lists that different instructions make, so a list of lists needs no answer. A tree whose nodes have a list of children and a `parent` needs `parent` weak and `acyclic` for the nodes. A list to which the program adds the list itself needs `acyclic [Ljava/lang/Object;`.
@@ -681,9 +683,9 @@ These things differ from Java:
 - A list that grows past the largest array ends in a `NegativeArraySizeException` or without memory, where Java throws an `OutOfMemoryError`.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
-These are refused: the four methods above, `List.of`, `List.copyOf`, and all other collections and maps.
+These are refused: the four methods above, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream` and `list-of` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream` and `as-list-of-itself` in [fixtures/negative](../fixtures/negative/).
 
 ### Methods for arrays
 
@@ -699,7 +701,9 @@ Sorting objects is stable. Up to 31 elements, it compares the same elements in t
 - the order in which the comparator is called, and so which of several exceptions comes first and where the elements are after it. None is lost.
 - a comparator that contradicts itself gives some order. Java can throw an `IllegalArgumentException` with the message "Comparison method violates its general contract!", but does not promise to.
 
-These are refused: `asList`, `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
+[`asList`](#collections) is there too.
+
+These are refused: `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
 
 `System.arraycopy` copies between any two arrays, also within one array. It throws what Java throws, with the same message, for null, for something that is no array, for types that do not fit and for places outside of the array. If an element does not fit the other array, those before it are copied (JLS 10.5 has the same check for one element). One message can differ: for arrays of two types where no object of the program has the one, zjar can say that an element does not fit where Java says that the types do not.
 

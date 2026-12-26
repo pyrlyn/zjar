@@ -14,6 +14,8 @@ find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # The names of variables are in the messages of a NullPointerException.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"
 cd "$work/classes"
+# Arrays itself is in src/arrays.zig.
+rm java/util/Arrays.class
 find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
 jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
 java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar"

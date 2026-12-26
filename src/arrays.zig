@@ -235,6 +235,10 @@ const of_objects = [_]Method{
     }),
     code("fill", "(" ++ objects ++ O ++ ")V", &(need(a(0), no_array) ++ [_]Op{ iconst_0, a(0), arraylength, a(1), static("-fill", "(" ++ objects ++ "II" ++ O ++ ")V"), @"return" })),
     code("fill", "(" ++ objects ++ "II" ++ O ++ ")V", slice(a(0), 1, no_array) ++ [_]Op{ a(0), i(1), i(2), a(3), static("-fill", "(" ++ objects ++ "II" ++ O ++ ")V"), @"return" }),
+    // The list is written in Java, in library/java/util/Arrays.java.
+    .{ .flags = acc.public | acc.static | acc.varargs, .name = "asList", .descriptor = "(" ++ objects ++ ")Ljava/util/List;", .body = .{ .code = &.{
+        .{ .class = .{ .opcode = 0xbb, .name = class_name ++ "$ArrayList" } }, dup, a(0), .{ .call = .{ .opcode = 0xb7, .class = class_name ++ "$ArrayList", .name = "<init>", .descriptor = "(" ++ objects ++ ")V" } }, areturn,
+    } } },
     hidden("-fill", "(" ++ objects ++ "II" ++ O ++ ")V", &.{
         target(0), i(1), i(2), branch(if_icmplt, 1), @"return", target(1), a(0), i(1), a(3), aastore, iinc, slot(1), by_1, branch(goto, 0),
     }),

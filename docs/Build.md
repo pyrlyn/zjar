@@ -50,6 +50,9 @@ mise run library:gen
 mise run library:check
 ```
 
+The class `Arrays` in it is only for the compiler: zjar has that class from `src/arrays.zig`, and the JAR has
+only the lists of `Arrays.asList`.
+
 Both run [scripts/library.sh](../scripts/library.sh), which compiles the sources with the pinned
 `javac --release 17`, with every warning an error, and packs a JAR with a fixed date and order. The
 same sources give the same bytes on every computer and in every time zone. `library:check` fails when
