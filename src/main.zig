@@ -117,6 +117,10 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         return .usage_or_io;
     };
 
+    if (sameFile(io, jar_path, out_path)) {
+        try stderr.print("zjar: error: {s}: I/O error: the output would replace this input\n", .{jar_path});
+        return .usage_or_io;
+    }
     const limits: zip.Limits = .{};
     const bytes = Io.Dir.cwd().readFileAlloc(io, jar_path, gpa, .limited(limits.max_archive_bytes)) catch |err| {
         return reportReadError(stderr, jar_path, err);
@@ -132,6 +136,18 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         return code;
     };
     return .success;
+}
+
+/// Whether both paths lead to one name of one file, through symbolic links and
+/// whatever the case of the letters if the file system ignores that. Another
+/// hard link is another name, and writing to it keeps this one.
+fn sameFile(io: Io, a: []const u8, b: []const u8) bool {
+    var buffers: [2][Io.Dir.max_path_bytes]u8 = undefined;
+    const cwd = Io.Dir.cwd();
+    // An output that is not there yet replaces nothing.
+    const first = cwd.realPathFile(io, a, &buffers[0]) catch return false;
+    const second = cwd.realPathFile(io, b, &buffers[1]) catch return false;
+    return std.mem.eql(u8, buffers[0][0..first], buffers[1][0..second]);
 }
 
 fn reportReadError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
