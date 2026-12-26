@@ -358,7 +358,7 @@ static void put_name(const char *name) {
 
 // Whether the class comes with Java and not from the JAR.
 static bool is_builtin(const char *name) {
-    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0;
+    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0 || strcmp(name, "java/io/PrintStream") == 0;
     while (*name == '[') name++;
     return *name != 'L' || strcmp(name, "Ljava/lang/Object;") == 0;
 }
@@ -467,6 +467,13 @@ static void deallocate(struct object *object) {
 #endif
 }
 
+// `System.out` starts with this count, and no program can take that many away.
+// It has nothing in front, as `allocate` did not make it.
+#define constant_count (INT64_C(1) << 62)
+static bool is_constant(const struct object *object) {
+    return object->count > constant_count / 2;
+}
+
 #ifdef ZJAR_REPORT_LEAKS
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
@@ -476,7 +483,7 @@ extern const int64_t zjar_root_count;
 static struct front *reached;
 
 static void reach(struct object *object) {
-    if (object == NULL || front(object)->previous == NULL) return;
+    if (object == NULL || is_constant(object) || front(object)->previous == NULL) return;
     struct front *at = front(object);
     leave_ring(at);
     at->previous = NULL;
@@ -505,12 +512,12 @@ static void report_leaks(void) {
 
 #ifdef ZJAR_WEAK_FIELDS
 static void release_weak(struct object *object) {
-    if (object != NULL && --front(object)->weak == 0) deallocate(object);
+    if (object != NULL && !is_constant(object) && --front(object)->weak == 0) deallocate(object);
 }
 
 void zjar_store_weak(struct object **field, struct object *object) {
     struct object *old = *field;
-    if (object != NULL) front(object)->weak++;
+    if (object != NULL && !is_constant(object)) front(object)->weak++;
     *field = object;
     release_weak(old);
 }
