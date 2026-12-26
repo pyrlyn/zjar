@@ -68,8 +68,8 @@ and the negative controls in detail. [[Modules#Test scripts]] lists the scripts.
 
 ## CI
 
-The workflow is described in [ci/ci.cue](../ci/ci.cue). `.github/workflows/ci.yml` is generated
-from it and must not be edited by hand.
+The workflow is described in [ci/ci.cue](../ci/ci.cue). `.github/workflows/ci.yml` and
+`ci-command.yml` are generated from it and must not be edited by hand.
 
 ```bash
 mise run ci:gen
@@ -82,7 +82,11 @@ mise run ci:check
 `ci:gen` regenerates the YAML and `ci:check` fails when the committed YAML differs from the CUE
 source.
 
-CI runs on pull requests and on manual dispatch, on a GitHub-hosted `macos-15` runner, with a
-30 minute limit. It installs the pinned tools through mise, then runs `mise run ci:check`,
-`mise run test:unit`, `mise run test:fixtures` and `mise run test:fuzz`. A last step writes the
-commit, the host and the tool versions to the job summary.
+CI starts by itself once, when a pull request is opened or marked ready for review; drafts and
+later pushes start nothing. Comment `/ci` or `run ci` on the pull request to run it for the last
+commit, for example after merging `main` into the branch. It can also be started by manual dispatch.
+
+`mise run ci:check` runs first, on Linux. Then a GitHub-hosted `macos-15` runner, with a 30 minute
+limit, installs the pinned tools through mise and runs `mise run test:unit`,
+`mise run test:fixtures` and `mise run test:fuzz`. Its last step writes the commit, the host and the
+tool versions to the job summary. The required check `macOS arm64` passes when both jobs passed.
