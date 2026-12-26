@@ -14,8 +14,12 @@ tags:
 | Tool | Version | Used for |
 | --- | --- | --- |
 | Zig | 0.17.1 | Building zjar, and at run time for `zig clang` and `zig cc` |
-| Java | Temurin 17.0.21.1+2 | Building the fixtures and running the reference JVM; not needed by compiled programs |
+| Java | Temurin 17.0.21.1+2 | Building the fixtures and running the reference JVM; not needed by `zig build` or by compiled programs |
 | CUE | 0.18.0 | Generating the CI workflow |
+
+The JDK gets one more use when the collections are added: `javac` rebuilds the JAR of zjar's own
+library classes, and CI compares it byte for byte with the committed one
+([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)). That JAR does not exist yet.
 
 No separate LLVM installation is needed. `zjar build` uses the same Zig executable that built
 zjar: `build.zig` records its path in the binary.

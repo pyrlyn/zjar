@@ -45,7 +45,7 @@ since.
 
 ## What is not there
 
-These are refused today: objects, arrays of anything but primitive types, instance fields, strings, exception handlers, instance and
+These are refused today: objects, arrays of objects, instance fields, strings, exception handlers, instance and
 interface calls, `invokedynamic`, library calls other than the `println` pattern, JNI, reflection
 and threads. The executable ignores its command-line arguments. [[support#Input]] lists the refusals precisely.
 

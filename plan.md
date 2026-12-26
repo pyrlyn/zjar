@@ -90,7 +90,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - `dadd`, `dsub`, `dmul`, `dneg` and the conversions between `double` and `int`/`long` are done (`fixtures/doubles/arithmetic`).
 - `float` is done with the same checks, with `f2d` and `d2f` (`fixtures/floats/arithmetic`). A `float` operation is rounded once, in single precision. `drem` and `frem` are done for both types (`fixtures/doubles/remainder`, `fixtures/floats/remainder`). `println(double)` and `println(float)` print the digits of Java 17 (`fixtures/doubles/println`, `fixtures/floats/println`).
 - [Static fields of primitive types and class initialization](docs/support.md#static-fields-and-initialization) are done for one thread (`fixtures/statics`, `fixtures/throws`), in the order of JVMS 5.5 and with `ExceptionInInitializerError` for a failure that nothing catches.
-- [Arrays of primitive types](docs/support.md#arrays) with one dimension are done (`fixtures/arrays`, `fixtures/throws`), with null, bounds and size checks and the messages of Java 17. They are the first objects on the heap (section 3.3).
+- [Arrays of primitive types](docs/support.md#arrays) with any number of dimensions are done (`fixtures/arrays`, `fixtures/throws`), with null, bounds and size checks and the messages of Java 17. They are the first objects on the heap (section 3.3).
 
 ### 3.3 Objects, initialization and runtime
 
@@ -100,7 +100,7 @@ Specify object headers/layout, vtables and interface dispatch, type metadata, ar
 
 Reference counting is a REQUIRED component of the standalone AOT path through LLVM, so that memory management works without a garbage collector. Milestone 1 rejects allocation, so this requirement applies once allocation and objects are supported: from that point on, the AOT runtime manages heap objects with reference counting rather than a tracing garbage collector. Reference cycles are a known risk of reference counting. Decision (2026-12-12): cycles are prevented by design using weak references on back-pointers, so strong reference cycles do not form in the first place (see section 12 and open question 10). Decision (2026-12-13): weak references are used. In the owner's words, weak references are needed when compiling ARC, and no GC is added with ARC because weak references are there and there is no GC. How a field becomes weak was decided on 2026-12-20 (question 13): by declaration only, as set out in [docs/arc-weak-policy.md](docs/arc-weak-policy.md). This applies to AOT compilation only: in the JIT path a GC is added (decision 2026-12-13, section 12).
 
-Progress: arrays of primitive types are counted, and programs built with `--opt none` report leaked ones at exit (rule 5 of the policy). Next are arrays of references, then objects with fields and the ownership file, because only those can form cycles.
+Progress: arrays of primitive types and arrays of those are counted, and programs built with `--opt none` report leaked ones at exit (rule 5 of the policy). None of them can form a cycle. Next are objects with fields and the ownership file, then arrays of objects, which need casts and `ArrayStoreException` too.
 
 ### 3.4 Concurrency and OS integration
 
@@ -109,6 +109,13 @@ Implement the Java memory model for monitors, wait/notify, interrupts, volatile 
 ### 3.5 Java class library and launcher
 
 Define the library strategy before promising full support: independently implement a subset or reuse compatible OpenJDK code after reviewing licenses, dependencies and native hooks. Track packages and methods rather than saying “the JDK works.” Cover core `java.lang`, collections, I/O/NIO, networking, math, time, text, regex, security, XML, logging and concurrency. Track unsupported modules separately, especially desktop GUI, management, tooling, compiler APIs, incubation and platform-specific extensions. Support command-line arguments, environment, properties, stdio, shutdown, resource discovery and classpath behavior in executable mode. Test realistic apps and their dependencies, not only hand-written demos.
+
+Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) are Zjar's own Java sources, compiled to a JAR that is committed to the repository. Not implemented yet. The rules are:
+
+- The sources are written for Zjar. Nothing is copied from OpenJDK.
+- Rebuilding this JAR is the one use of the pinned JDK besides the fixtures and the oracle. `zig build` embeds the committed JAR, so neither building Zjar nor running a compiled program needs a JDK.
+- CI rebuilds the JAR from the sources with the pinned `javac` and requires the same bytes.
+- A library class that can form a reference cycle, such as a linked list, gets reviewed `weak` or `acyclic` declarations ([docs/arc-weak-policy.md](docs/arc-weak-policy.md)). The AOT path gets no garbage collector.
 
 ### 3.6 Dynamic Java and native interoperability
 
@@ -256,6 +263,7 @@ Minimal CI starts with step 1 of section 5. Later steps extend the checks as fea
 | 2026-12-16 | Support `idiv`, `irem`, `ldiv` and `lrem` with JVM semantics. Exception handlers stay refused, so a zero divisor is always an uncaught `ArithmeticException`: the program prints `Exception in thread "main" java.lang.ArithmeticException: / by zero` on stderr, without a stack trace, and exits with status 1. Tests match the first stderr line and the exit status of `java -jar`, not the stack trace. | Owner decision; resolves questions 1 and 18 and supersedes the earlier row on division |
 | 2026-12-20 | Under ARC, `build` refuses any possible reference cycle reachable from `main` that is neither broken by a weak field nor asserted acyclic (rule 3 of [docs/arc-weak-policy.md](docs/arc-weak-policy.md)); it does not only warn. | Owner decision; partly resolves question 13. The other rules were adopted in the next row |
 | 2026-12-20 | Adopt all rules of [docs/arc-weak-policy.md](docs/arc-weak-policy.md) for the AOT path: (1) a field is weak only when declared in an ownership file passed to `build` or in Zjar's reviewed library declarations, never inferred; (2) possible cycles are the strongly connected components of the closed-world strong-field graph; (3) as decided above; (4) weak fields are zeroing, and reading a slot the runtime cleared stops the program with a diagnostic in every build mode; (5) debug and test builds report leaked cycles at exit, release builds do not; (6) suggested weak fields are text only. | Owner decision; resolves question 13. Still open: the ownership file's name and format, and whether rule 4's check may ever be turned off |
+| 2026-12-26 | Write the collections as Zjar's own Java sources, compiled to a committed JAR that CI rebuilds with the pinned `javac` and compares byte for byte. This extends the rule that the JDK is only for fixtures and the oracle by this one use. `zig build` and compiled programs need no JDK, no code comes from OpenJDK, and classes with possible cycles get reviewed `weak` or `acyclic` declarations instead of a GC. | Owner decision; recorded in section 3.5 |
 
 ## 13. Open questions and known inconsistencies
 

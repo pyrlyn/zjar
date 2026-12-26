@@ -91,7 +91,8 @@ const supported = blk: {
         0x2e, 0x2f, 0x30, 0x31, 0x33, 0x34, 0x35, // array loads, not aaload
         0x4f, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, // array stores, not aastore
         0xa5, 0xa6, 0xb0, 0xc6, 0xc7, // references: if_acmp, areturn, ifnull
-        0xbc, 0xbe, // newarray, arraylength
+        0xbc, 0xbd, 0xc5, 0xbe, // newarray anewarray multianewarray (arrays of primitive types in the end) arraylength
+        0x32, 0x53, // aaload aastore
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
         0xc4, // wide, of the supported instructions it can modify
@@ -371,7 +372,7 @@ test "opcode table classifies every byte" {
     try t.expect(describe(0x73).supported); // drem
     try t.expect(describe(0x6e).supported); // fdiv
     try t.expect(describe(0x72).supported); // frem
-    try t.expect(!describe(0xbd).supported); // anewarray
+    try t.expect(!describe(0xbb).supported); // new
     try t.expectEqualStrings("idiv", describe(0x6c).name);
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }

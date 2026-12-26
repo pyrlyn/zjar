@@ -1,6 +1,7 @@
 // C code that link.zig compiles into every executable: `main`, the println
 // methods, uncaught exceptions, and the arrays.
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -302,17 +303,20 @@ __attribute__((noreturn, cold)) void zjar_uncaught_index(int32_t index, int32_t 
     exit(1);
 }
 
+// The type of an array. llvm_emit.zig writes these, and knows the layout of
+// the objects too.
 struct type {
     const char *name;
     // Of an element.
     size_t size;
+    // Of the arrays in it, or null if the elements are not references.
+    const struct type *component;
 };
 
-// llvm_emit.zig knows this layout.
 struct object {
     const struct type *type;
-    // How many locals, stack slots and static fields hold a reference to the
-    // object. It is freed when none is left.
+    // How many locals, stack slots, static fields and elements of arrays hold
+    // a reference to the object. It is freed when none is left.
     int64_t count;
 };
 
@@ -324,12 +328,6 @@ struct array {
 _Static_assert(offsetof(struct object, count) == 8, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, length) == 16, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, elements) == 24, "llvm_emit.zig");
-
-// In the order of the operand of `newarray`, which starts at 4.
-static const struct type array_types[] = {
-    {"boolean[]", 1}, {"char[]", 2}, {"float[]", 4}, {"double[]", 8},
-    {"byte[]", 1},    {"short[]", 2}, {"int[]", 4},  {"long[]", 8},
-};
 
 #ifdef ZJAR_REPORT_LEAKS
 // Every object that is not freed, in a ring. The links are in front of it.
@@ -348,7 +346,7 @@ static void *allocate(size_t size) {
     return link + 1;
 }
 
-void zjar_free(struct object *object) {
+static void deallocate(struct object *object) {
     struct link *link = (struct link *)object - 1;
     link->previous->next = link->next;
     link->next->previous = link->previous;
@@ -358,13 +356,21 @@ void zjar_free(struct object *object) {
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
 
-// Called when `main` has returned, so only static fields can still hold an
-// object. Each one that they do not hold is a count that went wrong or a
+// Sets the count of the object, and of all that it leads to, to 0.
+static void reach(struct object *object) {
+    if (object == NULL || object->count == 0) return;
+    object->count = 0;
+    if (object->type->component == NULL) return;
+    // An array of arrays is never deeper than its 255 dimensions.
+    struct array *array = (struct array *)object;
+    for (int32_t i = 0; i < array->length; i++) reach(((struct object **)array->elements)[i]);
+}
+
+// Called when `main` has returned, so only static fields can still lead to an
+// object. Each one that they do not reach is a count that went wrong or a
 // cycle. This frees nothing.
 static void report_leaks(void) {
-    for (int64_t i = 0; i < zjar_root_count; i++) {
-        if (*zjar_roots[i] != NULL) (*zjar_roots[i])->count = 0;
-    }
+    for (int64_t i = 0; i < zjar_root_count; i++) reach(*zjar_roots[i]);
     for (struct link *link = live.next; link != &live; link = link->next) {
         const struct object *object = (const struct object *)(link + 1);
         if (object->count == 0) continue;
@@ -376,18 +382,32 @@ static void *allocate(size_t size) {
     return calloc(1, size);
 }
 
-void zjar_free(struct object *object) {
+static void deallocate(struct object *object) {
     free(object);
 }
 #endif
 
-struct array *zjar_new_array(int32_t type_code, int32_t length) {
-    if (length < 0) {
-        start_uncaught(false);
-        fprintf(stderr, "java.lang.NegativeArraySizeException: %d\n", (int)length);
-        exit(1);
+// Called when the last count is gone. What the array holds loses one each.
+void zjar_free(struct object *object) {
+    if (object->type->component != NULL) {
+        struct array *array = (struct array *)object;
+        for (int32_t i = 0; i < array->length; i++) {
+            struct object *element = ((struct object **)array->elements)[i];
+            if (element != NULL && --element->count == 0) zjar_free(element);
+        }
     }
-    const struct type *type = &array_types[type_code - 4];
+    deallocate(object);
+}
+
+static void check_size(int32_t length) {
+    if (length >= 0) return;
+    start_uncaught(false);
+    fprintf(stderr, "java.lang.NegativeArraySizeException: %d\n", (int)length);
+    exit(1);
+}
+
+struct array *zjar_new_array(const struct type *type, int32_t length) {
+    check_size(length);
     struct array *array = allocate(sizeof(struct array) + (size_t)length * type->size);
     if (array == NULL) {
         start_uncaught(true);
@@ -398,6 +418,29 @@ struct array *zjar_new_array(int32_t type_code, int32_t length) {
     array->object.count = 1;
     array->length = length;
     return array;
+}
+
+static struct array *new_arrays(const struct type *type, const int32_t *sizes, int32_t count) {
+    struct array *array = zjar_new_array(type, sizes[0]);
+    if (count == 1) return array;
+    for (int32_t i = 0; i < array->length; i++) {
+        ((struct array **)array->elements)[i] = new_arrays(type->component, sizes + 1, count - 1);
+    }
+    return array;
+}
+
+// `multianewarray`: the sizes of the first `count` dimensions follow, as
+// int32_t. Each one is checked, also when an earlier one is 0.
+struct array *zjar_new_arrays(const struct type *type, int32_t count, ...) {
+    int32_t sizes[255];
+    va_list list;
+    va_start(list, count);
+    for (int32_t i = 0; i < count; i++) {
+        sizes[i] = va_arg(list, int32_t);
+        check_size(sizes[i]);
+    }
+    va_end(list);
+    return new_arrays(type, sizes, count);
 }
 
 extern void zjar_entry(void);

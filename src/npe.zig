@@ -23,13 +23,31 @@ const State = struct {
     written: std.DynamicBitSetUnmanaged,
 };
 
+/// An operand of an array instruction.
+const Source = struct {
+    /// The instruction that pushed it.
+    at: ?usize = null,
+    /// Whether the local that this one loads may have changed since the start
+    /// of the method.
+    written: bool = false,
+};
+
+const Operands = struct { array: Source, index: Source };
+
+/// Java builds a message when it is thrown and has no such limits. They keep
+/// the text for a method within reason; `javac` does not come near them.
+const max_text = 4 * 1024 * 1024;
+const max_nesting = 1000;
+
+const Error = error{ OutOfMemory, MethodTooLarge };
+
 /// Fills in `Access.message` in verified instructions.
 pub fn addMessages(
     arena: Allocator,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
     insts: []Inst,
-) error{OutOfMemory}!void {
+) Error!void {
     for (insts) |in| {
         if (accessOf(in.op) != null) break;
     } else return;
@@ -41,6 +59,8 @@ pub fn addMessages(
 
     const seen = try arena.alloc(bool, insts.len);
     @memset(seen, false);
+    const operands = try arena.alloc(Operands, insts.len);
+    @memset(operands, .{ .array = .{}, .index = .{} });
     entry[0] = .{ .stack = &.{}, .written = try .initEmpty(arena, insts[0].locals.len) };
     var stack: std.ArrayList(?usize) = .empty;
     // One pass, and another one for code that only a jump back leads to.
@@ -50,24 +70,33 @@ pub fn addMessages(
         for (insts, 0..) |in, first| {
             if (!in.leader or entry[first] == null) continue;
             if (!seen[first]) again = true;
-            try block(arena, cf, method, insts, first, entry, &index_at, &stack, !seen[first]);
+            try block(arena, insts, first, entry, &index_at, &stack, if (seen[first]) null else operands);
             seen[first] = true;
         }
     }
+
+    var namer: Namer = .{ .arena = arena, .cf = cf, .method = method, .insts = insts, .operands = operands };
+    for (insts, operands) |*in, op| switch (in.op) {
+        inline .array_load, .array_store, .array_length => |*access, tag| {
+            namer.out = .empty;
+            try namer.message(@tagName(tag), access.elem, op.array);
+            namer.left -|= namer.out.items.len;
+            access.message = namer.out.items;
+        },
+        else => {},
+    };
 }
 
-/// Goes through the block that starts at `first`. `name` is whether its
-/// messages are still missing.
+/// Goes through the block that starts at `first`. The first time it notes
+/// where the operands come from.
 fn block(
     arena: Allocator,
-    cf: *const classfile.ClassFile,
-    method: *const classfile.Method,
-    insts: []Inst,
+    insts: []const Inst,
     first: usize,
     entry: []?State,
     index_at: *const std.AutoHashMapUnmanaged(u16, usize),
     stack: *std.ArrayList(?usize),
-    name: bool,
+    operands: ?[]Operands,
 ) error{OutOfMemory}!void {
     stack.clearRetainingCapacity();
     try stack.appendSlice(arena, entry[first].?.stack);
@@ -78,14 +107,15 @@ fn block(
             break;
         }
         switch (in.op) {
-            inline .array_load, .array_store, .array_length => |*access, tag| if (name) {
-                const above: usize = switch (tag) {
+            .array_load, .array_store, .array_length => |access| if (operands) |list| {
+                const above: usize = switch (in.op) {
                     .array_load => 1,
                     .array_store => 1 + @as(usize, access.elem.prim().slots()),
                     else => 0,
                 };
-                const source = stack.items[stack.items.len - 1 - above];
-                access.message = try message(arena, cf, method, @tagName(tag), access.elem, if (source) |s| insts[s] else null, written);
+                const at = stack.items.len - 1 - above;
+                list[i].array = sourceOf(insts, stack.items[at], written);
+                if (above != 0) list[i].index = sourceOf(insts, stack.items[at + 1], written);
             },
             .store => |v| for (v.slot..v.slot + v.ty.slots()) |slot| written.set(slot),
             else => {},
@@ -105,6 +135,14 @@ fn block(
             else => {},
         }
     }
+}
+
+fn sourceOf(insts: []const Inst, at: ?usize, written: std.DynamicBitSetUnmanaged) Source {
+    const local = switch (insts[at orelse return .{}].op) {
+        .load => |v| v.slot,
+        else => return .{ .at = at },
+    };
+    return .{ .at = at, .written = written.isSet(local) };
 }
 
 fn accessOf(op: bytecode.InstOp) ?bytecode.Access {
@@ -152,7 +190,11 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
             pops = 2 * @as(usize, c.operand().slots());
             pushes = 1;
         },
-        .narrow, .new_array, .array_length => {
+        .new_array => |n| {
+            pops = n.sizes;
+            pushes = 1;
+        },
+        .narrow, .array_length => {
             pops = 1;
             pushes = 1;
         },
@@ -185,50 +227,79 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
     for (0..pushes) |_| try stack.append(arena, index);
 }
 
-fn message(
+const Namer = struct {
     arena: Allocator,
     cf: *const classfile.ClassFile,
     method: *const classfile.Method,
-    what: []const u8,
-    elem: bytecode.Elem,
-    source: ?Inst,
-    written: std.DynamicBitSetUnmanaged,
-) error{OutOfMemory}![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    if (std.mem.eql(u8, what, "array_length")) {
-        try out.appendSlice(arena, "Cannot read the array length");
-    } else {
-        // The same instructions work on bytes and on booleans.
-        const name: []const u8 = if (elem == .byte or elem == .boolean) "byte/boolean" else @tagName(elem);
-        try out.print(arena, "Cannot {s} {s} array", .{ if (std.mem.eql(u8, what, "array_load")) "load from" else "store to", name });
+    insts: []const Inst,
+    operands: []const Operands,
+    out: std.ArrayList(u8) = .empty,
+    /// How much text the method may still have.
+    left: usize = max_text,
+
+    fn message(n: *Namer, what: []const u8, elem: bytecode.Elem, array: Source) Error!void {
+        if (std.mem.eql(u8, what, "array_length")) {
+            try n.out.appendSlice(n.arena, "Cannot read the array length");
+        } else {
+            const name: []const u8 = switch (elem) {
+                // The same instructions work on bytes and on booleans.
+                .byte, .boolean => "byte/boolean",
+                .ref => "object",
+                else => @tagName(elem),
+            };
+            try n.out.print(n.arena, "Cannot {s} {s} array", .{ if (std.mem.eql(u8, what, "array_load")) "load from" else "store to", name });
+        }
+        const before = n.out.items.len;
+        try n.out.appendSlice(n.arena, " because ");
+        if (array.at) |at| if (n.insts[at].op == .call) try n.out.appendSlice(n.arena, "the return value of ");
+        try n.out.appendSlice(n.arena, "\"");
+        // Java names an array in an array, but not deeper than this.
+        if (try n.expression(array, 5, 0)) {
+            try n.out.appendSlice(n.arena, "\" is null");
+        } else n.out.shrinkRetainingCapacity(before);
     }
-    const in = source orelse return out.items;
-    switch (in.op) {
-        .null => try out.appendSlice(arena, " because \"null\" is null"),
-        .load => |v| {
-            try out.appendSlice(arena, " because \"");
-            try appendLocal(arena, &out, cf, method, in.at, v.slot, written.isSet(v.slot));
-            try out.appendSlice(arena, "\" is null");
-        },
-        .get_static => |f| {
-            try out.appendSlice(arena, " because \"");
-            try appendClass(arena, &out, f.class_name);
-            try out.print(arena, ".{s}\" is null", .{f.name});
-        },
-        .call => |c| {
-            try out.appendSlice(arena, " because the return value of \"");
-            try appendClass(arena, &out, c.class_name);
-            try out.print(arena, ".{s}(", .{c.method_name});
-            for (try bytecode.paramDescriptors(arena, c.descriptor), 0..) |param, i| {
-                if (i != 0) try out.appendSlice(arena, ", ");
-                try appendType(arena, &out, param);
-            }
-            try out.appendSlice(arena, ")\" is null");
-        },
-        else => {},
+
+    /// Writes what the instruction read, or returns false if Java has no name
+    /// for it. `depth` is how many arrays in arrays are still named.
+    fn expression(n: *Namer, source: Source, depth: usize, nesting: usize) Error!bool {
+        if (n.out.items.len > n.left or nesting > max_nesting) return error.MethodTooLarge;
+        if (depth == 0) return false;
+        const index = source.at orelse return false;
+        const in = n.insts[index];
+        switch (in.op) {
+            .null => try n.out.appendSlice(n.arena, "null"),
+            // The ones that a constant in the constant pool gives have no name.
+            .iconst => |v| switch (n.method.code.?.code[in.at]) {
+                0x12, 0x13 => return false,
+                else => try n.out.print(n.arena, "{d}", .{v}),
+            },
+            .load => |v| try appendLocal(n.arena, &n.out, n.cf, n.method, in.at, v.slot, source.written),
+            .get_static => |f| {
+                try appendClass(n.arena, &n.out, f.class_name);
+                try n.out.print(n.arena, ".{s}", .{f.name});
+            },
+            .call => |c| {
+                try appendClass(n.arena, &n.out, c.class_name);
+                try n.out.print(n.arena, ".{s}(", .{c.method_name});
+                for (try bytecode.paramDescriptors(n.arena, c.descriptor), 0..) |param, i| {
+                    if (i != 0) try n.out.appendSlice(n.arena, ", ");
+                    try appendType(n.arena, &n.out, param);
+                }
+                try n.out.appendSlice(n.arena, ")");
+            },
+            .array_load => |access| {
+                if (access.elem != .ref and access.elem != .int) return false;
+                const from = n.operands[index];
+                if (!try n.expression(from.array, depth - 1, nesting + 1)) try n.out.appendSlice(n.arena, "<array>");
+                try n.out.appendSlice(n.arena, "[");
+                if (!try n.expression(from.index, depth, nesting + 1)) try n.out.appendSlice(n.arena, "...");
+                try n.out.appendSlice(n.arena, "]");
+            },
+            else => return false,
+        }
+        return true;
     }
-    return out.items;
-}
+};
 
 /// The name in the LocalVariableTable at the load, else its number: among the
 /// parameters while the local still holds one, or among the locals.

@@ -408,16 +408,16 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits "$out"/arrays/elements/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits || fail "incomplete instruction coverage"
 
-# Two of the arrays that this program makes stay, and no field holds them.
+# Some of the arrays that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
 for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do
     bounded zig cc -target aarch64-macos.15.0 "$leaks" "$root/src/runtime.c" "$root/fixtures/runtime/leaks.c" \
         -o "$out/leaks$leaks" || fail "the leak control does not compile"
     sandboxed "$out/leaks$leaks" 2>"$out/leaks$leaks.stderr" || fail "the leak control exited $?"
 done
-printf 'zjar: leaked char[], count 1\nzjar: leaked long[], count 1\n' | cmp -s - "$out/leaks-DZJAR_REPORT_LEAKS.stderr" \
+printf 'zjar: leaked %s, count 1\n' 'byte[]' 'byte[][]' 'char[]' 'long[]' | cmp -s - "$out/leaks-DZJAR_REPORT_LEAKS.stderr" \
     || fail "wrong leak report: $(cat "$out/leaks-DZJAR_REPORT_LEAKS.stderr")"
 [ ! -s "$out/leaks-UZJAR_REPORT_LEAKS.stderr" ] || fail "a leak report without the option"
 echo "fixtures: ok: leaked arrays are reported"

@@ -22,12 +22,10 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 184 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 18. All of them are decoded, so code that is not reachable may use them.
+The 188 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 14. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
-| `0x32` | `aaload` | unsupported | arrays, plan.md section 3.3 |
-| `0x53` | `aastore` | unsupported | arrays, plan.md section 3.3 |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xb4` | `getfield` | unsupported | objects and fields, plan.md section 3.3 |
@@ -36,13 +34,11 @@ The 184 instructions in [[support#Instructions]] are tested: `mise run test` fai
 | `0xb9` | `invokeinterface` | unsupported | dispatch, plan.md section 3.2 |
 | `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
 | `0xbb` | `new` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xbd` | `anewarray` | unsupported | arrays, plan.md section 3.3 |
 | `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
 | `0xc0` | `checkcast` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc1` | `instanceof` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
 | `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
-| `0xc5` | `multianewarray` | unsupported | arrays, plan.md section 3.3 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 
 ## Attributes
