@@ -12,6 +12,7 @@ const zip = @import("zip.zig");
 const bytecode = @import("bytecode.zig");
 const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
+const lower = @import("lower.zig");
 const safe = @import("text.zig").safe;
 
 pub const java_17_major: u16 = 61;
@@ -75,6 +76,17 @@ pub const Class = struct {
     size: u32,
     /// Offsets of the fields that this class declares and that hold references.
     references: []const u32,
+    /// Indices into `Program.methods` for `Selector.target`. Null for a method
+    /// that no object of exactly this class has.
+    table: []const ?usize = &.{},
+};
+
+/// A method that objects of different classes may have different versions of.
+pub const Selector = struct {
+    /// Where the call finds the one to run. The first slot, which is not read,
+    /// when the program makes no object that has the method: then the object
+    /// is always null.
+    target: lower.Target,
 };
 
 /// Every object starts with its type and its count (llvm_emit.zig).
@@ -107,6 +119,7 @@ pub const Program = struct {
     fields: []const StaticField = &.{},
     /// The first one is `java/lang/Object`.
     classes: []const Class = &.{},
+    selectors: []const Selector = &.{},
     inits: []const ClassInit = &.{},
     /// Runs before `main`. Index into `inits`.
     main_init: ?usize = null,
@@ -208,6 +221,14 @@ pub const Classes = struct {
         return isForeignProtected(cf, owner, owner.fields[found.field_index].access_flags);
     }
 
+    /// The same for a method.
+    pub fn methodOnlyInOwn(c: *const Classes, cf: *const classfile.ClassFile, class_name: []const u8, name: []const u8, descriptor: []const u8) bool {
+        const named = c.superclass(cf, class_name) orelse return false;
+        const found = findMethod(c, named, name, descriptor) orelse return false;
+        const owner = &c.list[found.class_index].cf;
+        return isForeignProtected(cf, owner, owner.methods[found.method_index].access_flags);
+    }
+
     /// The same for a constructor of the class.
     pub fn onlyByOwn(c: *const Classes, cf: *const classfile.ClassFile, class_name: []const u8, descriptor: []const u8) bool {
         const owner = &c.list[c.superclass(cf, class_name) orelse return false].cf;
@@ -216,7 +237,7 @@ pub const Classes = struct {
     }
 
     /// The class with this name, if it is `cf` or a superclass.
-    fn superclass(c: *const Classes, cf: *const classfile.ClassFile, name: []const u8) ?usize {
+    pub fn superclass(c: *const Classes, cf: *const classfile.ClassFile, name: []const u8) ?usize {
         const named = c.find(name) orelse return null;
         return if (isSubclass(c, c.find(cf.thisName()) orelse return null, named)) named else null;
     }
@@ -229,6 +250,17 @@ fn isForeignProtected(cf: *const classfile.ClassFile, owner: *const classfile.Cl
 const Job = struct { class_index: usize, method_index: usize };
 const FieldAt = struct { class_index: usize, field_index: usize };
 
+/// A method that is called for objects of its class and of the subclasses.
+const Called = struct {
+    method: Job,
+    /// The first call.
+    from: Job,
+    at: u16,
+    /// What objects of exactly this class run, for each class that the program
+    /// makes objects of. `func` is null for a method without code.
+    versions: std.ArrayList(struct { class: usize, func: ?usize }) = .empty,
+};
+
 /// What the reachable code needs, in the order in which it was found.
 const Plan = struct {
     arena: Allocator,
@@ -239,7 +271,63 @@ const Plan = struct {
     field_at: std.AutoHashMapUnmanaged(FieldAt, usize) = .empty,
     inits: std.ArrayList(ClassInit) = .empty,
     classes: std.ArrayList(Class) = .empty,
+    /// Indices into `Classes.list` of the classes with objects.
+    instantiated: std.ArrayList(usize) = .empty,
+    called: std.ArrayList(Called) = .empty,
+    called_at: std.AutoHashMapUnmanaged(Job, usize) = .empty,
     walks: usize = 0,
+
+    /// Adds the version of each method that the program calls for objects of
+    /// this class.
+    fn addObjects(p: *Plan, world: *const Classes, index: usize) !void {
+        if (world.list[index].instantiated) return;
+        world.list[index].instantiated = true;
+        try p.instantiated.append(p.arena, index);
+        for (p.called.items) |*called| try p.addVersion(world, called, index);
+    }
+
+    /// Adds a method that is called for an object, with its versions in the
+    /// classes that have objects.
+    fn addCalled(p: *Plan, world: *const Classes, method: Job, from: Job, at: u16) !usize {
+        const known = try p.called_at.getOrPut(p.arena, method);
+        if (!known.found_existing) {
+            known.value_ptr.* = p.called.items.len;
+            try p.called.append(p.arena, .{ .method = method, .from = from, .at = at });
+            const called = &p.called.items[known.value_ptr.*];
+            for (p.instantiated.items) |index| try p.addVersion(world, called, index);
+        }
+        return known.value_ptr.*;
+    }
+
+    fn addVersion(p: *Plan, world: *const Classes, called: *Called, index: usize) !void {
+        if (!isSubclass(world, index, called.method.class_index)) return;
+        const found = try select(world, index, called.method);
+        const code = world.list[found.class_index].cf.methods[found.method_index].code;
+        try called.versions.append(p.arena, .{ .class = index, .func = if (code != null) try p.addMethod(found) else null });
+    }
+
+    /// Decides where each call finds its method, when all are known.
+    fn selectors(p: *Plan, world: *const Classes) ![]const Selector {
+        const out = try p.arena.alloc(Selector, p.called.items.len);
+        const tables = try p.arena.alloc(std.ArrayList(?usize), p.classes.items.len);
+        @memset(tables, .empty);
+        for (p.called.items, out) |called, *selector| {
+            const versions = called.versions.items;
+            const same = for (versions) |v| {
+                if (v.func != versions[0].func) break false;
+            } else versions.len != 0;
+            selector.target = if (same) .{ .func = versions[0].func.? } else .{ .slot = 0 };
+            if (same) continue;
+            for (versions) |v| selector.target.slot = @max(selector.target.slot, tables[world.list[v.class].class.?].items.len);
+            for (versions) |v| {
+                const table = &tables[world.list[v.class].class.?];
+                try table.appendNTimes(p.arena, null, selector.target.slot - table.items.len);
+                try table.append(p.arena, v.func);
+            }
+        }
+        for (p.classes.items, tables) |*class, table| class.table = table.items;
+        return out;
+    }
 
     fn addMethod(p: *Plan, job: Job) !usize {
         const known = try p.job_at.getOrPut(p.arena, job);
@@ -323,6 +411,7 @@ pub fn load(
             .methods = result.methods,
             .fields = result.fields,
             .classes = result.classes,
+            .selectors = result.selectors,
             .inits = result.inits,
             .main_init = result.main_init,
             .skipped = result.skipped,
@@ -337,6 +426,7 @@ const Inner = struct {
     methods: []VerifiedMethod = &.{},
     fields: []const StaticField = &.{},
     classes: []const Class = &.{},
+    selectors: []const Selector = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
     skipped: bool = false,
@@ -477,18 +567,9 @@ fn loadInner(
             .insts = insts,
         });
         for (insts) |*in| {
-            const target = resolveInst(&world, &plan, job, &in.op) catch |err| {
+            const target = resolveInst(&world, &plan, job, in) catch |err| {
                 if (err == error.OutOfMemory) return err;
-                try publish(gpa, diag, .{
-                    .entry = class.entry_name,
-                    .class_name = class.cf.thisName(),
-                    .method_name = method.name,
-                    .method_descriptor = method.descriptor,
-                    .bytecode_offset = in.at,
-                    .class_file_offset = if (method.code) |code| code.code_offset + in.at else null,
-                    .opcode_name = opcode.describe(method.code.?.code[in.at]).name,
-                });
-                return err;
+                return refuseInst(gpa, diag, &world, job, in.at, err);
             } orelse continue;
             switch (in.op) {
                 .get_field, .put_field => |*field| {
@@ -499,6 +580,11 @@ fn loadInner(
                 },
                 else => {},
             }
+            if (in.op == .call and in.op.call.throws()) {
+                // There is an object of the class, so it was initialized.
+                try link(gpa, diag, &world, &plan, target.class_index);
+                continue;
+            }
             try initialize(gpa, diag, &world, &plan, target.class_index);
             // While a method of a class runs, the initialization of the class
             // and its superclasses has started, and one thread never waits for
@@ -506,31 +592,53 @@ fn loadInner(
             // or the constructor of a subclass that started it.
             const needed = if (isSubclass(&world, job.class_index, target.class_index)) null else loaded[target.class_index].init;
             switch (in.op) {
-                .call => |*call| if (!call.receiver) {
+                .call => |*call| if (call.how == .static) {
                     call.init = needed;
                 },
                 .get_static, .put_static => |*field| field.init = needed,
                 .new_object => |*new| {
                     new.init = needed;
                     new.index = try plan.addClass(&world, target.class_index);
-                    loaded[target.class_index].instantiated = true;
+                    try plan.addObjects(&world, target.class_index);
                 },
                 else => unreachable,
             }
         }
     }
+    for (plan.called.items) |called| for (called.versions.items) |version| {
+        if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
+    };
     if (try possibleCycle(&world)) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
     }
+    const selectors = try plan.selectors(&world);
     return .{
         .methods = methods.items,
+        .selectors = selectors,
         .fields = plan.fields.items,
         .classes = plan.classes.items,
         .inits = plan.inits.items,
         .main_init = loaded[entry_index].init,
     };
+}
+
+/// Names an instruction of a reachable method.
+fn refuseInst(gpa: Allocator, diag: *Diag, world: *const Classes, job: Job, at: u16, err: anyerror) anyerror {
+    const class = &world.list[job.class_index];
+    const method = &class.cf.methods[job.method_index];
+    const code = method.code.?;
+    try publish(gpa, diag, .{
+        .entry = class.entry_name,
+        .class_name = class.cf.thisName(),
+        .method_name = method.name,
+        .method_descriptor = method.descriptor,
+        .bytecode_offset = at,
+        .class_file_offset = code.code_offset + at,
+        .opcode_name = opcode.describe(code.code[at]).name,
+    });
+    return err;
 }
 
 /// The `main` that the Java launcher runs for class `index`, its own or an
@@ -555,13 +663,22 @@ const Target = struct { class_index: usize, member_index: usize = 0 };
 
 /// Finds what an instruction names, and adds a method or a static field to the
 /// plan. Null for an instruction that needs no class of the JAR.
-fn resolveInst(world: *const Classes, plan: *Plan, user: Job, op: *bytecode.InstOp) !?Target {
+fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst) !?Target {
+    const op = &in.op;
     switch (op.*) {
         .call => |*call| {
             const found = try resolve(world, user.class_index, call.*);
-            // Later stages look the method up by the class that declares it.
-            call.class_name = world.list[found.class_index].cf.thisName();
-            _ = try plan.addMethod(found);
+            const flags = world.list[found.class_index].cf.methods[found.method_index].access_flags;
+            const ran = switch (call.how) {
+                .static, .constructor => found,
+                .special => try selectSpecial(world, user.class_index, call.*),
+                .virtual => if (flags & classfile.acc.private != 0) found else {
+                    call.target = .{ .selector = try plan.addCalled(world, found, user, in.at) };
+                    return .{ .class_index = found.class_index };
+                },
+            };
+            if (world.list[ran.class_index].cf.methods[ran.method_index].code == null) return error.MissingCode;
+            call.target = .{ .method = try plan.addMethod(ran) };
             return .{ .class_index = found.class_index };
         },
         .get_static, .put_static => |*field| {
@@ -621,6 +738,29 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         if (above.access_flags & (classfile.acc.interface | classfile.acc.final) != 0 or !classAccessible(&class.cf, above))
             return refuseClass(gpa, diag, class, error.BadSuperclass);
     }
+    // The classes above are known not to return to their start.
+    at = index;
+    while (at) |i| {
+        const class = &world.list[i];
+        if (class.walk != plan.walks) break;
+        const super = class.cf.superName() orelse break;
+        at = world.find(super);
+        var above = at;
+        while (above) |a| : (above = world.find(world.list[a].cf.superName() orelse break)) {
+            if (overridesFinal(&class.cf, &world.list[a].cf)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
+        }
+    }
+}
+
+/// Whether the class overrides a final method of this superclass (JVMS 4.10).
+fn overridesFinal(cf: *const classfile.ClassFile, above: *const classfile.ClassFile) bool {
+    for (above.methods) |m| {
+        if (m.access_flags & classfile.acc.final == 0 or m.access_flags & (classfile.acc.static | classfile.acc.private) != 0) continue;
+        if (m.access_flags & (classfile.acc.public | classfile.acc.protected) == 0 and !samePackage(cf.thisName(), above.thisName())) continue;
+        const own = methodIndex(cf, m.name, m.descriptor) orelse continue;
+        if (cf.methods[own].access_flags & (classfile.acc.static | classfile.acc.private) == 0) return true;
+    }
+    return false;
 }
 
 /// Sets `init` of a class that was checked and whose superclass is planned.
@@ -869,28 +1009,82 @@ fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: 
     return found;
 }
 
+/// The version of a method that objects of exactly class `index`, a subclass
+/// of its class, have (JVMS 5.4.6). It is not private.
+fn select(world: *const Classes, index: usize, method: Job) !Job {
+    const arena = world.arena;
+    const wanted = &world.list[method.class_index].cf.methods[method.method_index];
+    var chain: std.ArrayList(usize) = .empty;
+    defer chain.deinit(arena);
+    var at = index;
+    while (at != method.class_index) : (at = world.find(world.list[at].cf.superName().?).?) try chain.append(arena, at);
+    // From the top: a method overrides the first one when it overrides one
+    // that does (JVMS 5.4.5).
+    var overriding: std.ArrayList(Job) = .empty;
+    defer overriding.deinit(arena);
+    try overriding.append(arena, method);
+    while (chain.pop()) |class_index| {
+        const cf = &world.list[class_index].cf;
+        const own: Job = .{ .class_index = class_index, .method_index = methodIndex(cf, wanted.name, wanted.descriptor) orelse continue };
+        if (cf.methods[own.method_index].access_flags & (classfile.acc.private | classfile.acc.static) != 0) continue;
+        for (overriding.items) |above| {
+            const owner = &world.list[above.class_index].cf;
+            if (owner.methods[above.method_index].access_flags & (classfile.acc.public | classfile.acc.protected) != 0 or
+                samePackage(owner.thisName(), cf.thisName())) break;
+        } else continue;
+        try overriding.append(arena, own);
+    }
+    return overriding.getLast();
+}
+
+/// What `invokespecial` runs for a method (JVMS 6.5): the one in the named
+/// class or the next above it, but for a superclass from the direct one up.
+fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
+    const caller = &world.list[caller_index].cf;
+    const start = if (std.mem.eql(u8, call.class_name, caller.thisName())) caller_index else world.find(caller.superName().?).?;
+    var at = start;
+    while (findMethod(world, at, call.method_name, call.descriptor)) |found| {
+        const cf = &world.list[found.class_index].cf;
+        if (cf.methods[found.method_index].access_flags & classfile.acc.static == 0) return found;
+        at = world.find(cf.superName().?) orelse break;
+    }
+    return error.UnresolvedMethod;
+}
+
+/// Looks for a method in a class and its superclasses.
+fn findMethod(world: *const Classes, start: usize, name: []const u8, descriptor: []const u8) ?Job {
+    var at = start;
+    for (0..world.list.len) |_| {
+        const cf = &world.list[at].cf;
+        if (methodIndex(cf, name, descriptor)) |i| return .{ .class_index = at, .method_index = i };
+        at = world.find(cf.superName() orelse return null) orelse return null;
+    }
+    return null;
+}
+
 /// Resolves a call (JVMS 5.4.3.3): the method may be declared in a superclass
 /// of the named class, unless it is a constructor, and both must be accessible
 /// to the caller.
 fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
     const caller = &world.list[caller_index].cf;
-    var class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
+    const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;
     if (!classAccessible(caller, named)) return error.IllegalAccess;
     if (named.access_flags & classfile.acc.interface != 0) return error.BadMethodRef;
-    for (0..world.list.len) |_| {
-        const cf = &world.list[class_index].cf;
-        if (methodIndex(cf, call.method_name, call.descriptor)) |method_index| {
-            const method = &cf.methods[method_index];
-            if ((method.access_flags & classfile.acc.static == 0) != call.receiver) return error.BadMethodRef;
-            if (!memberAccessible(world, caller, cf, method.access_flags)) return error.IllegalAccess;
-            if (method.code == null) return error.MissingCode;
-            return .{ .class_index = class_index, .method_index = method_index };
+    const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse {
+        // One of an interface that the class does not declare itself.
+        if (call.throws()) {
+            var supers = (try world.supersOf(class_index)).set.iterator(.{});
+            while (supers.next()) |i| if (methodIndex(&world.list[i].cf, call.method_name, call.descriptor) != null) return error.UnsupportedInvoke;
         }
-        if (call.receiver) break;
-        class_index = world.find(cf.superName() orelse break) orelse break;
-    }
-    return error.UnresolvedMethod;
+        return error.UnresolvedMethod;
+    };
+    if (call.how == .constructor and found.class_index != class_index) return error.UnresolvedMethod;
+    const cf = &world.list[found.class_index].cf;
+    const flags = cf.methods[found.method_index].access_flags;
+    if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
+    if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
+    return found;
 }
 
 /// `null` also when the search leaves the JAR.

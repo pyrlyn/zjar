@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "com.example.Main$Leaf.value()" because the return value of "com.example.Main$Leaf.other(short, boolean[])" is null

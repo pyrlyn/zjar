@@ -50,7 +50,7 @@ pub fn addMessages(
     insts: []Inst,
 ) Error!void {
     for (insts) |in| {
-        if (belowObject(in.op) != null) break;
+        if (try belowObject(arena, in.op) != null) break;
     } else return;
 
     var index_at: std.AutoHashMapUnmanaged(u16, usize) = .empty;
@@ -78,7 +78,8 @@ pub fn addMessages(
 
     var namer: Namer = .{ .arena = arena, .cf = cf, .method = method, .insts = insts, .operands = operands };
     for (insts, operands) |*in, op| switch (in.op) {
-        inline .array_load, .array_store, .array_length, .get_field, .put_field => |*access, tag| {
+        inline .array_load, .array_store, .array_length, .get_field, .put_field, .call => |*access, tag| {
+            if (tag == .call and !access.throws()) continue;
             namer.out = .empty;
             try namer.message(tag, access.*, op.object);
             namer.left -|= namer.out.items.len;
@@ -107,7 +108,7 @@ fn block(
             try enter(arena, entry, i, stack.items, written);
             break;
         }
-        if (operands) |list| if (belowObject(in.op)) |above| {
+        if (operands) |list| if (try belowObject(arena, in.op)) |above| {
             const at = stack.items.len - 1 - above;
             list[i].object = sourceOf(insts, stack.items[at], written);
             if (above != 0) list[i].index = sourceOf(insts, stack.items[at + 1], written);
@@ -143,14 +144,21 @@ fn sourceOf(insts: []const Inst, at: ?usize, written: std.DynamicBitSetUnmanaged
 
 /// How many slots are above the object that the instruction works on. Null
 /// for one that works on none.
-fn belowObject(op: bytecode.InstOp) ?usize {
+fn belowObject(arena: Allocator, op: bytecode.InstOp) error{OutOfMemory}!?usize {
     return switch (op) {
         .array_length, .get_field => 0,
         .array_load => 1,
         .array_store => |access| 1 + @as(usize, access.elem.prim().slots()),
         .put_field => |field| field.elem().prim().slots(),
+        .call => |c| if (c.throws()) try argumentSlots(arena, c) else null,
         else => null,
     };
+}
+
+fn argumentSlots(arena: Allocator, call: bytecode.Call) error{OutOfMemory}!usize {
+    var slots: usize = 0;
+    for (try bytecode.params(arena, call.descriptor)) |ty| slots += ty.slots();
+    return slots;
 }
 
 /// Control reaches a block.
@@ -225,8 +233,7 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
         .put_static => |f| pops = f.prim().slots(),
         .println => |ty| pops = @as(usize, ty.slots()) + 1,
         .call => |c| {
-            pops = @intFromBool(c.receiver);
-            for (try bytecode.params(arena, c.descriptor)) |ty| pops += ty.slots();
+            pops = @intFromBool(c.receiver()) + try argumentSlots(arena, c);
             if (bytecode.resultOf(c.descriptor)) |ty| pushes = ty.slots();
         },
     }
@@ -244,12 +251,17 @@ const Namer = struct {
     /// How much text the method may still have.
     left: usize = max_text,
 
-    /// `access` is a `bytecode.Access` or a `bytecode.Field`.
+    /// `access` is a `bytecode.Access`, a `bytecode.Field` or a `bytecode.Call`.
     fn message(n: *Namer, comptime what: std.meta.Tag(bytecode.InstOp), access: anytype, object: Source) Error!void {
         switch (what) {
             .array_length => try n.out.appendSlice(n.arena, "Cannot read the array length"),
             .get_field => try n.out.print(n.arena, "Cannot read field \"{s}\"", .{access.name}),
             .put_field => try n.out.print(n.arena, "Cannot assign field \"{s}\"", .{access.name}),
+            .call => {
+                try n.out.appendSlice(n.arena, "Cannot invoke \"");
+                try n.called(access);
+                try n.out.appendSlice(n.arena, "\"");
+            },
             else => {
                 const name: []const u8 = switch (access.elem) {
                     // The same instructions work on bytes and on booleans.
@@ -293,15 +305,7 @@ const Namer = struct {
                 if (try n.expression(n.operands[index].object, depth - 1, nesting + 1)) try n.out.append(n.arena, '.');
                 try n.out.appendSlice(n.arena, f.name);
             },
-            .call => |c| {
-                try appendClass(n.arena, &n.out, c.class_name);
-                try n.out.print(n.arena, ".{s}(", .{c.method_name});
-                for (try bytecode.paramDescriptors(n.arena, c.descriptor), 0..) |param, i| {
-                    if (i != 0) try n.out.appendSlice(n.arena, ", ");
-                    try appendType(n.arena, &n.out, param);
-                }
-                try n.out.appendSlice(n.arena, ")");
-            },
+            .call => |c| try n.called(c),
             .array_load => |access| {
                 if (access.elem != .ref and access.elem != .int) return false;
                 const from = n.operands[index];
@@ -313,6 +317,16 @@ const Namer = struct {
             else => return false,
         }
         return true;
+    }
+
+    fn called(n: *Namer, call: bytecode.Call) error{OutOfMemory}!void {
+        try appendClass(n.arena, &n.out, call.class_name);
+        try n.out.print(n.arena, ".{s}(", .{call.method_name});
+        for (try bytecode.paramDescriptors(n.arena, call.descriptor), 0..) |param, i| {
+            if (i != 0) try n.out.appendSlice(n.arena, ", ");
+            try appendType(n.arena, &n.out, param);
+        }
+        try n.out.appendSlice(n.arena, ")");
     }
 };
 

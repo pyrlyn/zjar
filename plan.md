@@ -91,7 +91,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - `float` is done with the same checks, with `f2d` and `d2f` (`fixtures/floats/arithmetic`). A `float` operation is rounded once, in single precision. `drem` and `frem` are done for both types (`fixtures/doubles/remainder`, `fixtures/floats/remainder`). `println(double)` and `println(float)` print the digits of Java 17 (`fixtures/doubles/println`, `fixtures/floats/println`).
 - [Static fields of primitive types and class initialization](docs/support.md#static-fields-and-initialization) are done for one thread (`fixtures/statics`, `fixtures/throws`), in the order of JVMS 5.5 and with `ExceptionInInitializerError` for a failure that nothing catches.
 - [Arrays of primitive types](docs/support.md#arrays) with any number of dimensions are done (`fixtures/arrays`, `fixtures/throws`), with null, bounds and size checks and the messages of Java 17. They are the first objects on the heap (section 3.3).
-- [Objects with instance fields and constructors](docs/support.md#objects) are done (`fixtures/objects`, `fixtures/throws`, `fixtures/negative`): `new`, `getfield`, `putfield` and `invokespecial` of constructors, with the rules for objects that are not initialized yet. Virtual and interface calls, casts and `instanceof` are next.
+- [Objects with instance fields and constructors](docs/support.md#objects) are done (`fixtures/objects`, `fixtures/throws`, `fixtures/negative`): `new`, `getfield`, `putfield` and `invokespecial` of constructors, with the rules for objects that are not initialized yet. [Virtual, private and superclass calls](docs/support.md#method-calls) are done too. Interface calls, casts and `instanceof` are next.
 
 ### 3.3 Objects, initialization and runtime
 

@@ -424,11 +424,33 @@ pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
     descriptor: []const u8,
-    /// A constructor: the object is below the arguments.
-    receiver: bool = false,
-    /// Index into `Program.inits` of what may still have to run before the
-    /// call. Filled by the loader.
+    how: How = .static,
+    /// What runs, and an index into `Program.inits` of what may still have to
+    /// run before it. Filled by the loader.
+    target: Target = .{ .method = 0 },
     init: ?usize = null,
+    /// As in `Access`. Not for a static method or a constructor.
+    message: []const u8 = "",
+
+    /// The object is below the arguments, except for a static method.
+    /// `special` is `invokespecial` of a method.
+    pub const How = enum { static, constructor, special, virtual };
+
+    pub const Target = union(enum) {
+        /// Index into `Program.methods`.
+        method: usize,
+        /// Index into `Program.selectors`: the class of the object decides.
+        selector: usize,
+    };
+
+    pub fn receiver(c: Call) bool {
+        return c.how != .static;
+    }
+
+    /// Whether the object can be null.
+    pub fn throws(c: Call) bool {
+        return c.how == .special or c.how == .virtual;
+    }
 };
 
 /// A use of a field of an object.
@@ -897,6 +919,7 @@ fn exec(
     const info = opcode.describe(in.op);
     if (!info.supported) return mark(spot, code, in, error.UnsupportedOpcode);
     var w = Work{
+        .arena = arena,
         .world = world,
         .locals = locals,
         .stack = stack,
@@ -1261,9 +1284,18 @@ fn exec(
             return .{ .new_object = .{ .class_name = name } };
         },
         0xb7 => {
-            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
-            if (!std.mem.eql(u8, m.name, "<init>")) return mark(spot, code, in, error.UnsupportedInvoke);
+            const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
+            // `Interface.super.method()`, or a private method of an interface.
+            if (cp < cf.constants.len and cf.constants[cp] == .interface_methodref)
+                return mark(spot, code, in, error.UnsupportedInvoke);
+            const m = try member(cf, cp, .method, spot, code, in);
             if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
+            if (!std.mem.eql(u8, m.name, "<init>")) {
+                if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+                if (std.mem.eql(u8, m.class_name, "java/lang/Object")) return mark(spot, code, in, error.UnsupportedInvoke);
+                if (world.superclass(cf, m.class_name) == null) return mark(spot, code, in, error.BadStack);
+                return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
+            }
             if (!acceptsDescriptor(world, m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
             var args = std.mem.reverseIterator(try paramDescriptors(arena, m.descriptor));
             while (args.next()) |param| try w.popDescriptor(param);
@@ -1291,11 +1323,16 @@ fn exec(
                 if (!std.mem.eql(u8, m.descriptor, "()V")) return mark(spot, code, in, error.UnresolvedMethod);
                 return .{ .shuffle = .pop };
             }
-            return .{ .call = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .receiver = true } };
+            return .{ .call = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = .constructor } };
         },
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            // The program can have an `Object`, but nothing compiles its methods.
+            if (world.has(m.class_name) and !std.mem.eql(u8, m.class_name, "java/lang/Object")) {
+                const own = world.methodOnlyInOwn(cf, m.class_name, m.name, m.descriptor);
+                return .{ .call = try w.instanceCall(m, .virtual, if (own) cf.thisName() else m.class_name) };
+            }
             if (!std.mem.eql(u8, m.class_name, print_stream) or
                 !std.mem.eql(u8, m.name, "println"))
                 return mark(spot, code, in, error.UnsupportedInvoke);
@@ -1362,6 +1399,7 @@ fn elemOf(distance: u8) Elem {
 }
 
 const Work = struct {
+    arena: Allocator,
     world: *const program.Classes,
     locals: []Ty,
     stack: []Ty,
@@ -1439,6 +1477,16 @@ const Work = struct {
             .no => return mark(w.spot, w.code, w.in, error.BadStack),
             .unknown => return mark(w.spot, w.code, w.in, error.UnsupportedType),
         }
+    }
+
+    /// Pops the arguments and an object of this class, and pushes the result.
+    fn instanceCall(w: Work, m: Resolved, how: Call.How, class_name: []const u8) VerifyError!Call {
+        if (!acceptsDescriptor(w.world, m.descriptor)) return mark(w.spot, w.code, w.in, error.UnsupportedSignature);
+        var args = std.mem.reverseIterator(try paramDescriptors(w.arena, m.descriptor));
+        while (args.next()) |param| try w.popDescriptor(param);
+        try w.needAssignable(try w.popReference(), .{ .object = class_name });
+        if (resultOf(m.descriptor) != null) try w.pushDescriptor(resultDescriptor(m.descriptor));
+        return .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = how };
     }
 
     /// An array for an instruction that names this element type, or null.

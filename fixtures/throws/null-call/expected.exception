@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "com.example.Main.link(long, com.example.Main, int[][], double)" because "<local3>" is null

@@ -317,7 +317,9 @@ struct type {
     // the start of the object.
     int64_t reference_count;
     const int32_t *references;
+    // The methods of a class follow. Only the compiled code reads them.
 };
+_Static_assert(sizeof(struct type) == 48, "llvm_emit.zig");
 
 struct object {
     const struct type *type;

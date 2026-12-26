@@ -1,0 +1,5 @@
+Main.area:(Lcom/example/Shape;I)I * invokevirtual
+Main.wide:(Lcom/example/Shape;JDI)J * invokevirtual
+Main.flag:(Lcom/example/Shape;BC)Z * invokevirtual
+Main.next:(Lcom/example/Shape;)Lcom/example/Shape; * invokevirtual
+Main.all:(Lcom/example/Main$Dot;)V * invokevirtual

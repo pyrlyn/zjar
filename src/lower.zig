@@ -69,7 +69,9 @@ pub const Effect = union(enum) {
     zext: struct { dst: Value, arg: Value },
     /// -1, 0 or 1 as `lhs` is less than, equal to or greater than `rhs`.
     cmp: struct { dst: Value, op: bytecode.Cmp, lhs: Value, rhs: Value },
-    call: struct { dst: ?Value, func: usize, args: []Value },
+    /// `message` is an index into `Func.messages`, when the first argument is
+    /// an object that must not be null.
+    call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value, message: ?usize },
     /// Runs `Ir.inits` with this index, unless it has started before.
     init: usize,
     /// `field` is an index into `Ir.fields`.
@@ -98,6 +100,13 @@ pub const Effect = union(enum) {
     /// As for arrays, but at `offset` bytes in an object.
     field_load: struct { dst: Value, elem: bytecode.Elem, object: Value, offset: u32, message: usize },
     field_store: struct { elem: bytecode.Elem, object: Value, offset: u32, arg: Value, message: usize, old: ?Value = null },
+};
+
+pub const Target = union(enum) {
+    /// Index into `Ir.funcs`.
+    func: usize,
+    /// Index into `Class.table` of the first argument.
+    slot: usize,
 };
 
 /// A local or a stack slot.
@@ -174,7 +183,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
     var main_func: ?usize = null;
     for (methods, 0..) |m, i| {
         if (isMain(m)) main_func = i;
-        funcs[i] = try lowerFunc(arena, m, methods);
+        funcs[i] = try lowerFunc(arena, m, loaded.selectors);
     }
     return .{
         .funcs = funcs,
@@ -191,7 +200,7 @@ fn isMain(m: program.VerifiedMethod) bool {
         std.mem.eql(u8, m.descriptor, classfile.main_descriptor);
 }
 
-fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const program.VerifiedMethod) LowerError!Func {
+fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []const program.Selector) LowerError!Func {
     const insts = method.insts;
     if (insts.len == 0) return error.BadIr;
     const nlocals = insts[0].locals.len;
@@ -471,7 +480,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     try effects[bi].append(arena, .{ .println = .{ .ty = ty, .arg = v } });
                 },
                 .call => |c| {
-                    const types = try paramsOf(arena, c.receiver, c.descriptor);
+                    const types = try paramsOf(arena, c.receiver(), c.descriptor);
                     const args = try arena.alloc(Value, types.len);
                     var n = types.len;
                     while (n > 0) {
@@ -484,7 +493,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, methods: []const 
                     if (c.init) |init| try effects[bi].append(arena, .{ .init = init });
                     const result = bytecode.resultOf(c.descriptor);
                     const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
-                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .func = try funcIndex(methods, c), .args = args } });
+                    const target: Target = switch (c.target) {
+                        .method => |func| .{ .func = func },
+                        .selector => |i| selectors[i].target,
+                    };
+                    var message: ?usize = null;
+                    if (c.throws()) {
+                        message = messages.items.len;
+                        try messages.append(arena, c.message);
+                    }
+                    try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args, .message = message } });
                     if (result) |ty| {
                         if (ty == .ref) try stack.append(arena, .{ .v = dst, .count = .own }) else try pushPrim(&stack, arena, ty, dst.?);
                     }
@@ -787,15 +805,6 @@ fn paramsOf(arena: Allocator, receiver: bool, descriptor: []const u8) LowerError
     return if (receiver) std.mem.concat(arena, Prim, &.{ &.{.ref}, declared }) else declared;
 }
 
-fn funcIndex(methods: []const program.VerifiedMethod, call: bytecode.Call) LowerError!usize {
-    for (methods, 0..) |m, i| {
-        if (std.mem.eql(u8, m.class_name, call.class_name) and
-            std.mem.eql(u8, m.method_name, call.method_name) and
-            std.mem.eql(u8, m.descriptor, call.descriptor)) return i;
-    }
-    return error.BadIr;
-}
-
 /// `byte` and `short` keep the sign of their top bit; `char` and `boolean`
 /// are zero-extended.
 fn narrow(vals: *std.ArrayList(Val), effects: *std.ArrayList(Effect), arena: Allocator, arg: Value, to: bytecode.Narrow) LowerError!Value {
@@ -836,7 +845,7 @@ test "java shift is masked before it reaches LLVM" {
     defer arena.deinit();
     // No main: lowerFunc is reached through lower, which requires main.
     // Build the function directly.
-    const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+    const f = try lowerFunc(arena.allocator(), methods[0], &.{});
     const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
     var w: std.Io.Writer.Allocating = .init(t.allocator);
     defer w.deinit();
@@ -877,7 +886,7 @@ test "double arithmetic and conversions use the LLVM operations with Java result
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
@@ -926,7 +935,7 @@ test "float operations stay in single precision with Java results" {
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
@@ -962,7 +971,7 @@ test "double division and comparisons keep the Java results" {
         }};
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const f = try lowerFunc(arena.allocator(), methods[0], &methods);
+        const f = try lowerFunc(arena.allocator(), methods[0], &.{});
         const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
@@ -975,8 +984,7 @@ test "double division and comparisons keep the Java results" {
     }
 }
 fn emitOne(arena: Allocator, m: program.VerifiedMethod, out: *std.Io.Writer.Allocating) ![]const u8 {
-    const methods = [_]program.VerifiedMethod{m};
-    const f = try lowerFunc(arena, m, &methods);
+    const f = try lowerFunc(arena, m, &.{});
     const ir = Ir{ .funcs = &.{f}, .main_func = 0 };
     try @import("llvm_emit.zig").emit(&ir, &out.writer);
     return out.written();
@@ -1071,7 +1079,7 @@ fn lowerOne(arena: Allocator, descriptor: []const u8, insts: []const bytecode.In
         .descriptor = descriptor,
         .insts = insts,
     };
-    return lowerFunc(arena, m, &.{m});
+    return lowerFunc(arena, m, &.{});
 }
 
 /// Checks the retains and releases of a method, in the order of its blocks.
