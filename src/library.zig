@@ -486,6 +486,9 @@ const search_methods = [_]Method{
     helper("-size", "(Ljava/lang/String;I)I", .{ .symbol = "zjar_encoded_size" }),
     helper("-encode", "(Ljava/lang/String;[BI)[B", .{ .symbol = "zjar_encode" }),
 
+    .{ .flags = acc.public | acc.static, .name = "join", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, aload_1, .{ .call = .{ .opcode = 0xb8, .class = "java/util/StringJoiner", .name = "join", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;" } }, areturn,
+    } } },
     .{ .flags = acc.public | acc.static | acc.varargs, .name = "join", .descriptor = "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"delimiter\"") ++ [_]Op{sequence_text} ++
         need(aload_1, "Cannot read the array length because \"elements\"") ++ [_]Op{
         arraylength, .{ .class = .{ .opcode = 0xbd, .name = string } },                                      aload_1,

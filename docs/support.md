@@ -683,6 +683,8 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 `java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
 
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
+
 `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
 
 These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
@@ -698,12 +700,18 @@ These things differ from Java:
 - The order in a `HashMap` can be another one where Java makes a tree: when more than seven keys share one bucket of a table with 64 or more. It needs many keys with the same or nearly the same hash code.
 - `keySet`, `values`, `entrySet` and `descendingMap` of a map return a new object in each call, and Java mostly the same one. They are equal, but not `==`.
 - An iterator of an `ArrayDeque` that the program changes while it runs can return other elements than in Java. Neither promises a `ConcurrentModificationException`.
-- The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more.
+- The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more, and an `EnumSet` of more than 64 constants the class of those with fewer.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
 These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
 
 The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
+
+### Optional values and joined texts
+
+`java/util/Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` have all their methods of Java 17 but `stream`. `java/util/StringJoiner` and `java/util/StringTokenizer` are complete. Their exceptions have Java's messages. They are written in Java, like the [collections](#collections).
+
+The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
 
 ### Methods for arrays
 
@@ -793,7 +801,7 @@ These methods of `String` are there, with the results and exceptions of Java 17:
 - `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
 - `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains`, `contentEquals` and `regionMatches`
 - `toUpperCase`, `toLowerCase`, `equalsIgnoreCase` and `compareToIgnoreCase` ([characters](#characters))
-- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
+- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...` or of an `Iterable`, such as a list
 - `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
 
 Where Java 17 returns the string itself or the constant `""` instead of a new string, so does zjar, and `==` shows no difference. A character above U+FFFF is found as the pair of units that it is.
