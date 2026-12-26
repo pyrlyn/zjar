@@ -19,6 +19,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
@@ -34,6 +36,9 @@ public final class Collectors {
     private static final Set<Collector.Characteristics> SAME = set(true);
     private static final Set<Collector.Characteristics> UNORDERED = set(false, Collector.Characteristics.UNORDERED);
     private static final Set<Collector.Characteristics> SAME_UNORDERED = set(true, Collector.Characteristics.UNORDERED);
+
+    private static final Set<Collector.Characteristics> SHARED = set(false, Collector.Characteristics.CONCURRENT, Collector.Characteristics.UNORDERED);
+    private static final Set<Collector.Characteristics> SAME_SHARED = set(true, Collector.Characteristics.CONCURRENT, Collector.Characteristics.UNORDERED);
 
     private Collectors() {}
 
@@ -263,6 +268,23 @@ public final class Collectors {
 
     @SuppressWarnings("unchecked")
     public static <T, K, D, A, M extends Map<K, D>> Collector<T, ?, M> groupingBy(Function<? super T, ? extends K> classifier, Supplier<M> mapFactory, Collector<? super T, A, D> downstream) {
+        return grouping(classifier, mapFactory, downstream, SAME, NONE);
+    }
+
+    public static <T, K> Collector<T, ?, ConcurrentMap<K, List<T>>> groupingByConcurrent(Function<? super T, ? extends K> classifier) {
+        return groupingByConcurrent(classifier, () -> new ConcurrentHashMap<>(), toList());
+    }
+
+    public static <T, K, A, D> Collector<T, ?, ConcurrentMap<K, D>> groupingByConcurrent(Function<? super T, ? extends K> classifier, Collector<? super T, A, D> downstream) {
+        return groupingByConcurrent(classifier, () -> new ConcurrentHashMap<>(), downstream);
+    }
+
+    public static <T, K, A, D, M extends ConcurrentMap<K, D>> Collector<T, ?, M> groupingByConcurrent(Function<? super T, ? extends K> classifier, Supplier<M> mapFactory, Collector<? super T, A, D> downstream) {
+        return grouping(classifier, mapFactory, downstream, SAME_SHARED, SHARED);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T, K, D, A, M extends Map<K, D>> Collector<T, ?, M> grouping(Function<? super T, ? extends K> classifier, Supplier<M> mapFactory, Collector<? super T, A, D> downstream, Set<Collector.Characteristics> same, Set<Collector.Characteristics> other) {
         Supplier<A> supplier = downstream.supplier();
         BiConsumer<A, ? super T> accumulator = downstream.accumulator();
         BiConsumer<Map<K, A>, T> add = (map, each) -> {
@@ -272,12 +294,12 @@ public final class Collectors {
         BinaryOperator<Map<K, A>> combiner = joinMaps(downstream.combiner());
         // The map has what the other collector fills, and then its results.
         Supplier<Map<K, A>> factory = (Supplier<Map<K, A>>) (Supplier<?>) mapFactory;
-        if (downstream.characteristics().contains(Collector.Characteristics.IDENTITY_FINISH)) return new Parts<>(factory, add, combiner, map -> (M) map, SAME);
+        if (downstream.characteristics().contains(Collector.Characteristics.IDENTITY_FINISH)) return new Parts<>(factory, add, combiner, map -> (M) map, same);
         Function<A, A> finisher = (Function<A, A>) downstream.finisher();
         return new Parts<>(factory, add, combiner, map -> {
             map.replaceAll((k, v) -> finisher.apply(v));
             return (M) map;
-        }, NONE);
+        }, other);
     }
 
     public static <T> Collector<T, ?, Map<Boolean, List<T>>> partitioningBy(Predicate<? super T> predicate) {
@@ -354,6 +376,21 @@ public final class Collectors {
 
     public static <T, K, U, M extends Map<K, U>> Collector<T, ?, M> toMap(Function<? super T, ? extends K> keyMapper, Function<? super T, ? extends U> valueMapper, BinaryOperator<U> mergeFunction, Supplier<M> mapFactory) {
         return Collectors.<T, M, M>same(mapFactory, (map, each) -> map.merge(keyMapper.apply(each), valueMapper.apply(each), mergeFunction), joinMaps(mergeFunction), SAME);
+    }
+
+    public static <T, K, U> Collector<T, ?, ConcurrentMap<K, U>> toConcurrentMap(Function<? super T, ? extends K> keyMapper, Function<? super T, ? extends U> valueMapper) {
+        return Collectors.<T, ConcurrentMap<K, U>, ConcurrentHashMap<K, U>>same(() -> new ConcurrentHashMap<>(), (map, each) -> putNew(map, keyMapper.apply(each), Objects.requireNonNull(valueMapper.apply(each))), (to, from) -> {
+            for (Map.Entry<K, U> each : from.entrySet()) putNew(to, each.getKey(), Objects.requireNonNull(each.getValue()));
+            return to;
+        }, SAME_SHARED);
+    }
+
+    public static <T, K, U> Collector<T, ?, ConcurrentMap<K, U>> toConcurrentMap(Function<? super T, ? extends K> keyMapper, Function<? super T, ? extends U> valueMapper, BinaryOperator<U> mergeFunction) {
+        return toConcurrentMap(keyMapper, valueMapper, mergeFunction, () -> new ConcurrentHashMap<>());
+    }
+
+    public static <T, K, U, M extends ConcurrentMap<K, U>> Collector<T, ?, M> toConcurrentMap(Function<? super T, ? extends K> keyMapper, Function<? super T, ? extends U> valueMapper, BinaryOperator<U> mergeFunction, Supplier<M> mapFactory) {
+        return Collectors.<T, M, M>same(mapFactory, (map, each) -> map.merge(keyMapper.apply(each), valueMapper.apply(each), mergeFunction), joinMaps(mergeFunction), SAME_SHARED);
     }
 
     public static <T> Collector<T, ?, IntSummaryStatistics> summarizingInt(ToIntFunction<? super T> mapper) {

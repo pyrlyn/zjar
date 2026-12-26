@@ -685,12 +685,18 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 `java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
 
+`java/util/BitSet` has all its methods of Java 17 but `clone` and `valueOf` of a `java.nio` buffer. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
+
+`java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. It cannot write: `store`, `save`, `storeToXML` and `loadFromXML` are refused.
+
+`java/util/concurrent/ConcurrentHashMap` and `ConcurrentMap` have all their methods of Java 17, also `reduce`, `search` and `forEach` with a threshold. The entries come in the order of Java. An iterator sees the changes that it sees in Java, and a function that changes the map while it computes a value for it gets the same `IllegalStateException: Recursive update`. There is one thread, so nothing works in parallel and nobody waits.
+
 `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
 
 These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
 
 - A list that is part of a possible cycle needs an answer in the [ownership file](#ownership-file). `java/util/ArrayList.elements:[Ljava/lang/Object;` in a `PossibleCycle` message is the array with the elements. zjar tells apart the lists that different instructions make, so a list of lists needs no answer. A tree whose nodes have a list of children and a `parent` needs `parent` weak and `acyclic` for the nodes. A list to which the program adds the list itself needs `acyclic [Ljava/lang/Object;`.
-- The entries of a `HashMap` or a `TreeMap` do not refer to each other, so only the keys and values can lead back to the map: `java/util/HashMap$Node.key` and `value`, or `java/util/TreeMap$Node.key` and `value`, in the message.
+- The entries of a `HashMap` or a `TreeMap` do not refer to each other, so only the keys and values can lead back to the map: `java/util/HashMap$Node.key` and `value`, or `java/util/TreeMap$Node.key` and `value`, in the message. The same goes for `java/util/Hashtable$Node` and `java/util/concurrent/ConcurrentHashMap$Node`.
 - Nor do the elements of a `LinkedList`, `ArrayDeque` or `PriorityQueue`. Their arrays are `java/util/LinkedList.items`, `java/util/ArrayDeque.elements` and `java/util/PriorityQueue.queue`.
 - A stack trace leaves out their methods, like all of `java.base`.
 
@@ -705,7 +711,7 @@ These things differ from Java:
 
 These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself`, `map-clone` and `properties-store` in [fixtures/negative](../fixtures/negative/).
 
 ### Optional values and joined texts
 
@@ -713,9 +719,17 @@ The tests are the fixtures in [fixtures/collections](../fixtures/collections/), 
 
 The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
 
+### Atomic values
+
+`java/util/concurrent/atomic` has `AtomicInteger`, `AtomicLong`, `AtomicBoolean` and `AtomicReference` with all their methods of Java 17. There is one thread, so each works like a field, and a weak comparison never fails without a reason. They are what a lambda can count with. All others of the package are refused.
+
+An `AtomicReference` that can hold an object that leads back to it needs an answer for `java/util/concurrent/atomic/AtomicReference.value` in the [ownership file](#ownership-file).
+
+The test is the fixture [`library/atomics`](../fixtures/library/atomics/src/com/example/Main.java).
+
 ### Streams
 
-`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector`, and `Collectors` without the methods whose names end in `Concurrent`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, `BufferedReader.lines`, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
+`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector` and `Collectors`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, `BufferedReader.lines`, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
 
 An element goes through the operations at the same time as in Java, so what `peek` prints and how many elements a `limit` or a `findFirst` asks for is the same. So are the sums of `double` values, the characteristics and sizes that a `Spliterator` tells, and the exceptions with their messages.
 
@@ -727,9 +741,9 @@ These things differ from Java:
 
 A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
 
-These are refused: `Collectors.groupingByConcurrent`, `toConcurrentMap` and the streams of `Random`, `Pattern` and `Matcher`.
+These are refused: the streams of `Random`, `Pattern` and `Matcher`.
 
-The tests are the fixtures in [fixtures/streams](../fixtures/streams/), and the refusal `collectors-concurrent` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/streams](../fixtures/streams/).
 
 ### Methods for arrays
 

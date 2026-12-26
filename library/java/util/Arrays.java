@@ -19,6 +19,8 @@ public class Arrays {
 
     public static native boolean[] copyOf(boolean[] original, int newLength);
 
+    public static native char[] copyOf(char[] original, int newLength);
+
     public static native long[] copyOf(long[] original, int newLength);
 
     public static native double[] copyOf(double[] original, int newLength);
