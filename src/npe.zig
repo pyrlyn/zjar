@@ -186,7 +186,7 @@ fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, in
     switch (op) {
         // Java names what was cast.
         .nop, .iinc, .goto, .ret, .check_cast => {},
-        .iconst, .fconst, .null, .push_out, .new_object => pushes = 1,
+        .iconst, .fconst, .string, .null, .push_out, .new_object => pushes = 1,
         .lconst, .dconst => pushes = 2,
         .load => |v| pushes = v.ty.slots(),
         .store => |v| pops = v.ty.slots(),
@@ -376,6 +376,7 @@ fn appendLocal(
 
 fn appendClass(arena: Allocator, out: *std.ArrayList(u8), name: []const u8) error{OutOfMemory}!void {
     if (std.mem.eql(u8, name, "java/lang/Object")) return out.appendSlice(arena, "Object");
+    if (std.mem.eql(u8, name, "java/lang/String")) return out.appendSlice(arena, "String");
     for (name) |c| try out.append(arena, if (c == '/') '.' else c);
 }
 

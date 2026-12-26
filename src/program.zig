@@ -77,7 +77,9 @@ pub const VerifiedMethod = struct {
     descriptor: []const u8,
     /// Has `this` as a parameter before those in the descriptor.
     receiver: bool = false,
+    /// None if it is `native`.
     insts: []const bytecode.Inst,
+    native: ?library.Native = null,
 };
 
 /// A class that the program makes objects of, or a superclass of one.
@@ -136,6 +138,8 @@ pub const StaticField = struct {
     /// The value of its `ConstantValue` attribute, or 0. No instruction can
     /// see that it is there before the class is initialized.
     bits: u64,
+    /// The same for a string: index into `Program.strings`.
+    string: ?usize = null,
 };
 
 /// What initializing one class runs (JVMS 5.5), once, on the first use.
@@ -150,6 +154,7 @@ pub const ClassInit = struct {
 
 pub const Program = struct {
     arena: std.heap.ArenaAllocator,
+    /// The first one is `main`.
     methods: []VerifiedMethod,
     fields: []const StaticField = &.{},
     /// The first one is `java/lang/Object`.
@@ -157,6 +162,10 @@ pub const Program = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    /// The string constants, in modified UTF-8. No two are the same.
+    strings: []const []const u8 = &.{},
+    /// What the runtime makes for `main`.
+    args: ?Args = null,
     /// The weak fields that code reads or writes, as the ownership file names
     /// them.
     weak: []const []const u8 = &.{},
@@ -173,6 +182,13 @@ pub const Program = struct {
     pub fn deinit(p: *Program) void {
         p.arena.deinit();
     }
+};
+
+pub const Args = struct {
+    /// Index into `Program.arrays` of `String[]`.
+    array: usize,
+    /// Index into `Program.classes` of `String`.
+    string: usize,
 };
 
 pub const Thrown = [std.enums.values(library.Thrown).len]?usize;
@@ -353,6 +369,7 @@ const Plan = struct {
     /// Names of the weak fields, for `Program.weak`.
     weak: std.ArrayList([]const u8) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
+    string_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     walks: usize = 0,
     catches: bool = false,
 
@@ -420,6 +437,10 @@ const Plan = struct {
         return out;
     }
 
+    fn addString(p: *Plan, text: []const u8) !usize {
+        return (try p.string_at.getOrPut(p.arena, text)).index;
+    }
+
     fn addTest(p: *Plan, name: []const u8) !usize {
         return (try p.test_at.getOrPut(p.arena, name)).index;
     }
@@ -479,14 +500,18 @@ const Plan = struct {
                 .class_name = cf.thisName(),
                 .name = field.name,
                 .ty = bytecode.Elem.ofDescriptor(field.descriptor).prim(),
-                .bits = initialValue(cf, field),
+                .bits = 0,
             });
+            const made = &p.fields.items[known.value_ptr.*];
+            switch (initialValue(cf, field) orelse return known.value_ptr.*) {
+                .bits => |bits| made.bits = bits,
+                .string => |text| made.string = try p.addString(text),
+            }
         }
         return known.value_ptr.*;
     }
 
-    /// Lays out the objects of a class whose superclasses `link` has checked:
-    /// first the fields of the superclass, then its own.
+    /// The number of a weak field in the messages of the runtime.
     fn addWeak(p: *Plan, class: *const Loaded, index: usize) !usize {
         const field = &class.cf.fields[index];
         const name = try std.fmt.allocPrint(p.arena, "{s}.{s}:{s}", .{ class.cf.thisName(), field.name, field.descriptor });
@@ -495,6 +520,8 @@ const Plan = struct {
         return p.weak.items.len - 1;
     }
 
+    /// Lays out the objects of a class whose superclasses `link` has checked:
+    /// first the fields of the superclass, then its own.
     fn addClass(p: *Plan, world: *const Classes, index: usize) !usize {
         var chain: std.ArrayList(usize) = .empty;
         var at: ?usize = index;
@@ -554,6 +581,8 @@ pub fn load(
             .selectors = result.selectors,
             .arrays = result.arrays,
             .tests = result.tests,
+            .strings = result.strings,
+            .args = result.args,
             .weak = result.weak,
             .inits = result.inits,
             .main_init = result.main_init,
@@ -574,6 +603,8 @@ const Inner = struct {
     selectors: []const Selector = &.{},
     arrays: []const Array = &.{},
     tests: []const Test = &.{},
+    strings: []const []const u8 = &.{},
+    args: ?Args = null,
     weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
@@ -702,17 +733,31 @@ fn loadInner(
     var plan: Plan = .{ .arena = arena };
     try plan.classes.append(arena, .{ .name = object_name, .super = null, .size = header_size, .references = &.{} });
     _ = try plan.addMethod(main);
+    // `main` gets an array of strings, and a constant is one too.
+    const string = world.find(library.string).?;
+    const args: Args = .{
+        .string = try plan.addClass(&world, string),
+        .array = try plan.addArray("[L" ++ library.string ++ ";", 1, main),
+    };
+    try plan.addObjects(&world, string);
     // The launcher initializes the class it was given, also when that class
     // inherits main.
     try initialize(gpa, diag, &world, &plan, entry_index);
     var methods: std.ArrayList(VerifiedMethod) = .empty;
+    var thrown: Thrown = undefined;
     var ji: usize = 0;
-    while (ji < plan.jobs.items.len) : (ji += 1) {
+    while (true) : (ji += 1) {
+        if (ji == plan.jobs.items.len) {
+            // The program may call methods of these.
+            thrown = try plan.addThrown(&world);
+            if (ji == plan.jobs.items.len) break;
+        }
         const job = plan.jobs.items[ji];
         const class = &loaded[job.class_index];
         const method = &class.cf.methods[job.method_index];
+        const native = nativeOf(&world, job);
         var spot: bytecode.Spot = .{};
-        const insts = bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
+        const insts: []bytecode.Inst = if (native != null) &.{} else bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
                 .entry = class.entry_name,
                 .class_name = class.cf.thisName(),
@@ -731,6 +776,7 @@ fn loadInner(
             .descriptor = method.descriptor,
             .receiver = method.access_flags & classfile.acc.static == 0,
             .insts = insts,
+            .native = native,
         });
         for (insts) |*in| {
             if (in.handlers.len != 0) plan.catches = true;
@@ -793,7 +839,6 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
-    const thrown = try plan.addThrown(&world);
     if (try possibleCycle(&world, &plan)) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
@@ -805,6 +850,8 @@ fn loadInner(
         .selectors = selectors,
         .arrays = plan.arrays.items,
         .tests = try plan.typeTests(&world),
+        .strings = plan.string_at.keys(),
+        .args = args,
         .weak = plan.weak.items,
         .fields = plan.fields.items,
         .classes = plan.classes.items,
@@ -875,7 +922,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
                     return .{ .class_index = found.class_index };
                 },
             };
-            if (world.list[ran.class_index].cf.methods[ran.method_index].code == null) return error.MissingCode;
+            if (withCode(world, ran) == null) return error.MissingCode;
             call.target = .{ .method = try plan.addMethod(ran) };
             return .{ .class_index = found.class_index };
         },
@@ -891,6 +938,10 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .check_cast, .instance_of => |*cast| {
             cast.index = try plan.addTest(cast.class_name);
             return namedClass(world, user, cast.class_name);
+        },
+        .string => |*string| {
+            string.index = try plan.addString(string.text);
+            return null;
         },
         .new_array => |*new| {
             new.index = try plan.addArray(new.class_name, new.sizes, user);
@@ -1059,15 +1110,6 @@ fn checkInterfaces(gpa: Allocator, diag: *Diag, world: *const Classes, user: *co
 
 const Cycle = struct { class: *const Loaded, fields: []const u8 };
 
-/// Objects that refer to each other in a circle keep their counts and are
-/// never freed. Nothing says yet which field should not count, so a program
-/// in which that could happen is refused (docs/arc-weak-policy.md, rule 3).
-///
-/// The graph has a node for each class and array that the program makes
-/// objects of, which leads to the types of its fields or elements, and a node
-/// for each type, which leads to the objects that a field of that type can
-/// hold. A strongly connected component is a possible cycle. The result names
-/// the fields in the first one.
 /// Marks what the lines of an ownership file declare:
 ///
 ///     com/example/Node.parent:Lcom/example/Tree; weak
@@ -1147,7 +1189,7 @@ const Graph = struct {
         return known.value_ptr.*;
     }
 
-    /// The same for the type of a field.
+    /// The same for the type of a field of the JAR.
     fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
         const field = &class.cf.fields[index];
         const desc = field.descriptor;
@@ -1161,6 +1203,10 @@ const Graph = struct {
 
     /// The cause that the runtime gives to an exception of this class. It
     /// never wraps an `Error` that an initializer throws.
+    ///
+    /// A cause is there before the exception and never changes, so causes alone
+    /// make no cycle. Only a field of the JAR can close one, and that one is
+    /// named.
     fn connectCause(g: *Graph, from: usize, name: []const u8) !void {
         if (std.mem.eql(u8, name, library.Thrown.no_class.className())) {
             return g.connect(from, g.world.find(library.Thrown.initializer.className()).?);
@@ -1178,11 +1224,24 @@ const Graph = struct {
     }
 };
 
+/// Objects that refer to each other in a circle keep their counts and are
+/// never freed. A program in which that could happen is refused, unless its
+/// ownership file answers it (docs/arc-weak-policy.md, rule 3).
+///
+/// The graph has a node for each class and array that the program makes
+/// objects of, which leads to the types of its fields or elements, and a node
+/// for each type, which leads to the objects that a field of that type can
+/// hold. A strongly connected component is a possible cycle. The result names
+/// the fields in the first one.
 fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
     const arena = world.arena;
     const n = world.list.len;
     var graph: Graph = .{ .world = world };
     try graph.edges.appendNTimes(arena, .empty, 2 * n + 1 + plan.arrays.items.len);
+    const throwable = world.find(library.throwable).?;
+    const gives_cause = for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (library.setsCause(method.name, method.descriptor) and plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) break true;
+    } else false;
     for (world.list, 0..) |*class, i| {
         if (!class.instantiated) continue;
         try graph.connect(graph.any(), i);
@@ -1193,6 +1252,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
             if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
             if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
+            if (ty == throwable and gives_cause) try graph.connect(i, n + throwable);
             for (0..world.list[ty].cf.fields.len) |field| {
                 if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
             }
@@ -1325,17 +1385,19 @@ fn checkVersion(gpa: Allocator, diag: *Diag, class: *const Loaded) !void {
 
 /// The value of a static field before `<clinit>` runs, as stored: narrowed
 /// and as the bits of its type (JVMS 4.7.2).
-fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) u64 {
+fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) ?union(enum) { bits: u64, string: []const u8 } {
     const data = for (field.attributes) |a| {
         if (std.mem.eql(u8, a.name, "ConstantValue")) break a.data;
-    } else return 0;
-    return switch (cf.constants[std.mem.readInt(u16, data[0..2], .big)]) { // the parser checked the kind
+    } else return null;
+    const bits: u64 = switch (cf.constants[std.mem.readInt(u16, data[0..2], .big)]) { // the parser checked the kind
         .integer => |v| @as(u32, @bitCast(if (bytecode.Narrow.ofResult(field.descriptor)) |to| to.of(v) else v)),
         .long => |v| @bitCast(v),
         .float => |bits| bits,
         .double => |bits| bits,
-        else => 0,
+        .string => |text| return .{ .string = cf.utf8(text) },
+        else => unreachable,
     };
+    return .{ .bits = bits };
 }
 
 /// Resolves a field (JVMS 5.4.3.2): the class itself, then its interfaces,
@@ -1378,7 +1440,13 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
 }
 
 fn withCode(world: *const Classes, job: Job) ?Job {
-    return if (world.list[job.class_index].cf.methods[job.method_index].code != null) job else null;
+    return if (world.list[job.class_index].cf.methods[job.method_index].code != null or nativeOf(world, job) != null) job else null;
+}
+
+fn nativeOf(world: *const Classes, job: Job) ?library.Native {
+    const class = &world.list[job.class_index];
+    const method = &class.cf.methods[job.method_index];
+    return if (class.library) library.native(class.cf.thisName(), method.name, method.descriptor) else null;
 }
 
 /// The same for a method of a class.
@@ -1511,7 +1579,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
 }
 
 fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
-    if (constructor) return world.list[index].library;
+    if (constructor or world.list[index].library) return world.list[index].library;
     return isSubclass(world, index, world.find(library.throwable).?);
 }
 
@@ -1642,7 +1710,9 @@ test "an array that can hold itself is refused" {
             var p = program;
             defer p.deinit();
             try t.expect(!case[1]);
-            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[0].name);
+            // The first array type is that of main's arguments.
+            try t.expectEqual(2, p.arrays.len);
+            try t.expectEqualStrings("[Lcom/example/Main;", p.arrays[1].name);
         } else |err| {
             try t.expect(case[1]);
             try t.expectEqual(error.PossibleCycle, err);

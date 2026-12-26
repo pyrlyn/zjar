@@ -6,7 +6,7 @@ public final class Main {
     }
 
     static int size(int n) {
-        String[][] a = new String[n][2];
+        Integer[][] a = new Integer[n][2];
         return a.length;
     }
 

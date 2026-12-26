@@ -92,8 +92,8 @@ The JAR must have a `Main-Class` (or be given `--main-class`), contain only Java
 (version 61.0), and keep all code reachable from `public static void main(String[])` inside the
 supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
 
-The compiled program differs from the JVM in three documented ways: it ignores its command-line
-arguments, neither a stack overflow nor a lack of memory can be caught, and an uncaught exception prints
+The compiled program differs from the JVM in three documented ways: it reads and writes
+strings as UTF-8 whatever the locale, neither a stack overflow nor a lack of memory can be caught, and an uncaught exception prints
 the JVM's report without the stack traces.
 
 ## Exit codes

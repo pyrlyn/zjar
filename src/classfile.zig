@@ -325,6 +325,21 @@ pub fn isModifiedUtf8(s: []const u8) bool {
     return true;
 }
 
+/// The UTF-16 code unit at `i.*` in modified UTF-8, which has a surrogate pair
+/// as two of three bytes. Moves `i.*` past it.
+pub fn nextUnit(s: []const u8, i: *usize) u16 {
+    const b = s[i.*];
+    const len: usize = if (b < 0x80) 1 else if (b < 0xe0) 2 else 3;
+    var unit: u16 = switch (len) {
+        1 => b,
+        2 => b & 0x1f,
+        else => b & 0x0f,
+    };
+    for (s[i.* + 1 ..][0 .. len - 1]) |more| unit = unit << 6 | (more & 0x3f);
+    i.* += len;
+    return unit;
+}
+
 // ---------------------------------------------------------------------------
 // Parser
 
