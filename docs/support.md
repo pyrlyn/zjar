@@ -667,6 +667,19 @@ These are refused:
 
 The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
+### Big numbers
+
+`java/math/BigInteger`, `BigDecimal`, `MathContext` and `RoundingMode` have all their methods of Java 17, with the same digits, scales and messages of exceptions. They are written in Java ([[Build#Library JAR]]). Long numbers are multiplied by the method of Karatsuba and divided in the simple way, so a quotient of two numbers with hundreds of thousands of digits takes longer than in Java.
+
+These things differ from Java:
+
+- `BigInteger.probablePrime`, and the constructor that makes a prime, give other primes than Java for the same `Random`. They have the length that the program asks for.
+- `hashCode` of a `MathContext` is another one in each run, as in Java.
+- When the scale of a `BigDecimal` is near the ends of `int`, as in `1E-2147483647`, some calculations of Java exceed `int` on the way. There the result or the message can differ: Java gives `3.16E-1073741825` as a square root of `1E+2147483647`.
+- The message of a `NullPointerException` for a `null` argument can name another private field than the one in Java.
+
+The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`.
+
 ### Collections
 
 `java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
@@ -982,13 +995,13 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 
 `String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion but those for dates. So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
 
-Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java.
+Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java. A [`BigInteger` or `BigDecimal`](#big-numbers) has all its digits; `%x` and `%o` show a negative `BigInteger` with a sign.
 
 - `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
 - A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
-- `new Formatter` with the name of a file or of a charset, or with a `File`, is refused (`UnsupportedInvoke`), and so are arguments of `java.math`.
+- `new Formatter` with the name of a file or of a charset, or with a `File`, is refused (`UnsupportedInvoke`).
 
-The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, and `formatter` for the calls, and the refusal `formatter-file`.
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls, and the refusal `formatter-file`.
 
 ### Exceptions
 

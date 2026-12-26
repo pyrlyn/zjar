@@ -3803,6 +3803,19 @@ static int64_t whole_in(const struct object *box) {
     }
 }
 
+// Whether it is a BigInteger or a BigDecimal, or of a subclass: 'I' or 'D', or 0.
+static char big_kind(const struct object *object) {
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        if (strcmp(type->name, "java/math/BigInteger") == 0) return 'I';
+        if (strcmp(type->name, "java/math/BigDecimal") == 0) return 'D';
+    }
+    return 0;
+}
+
+int32_t zjar_is_big(const struct object *object) {
+    return big_kind(object) != 0;
+}
+
 // What is wrong with the argument for a part, or null. It is not null, and the
 // part is not for all objects.
 struct array *zjar_check_argument(const struct array *parts, int32_t at, const struct object *object, const struct array *like) {
@@ -3817,6 +3830,7 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
         }
         return wrong(like, illegal_conversion, c, part, 0);
     }
+    if (big_kind(object) != 0 && strchr(big_kind(object) == 'I' ? "dox" : "efg", c) != NULL) return NULL;
     const char *fits = c == 'c' ? "CBSI" : strchr("dox", c) != NULL ? "BSIL" : "FD";
     if (kind == 0 || strchr(fits, kind) == NULL) return wrong(like, illegal_conversion, c, part, 0);
     if (c == 'c') {
@@ -3845,11 +3859,17 @@ static void put_digits(struct text *text, const char *digits, int64_t count, int
     }
 }
 
+// As `struct decimal`, for any number.
+struct digits {
+    char *digits;
+    int64_t count, exponent;
+};
+
 // Rounds to this many digits, a half upwards. It can be less than one.
-static void rounded(struct decimal *d, int64_t count) {
+static void rounded(struct digits *d, int64_t count) {
     if (count >= d->count) return;
     bool up = count >= 0 && d->digits[count] >= '5';
-    d->count = count > 0 ? (int)count : 0;
+    d->count = count > 0 ? count : 0;
     if (!up) {
         if (d->count == 0) {
             d->digits[d->count++] = '0';
@@ -3867,20 +3887,20 @@ static void rounded(struct decimal *d, int64_t count) {
 }
 
 // The magnitude with this many digits after the dot.
-static void put_fixed(struct text *text, const struct decimal *d, int64_t places, int32_t flags, int64_t width) {
+static void put_fixed(struct text *text, const struct digits *d, int64_t places, int32_t flags, int64_t width) {
     int64_t whole = d->exponent < 0 ? 1 : d->exponent + 1, count = whole + places;
     char *digits = malloc((size_t)count);
     if (digits == NULL) out_of_memory();
     memset(digits, '0', (size_t)count);
-    int64_t before = d->exponent < 0 ? -(int64_t)d->exponent : 0;
-    for (int i = 0; i < d->count && before + i < count; i++) digits[before + i] = d->digits[i];
+    int64_t before = d->exponent < 0 ? -d->exponent : 0;
+    for (int64_t i = 0; i < d->count && before + i < count; i++) digits[before + i] = d->digits[i];
     put_digits(text, digits, count, whole, flags, width);
     free(digits);
 }
 
-static void put_scientific(struct text *text, struct decimal *d, int64_t places, int32_t flags, int64_t width) {
-    char exponent[8];
-    snprintf(exponent, sizeof exponent, "e%c%02d", d->exponent < 0 ? '-' : '+', abs(d->exponent));
+static void put_scientific(struct text *text, struct digits *d, int64_t places, int32_t flags, int64_t width) {
+    char exponent[24];
+    snprintf(exponent, sizeof exponent, "e%c%02lld", d->exponent < 0 ? '-' : '+', llabs(d->exponent));
     int dot = places == 0 && (flags & alternate) != 0;
     d->exponent = 0;
     put_fixed(text, d, places, flags, width - (int64_t)strlen(exponent) - dot);
@@ -3925,10 +3945,35 @@ static void put_hex(struct text *text, double v, int32_t precision, int32_t flag
     put_text(text, after);
 }
 
+// For `%f`, `%e` and `%g`.
+static void put_decimal(struct text *text, struct digits d, const int32_t part[part_size], int64_t width) {
+    int32_t c = part[conversion], flags = part[part_flags];
+    int64_t places = part[part_precision] == -1 ? 6 : part[part_precision];
+    bool is_zero = d.digits[0] == '0';
+    if (c == 'g') {
+        // `places` is the count of all digits here.
+        if (places == 0) places = 1;
+        rounded(&d, places);
+        // A zero of a BigDecimal has an exponent too.
+        bool is_fixed = is_zero ? d.exponent == 0 : d.exponent >= -4 && d.exponent < places;
+        c = is_fixed ? 'f' : 'e';
+        places -= 1 + (is_fixed ? d.exponent : 0);
+    }
+    if (c == 'f') {
+        if (is_zero) d.exponent = 0;
+        rounded(&d, d.exponent + 1 + places);
+        int64_t dot = part[conversion] == 'f' && places == 0 && (flags & alternate) != 0;
+        put_fixed(text, &d, places, flags, width - dot);
+        if (dot != 0) put_text(text, ".");
+    } else {
+        rounded(&d, places + 1);
+        put_scientific(text, &d, places, flags, width);
+    }
+}
+
 static void put_floating(struct text *text, double v, const int32_t part[part_size], int64_t width) {
-    int32_t precision = part[part_precision], flags = part[part_flags];
     if (part[conversion] == 'a') {
-        put_hex(text, v, precision, flags, width);
+        put_hex(text, v, part[part_precision], part[part_flags], width);
         return;
     }
     uint64_t bits;
@@ -3937,22 +3982,101 @@ static void put_floating(struct text *text, double v, const int32_t part[part_si
     uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
     struct decimal d = {.digits = "0", .count = 1};
     if (v != 0) d = biased == 0 ? decimal_of(fraction, -1074, 53, true) : decimal_of(fraction | UINT64_C(1) << 52, biased - 1075, 53, true);
-    int64_t places = precision == -1 ? 6 : precision;
-    if (part[conversion] == 'f') {
-        rounded(&d, d.exponent + 1 + places);
-        int64_t dot = places == 0 && (flags & alternate) != 0;
-        put_fixed(text, &d, places, flags, width - dot);
-        if (dot != 0) put_text(text, ".");
-    } else if (part[conversion] == 'e') {
-        rounded(&d, places + 1);
-        put_scientific(text, &d, places, flags, width);
-    } else {
-        // `places` is the count of all digits here.
-        if (places == 0) places = 1;
-        rounded(&d, places);
-        if (d.exponent >= -4 && d.exponent < places) put_fixed(text, &d, places - 1 - d.exponent, flags, width);
-        else put_scientific(text, &d, places - 1, flags, width);
+    put_decimal(text, (struct digits){d.digits, d.count, d.exponent}, part, width);
+}
+
+// The sign, and true if a parenthesis must follow the number.
+static bool put_sign(struct text *text, bool negative, int32_t flags) {
+    bool enclosed = negative && (flags & parentheses) != 0;
+    if (enclosed) put_text(text, "(");
+    else if (negative) put_text(text, "-");
+    else put_text(text, (flags & plus) != 0 ? "+" : (flags & space) != 0 ? " " : "");
+    return enclosed;
+}
+
+static struct array *finished(struct text *text, int32_t flags) {
+    if ((flags & upper) != 0) {
+        for (size_t i = 0; i < text->length; i++) {
+            if (text->units[i] >= 'a' && text->units[i] <= 'z') text->units[i] -= 0x20;
+        }
     }
+    return string_of(text);
+}
+
+// Writes the digits of a whole number anew, `bits` bits for each: 3 or 4. There
+// is room for one more for each that there was.
+static int64_t in_bits(char *digits, int64_t count, int bits) {
+    uint32_t *words = calloc((size_t)count / 9 + 2, sizeof *words);
+    char *out = malloc((size_t)count * 2 + 32);
+    if (words == NULL || out == NULL) out_of_memory();
+    int64_t size = 0;
+    for (int64_t i = 0; i < count;) {
+        uint64_t scale = 1, carry = 0;
+        for (int k = 0; k < 9 && i < count; k++, i++) {
+            carry = 10 * carry + (uint64_t)(digits[i] - '0');
+            scale *= 10;
+        }
+        for (int64_t k = 0; k < size; k++) {
+            carry += words[k] * scale;
+            words[k] = (uint32_t)carry;
+            carry >>= 32;
+        }
+        if (carry != 0) words[size++] = (uint32_t)carry;
+    }
+    int64_t made = (32 * size + bits - 1) / bits, first = 0;
+    for (int64_t i = 0; i < made; i++) {
+        int64_t at = bits * (made - 1 - i), word = at / 32;
+        uint64_t two = words[word] | (word + 1 < size ? (uint64_t)words[word + 1] << 32 : 0);
+        out[i] = "0123456789abcdef"[two >> at % 32 & ((1u << bits) - 1)];
+    }
+    while (first < made - 1 && out[first] == '0') first++;
+    if (made == 0) out[made++] = '0';
+    memcpy(digits, out + first, (size_t)(made - first));
+    free(words);
+    free(out);
+    return made - first;
+}
+
+// The same as `zjar_format_number` for what `toString` of a BigInteger or a
+// BigDecimal returns.
+struct array *zjar_format_big(const struct array *parts, int32_t at, const struct array *string) {
+    const int32_t *part = (const int32_t *)parts->elements + at;
+    int32_t c = part[conversion], flags = part[part_flags];
+    int64_t width = part[part_width];
+    const uint16_t *units = units_of(string);
+    struct text text = {0};
+    struct digits d = {.digits = malloc(2 * (size_t)string->length + 2)};
+    if (d.digits == NULL) out_of_memory();
+    int64_t point = -1, exponent = 0;
+    for (int32_t i = 0; i < string->length; i++) {
+        if (units[i] == '.') {
+            point = d.count;
+        } else if (units[i] == 'E') {
+            bool below = units[++i] == '-';
+            while (++i < string->length) exponent = 10 * exponent + units[i] - '0';
+            if (below) exponent = -exponent;
+        } else if (is_ascii_digit(units[i])) {
+            d.digits[d.count++] = (char)units[i];
+        }
+    }
+    bool enclosed = put_sign(&text, string->length > 0 && units[0] == '-', flags);
+    width -= enclosed;
+    if (strchr("dox", c) != NULL) {
+        if (c != 'd') d.count = in_bits(d.digits, d.count, c == 'x' ? 4 : 3);
+        if ((flags & alternate) != 0 && c != 'd') put_text(&text, c == 'x' ? "0x" : "0");
+        put_digits(&text, d.digits, d.count, d.count, flags, width);
+    } else {
+        d.exponent = exponent + (point < 0 ? d.count : point) - 1;
+        int64_t first = 0;
+        while (first < d.count - 1 && d.digits[first] == '0') first++;
+        memmove(d.digits, d.digits + first, (size_t)(d.count - first));
+        d.count -= first;
+        d.exponent -= first;
+        put_decimal(&text, d, part, width);
+    }
+    if (enclosed) put_text(&text, ")");
+    free(d.digits);
+    return finished(&text, flags);
 }
 
 // The number or character for a part, without the spaces up to the width.
@@ -3977,10 +4101,7 @@ struct array *zjar_format_number(const struct array *parts, int32_t at, const st
     } else {
         double v = kind == 'F' ? *(const float *)(object + 1) : kind == 'D' ? *(const double *)(object + 1) : 0;
         bool negative = c == 'd' ? whole_in(object) < 0 : signbit(v) != 0 && !isnan(v);
-        bool enclosed = negative && (flags & parentheses) != 0;
-        if (enclosed) put_text(&text, "(");
-        else if (negative) put_text(&text, "-");
-        else if (!isnan(v)) put_text(&text, (flags & plus) != 0 ? "+" : (flags & space) != 0 ? " " : "");
+        bool enclosed = !isnan(v) && put_sign(&text, negative, flags);
         width -= enclosed;
         if (c == 'd') {
             int64_t whole = whole_in(object);
@@ -3993,10 +4114,5 @@ struct array *zjar_format_number(const struct array *parts, int32_t at, const st
         }
         if (enclosed) put_text(&text, ")");
     }
-    if ((flags & upper) != 0) {
-        for (size_t i = 0; i < text.length; i++) {
-            if (text.units[i] >= 'a' && text.units[i] <= 'z') text.units[i] -= 0x20;
-        }
-    }
-    return string_of(&text);
+    return finished(&text, flags);
 }

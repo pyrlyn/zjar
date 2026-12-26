@@ -132,7 +132,7 @@ streams whose hidden target is a pair of functions of `src/runtime.c`; every oth
 
 [src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
 wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
-format into numbers, six for each part, and makes the text of a number. It depends on `classfile.zig`, `library.zig`,
+format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. It depends on `classfile.zig`, `library.zig`,
 `arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### traces.zig

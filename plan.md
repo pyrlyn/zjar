@@ -139,6 +139,8 @@ Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) a
 
 [`java/util/stream`](docs/support.md#streams) is done (`fixtures/streams`) with the collectors and spliterators, in one thread. The streams of `Random`, `Pattern` and `Matcher` are open.
 
+[`java/math`](docs/support.md#big-numbers) is done (`fixtures/library/big-integer`, `big-decimal` and `format-big`), written for Zjar like the collections.
+
 ### 3.6 Dynamic Java and native interoperability
 
 Define a closed-world mode and a way to declare reflective classes/members, services, serialization metadata, resources and proxy types. Add metadata generation and diagnostics for missing declarations. Treat arbitrary custom class loaders, runtime bytecode generation, agents, instrumentation/redefinition and unbounded dynamic linking as a distinct architecture decision: fully emulating them may require a runtime interpreter/compiler or predeclaration, and not every dynamic behavior can be purely precompiled. An optional compatibility execution mode may be designed separately, never activated silently. For JNI or foreign-function support, verify symbol and library loading, thread attach, exceptions, local/global references, callbacks, pinning, data layout, varargs and failure paths on each ABI. Do not claim JNI support because a single call works.
