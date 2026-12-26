@@ -29,7 +29,6 @@ The 195 instructions in [[support#Instructions]] are tested: `mise run test` fai
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
-| `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
 | `0xc2` | `monitorenter` | unsupported | threads, plan.md section 3.4 |
 | `0xc3` | `monitorexit` | unsupported | threads, plan.md section 3.4 |
 | `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
@@ -41,7 +40,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Attribute | State | Note |
 | --- | --- | --- |
 | `ConstantValue` | used | The first value of a static field of a primitive type |
-| `Code` | used | A method with an exception table is refused when it is reachable |
+| `Code` | used | With the [[support#Exceptions|exception table]] |
 | `StackMapTable` | used | Drives the verifier in reachable methods. In others it is not read |
 | `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
 | `InnerClasses` | checked | Read only by reflection |
@@ -79,8 +78,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
-| Exceptions of instructions that nothing catches | tested | First line of the message and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]] and [[support#Objects|of null objects]] |
-| Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
+| Uncaught exceptions | tested | The message, the causes and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
+| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 24 of `java.base`]], only with constructors without parameters |
+| Exception messages, causes and suppressed exceptions in Java code | unsupported | `getMessage`, `RuntimeException(String)`, `try` with resources: they need strings |
+| Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, classes in the JAR, `Object` and arrays of them. Other types are unsupported |
 | Arrays | tested | [[support#Arrays]]. Of primitive types and classes in the JAR. `Object[]` is refused: it could hold itself |

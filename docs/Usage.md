@@ -93,8 +93,8 @@ The JAR must have a `Main-Class` (or be given `--main-class`), contain only Java
 supported subset. [[support#Input]] and [[support#Instructions]] give the exact boundary.
 
 The compiled program differs from the JVM in three documented ways: it ignores its command-line
-arguments, a stack overflow does not raise `StackOverflowError`, and an uncaught
-`ArithmeticException` prints only the first line of the JVM's report.
+arguments, neither a stack overflow nor a lack of memory can be caught, and an uncaught exception prints
+the JVM's report without the stack traces.
 
 ## Exit codes
 

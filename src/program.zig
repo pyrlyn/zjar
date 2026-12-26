@@ -13,6 +13,7 @@ const bytecode = @import("bytecode.zig");
 const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
+const library = @import("library.zig");
 const safe = @import("text.zig").safe;
 
 pub const java_17_major: u16 = 61;
@@ -162,6 +163,10 @@ pub const Program = struct {
     inits: []const ClassInit = &.{},
     /// Runs before `main`. Index into `inits`.
     main_init: ?usize = null,
+    /// Indices into `classes` of what the runtime throws, by `library.Thrown`.
+    thrown: Thrown = @splat(null),
+    /// Reachable code has an exception handler.
+    catches: bool = false,
     /// The entry class is not major 61.0, so the subset was not checked.
     skipped: bool = false,
 
@@ -170,8 +175,12 @@ pub const Program = struct {
     }
 };
 
+pub const Thrown = [std.enums.values(library.Thrown).len]?usize;
+
 const Loaded = struct {
     entry_name: []const u8,
+    /// Comes from library.zig and not from the JAR.
+    library: bool = false,
     cf: classfile.ClassFile,
     /// Number of the superclass walk that checked this class; 0 is none.
     walk: usize = 0,
@@ -345,6 +354,20 @@ const Plan = struct {
     weak: std.ArrayList([]const u8) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
     walks: usize = 0,
+    catches: bool = false,
+
+    /// Lays out what the runtime throws. The program sees these objects only
+    /// if it catches any.
+    fn addThrown(p: *Plan, world: *const Classes) !Thrown {
+        var out: Thrown = @splat(null);
+        for (std.enums.values(library.Thrown), &out) |thrown, *class| {
+            if ((thrown == .initializer or thrown == .no_class) and (p.inits.items.len == 0 or !p.catches)) continue;
+            const index = world.find(thrown.className()).?;
+            class.* = try p.addClass(world, index);
+            if (p.catches) try p.addObjects(world, index);
+        }
+        return out;
+    }
 
     /// Adds the version of each method that the program calls for objects of
     /// this class.
@@ -534,6 +557,8 @@ pub fn load(
             .weak = result.weak,
             .inits = result.inits,
             .main_init = result.main_init,
+            .thrown = result.thrown,
+            .catches = result.catches,
             .skipped = result.skipped,
         };
     } else |err| {
@@ -552,6 +577,8 @@ const Inner = struct {
     weak: []const []const u8 = &.{},
     inits: []const ClassInit = &.{},
     main_init: ?usize = null,
+    thrown: Thrown = @splat(null),
+    catches: bool = false,
     skipped: bool = false,
 };
 
@@ -592,12 +619,18 @@ fn loadInner(
         };
         try classes.append(arena, .{ .entry_name = try arena.dupe(u8, e.name), .cf = cf });
     }
+    const in_jar = classes.items.len;
+    for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded };
     for (loaded, 0..) |*c, i| {
         const name = c.cf.thisName();
-        // The JVM has its own `Object` and never looks for another one.
-        if (std.mem.eql(u8, name, object_name)) continue;
+        if (i >= in_jar) {
+            try world.by_name.put(arena, name, i);
+            continue;
+        }
+        // The JVM loads these only from its own library.
+        if (std.mem.startsWith(u8, name, "java/")) continue;
         if (std.mem.eql(u8, c.entry_name[0 .. c.entry_name.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
 
@@ -700,6 +733,14 @@ fn loadInner(
             .insts = insts,
         });
         for (insts) |*in| {
+            if (in.handlers.len != 0) plan.catches = true;
+            for (in.handlers) |handler| {
+                const name = handler.class_name orelse continue;
+                if (handler.index != null) continue;
+                handler.index = try plan.addTest(name);
+                const target = namedClass(&world, job, name) catch |err| return refuseInst(gpa, diag, &world, job, handler.target, err);
+                try link(gpa, diag, &world, &plan, target.?.class_index);
+            }
             const target = resolveInst(&world, &plan, job, in) catch |err| {
                 if (err == error.OutOfMemory) return err;
                 return refuseInst(gpa, diag, &world, job, in.at, err);
@@ -731,7 +772,10 @@ fn loadInner(
             // and its superclasses has started, and one thread never waits for
             // its own (JVMS 5.5, step 3). A constructor runs after the `new`
             // or the constructor of a subclass that started it.
-            const needed = if (isSubclass(&world, job.class_index, target.class_index)) null else loaded[target.class_index].init;
+            const needed: ?bytecode.Init = if (loaded[target.class_index].init) |init| .{
+                .index = init,
+                .started = isSubclass(&world, job.class_index, target.class_index),
+            } else null;
             switch (in.op) {
                 .call => |*call| if (call.how == .static) {
                     call.init = needed;
@@ -749,6 +793,7 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
+    const thrown = try plan.addThrown(&world);
     if (try possibleCycle(&world, &plan)) |cycle| {
         try publish(gpa, diag, .{ .entry = cycle.class.entry_name, .class_name = cycle.class.cf.thisName() });
         diag.fields = try gpa.dupe(u8, cycle.fields);
@@ -765,6 +810,8 @@ fn loadInner(
         .classes = plan.classes.items,
         .inits = plan.inits.items,
         .main_init = loaded[entry_index].init,
+        .thrown = thrown,
+        .catches = plan.catches,
     };
 }
 
@@ -909,6 +956,12 @@ fn link(gpa: Allocator, diag: *Diag, world: *const Classes, plan: *Plan, index: 
         while (above) |a| : (above = world.find(world.list[a].cf.superName() orelse break)) {
             if (overridesFinal(&class.cf, &world.list[a].cf)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
         }
+        if (class.library or !isSubclass(world, i, world.find(library.throwable).?)) continue;
+        for (class.cf.methods) |m| {
+            if (m.access_flags & (classfile.acc.static | classfile.acc.private) != 0) continue;
+            if (library.isFinal(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.OverriddenFinalMethod);
+            if (library.isCalledByJava(m.name, m.descriptor)) return refuseClass(gpa, diag, class, error.UnsupportedThrowableMethod);
+        }
     }
 }
 
@@ -1037,6 +1090,7 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
                 if (wanted.len == f.name.len + 1 + f.descriptor.len and std.mem.startsWith(u8, wanted, f.name) and
                     wanted[f.name.len] == ':' and std.mem.endsWith(u8, wanted, f.descriptor)) break i;
             } else return error.NoSuchField;
+            if (class.library) return error.NoSuchField;
             const field = &class.cf.fields[index];
             if (field.access_flags & classfile.acc.static != 0) return error.StaticField;
             if (bytecode.Elem.ofDescriptor(field.descriptor) != .ref) return error.PrimitiveField;
@@ -1097,12 +1151,26 @@ const Graph = struct {
     fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
         const field = &class.cf.fields[index];
         const desc = field.descriptor;
-        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index)) return null;
+        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index) or class.library) return null;
         return switch (desc[0]) {
             'L' => g.typeNode(desc[1 .. desc.len - 1]),
             '[' => g.typeNode(desc),
             else => null,
         };
+    }
+
+    /// The cause that the runtime gives to an exception of this class. It
+    /// never wraps an `Error` that an initializer throws.
+    fn connectCause(g: *Graph, from: usize, name: []const u8) !void {
+        if (std.mem.eql(u8, name, library.Thrown.no_class.className())) {
+            return g.connect(from, g.world.find(library.Thrown.initializer.className()).?);
+        }
+        if (!std.mem.eql(u8, name, library.Thrown.initializer.className())) return;
+        const all = g.world.find(library.throwable).?;
+        const errors = g.world.find("java/lang/Error").?;
+        for (g.world.list, 0..) |*class, i| {
+            if (class.instantiated and isSubclass(g.world, i, all) and !isSubclass(g.world, i, errors)) try g.connect(from, i);
+        }
     }
 
     fn connect(g: *Graph, from: usize, to: usize) !void {
@@ -1124,6 +1192,7 @@ fn possibleCycle(world: *const Classes, plan: *const Plan) !?Cycle {
             try graph.connect(n + ty, i);
             if (world.list[ty].acyclic) acyclic = true;
             if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
+            if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
             for (0..world.list[ty].cf.fields.len) |field| {
                 if (try graph.heldNode(&world.list[ty], field)) |held| try graph.connect(i, held);
             }
@@ -1426,6 +1495,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     if (!classAccessible(caller, named)) return error.IllegalAccess;
     if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
     const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
+        // Java has more of them than library.zig.
+        if (missesMethods(world, class_index, call.how == .constructor)) return error.UnsupportedInvoke;
         if (call.how == .constructor) return error.UnresolvedMethod;
         if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
         const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
@@ -1437,6 +1508,11 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
     if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     return found;
+}
+
+fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
+    if (constructor) return world.list[index].library;
+    return isSubclass(world, index, world.find(library.throwable).?);
 }
 
 /// `null` also when the search leaves the JAR.

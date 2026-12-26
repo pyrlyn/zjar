@@ -64,7 +64,7 @@ An `acyclic` assertion can be wrong too, and that leaks. In test and debug build
 
 - `java.lang.ref.WeakReference` and `SoftReference` are library classes. Their referent slot is weak, and clearing it is legal Java behavior, so rule 4's trap does not apply to them. Under ARC a soft reference clears as soon as the last strong reference is gone, which is earlier than on a JVM. Tests must not depend on that timing.
 - Weak array elements, weak static fields and per-instance strength are not proposed. Each can be added later with its own declaration form.
-- Finalization, `Cleaner`, atomic counts and decrements on exception unwinding stay with question 15.
+- Finalization, `Cleaner` and atomic counts stay with question 15. Decrements on the way of an exception are [done](support.md#exceptions).
 - Deterministic reclamation (question 14, still open): this policy suggests treating the timing of frees as an implementation detail that programs must not observe. Only rule 4's check and the debug leak report observe it, and both report errors rather than produce behavior.
 
 ## Decisions recorded

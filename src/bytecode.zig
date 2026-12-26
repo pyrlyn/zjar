@@ -27,6 +27,7 @@ const classfile = @import("classfile.zig");
 const npe = @import("npe.zig");
 const opcode = @import("opcode.zig");
 const program = @import("program.zig");
+const throwable = @import("library.zig").throwable;
 
 pub const VerifyError = error{
     TruncatedInstruction,
@@ -45,6 +46,7 @@ pub const VerifyError = error{
     BadConstant,
     BadVariableRange,
     BadArrayType,
+    BadExceptionHandler,
     UnsupportedOpcode,
     UnsupportedConstant,
     UnsupportedField,
@@ -421,6 +423,14 @@ pub const Switch = struct {
     targets: []const u16,
 };
 
+/// The initialization of a class that an instruction needs.
+pub const Init = struct {
+    /// Into `Program.inits`.
+    index: usize,
+    /// It has at least started when the instruction runs. It may have failed.
+    started: bool,
+};
+
 pub const Call = struct {
     class_name: []const u8,
     method_name: []const u8,
@@ -428,10 +438,10 @@ pub const Call = struct {
     how: How = .static,
     /// The instruction says that the class is an interface.
     interface: bool = false,
-    /// What runs, and an index into `Program.inits` of what may still have to
-    /// run before it. Filled by the loader.
+    /// What runs, and what may still have to run before it. Filled by the
+    /// loader.
     target: Target = .{ .method = 0 },
-    init: ?usize = null,
+    init: ?Init = null,
     /// As in `Access`. Not for a static method or a constructor.
     message: []const u8 = "",
 
@@ -481,7 +491,7 @@ pub const StaticField = struct {
     /// Index into `Program.fields`. Filled by the loader.
     index: usize = 0,
     /// As in `Call`.
-    init: ?usize = null,
+    init: ?Init = null,
 
     pub fn prim(f: StaticField) Prim {
         return Prim.ofDescriptor(f.descriptor).?;
@@ -515,7 +525,7 @@ pub const InstOp = union(enum) {
         /// Index into `Program.classes`, and `init` as in `Call`. Filled by
         /// the loader.
         index: usize = 0,
-        init: ?usize = null,
+        init: ?Init = null,
     },
     get_field: Field,
     put_field: Field,
@@ -555,6 +565,20 @@ pub const InstOp = union(enum) {
     put_static: StaticField,
     println: Prim,
     call: Call,
+    throw: struct {
+        /// As in `Access`.
+        message: []const u8 = "",
+    },
+};
+
+/// An entry of an exception table.
+pub const Handler = struct {
+    /// Null if it catches everything.
+    class_name: ?[]const u8,
+    /// Where its code starts.
+    target: u16,
+    /// Index into `Program.tests`, for a class. Filled by the loader.
+    index: ?usize = null,
 };
 
 pub const Inst = struct {
@@ -565,6 +589,9 @@ pub const Inst = struct {
     leader: bool,
     locals: []const Ty = &.{},
     stack: []const Ty = &.{},
+    /// Those that cover it, in the order of the exception table. Other
+    /// instructions share the slice.
+    handlers: []const *Handler = &.{},
 };
 
 /// Whether the compiled program can have values of every type in the
@@ -670,13 +697,6 @@ pub fn verify(
         spot.bytecode_offset = 0;
         return error.FallOffCode;
     };
-    if (code.exception_table.len != 0) {
-        const pc = code.exception_table[0].start_pc;
-        spot.bytecode_offset = pc;
-        spot.class_file_offset = code.code_offset + pc;
-        return error.UnsupportedExceptionHandler;
-    }
-
     const raw, const starts = try decode(arena, code.code, code.code_offset, spot);
     try checkVariableRanges(code, starts, spot);
     const prefix = try argumentPrefix(arena, world, cf, method, code.code_offset, spot);
@@ -713,6 +733,7 @@ pub fn verify(
         frame_at[f.at] = @intCast(i);
     }
 
+    const covers = try coverage(arena, world, cf, code, raw, insn_at, &budget, spot);
     const entry = try arena.alloc(?State, raw.len);
     @memset(entry, null);
     const ops = try arena.alloc(?InstOp, raw.len);
@@ -726,6 +747,7 @@ pub fn verify(
         .frames = frames,
         .frame_at = frame_at,
         .budget = &budget,
+        .covers = covers,
         .entry = entry,
     };
     try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{}, .this_uninit = prefix.len != 0 and prefix[0] == .uninit_this }, .fall);
@@ -743,7 +765,7 @@ pub fn verify(
     try checkDeadCode(&flow, walk);
 
     var out: std.ArrayList(Inst) = .empty;
-    for (raw, ops, entry) |in, maybe_op, state| {
+    for (raw, ops, entry, covers) |in, maybe_op, state, handlers| {
         const op = maybe_op orelse continue; // unreachable
         try out.append(arena, .{
             .at = in.at,
@@ -751,6 +773,7 @@ pub fn verify(
             .leader = state != null,
             .locals = if (state) |st| st.locals else &.{},
             .stack = if (state) |st| st.stack else &.{},
+            .handlers = handlers,
         });
     }
     npe.addMessages(arena, cf, method, out.items) catch |err| {
@@ -758,6 +781,89 @@ pub fn verify(
         return err;
     };
     return out.toOwnedSlice(arena);
+}
+
+/// The exception handlers that cover each instruction, in the order of the
+/// table (JVMS 2.10). Instructions next to each other share the slice.
+fn coverage(
+    arena: Allocator,
+    world: *const program.Classes,
+    cf: *const classfile.ClassFile,
+    code: classfile.Code,
+    raw: []const Raw,
+    insn_at: []const ?u32,
+    budget: *Budget,
+    spot: *Spot,
+) VerifyError![]const []const *Handler {
+    const out = try arena.alloc([]const *Handler, raw.len);
+    @memset(out, &.{});
+    const table = code.exception_table;
+    if (table.len == 0) return out;
+    const all = try arena.alloc(Handler, table.len);
+    const by_start = try arena.alloc(u16, table.len);
+    // Whether the handlers that cover an instruction differ from those of the
+    // one before.
+    const changes = try arena.alloc(bool, code.code.len + 1);
+    @memset(changes, false);
+    for (table, all, by_start, 0..) |in, *handler, *order, i| {
+        order.* = @intCast(i);
+        spot.bytecode_offset = in.handler_pc;
+        spot.class_file_offset = code.code_offset + in.handler_pc;
+        spot.opcode_name = "exception_table";
+        if (insn_at[in.start_pc] == null or insn_at[in.handler_pc] == null or
+            (in.end_pc != code.code.len and insn_at[in.end_pc] == null)) return error.BadExceptionHandler;
+        changes[in.start_pc] = true;
+        changes[in.end_pc] = true;
+        handler.* = .{ .class_name = null, .target = in.handler_pc };
+        if (in.catch_type == 0) continue;
+        const name = cf.className(in.catch_type);
+        handler.class_name = name;
+        const ty = classTy(world, name);
+        // An array is no exception, whatever it holds.
+        if (name[0] == '[') return error.BadExceptionHandler;
+        if (ty == .foreign) return error.UnsupportedType;
+        switch (try fits(world, ty, .{ .object = throwable })) {
+            .yes => {},
+            .no => return error.BadExceptionHandler,
+            .unknown => return error.UnsupportedType,
+        }
+    }
+    spot.* = .{};
+    std.mem.sort(u16, by_start, table, struct {
+        fn before(t_: []const classfile.ExceptionHandler, a: u16, b: u16) bool {
+            return t_[a].start_pc < t_[b].start_pc;
+        }
+    }.before);
+    var active: std.ArrayList(u16) = .empty;
+    var next: usize = 0;
+    var now: []const *Handler = &.{};
+    for (raw, out) |in, *covers| {
+        if (changes[in.at]) {
+            var kept: usize = 0;
+            for (active.items) |i| if (table[i].end_pc > in.at) {
+                active.items[kept] = i;
+                kept += 1;
+            };
+            active.shrinkRetainingCapacity(kept);
+            while (next < by_start.len and table[by_start[next]].start_pc == in.at) : (next += 1) try active.append(arena, by_start[next]);
+            std.mem.sort(u16, active.items, {}, std.sort.asc(u16));
+            budget.charge(active.items.len) catch |err| return mark(spot, code, in, err);
+            const list = try arena.alloc(*Handler, active.items.len);
+            for (active.items, list) |i, *handler| handler.* = &all[i];
+            now = list;
+        }
+        covers.* = now;
+    }
+    return out;
+}
+
+/// Whether the instruction can give a local another type.
+fn changesLocals(op: u8) bool {
+    return switch (op) {
+        // the stores, invokespecial and new
+        0x36...0x4e, 0xb7, 0xbb => true,
+        else => false,
+    };
 }
 
 const Walk = struct {
@@ -779,13 +885,26 @@ const Walk = struct {
         var depth: usize = start.stack.len;
         var this_uninit = start.this_uninit;
         var idx: usize = first;
+        // The handlers that accept the types of the locals as they are.
+        var accepted: []const *Handler = &.{};
         while (true) {
             const in = w.raw[idx];
+            // The types before the instruction, with only the exception on the
+            // stack, reach each handler (JVMS 4.10.1.6).
+            const covers = flow.covers[idx];
+            if (covers.ptr != accepted.ptr or covers.len != accepted.len) for (covers) |handler| {
+                const caught: Ty = .{ .object = handler.class_name orelse throwable };
+                try flow.enter(handler.target, .{ .locals = w.locals, .stack = &.{caught}, .this_uninit = this_uninit }, .jump);
+            };
+            accepted = if (changesLocals(in.op)) &.{} else covers;
+            const was_uninit = this_uninit;
             const op = try exec(flow.arena, w.world, w.cf, w.method, flow.code, in, w.locals, w.stack, &depth, &this_uninit, flow.spot);
+            // Valid only if no handler returns, which nothing here checks.
+            if (was_uninit and !this_uninit and covers.len != 0) return mark(flow.spot, flow.code, in, error.UnsupportedExceptionHandler);
             if (ops) |list| list[idx] = op;
             const now: State = .{ .locals = w.locals, .stack = w.stack[0..depth], .this_uninit = this_uninit };
             switch (op) {
-                .ret, .ret_value => return,
+                .ret, .ret_value, .throw => return,
                 .goto => |target| return flow.enter(target, now, .jump),
                 .@"switch" => |s| {
                     try flow.enter(s.default, now, .jump);
@@ -836,6 +955,7 @@ fn checkDeadCode(flow: *Flow, walk: Walk) VerifyError!void {
                 error.UnsupportedOpcode,
                 error.UnsupportedConstant,
                 error.UnsupportedField,
+                error.UnsupportedExceptionHandler,
                 error.UnsupportedInvoke,
                 error.UnsupportedSignature,
                 error.UnsupportedType,
@@ -881,6 +1001,8 @@ const Flow = struct {
     frames: []const MapFrame,
     frame_at: []const ?u32,
     budget: *Budget,
+    /// For each instruction.
+    covers: []const []const *Handler,
     /// Types on entry, for instructions that start a block.
     entry: []?State,
     queue: std.ArrayList(u32) = .empty,
@@ -1286,6 +1408,10 @@ fn exec(
             if (in.op == 0xb5) return .{ .put_field = field };
             try w.pushDescriptor(m.descriptor);
             return .{ .get_field = field };
+        },
+        0xbf => {
+            try w.needAssignable(try w.popObject(), .{ .object = throwable });
+            return .{ .throw = .{} };
         },
         0xbb => {
             const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);
