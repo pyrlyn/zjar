@@ -133,7 +133,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try emitTypes(ir, w);
     if (ir.inits.len != 0) try w.writeAll("@zjar_initializing = external global i32\n");
     for (ir.inits, 0..) |init, i| try emitInit(w, i, init);
-    for (ir.funcs, 0..) |f, i| try emitFunc(w, ir, i, f);
+    for (ir.funcs, 0..) |f, i| try emitFunc(w, i, f);
     // `main` has no parameters here and returns void.
     try w.writeAll("define void @zjar_entry() {\nentry:\n");
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}()\n", .{init});
@@ -156,6 +156,8 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 
 /// In a format string.
 const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr }}";
+/// Its size. The methods of a class follow (`program.Class.table`).
+const type_size = 48;
 
 /// The types of the objects that the program makes, as `struct type` in
 /// runtime.c, and those that they lead to.
@@ -165,9 +167,14 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try writeText(w, class.name);
         try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, class.references.len });
         for (class.references, 0..) |offset, n| try w.print("{s}i32 {d}", .{ if (n == 0) "" else ", ", offset });
-        try w.print("]\n@zjar_c{d} = internal constant " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, i, class.size });
+        try w.print("]\n@zjar_c{d} = internal constant {{ " ++ type_ty ++ ", [{d} x ptr] }} {{ " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, class.table.len, i, class.size });
         if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
-        try w.print(", i64 {d}, ptr @zjar_cr{d} }}\n", .{ class.references.len, i });
+        try w.print(", i64 {d}, ptr @zjar_cr{d} }}, [{d} x ptr] [", .{ class.references.len, i, class.table.len });
+        for (class.table, 0..) |func, n| {
+            if (n != 0) try w.writeAll(", ");
+            if (func) |at| try w.print("ptr @zjar_f{d}", .{at}) else try w.writeAll("ptr null");
+        }
+        try w.writeAll("] }\n");
     }
     for (std.enums.values(bytecode.Elem)) |elem| {
         if (elem == .ref) continue;
@@ -239,7 +246,7 @@ fn isFloating(ty: bytecode.Prim) bool {
     return ty == .float or ty == .double;
 }
 
-fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func) std.Io.Writer.Error!void {
+fn emitFunc(w: *std.Io.Writer, index: usize, f: lower.Func) std.Io.Writer.Error!void {
     // Escaped: a line break in a name would end the comment.
     try w.print("; {f}.{f}{f}\n", .{ safe(f.class_name), safe(f.method_name), safe(f.descriptor) });
     try w.print("define {s} @zjar_f{d}(", .{ tyName(f.result), index });
@@ -333,11 +340,21 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try w.print("  %v{d} = sub i32 %v{d}.gt.i32, %v{d}.lt.i32\n", .{ c.dst, c.dst, c.dst });
             },
             .call => |c| {
+                if (c.message) |message| try emitField(w, f, index, .{ .object = c.args[0], .offset = 0, .message = message });
+                if (c.target == .slot) {
+                    const n = c.message.?;
+                    try w.print("  %e{d}.type = load ptr, ptr %e{d}\n", .{ n, n });
+                    try w.print("  %e{d}.at = getelementptr i8, ptr %e{d}.type, i64 {d}\n", .{ n, n, type_size + 8 * c.target.slot });
+                    try w.print("  %e{d}.code = load ptr, ptr %e{d}.at\n", .{ n, n });
+                }
                 try w.writeAll("  ");
                 if (c.dst) |dst| try w.print("%v{d} = ", .{dst});
-                const callee = ir.funcs[c.func];
-                try w.print("call {s} @zjar_f{d}(", .{ tyName(callee.result), c.func });
-                for (c.args, callee.params, 0..) |arg, ty, ai| {
+                try w.print("call {s} ", .{tyName(c.result)});
+                switch (c.target) {
+                    .func => |func| try w.print("@zjar_f{d}(", .{func}),
+                    .slot => try w.print("%e{d}.code(", .{c.message.?}),
+                }
+                for (c.args, c.types, 0..) |arg, ty, ai| {
                     if (ai != 0) try w.writeAll(", ");
                     try w.print("{s} ", .{tyName(ty)});
                     try writeVal(w, f, arg);

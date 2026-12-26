@@ -90,7 +90,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle |
 | Arrays of objects, casts, `instanceof`, strings | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. Programs whose objects could form a cycle are refused. Weak fields are unsupported: [[arc-weak-policy]] |
-| Virtual, interface and dynamic calls, `invokespecial` of a method | unsupported | Only `println` of `System.out` |
+| Virtual, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR |
+| Interface and dynamic calls | unsupported | plan.md section 3.3 |
 | `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |
 | Any other JDK method | unsupported | |
 | Program arguments | unsupported | `main` may not use its array |

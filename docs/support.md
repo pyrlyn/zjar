@@ -105,7 +105,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xac` | `ireturn` | |
 | `0xb1` | `return` | |
 | `0xb2` | `getstatic` | `java/lang/System.out` as the receiver of `println`, and [other fields](#static-fields-and-initialization) |
-| `0xb6` | `invokevirtual` | only `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
+| `0xb6` | `invokevirtual` | see [Method calls](#method-calls), and `java/io/PrintStream.println` with `(I)V`, `(J)V`, `(F)V` or `(D)V` |
 | `0xb8` | `invokestatic` | see "Static calls" above |
 | `0xc8` | `goto_w` | |
 
@@ -215,7 +215,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
 | `0xb4` | `getfield` | see [Objects](#objects) |
 | `0xb5` | `putfield` | see [Objects](#objects) |
-| `0xb7` | `invokespecial` | see [Objects](#objects); only for constructors |
+| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private and superclass methods](#method-calls) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
 | `0x01` | `aconst_null` | |
 | `0x19` | `aload` | not of the argument of `main` |
@@ -329,7 +329,7 @@ The tests are [the array fixtures](../fixtures/arrays/), the array programs amon
 
 These are refused:
 
-- `invokevirtual` and `invokeinterface` (`UnsupportedInvoke`), and with them `toString`, `equals` and `hashCode`, and calls of private and superclass methods with `invokespecial`. An object can be passed to a static method.
+- Some [method calls](#method-calls), see there.
 - `checkcast` and `instanceof` (`UnsupportedOpcode`), and objects of JDK classes. `javac` writes a call of `Objects.requireNonNull` for `outer.new Inner()` and for a constant instance field, so these are refused too (`UnresolvedMethod`).
 - A value that is not known to implement an interface, where one is needed. The JVM's verifier accepts any object there and checks it later or not at all; here it is `UnsupportedType`.
 - A reachable class whose objects could form a cycle, see below.
@@ -343,6 +343,27 @@ unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example
 ```
 
 This refuses lists and trees, whether or not they ever form a cycle, and most uses of an instance field of type `Object`. The answers that the policy allows, a weak field or the statement that there is no cycle, cannot be given yet.
+
+### Method calls
+
+`invokevirtual` calls the methods of the classes in the JAR, and `invokespecial` their private methods and those of a superclass.
+
+- The method is looked up in the named class and its superclasses, and its access is checked (JVMS 5.4.3.3, 5.4.4). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
+- `invokevirtual` runs the method that the class of the object selects (JVMS 5.4.6). A private method is never overridden. A method without `public` or `protected` is overridden only in its own package, or by a method that overrides one which does (JVMS 5.4.5).
+- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5).
+- The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`. Nothing catches it, [as with an array](#arrays).
+
+All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
+
+These are refused:
+
+- `invokeinterface` (`UnsupportedOpcode`), and a method that only an interface declares, by either instruction (`UnsupportedInvoke`).
+- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`).
+- A call that could select an `abstract` or `native` method (`MissingCode`). Java throws `AbstractMethodError` or `UnsatisfiedLinkError` when it runs one.
+
+A `synchronized` method runs like any other: there is one thread.
+
+The tests are [the object fixtures](../fixtures/objects/) `calls` and `special-calls`, and [the failing programs](../fixtures/throws/) `null-call*`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
