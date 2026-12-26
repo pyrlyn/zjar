@@ -13,7 +13,11 @@ public class Arrays {
 
     public static native int[] copyOf(int[] original, int newLength);
 
+    public static native boolean[] copyOf(boolean[] original, int newLength);
+
     public static native void fill(int[] a, int val);
+
+    public static native void fill(boolean[] a, boolean val);
 
     public static native void fill(Object[] a, Object val);
 

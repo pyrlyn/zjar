@@ -35,14 +35,27 @@ public class PriorityQueue<E> extends AbstractQueue<E> implements Serializable {
 
     @SuppressWarnings("unchecked")
     public PriorityQueue(Collection<? extends E> c) {
-        boolean ordered = c instanceof PriorityQueue;
-        comparator = ordered ? (Comparator<? super E>) ((PriorityQueue<? extends E>) c).comparator() : null;
+        boolean ordered = true;
+        if (c instanceof SortedSet) {
+            comparator = (Comparator<? super E>) ((SortedSet<? extends E>) c).comparator();
+        } else if (c instanceof PriorityQueue) {
+            comparator = (Comparator<? super E>) ((PriorityQueue<? extends E>) c).comparator();
+        } else {
+            comparator = null;
+            ordered = false;
+        }
         take(c);
         if (!ordered) heapify();
     }
 
     @SuppressWarnings("unchecked")
     public PriorityQueue(PriorityQueue<? extends E> c) {
+        comparator = (Comparator<? super E>) c.comparator();
+        take(c);
+    }
+
+    @SuppressWarnings("unchecked")
+    public PriorityQueue(SortedSet<? extends E> c) {
         comparator = (Comparator<? super E>) c.comparator();
         take(c);
     }
