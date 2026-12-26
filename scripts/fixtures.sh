@@ -355,6 +355,7 @@ check_fixture() {
                 ' "$work/results")
                 context=${context:-method=run instruction=invokevirtual}
             fi
+            diff -a "$work/oracle.stdout" "$native.stdout" | head -n 6 | cut -c 1-300 >&2 || true
             fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         fi
         cmp -s "$work/oracle.stderr" "$native.stderr" \

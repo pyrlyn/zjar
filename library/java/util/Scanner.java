@@ -1,6 +1,9 @@
 package java.util;
 
 import java.io.Closeable;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -9,6 +12,7 @@ import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.function.Consumer;
@@ -111,6 +115,43 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner(InputStream source, Charset charset) {
         this(new InputStreamReader(Objects.requireNonNull(source, "source"), Objects.requireNonNull(charset, "charset")));
+    }
+
+    public Scanner(File source) throws FileNotFoundException {
+        this(source, Charset.defaultCharset().newDecoder());
+    }
+
+    public Scanner(File source, String charsetName) throws FileNotFoundException {
+        this(Objects.requireNonNull(source), decoderOf(charsetName));
+    }
+
+    private static CharsetDecoder decoderOf(String charsetName) {
+        Objects.requireNonNull(charsetName, "charsetName");
+        try {
+            return Charset.forName(charsetName).newDecoder();
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
+            throw new IllegalArgumentException(charsetName);
+        }
+    }
+
+    public Scanner(File source, Charset charset) throws IOException {
+        this(source, charset.newDecoder());
+    }
+
+    /** Here bytes that are no text end the input, as in Java, where a stream gives U+FFFD for them. */
+    private Scanner(File source, CharsetDecoder decoder) throws FileNotFoundException {
+        this(new InputStreamReader(new WholeFile(source), decoder));
+    }
+
+    /** Has a reader go on to the end of the file in one call, as Java's reads a file. */
+    private static final class WholeFile extends FileInputStream {
+        WholeFile(File file) throws FileNotFoundException {
+            super(file);
+        }
+
+        public int available() {
+            return 1;
+        }
     }
 
     public Scanner(String source) {

@@ -47,7 +47,7 @@ const entry: Entry = .{
     .flags = acc.public | acc.super | acc.final,
     .fields = &.{ to, in_locale, problem },
     .interfaces = &.{ "java/io/Closeable", "java/io/Flushable" },
-    .methods = &.{
+    .methods = &([_]Method{
         code("<init>", "()V", flat(.{ a(0), new(builder, "()V", &.{}), root, first, @"return" })),
         code("<init>", "(" ++ A ++ ")V", &.{ a(0), a(1), root, first, @"return" }),
         code("<init>", "(" ++ L ++ ")V", flat(.{ a(0), new(builder, "()V", &.{}), a(1), first, @"return" })),
@@ -61,6 +61,7 @@ const entry: Entry = .{
         code("<init>", "(" ++ O ++ C ++ L ++ ")V", flat(.{
             a(0), new("java/io/BufferedWriter", "(Ljava/io/Writer;)V", new("java/io/OutputStreamWriter", "(" ++ O ++ C ++ ")V", &.{ a(1), a(2) })), a(3), first, @"return",
         })),
+    } ++ filesOf(S) ++ filesOf("Ljava/io/File;") ++ [_]Method{
         // What it writes to. It has none after `close`.
         code("out", "()" ++ A, flat(.{ load(to), branch(ifnonnull, 0), throwNew("java/util/FormatterClosedException"), target(0), load(to), areturn })),
         code("locale", "()" ++ L, flat(.{ a(0), out, pop, load(in_locale), areturn })),
@@ -225,13 +226,25 @@ const entry: Entry = .{
         native("-number", "([II" ++ Object ++ ")" ++ S, "zjar_format_number"),
         native("-is-big", "(" ++ Object ++ ")Z", "zjar_is_big"),
         native("-big", "([II" ++ S ++ ")" ++ S, "zjar_format_big"),
-    },
+    }),
 };
 const to = library.hidden("-to", A);
 const in_locale = library.hidden("-locale", L);
 const problem = library.hidden("-problem", X);
 
 const with_locale = "(" ++ L ++ S ++ Objects ++ ")" ++ F;
+/// The constructors with a file or its name.
+fn filesOf(comptime from: []const u8) [4]Method {
+    const last = special(formatter, "<init>", "(" ++ O ++ C ++ L ++ ")V");
+    const file = writers.fileOf(from);
+    return .{
+        code("<init>", "(" ++ from ++ ")V", flat(.{ a(0), file, utf_8, root, last, @"return" })),
+        code("<init>", "(" ++ from ++ S ++ ")V", &.{ a(0), a(1), a(2), root, special(formatter, "<init>", "(" ++ from ++ S ++ L ++ ")V"), @"return" }),
+        with(&.{C}, code("<init>", "(" ++ from ++ S ++ L ++ ")V", flat(.{ a(2), library.charsetOf("ofStream"), astore(4), a(0), file, a(4), a(3), last, @"return" }))),
+        code("<init>", "(" ++ from ++ C ++ L ++ ")V", flat(.{ a(2), @as(Op, .{ .string = "charset" }), there, pop, a(0), file, a(2), a(3), last, @"return" })),
+    };
+}
+
 const first = special(formatter, "<init>", "(" ++ A ++ L ++ ")V");
 const out = virtual(formatter, "out", "()" ++ A);
 const parse = static(formatter, "-parse", "(" ++ S ++ "[I)[I");

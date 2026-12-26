@@ -1,6 +1,7 @@
 // C code that link.zig compiles into every executable: `main`, the text
 // of values, uncaught exceptions, and the arrays.
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -17,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <time.h>
@@ -653,42 +655,18 @@ void zjar_write_bytes(int32_t is_error, const struct array *bytes, int32_t offse
     fflush(file);
 }
 
-// The standard input. -2 tells of an error, whose text `zjar_error_text` has,
-// and -1 of the end.
-int32_t zjar_read(struct array *bytes, int32_t offset, int32_t count) {
-    ssize_t size;
-    do size = read(0, bytes->elements + offset, (size_t)count);
-    while (size < 0 && errno == EINTR);
-    return size < 0 ? -2 : size == 0 ? -1 : (int32_t)size;
-}
-
 // How much comes without a wait: of a pipe or a terminal what is there, of a
 // file the rest.
-int32_t zjar_available(void) {
+static int32_t available(int file) {
     struct stat status;
     int there;
-    if (fstat(0, &status) != 0) return -2;
-    if ((S_ISCHR(status.st_mode) || S_ISFIFO(status.st_mode) || S_ISSOCK(status.st_mode)) && ioctl(0, FIONREAD, &there) >= 0) return there;
-    off_t at = lseek(0, 0, SEEK_CUR);
+    if (fstat(file, &status) != 0) return -2;
+    if ((S_ISCHR(status.st_mode) || S_ISFIFO(status.st_mode) || S_ISSOCK(status.st_mode)) && ioctl(file, FIONREAD, &there) >= 0) return there;
+    off_t at = lseek(file, 0, SEEK_CUR);
     if (at < 0) return -2;
-    off_t end = S_ISREG(status.st_mode) ? status.st_size : lseek(0, 0, SEEK_END);
-    if (end < 0 || lseek(0, at, SEEK_SET) < 0) return -2;
+    off_t end = S_ISREG(status.st_mode) ? status.st_size : lseek(file, 0, SEEK_END);
+    if (end < 0 || lseek(file, at, SEEK_SET) < 0) return -2;
     return end < at ? 0 : end - at > INT32_MAX ? INT32_MAX : (int32_t)(end - at);
-}
-
-int64_t zjar_skip(int64_t count) {
-    off_t from = lseek(0, 0, SEEK_CUR);
-    off_t to = from < 0 ? -1 : lseek(0, count, SEEK_CUR);
-    return to < 0 ? -2 : to - from;
-}
-
-// The number 0 stays in use, so that no other file gets it.
-void zjar_close_input(void) {
-    int nothing = open("/dev/null", O_RDWR);
-    if (nothing > 0) {
-        dup2(nothing, 0);
-        close(nothing);
-    }
 }
 
 // Java waits for the other half when the text ends with the first half of a
@@ -2663,32 +2641,54 @@ static struct array *decode(const unsigned char *text, const unsigned char *end,
     return string;
 }
 
+static bool is_replacement(const unsigned char *text, const unsigned char *end, enum charset charset) {
+    if (charset == utf_8) return end - text == 3 && text[0] == 0xEF && text[1] == 0xBF && text[2] == 0xBD;
+    return charset > utf_8 && end - text == 2 && (charset == utf_16le ? text[1] == 0xFF && text[0] == 0xFD : text[0] == 0xFF && text[1] == 0xFD);
+}
+
 // Decodes from a part of the bytes to a part of the characters, as much as fits.
 // A character whose end is missing stays, unless these are the last bytes. The
 // result has the number of characters in the low half, with the highest bit set
 // if no room was left for a pair, then 16 bits with the number of bytes, and the
-// charset, which the mark for the order of the bytes changes.
-int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, struct array *characters, int32_t at, int32_t end, int32_t charset, int32_t last) {
+// charset, which the mark for the order of the bytes changes. What to do with
+// bytes that are no text is above the charset: 0 to replace them, 1 to stop and
+// 2 to leave them out. Where it stopped, their number is above the charset too.
+int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, struct array *characters, int32_t at, int32_t end, int32_t how, int32_t last) {
     const unsigned char *start = (const unsigned char *)bytes->elements;
     const unsigned char *text = start + from;
     uint16_t *units = (uint16_t *)characters->elements + at;
     int32_t room = end - at;
     bool full = false;
-    enum charset now = after_mark(&text, start + to, (enum charset)charset);
-    while (text < start + to && room > 0 && !full) {
+    enum charset now = after_mark(&text, start + to, (enum charset)(how & 0xFF));
+    int action = how >> 8;
+    int64_t wrong = 0;
+    while (text < start + to && (room > 0 || action == 1) && !full) {
         bool cut;
         const unsigned char *next = text;
         uint32_t character = next_of(&next, start + to, now, &cut);
         if (cut && !last) break;
+        // U+FFFD can be in the text.
+        bool is_wrong = action != 0 && character == 0xFFFD && !is_replacement(text, next, now);
+        // Java finds these even if there is no room.
+        bool seen = now > utf_8 || (now == utf_8 && next - text == 1 && (*text < 0xC2 || *text > 0xDF)) || (now == utf_8 && next - text == 2 && *text >= 0xF0);
+        if (room == 0 && !(is_wrong && seen && !cut)) break;
         // Java looks at the last byte of four only if there is room for a pair.
         full = room < 2 && (character > 0xFFFF || (now == utf_8 && *text >= 0xF0 && next - text == 3 && !cut));
         if (full) break;
+        if (is_wrong && action == 1) {
+            wrong = next - text;
+            break;
+        }
+        if (is_wrong) {
+            text = next;
+            continue;
+        }
         units = put_units(units, character);
         room -= character > 0xFFFF ? 2 : 1;
         text = next;
     }
     uint32_t count = (uint32_t)(end - at - room) | (uint32_t)full << 31;
-    return (int64_t)now << 48 | (text - start - from) << 32 | count;
+    return wrong << 56 | (int64_t)now << 48 | (text - start - from) << 32 | count;
 }
 
 struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t count, int32_t charset) {
@@ -3246,6 +3246,178 @@ int64_t zjar_system_number(int32_t which) {
     malloc_statistics_t all;
     malloc_zone_statistics(NULL, &all);
     return (int64_t)(which == 2 ? all.size_allocated : all.size_in_use);
+}
+
+// The files of FileCalls.java. An error is its number with a minus.
+static char *path_of(const struct array *path) {
+    size_t size = (size_t)encode(path, utf_8, NULL);
+    char *text = malloc(size + 1);
+    if (text == NULL) out_of_memory();
+    encode(path, utf_8, (unsigned char *)text);
+    text[size] = 0;
+    return text;
+}
+
+static int32_t failure(char *path, bool failed) {
+    int error = errno;
+    free(path);
+    return failed ? -error : 0;
+}
+
+// A program may have 256 files open at first. Java asks for more when it starts.
+static bool more_files(void) {
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur >= OPEN_MAX) return false;
+    limit.rlim_cur = limit.rlim_max < OPEN_MAX ? limit.rlim_max : OPEN_MAX;
+    return setrlimit(RLIMIT_NOFILE, &limit) == 0;
+}
+
+int32_t zjar_file_open(const struct array *path, int32_t how) {
+    static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL };
+    char *text = path_of(path);
+    int file;
+    do file = open(text, flags[how] | O_CLOEXEC, 0666);
+    while (file < 0 && (errno == EINTR || (errno == EMFILE && more_files())));
+    int32_t failed = failure(text, file < 0);
+    struct stat status;
+    if (file >= 0 && how == 0 && fstat(file, &status) == 0 && S_ISDIR(status.st_mode)) {
+        close(file);
+        return -EISDIR;
+    }
+    return file < 0 ? failed : file;
+}
+
+// The numbers 0, 1 and 2 stay in use, so that no other file gets them.
+int32_t zjar_file_close(int32_t file) {
+    if (file <= 2) {
+        int nothing = open("/dev/null", O_RDWR);
+        if (nothing < 0) return -errno;
+        dup2(nothing, file);
+        if (nothing > 2) close(nothing);
+        return 0;
+    }
+    return close(file) == 0 || errno == EINTR ? 0 : -errno;
+}
+
+int32_t zjar_file_sync(int32_t file) {
+    return fsync(file) == 0 ? 0 : -errno;
+}
+
+int32_t zjar_file_read(int32_t file, struct array *bytes, int32_t offset, int32_t count) {
+    ssize_t size;
+    do size = read(file, bytes->elements + offset, (size_t)count);
+    while (size < 0 && errno == EINTR);
+    return size < 0 ? -errno : (int32_t)size;
+}
+
+int32_t zjar_file_write(int32_t file, const struct array *bytes, int32_t offset, int32_t count) {
+    while (count > 0) {
+        ssize_t size = write(file, bytes->elements + offset, (size_t)count);
+        if (size < 0 && errno != EINTR) return -errno;
+        if (size > 0) {
+            offset += (int32_t)size;
+            count -= (int32_t)size;
+        }
+    }
+    return 0;
+}
+
+int64_t zjar_file_move(int32_t file, int64_t by) {
+    off_t to = lseek(file, by, SEEK_CUR);
+    return to < 0 ? -errno : to;
+}
+
+int32_t zjar_file_available(int32_t file) {
+    int32_t there = available(file);
+    return there < 0 ? -errno : there;
+}
+
+int64_t zjar_file_state(const struct array *path, int32_t which) {
+    struct stat status;
+    char *text = path_of(path);
+    bool there = stat(text, &status) == 0;
+    free(text);
+    if (!there) return 0;
+    switch (which) {
+        case 0: return S_ISDIR(status.st_mode) ? 3 : S_ISREG(status.st_mode) ? 2 : 1;
+        case 1: return status.st_size;
+        case 2: return (int64_t)status.st_mtimespec.tv_sec * 1000 + status.st_mtimespec.tv_nsec / 1000000;
+        default: return status.st_mode & 07777;
+    }
+}
+
+int32_t zjar_file_may(const struct array *path, int32_t what) {
+    char *text = path_of(path);
+    bool may = access(text, what) == 0;
+    free(text);
+    return may;
+}
+
+static char **removed_at_exit;
+static size_t removed_count;
+
+static void remove_files(void) {
+    while (removed_count > 0) remove(removed_at_exit[--removed_count]);
+}
+
+int32_t zjar_file_change(const struct array *path, int32_t what, int64_t value) {
+    char *text = path_of(path);
+    if (what == 0) return failure(text, mkdir(text, 0777) != 0);
+    if (what == 1) return failure(text, remove(text) != 0);
+    if (what == 2) return failure(text, chmod(text, (mode_t)value) != 0);
+    if (what == 3) {
+        struct timespec times[2] = { { .tv_nsec = UTIME_OMIT }, { .tv_sec = value / 1000, .tv_nsec = value % 1000 * 1000000 } };
+        return failure(text, utimensat(AT_FDCWD, text, times, 0) != 0);
+    }
+    if (removed_at_exit == NULL) atexit(remove_files);
+    char **more = realloc(removed_at_exit, (removed_count + 1) * sizeof *more);
+    if (more == NULL) out_of_memory();
+    removed_at_exit = more;
+    removed_at_exit[removed_count++] = text;
+    return 0;
+}
+
+int32_t zjar_file_rename(const struct array *from, const struct array *to) {
+    char *old = path_of(from), *new = path_of(to);
+    bool failed = rename(old, new) != 0;
+    int32_t result = failure(old, failed);
+    free(new);
+    return result;
+}
+
+struct array *zjar_file_names(const struct array *path) {
+    char *text = path_of(path);
+    DIR *directory = opendir(text);
+    free(text);
+    if (directory == NULL) return NULL;
+    char *names = NULL;
+    size_t size = 0;
+    for (struct dirent *entry; (entry = readdir(directory)) != NULL;) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        size_t length = strlen(entry->d_name);
+        char *more = realloc(names, size + length + 1);
+        if (more == NULL) out_of_memory();
+        names = more;
+        memcpy(names + size, entry->d_name, length);
+        names[size + length] = '/';
+        size += length + 1;
+    }
+    closedir(directory);
+    struct array *all = decode((const unsigned char *)names, (const unsigned char *)names + size, utf_8);
+    free(names);
+    return all;
+}
+
+struct array *zjar_file_real(const struct array *path) {
+    char real[PATH_MAX];
+    char *text = path_of(path);
+    bool there = realpath(text, real) != NULL;
+    free(text);
+    return text_of(there ? real : NULL);
+}
+
+struct array *zjar_file_problem(int32_t error) {
+    return text_of(strerror(error));
 }
 
 extern char **environ;

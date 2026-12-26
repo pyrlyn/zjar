@@ -823,11 +823,27 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
     return computed(name, descriptor, args ++ [_]Op{ staticOf(system_values, name, descriptor), ends });
 }
 
+const file_calls = "java/io/FileCalls";
+
 /// The `native` methods of the classes in library/java.
-const java_natives = [_]struct { []const u8, []const u8, Native }{
-    .{ "text", "(I)Ljava/lang/String;", .{ .symbol = "zjar_system_text" } },
-    .{ "number", "(I)J", .{ .symbol = "zjar_system_number" } },
-    .{ "variable", "(I)Ljava/lang/String;", .{ .symbol = "zjar_variable" } },
+const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+    .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
+    .{ system_values, "number", "(I)J", "zjar_system_number" },
+    .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },
+    .{ file_calls, "open", "(Ljava/lang/String;I)I", "zjar_file_open" },
+    .{ file_calls, "close", "(I)I", "zjar_file_close" },
+    .{ file_calls, "sync", "(I)I", "zjar_file_sync" },
+    .{ file_calls, "read", "(I[BII)I", "zjar_file_read" },
+    .{ file_calls, "write", "(I[BII)I", "zjar_file_write" },
+    .{ file_calls, "move", "(IJ)J", "zjar_file_move" },
+    .{ file_calls, "available", "(I)I", "zjar_file_available" },
+    .{ file_calls, "state", "(Ljava/lang/String;I)J", "zjar_file_state" },
+    .{ file_calls, "may", "(Ljava/lang/String;I)Z", "zjar_file_may" },
+    .{ file_calls, "change", "(Ljava/lang/String;IJ)I", "zjar_file_change" },
+    .{ file_calls, "rename", "(Ljava/lang/String;Ljava/lang/String;)I", "zjar_file_rename" },
+    .{ file_calls, "names", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_names" },
+    .{ file_calls, "real", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_real" },
+    .{ file_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
 };
 
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
@@ -1680,6 +1696,7 @@ const charset_methods = [_]Method{
     .{ .name = "displayName", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), ofString("hashCode", "()I"), ireturn } } },
+    .{ .name = "newDecoder", .descriptor = "()Ljava/nio/charset/CharsetDecoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardDecoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetDecoder;"), areturn } } },
     .{ .name = "canEncode", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "isRegistered", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, charset_name) } ++
@@ -2030,9 +2047,8 @@ pub fn native(class_name: []const u8, name: []const u8, descriptor: []const u8) 
 }
 
 fn javaNative(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
-    if (!std.mem.eql(u8, class_name, system_values)) return null;
     return for (java_natives) |of| {
-        if (std.mem.eql(u8, name, of[0]) and std.mem.eql(u8, descriptor, of[1])) break of[2];
+        if (std.mem.eql(u8, class_name, of[0]) and std.mem.eql(u8, name, of[1]) and std.mem.eql(u8, descriptor, of[2])) break .{ .symbol = of[3] };
     } else null;
 }
 

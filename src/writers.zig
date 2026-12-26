@@ -273,6 +273,7 @@ const print_writer: Entry = .{
                 a(1),      is(stream_name),                                                                                   branch(ifeq, 0), set(above_stream, [_]Op{ a(1), as(stream_name) }),
                 target(0), @"return",
             })),
+        } ++ filesOf(print_writer_name) ++ [_]Method{
             code("write", "(I)V", quiet(flat(.{ load(out), i(1), virtual(streams.writer_name, "write", "(I)V") }))),
             code("write", chars_range, quiet(flat(.{ load(out), a(1), i(2), i(3), virtual(streams.writer_name, "write", chars_range) }))),
             code("write", "([C)V", needed(1, "buf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, own("write", chars_range), @"return" }),
@@ -465,6 +466,7 @@ pub const print_stream: Entry = .{
                 a(0),                                                     a(1),                                                                              special(filter_name, "<init>", "(" ++ O ++ ")V"), set(flushes, i(2)),
                 set(how, new(ordinary_name, "(" ++ C ++ ")V", &.{a(3)})), set(exact, [_]Op{ a(0), static(stream_name, "-exact", "(Ljava/lang/Object;)Z") }), @"return",
             })),
+        } ++ filesOf(stream_name) ++ [_]Method{
             private("<init>", "(Z)V", flat(.{ a(0), aconst_null, special(filter_name, "<init>", "(" ++ O ++ ")V"), set(how, new(standard_name, "(Z)V", &.{i(1)})), set(exact, iconst_1), @"return" })),
             .{ .flags = acc.public | acc.static, .name = "-standard", .descriptor = "(Z)" ++ P, .body = .{ .code = new(stream_name, "(Z)V", &.{i(0)}) ++ [_]Op{areturn} } },
             native("-exact", "(Ljava/lang/Object;)Z", "zjar_is_print_stream"),
@@ -789,3 +791,24 @@ const if_icmple = streams.if_icmple;
 const goto = streams.goto;
 const ifnull = streams.ifnull;
 const ifnonnull = streams.ifnonnull;
+
+/// The constructors with a file or its name. The charset is found, or refused,
+/// before there is a file.
+fn filesOf(comptime name: []const u8) [6]Method {
+    const last = special(name, "<init>", "(" ++ O ++ "Z" ++ C ++ ")V");
+    var methods: []const Method = &.{};
+    for ([_][]const u8{ S, "Ljava/io/File;" }) |of| {
+        const made = fileOf(of);
+        methods = methods ++ [_]Method{
+            code("<init>", "(" ++ of ++ ")V", flat(.{ a(0), made, iconst_0, utf_8, last, @"return" })),
+            with(&.{C}, code("<init>", "(" ++ of ++ S ++ ")V", flat(.{ a(2), library.charsetOf("ofStream"), astore(3), a(0), made, iconst_0, a(3), last, @"return" }))),
+            code("<init>", "(" ++ of ++ C ++ ")V", flat(.{ a(2), @as(Op, .{ .string = "charset" }), there, pop, a(0), made, iconst_0, a(2), last, @"return" })),
+        };
+    }
+    return methods[0..6].*;
+}
+
+/// A new stream for the file that is the first argument.
+pub fn fileOf(comptime descriptor: []const u8) []const Op {
+    return new("java/io/FileOutputStream", "(" ++ descriptor ++ ")V", &.{a(1)});
+}

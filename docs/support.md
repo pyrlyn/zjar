@@ -975,22 +975,42 @@ They call the methods that a subclass can override as Java does: as often, in th
 
 A class of the program can extend each of the classes.
 
-`System.in` is a `BufferedInputStream` for the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+`System.in` is a `BufferedInputStream` for the [file](#files) `FileDescriptor.in`, the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
 
 The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later, and so is `out` of a `FilterOutputStream`. `close` of a `BufferedInputStream` sets it to null, which does not count.
 
 These are refused:
 
 - `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
-- Every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from [readers](#readers) and [writers](#writers-and-print-streams).
+- Every other class of `java.io`, as `RandomAccessFile` and `ObjectInputStream`, apart from [readers](#readers), [writers](#writers-and-print-streams) and [files](#files).
 
 The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Files
+
+`java/io/File`, `FileInputStream`, `FileOutputStream`, `FileReader`, `FileWriter`, `FileDescriptor`, `FileFilter`, `FilenameFilter`, `FileNotFoundException` and `SyncFailedException` work as in Java 17 on macOS. They are written in Java ([[Build#Library JAR]]), by zjar's own code, over calls of the system in `src/runtime.c`. JVMS does not describe them, so the tests compare with Java 17 what a program sees: paths and their parts, results, and exceptions with their messages, which are those of the system, as `none (No such file or directory)`.
+
+- `PrintStream`, `PrintWriter`, `Formatter` and [`Scanner`](#scanner) have their constructors with a `File` or the name of one.
+- Names of files are UTF-8. A path with the character U+0000 is `Invalid file path`.
+- A relative path begins at the directory where the program starts. A later change of the property `user.dir` changes nothing, as in Java.
+- `FileDescriptor.in`, `out` and `err` are the standard input, output and error. What goes to a `FileOutputStream` for one of them is written at once.
+- `deleteOnExit` deletes when the program ends, also after an uncaught exception, but not when a signal ends it.
+
+One thing differs: a stream that the program does not close keeps its file open until the program ends. Java closes it when it collects the stream.
+
+These are refused:
+
+- `getChannel`, `toURI`, `toURL`, `toPath`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+
+The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`, and the refusal `file-channel`.
 
 #### Readers
 
 `java/io/Reader` and `java/io/Writer`, which a class of the program can extend, `InputStreamReader`, `BufferedReader` and `StringReader` work as in Java 17. As for the streams of bytes, that includes which methods they call, how often and with which arrays and lengths, what a mark keeps, and the messages of their exceptions.
 
 `InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
+
+A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. The decoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
 
 `java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
 
@@ -1004,11 +1024,11 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 #### Scanner
 
-`java/util/Scanner` reads a `String`, an `InputStream` or a `Reader`. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
+`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader` or a [`File`](#files). In a file, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
 
 These are refused:
 
-- The constructors for a `File`, a `Path` or a channel (`UnsupportedInvoke`).
+- The constructors for a `Path` or a channel (`UnsupportedInvoke`).
 
 These things differ from Java:
 
@@ -1031,10 +1051,9 @@ A writer or stream that nobody flushes loses what it still has at the end of the
 
 These are refused:
 
-- The constructors with the name of a file or with a `File` (`UnsupportedInvoke`).
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-method` and `system-err`.
 
 #### Formats
 
@@ -1044,9 +1063,8 @@ Numbers have the digits of Java 17, which are not always those of the exact valu
 
 - `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
 - A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
-- `new Formatter` with the name of a file or with a `File` is refused (`UnsupportedInvoke`).
 
-The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls, and the refusal `formatter-file`.
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls.
 
 ### Exceptions
 
