@@ -478,6 +478,15 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in a format stops the program"
 
+# Patterns that Java takes and zjar refuses when the program runs.
+work="$out/library/regex-syntax"
+for opt in none speed; do
+    sandboxed "$work/native-$opt" 'a\X' '\N{SPACE}' '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
+    printf 'zjar does not support %s in a pattern\n' '\X' '\N{...}' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
+        || fail "library/regex-syntax: refused patterns gave $(cat "$work/refused.stdout")"
+done
+echo "fixtures: ok: patterns that zjar does not know are refused"
+
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
 for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do

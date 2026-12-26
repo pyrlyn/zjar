@@ -180,7 +180,6 @@ pub fn kindOf(err: anyerror) Kind {
         error.UnsupportedConstant,
         error.UnsupportedField,
         error.UnsupportedInvoke,
-        error.UnsupportedPattern,
         error.UnsupportedSignature,
         error.UnsupportedExceptionHandler,
         error.UnsupportedType,

@@ -18,7 +18,6 @@ const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
 const random = @import("random.zig");
-const regex = @import("regex.zig");
 const traces = @import("traces.zig");
 const writers = @import("writers.zig");
 const formatter = @import("formatter.zig");
@@ -342,6 +341,20 @@ fn need(comptime load: Op, comptime text: []const u8) [4]Op {
 }
 
 /// Java also returns the string itself or the constant "" where it can.
+/// The methods that take a regular expression. library/java/util/regex/Strings.java
+/// has them.
+const pattern_methods = [_]Method{
+    .{ .name = "matches", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &.{ aload_0, aload_1, ofPatterns("matches", "(Ljava/lang/String;Ljava/lang/String;)Z"), ireturn } } },
+    .{ .name = "replaceFirst", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, aload_2, ofPatterns("replaceFirst", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn } } },
+    .{ .name = "replaceAll", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, aload_2, ofPatterns("replaceAll", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn } } },
+    .{ .name = "split", .descriptor = "(Ljava/lang/String;)[Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, iconst_0, ofPatterns("split", "(Ljava/lang/String;Ljava/lang/String;I)[Ljava/lang/String;"), areturn } } },
+    .{ .name = "split", .descriptor = "(Ljava/lang/String;I)[Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, iload_2, ofPatterns("split", "(Ljava/lang/String;Ljava/lang/String;I)[Ljava/lang/String;"), areturn } } },
+};
+
+fn ofPatterns(name: []const u8, descriptor: []const u8) Op {
+    return staticOf("java/util/regex/Strings", name, descriptor);
+}
+
 const search_methods = [_]Method{
     // Throws a NullPointerException with the text if the object is null.
     helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
@@ -1835,7 +1848,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ regex.methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },

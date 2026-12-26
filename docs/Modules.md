@@ -109,12 +109,6 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/random.zig](../src/random.zig) has the entries of `library.zig` for `java/util/Random` and `RandomGenerator`
 ([[support#Random numbers]]). It depends on `classfile.zig`, `library.zig`, `arrays.zig` and `streams.zig`.
 
-### regex.zig
-
-[src/regex.zig](../src/regex.zig) has the methods of `String` that take a regular expression, and says which patterns
-are supported ([[support#Patterns]]). `program.zig` asks it about each call. The matcher is in `runtime.c`. It depends on
-`bytecode.zig`, `classfile.zig`, `library.zig` and `streams.zig`.
-
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
@@ -240,6 +234,7 @@ location and an error in the form both commands use.
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
+| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |

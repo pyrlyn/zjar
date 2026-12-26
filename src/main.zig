@@ -286,7 +286,6 @@ test {
     _ = @import("program.zig");
     _ = @import("library.zig");
     _ = @import("dynamic.zig");
-    _ = @import("regex.zig");
     _ = @import("construction.zig");
     _ = @import("flow.zig");
     _ = @import("lower.zig");

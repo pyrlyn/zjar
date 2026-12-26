@@ -754,7 +754,7 @@ These things differ from Java:
 
 A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
 
-These are refused: the streams of `Random`, `Pattern` and `Matcher`.
+The streams of `Pattern` and `Matcher` are there. Those of `Random` are refused.
 
 The tests are the fixtures in [fixtures/streams](../fixtures/streams/).
 
@@ -865,19 +865,19 @@ Every other method and constructor of `String` is refused (`UnsupportedInvoke`),
 
 ### Patterns
 
-`split` without and with a limit, `matches`, `replaceAll` and `replaceFirst` of `String` work for the patterns that zjar knows when it compiles and that consist of these elements, one after the other:
+`java/util/regex/Pattern`, `Matcher`, `MatchResult` and `PatternSyntaxException` have all their methods of Java 17. `matches`, `split`, `replaceAll` and `replaceFirst` of `String` use them, with any pattern. They are written in Java ([[Build#Library JAR]]), by zjar's own code: a pattern becomes a list of instructions, and a match keeps the places to go back to in an array. JVMS does not describe them, so the tests compare with Java 17: which patterns are right, the description and the index of an error, the matches and their groups, `hitEnd` and `requireEnd`, and which characters are in the classes with a name.
 
-- a character, also as `\t`, `\n`, `\r`, `\f` or with a backslash before a sign, as `\.` and `\|`
-- `.`, and the sets `\s`, `\d`, `\w`, `\S`, `\D` and `\W`
-- a set in brackets, as `[,;]`, `[a-z0-9_]` or `[^\s,]`
+These are refused with an `UnsupportedOperationException` when the program compiles the pattern: `\X`, `\b{g}`, `\N{...}` and the flag `CANON_EQ`.
 
-Each can have `?`, `*` or `+` after it. The empty pattern works too, as in `split("")`.
+These things differ from Java:
 
-Every other pattern is refused (`UnsupportedPattern`), also a wrong one, for which Java throws a `PatternSyntaxException`: groups, `|`, `^` and `$` outside brackets, `{2}`, `+?` and `++`, `&&` and brackets inside brackets, other letters after a backslash, characters above U+FFFF, and a range from below the surrogates to above them. In the text all characters can occur.
+- Java calls a method for each round of a group as `(?:a|b)*`, so a text with some thousand characters ends in a `StackOverflowError`. zjar finds the match.
+- With transparent bounds, `^` or `\A` in a look behind can change what `start()` gives after `matches()` and `lookingAt()` in Java. zjar gives the begin of the region.
+- When a repeated group is in another repeated group, as in `(.|(()){2})*`, a group can keep the text of another round than in Java. The match itself is the same, unless the pattern refers to that group. Tests with random patterns found that for one pattern of about 100 000.
 
-The pattern has to be a string constant that the bytecode loads right before the call, or right before the second argument. That is so for a literal and for a `static final` field with one. A pattern in a variable, a choice as `b ? "," : ";"` and a method reference as `String::split` are refused with the same error. The limit has to be a constant or a local variable, and the replacement a string constant without `$` and `\`.
+A program that uses a pattern is about 400 KB larger, because of the names and tables for the characters of Unicode. A search takes up to 8 times as long as in Java after its compiler has worked on it, and to compile a short pattern takes about a microsecond.
 
-`java/util/regex` is not there. JVMS does not describe these methods. The tests compare them with Java 17: `fixtures/strings/patterns`, the refusals `pattern-*` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/regex.zig`.
+The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matching`, `regex-methods`, `regex-edits` and `regex-classes` in [fixtures/library](../fixtures/library/).
 
 #### Bytes and charsets
 
