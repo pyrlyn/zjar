@@ -667,6 +667,24 @@ These are refused:
 
 The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
+### Collections
+
+`java/util/ArrayList` has all its methods of Java 17 but `clone`, `spliterator`, `stream` and `parallelStream`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
+
+These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
+
+- A list that is part of a possible cycle needs an answer in the [ownership file](#ownership-file). `java/util/ArrayList.elements:[Ljava/lang/Object;` in a `PossibleCycle` message is the array with the elements. zjar tells apart the lists that different instructions make, so a list of lists needs no answer. A tree whose nodes have a list of children and a `parent` needs `parent` weak and `acyclic` for the nodes. A list to which the program adds the list itself needs `acyclic [Ljava/lang/Object;`.
+- A stack trace leaves out their methods, like all of `java.base`.
+
+These things differ from Java:
+
+- A list that grows past the largest array ends in a `NegativeArraySizeException` or without memory, where Java throws an `OutOfMemoryError`.
+- The memory that a list keeps for later elements can have another size. A program cannot see it.
+
+These are refused: the four methods above, `List.of`, `List.copyOf`, and all other collections and maps.
+
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream` and `list-of` in [fixtures/negative](../fixtures/negative/).
+
 ### Methods for arrays
 
 `java/util/Arrays` has these methods. Where Java has a form for a part of the array, from an index to another, zjar has it too. The exceptions for wrong arguments have Java's messages and come in Java's order.

@@ -14,12 +14,8 @@ tags:
 | Tool | Version | Used for |
 | --- | --- | --- |
 | Zig | 0.17.1 | Building zjar, and at run time for `zig clang` and `zig cc` |
-| Java | Temurin 17.0.21.1+2 | Building the fixtures and running the reference JVM; not needed by `zig build` or by compiled programs |
+| Java | Temurin 17.0.21.1+2 | Building the fixtures, running the reference JVM and rebuilding the [[#Library JAR]]; not needed by `zig build` or by compiled programs |
 | CUE | 0.18.0 | Generating the CI workflow |
-
-The JDK gets one more use when the collections are added: `javac` rebuilds the JAR of zjar's own
-library classes, and CI compares it byte for byte with the committed one
-([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)). That JAR does not exist yet.
 
 No separate LLVM installation is needed. `zjar build` uses the same Zig executable that built
 zjar: `build.zig` records its path in the binary.
@@ -39,6 +35,30 @@ mise run build
 
 This runs `zig build` and installs the executable at `zig-out/bin/zjar`. `zig build run -- <args>`
 builds and runs it.
+
+## Library JAR
+
+`java/lang/Iterable` and the collections are written in Java, in [library/](../library/)
+([[support#Collections]]). `src/library.jar` has their classes. It is committed, and `zig build` embeds
+it, so only a change of these sources needs the JDK. Commit the JAR with the sources:
+
+```bash
+mise run library:gen
+```
+
+```bash
+mise run library:check
+```
+
+Both run [scripts/library.sh](../scripts/library.sh), which compiles the sources with the pinned
+`javac --release 17`, with every warning an error, and packs a JAR with a fixed date and order. The
+same sources give the same bytes on every computer and in every time zone. `library:check` fails when
+the committed JAR has other bytes. Both also compare the public classes with those of Java 17
+([scripts/LibraryApi.java](../scripts/LibraryApi.java)): a method may be missing, as a call of it is
+refused, but none may be there that Java does not have, or be inherited where Java has its own.
+
+The sources are written for zjar, from what the documentation of Java says. Nothing is copied from
+OpenJDK ([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)).
 
 ## Tests
 
@@ -91,6 +111,6 @@ later pushes start nothing. Comment `/ci` or `run ci` on the pull request to run
 commit, for example after merging `main` into the branch. It can also be started by manual dispatch.
 
 `mise run ci:check` runs first, on Linux. Then a GitHub-hosted `macos-15` runner, with a 30 minute
-limit, installs the pinned tools through mise and runs `mise run test:unit`,
+limit, installs the pinned tools through mise and runs `mise run library:check`, `mise run test:unit`,
 `mise run test:fixtures` and `mise run test:fuzz`. Its last step writes the commit, the host and the
 tool versions to the job summary. The required check `macOS arm64` passes when both jobs passed.

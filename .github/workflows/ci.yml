@@ -38,6 +38,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install pinned toolchain (mise.toml)
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+      - name: Library JAR matches library/
+        run: mise run library:check
       - name: Unit tests
         run: mise run test:unit
       - name: Fixtures, JVM oracle, native build and negative checks
@@ -55,7 +57,7 @@ jobs:
             echo "zig: $(zig version)"
             echo "java: $(java -version 2>&1 | head -n 1)"
             echo "cue: $(cue version | head -n 1)"
-            echo "ran: unit tests, fixture oracle, inspect, native build at --opt none and speed, negative CLI and build checks, fuzz smoke (15000 runs)"
+            echo "ran: library JAR, unit tests, fixture oracle, inspect, native build at --opt none and speed, negative CLI and build checks, fuzz smoke (15000 runs)"
             echo "skipped: none in this job"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -2162,6 +2162,23 @@ test "a failure in main names the method and the bytecode offset" {
     try t.expectEqualStrings("main", diag.method_name.?);
 }
 
+test "the library has each class once" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var java: std.ArrayList(Loaded) = .empty;
+    try addJava(t.allocator, a, &java);
+    try t.expect(java.items.len > 0);
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    for (try library.classes(a)) |cf| try names.putNoClobber(a, cf.thisName(), {});
+    for (java.items) |class| {
+        const name = class.cf.thisName();
+        try t.expect(class.library);
+        try t.expect(isPlatform(name));
+        try t.expect(!(try names.getOrPut(a, name)).found_existing);
+    }
+}
+
 test "only the library calls the helpers in the library" {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
