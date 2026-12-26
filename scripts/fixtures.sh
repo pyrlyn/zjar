@@ -725,7 +725,7 @@ BadDeclaration|com/example/Main$Node.previous:Lcom/example/Main$Node;
 BadDeclaration|acyclic [Lcom/example/Main$Node
 NoSuchClass|com/example/Gone.previous:Lcom/example/Main$Node; weak
 NoSuchClass|acyclic java/lang/Object
-NoSuchClass|acyclic [Ljava/lang/Runtime;
+NoSuchClass|acyclic [Ljava/lang/Process;
 NoSuchField|com/example/Main$Node.previous:Lcom/example/Main$Tree; weak
 NoSuchField|com/example/Main$Root.parent:Lcom/example/Main$Tree; weak
 StaticField|com/example/Main.kept:Lcom/example/Main$Tree; weak
