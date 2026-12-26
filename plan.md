@@ -135,7 +135,7 @@ Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) a
 - CI rebuilds the JAR from the sources with the pinned `javac` and requires the same bytes.
 - A library class that can form a reference cycle, such as a linked list, gets reviewed `weak` or `acyclic` declarations ([docs/arc-weak-policy.md](docs/arc-weak-policy.md)). The AOT path gets no garbage collector.
 
-[`ArrayList`](docs/support.md#collections) is done (`fixtures/collections`) with its iterators and sublists, and with `Iterable`, `Collection`, `List`, `AbstractCollection` and `AbstractList` for classes of the program. So are `List.of`, `List.copyOf` and `Arrays.asList`. None of them needs a declaration of its own. Next come `Collections`, then `HashMap` and `HashSet`, then `ArrayDeque`, `LinkedList` and `TreeMap`, whose links back need reviewed declarations.
+[`ArrayList`](docs/support.md#collections) is done (`fixtures/collections`) with its iterators and sublists, and with `Iterable`, `Collection`, `List`, `AbstractCollection` and `AbstractList` for classes of the program. So are `List.of`, `List.copyOf` and `Arrays.asList`. `HashMap`, `HashSet`, `Set.of` and `Map.of` are done too: the entries of a bucket are linked by numbers and not by references. None of them needs a declaration of its own. Next come `Collections`, `LinkedHashMap` and `LinkedHashSet`, then `ArrayDeque`, `LinkedList` and `TreeMap`, whose links back need reviewed declarations.
 
 ### 3.6 Dynamic Java and native interoperability
 

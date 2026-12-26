@@ -455,7 +455,7 @@ A field of type `Object` can hold any object, but mostly the program puts only a
 - a list of lists of numbers, if one `new` makes the outer list and another one the inner ones
 - two nodes from two `new` instructions, of which the first refers to the second
 
-The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. Those that a static method of the library makes, as `List.of`, are told apart by the place of the call, as if it were a `new`. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
+The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. Those that a static method of the library makes, as `List.of`, are told apart by the place of the call, as if it were a `new`. All that the library makes for an object is told apart by the place where the program made that object, so the table of one `HashSet` is not the one of another. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
 
 ##### Fields that are set once
 
@@ -673,19 +673,27 @@ The tests are the fixtures [`library/random`](../fixtures/library/random/src/com
 
 `List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
 
+`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, `spliterator` and streams, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
+
+`Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
+
 These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
 
 - A list that is part of a possible cycle needs an answer in the [ownership file](#ownership-file). `java/util/ArrayList.elements:[Ljava/lang/Object;` in a `PossibleCycle` message is the array with the elements. zjar tells apart the lists that different instructions make, so a list of lists needs no answer. A tree whose nodes have a list of children and a `parent` needs `parent` weak and `acyclic` for the nodes. A list to which the program adds the list itself needs `acyclic [Ljava/lang/Object;`.
+- The entries of a `HashMap` do not refer to each other, so only its keys and values can lead back to it: `java/util/HashMap$Node.key` and `value` in the message.
 - A stack trace leaves out their methods, like all of `java.base`.
 
 These things differ from Java:
 
 - A list that grows past the largest array ends in a `NegativeArraySizeException` or without memory, where Java throws an `OutOfMemoryError`.
+- The order in a `HashMap` can be another one where Java makes a tree: when more than seven keys share one bucket of a table with 64 or more. It needs many keys with the same or nearly the same hash code.
+- `keySet`, `values` and `entrySet` of a map return a new object in each call, and Java mostly the same one. They are equal, but not `==`.
+- The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
-These are refused: the four methods above, and all other collections and maps.
+These are refused: the methods named above, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream` and `as-list-of-itself` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `list-stream`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
 
 ### Methods for arrays
 

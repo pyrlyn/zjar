@@ -11,6 +11,12 @@ import java.util.function.UnaryOperator;
 public class Arrays {
     private Arrays() {}
 
+    public static native int[] copyOf(int[] original, int newLength);
+
+    public static native void fill(int[] a, int val);
+
+    public static native void fill(Object[] a, Object val);
+
     public static native <T> T[] copyOf(T[] original, int newLength);
 
     public static native void fill(Object[] a, int fromIndex, int toIndex, Object val);

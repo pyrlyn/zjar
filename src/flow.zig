@@ -11,7 +11,9 @@
 //! Rountev and Ryder call object sensitivity ("Parameterized object
 //! sensitivity for points-to analysis for Java", 2005). What a static method of
 //! the library makes counts as made by the instruction that calls it: a list
-//! from `List.of` is not the one from another `List.of`.
+//! from `List.of` is not the one from another `List.of`. All that the library makes
+//! for an object is told apart by where the program made that one: the table of
+//! one `HashSet` is not the one of another.
 //!
 //! Each place for a reference is a node: a local variable at the start of a
 //! block, the result of an instruction or a method, a field of an object, the
@@ -120,8 +122,8 @@ const Following = struct {
     precise: bool,
     objects: std.ArrayList(Object) = .empty,
     object_at: std.AutoHashMapUnmanaged(struct { Origin, Parent }, usize) = .empty,
-    /// The calls of static methods of the library, each with what the caller
-    /// runs for.
+    /// Where the program calls a static method of the library or makes an
+    /// object, each with what the program runs for there.
     sites: std.AutoArrayHashMapUnmanaged(struct { Origin, ?Origin }, void) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
     /// Of each object: the site that it stems from, and the node of its elements.
@@ -522,7 +524,7 @@ const Following = struct {
     /// told apart by their calls that can return an object with others.
     fn contextOf(f: *Following, key: struct { usize, Context }, i: usize, call: bytecode.Call) Error!Context {
         const world = f.in.world;
-        if (!f.precise or world.list[f.in.owners[key[0]]].library or !world.list[f.in.owners[call.target.method]].library) return key[1];
+        if (!f.precise or f.inLibrary(key[0]) or !f.inLibrary(call.target.method)) return key[1];
         const returned = bytecode.resultDescriptor(call.descriptor);
         switch (returned[0]) {
             '[' => if (bytecode.leafClass(returned) == null) return key[1],
@@ -535,8 +537,15 @@ const Following = struct {
             },
             else => return key[1],
         }
-        const site = try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, f.parentOf(key[1]).origin });
-        return .{ .site = site.index };
+        return .{ .site = try f.siteOf(key, i) };
+    }
+
+    fn siteOf(f: *Following, key: struct { usize, Context }, i: usize) Error!usize {
+        return (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, f.parentOf(key[1]).origin })).index;
+    }
+
+    fn inLibrary(f: *const Following, of: usize) bool {
+        return f.in.world.list[f.in.owners[of]].library;
     }
 
     fn parentOf(f: *const Following, context: Context) Parent {
@@ -559,6 +568,8 @@ const Following = struct {
         if (f.precise and try f.leads(is)) {
             made.origin = .{ .index = key[0], .inst = i, .inner = is.origin.inner };
             parent = f.parentOf(key[1]);
+            // What the library makes for this object stems from here.
+            if (!f.inLibrary(key[0])) parent.site = try f.siteOf(key, i);
         } else if (is.array) {
             // The class that makes them tells them apart.
             made.origin.inner = 0;
@@ -848,6 +859,11 @@ test "objects of the library are told apart by the calls" {
     // Nor are those of a method whose result refers to nothing.
     var text = inner;
     text.descriptor = "(LA;)Ljava/lang/String;";
+    // An object that the library makes for one that the library made.
+    const outer: T.Code = .{ .class = 0, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.new("A"), T.load(1), T.call(.special, 2, "(LA;)V"), .ret } };
+    const held: T.Code = .{ .class = 0, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.new("A"), T.load(1), T.put, .ret } };
+    const both = [_]T.Op{ T.new("A"), T.new("B"), T.call(.special, 1, outer.descriptor), T.new("A"), T.new("C"), T.call(.special, 1, outer.descriptor), .ret };
+    try expect("A2.0 C0.4, A2.0 B0.1", &.{ .{ .ops = &both }, outer, held });
     const texts = [_]T.Op{ T.new("B"), T.call(.static, 1, text.descriptor), T.pop, T.new("C"), T.call(.static, 1, text.descriptor), T.pop, .ret };
     try expect("A1.0 B0.0 C0.3", &.{ .{ .ops = &texts }, text });
 }
