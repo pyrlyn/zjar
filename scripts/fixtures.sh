@@ -230,7 +230,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/throws/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -408,19 +408,19 @@ fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
-    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits || fail "incomplete instruction coverage"
+    "$out"/statics/*/hits "$out"/arrays/elements/hits "$out"/arrays/nested/hits "$out"/objects/fields/hits "$out"/objects/construction/hits || fail "incomplete instruction coverage"
 
-# Some of the arrays that this program makes stay, and no field leads to them.
+# Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
 for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do
     bounded zig cc -target aarch64-macos.15.0 "$leaks" "$root/src/runtime.c" "$root/fixtures/runtime/leaks.c" \
         -o "$out/leaks$leaks" || fail "the leak control does not compile"
     sandboxed "$out/leaks$leaks" 2>"$out/leaks$leaks.stderr" || fail "the leak control exited $?"
 done
-printf 'zjar: leaked %s, count 1\n' 'byte[]' 'byte[][]' 'char[]' 'long[]' | cmp -s - "$out/leaks-DZJAR_REPORT_LEAKS.stderr" \
+printf 'zjar: leaked %s, count 1\n' Sub 'java/lang/Object' 'byte[]' 'byte[][]' 'char[]' 'long[]' | cmp -s - "$out/leaks-DZJAR_REPORT_LEAKS.stderr" \
     || fail "wrong leak report: $(cat "$out/leaks-DZJAR_REPORT_LEAKS.stderr")"
 [ ! -s "$out/leaks-UZJAR_REPORT_LEAKS.stderr" ] || fail "a leak report without the option"
-echo "fixtures: ok: leaked arrays are reported"
+echo "fixtures: ok: leaked objects are reported"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"

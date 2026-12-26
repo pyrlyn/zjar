@@ -22,18 +22,14 @@ It describes class-file version 61.0 and macOS arm64. It is not a claim of Java 
 
 ## Instructions
 
-The 188 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 14. All of them are decoded, so code that is not reachable may use them.
+The 192 instructions in [[support#Instructions]] are tested: `mise run test` fails if one of them is not run by a program that is compared with the JVM. These are the other 10. All of them are decoded, so code that is not reachable may use them.
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
 | `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
 | `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xb4` | `getfield` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xb5` | `putfield` | unsupported | objects and fields, plan.md section 3.3 |
-| `0xb7` | `invokespecial` | unsupported | dispatch, plan.md section 3.2 |
 | `0xb9` | `invokeinterface` | unsupported | dispatch, plan.md section 3.2 |
 | `0xba` | `invokedynamic` | unsupported | bootstrap methods, plan.md section 3.2 |
-| `0xbb` | `new` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xbf` | `athrow` | unsupported | exceptions, plan.md section 3.3 |
 | `0xc0` | `checkcast` | unsupported | objects and fields, plan.md section 3.3 |
 | `0xc1` | `instanceof` | unsupported | objects and fields, plan.md section 3.3 |
@@ -86,14 +82,15 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates and access checks. Interface methods are unsupported |
-| Exceptions of instructions that nothing catches | tested | First line of the message and exit code 1. No stack trace. `ArithmeticException` and [[support#Arrays|the ones of arrays]] |
+| Exceptions of instructions that nothing catches | tested | First line of the message and exit code 1. No stack trace. `ArithmeticException`, [[support#Arrays|the ones of arrays]] and [[support#Objects|of null objects]] |
 | Exception handlers, `athrow` | unsupported | plan.md section 3.3 |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static fields of primitive types and arrays of them | tested | Other reference types are unsupported |
+| Static and instance fields | tested | Of primitive types, arrays of them and classes in the JAR. Other types are unsupported |
 | Arrays of primitive types | tested | [[support#Arrays]] |
-| Arrays of references, objects, instance fields, strings | unsupported | plan.md section 3.3 |
-| Reference counting | tested | For arrays, which cannot form a cycle. Weak fields are unsupported: [[arc-weak-policy]] |
-| Virtual, interface and dynamic calls | unsupported | Only `println` of `System.out` |
+| Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle |
+| Arrays of objects, casts, `instanceof`, strings | unsupported | plan.md section 3.3 |
+| Reference counting | tested | Arrays and objects. Programs whose objects could form a cycle are refused. Weak fields are unsupported: [[arc-weak-policy]] |
+| Virtual, interface and dynamic calls, `invokespecial` of a method | unsupported | Only `println` of `System.out` |
 | `System.out.println` of a number | tested | `int`, `long`, `float` and `double` |
 | Any other JDK method | unsupported | |
 | Program arguments | unsupported | `main` may not use its array |

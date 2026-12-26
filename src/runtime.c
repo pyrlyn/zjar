@@ -303,14 +303,20 @@ __attribute__((noreturn, cold)) void zjar_uncaught_index(int32_t index, int32_t 
     exit(1);
 }
 
-// The type of an array. llvm_emit.zig writes these, and knows the layout of
-// the objects too.
+// The type of an array or another object. llvm_emit.zig writes these, and
+// knows the layout of the objects too.
 struct type {
     const char *name;
-    // Of an element.
+    // Of an element of an array, or of the whole object.
     size_t size;
-    // Of the arrays in it, or null if the elements are not references.
+    // Of the arrays in an array of arrays, else null.
     const struct type *component;
+    // Of the superclass. Null for an array and for java.lang.Object.
+    const struct type *super;
+    // Where the fields that the class declares hold references, in bytes from
+    // the start of the object.
+    int64_t reference_count;
+    const int32_t *references;
 };
 
 struct object {
@@ -325,9 +331,26 @@ struct array {
     int32_t length;
     _Alignas(8) char elements[];
 };
+_Static_assert(sizeof(struct object) == 16, "program.zig");
 _Static_assert(offsetof(struct object, count) == 8, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, length) == 16, "llvm_emit.zig");
 _Static_assert(offsetof(struct array, elements) == 24, "llvm_emit.zig");
+
+// Calls `with` for everything that the object holds, also for null. How deep
+// this can go is known when the program is compiled: an array has at most 255
+// dimensions, and an object never leads to one of its own class, since a
+// program where that is possible is refused.
+static void each_reference(struct object *object, void (*with)(struct object *)) {
+    if (object->type->component != NULL) {
+        struct array *array = (struct array *)object;
+        for (int32_t i = 0; i < array->length; i++) with(((struct object **)array->elements)[i]);
+    }
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        for (int64_t i = 0; i < type->reference_count; i++) {
+            with(*(struct object **)((char *)object + type->references[i]));
+        }
+    }
+}
 
 #ifdef ZJAR_REPORT_LEAKS
 // Every object that is not freed, in a ring. The links are in front of it.
@@ -356,14 +379,18 @@ static void deallocate(struct object *object) {
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
 
+// `System.out` starts with this count, and no program can take that many away.
+// It is not a real object: it has no type.
+#define constant_count (INT64_C(1) << 62)
+static bool is_constant(const struct object *object) {
+    return object->count > constant_count / 2;
+}
+
 // Sets the count of the object, and of all that it leads to, to 0.
 static void reach(struct object *object) {
-    if (object == NULL || object->count == 0) return;
+    if (object == NULL || is_constant(object) || object->count == 0) return;
     object->count = 0;
-    if (object->type->component == NULL) return;
-    // An array of arrays is never deeper than its 255 dimensions.
-    struct array *array = (struct array *)object;
-    for (int32_t i = 0; i < array->length; i++) reach(((struct object **)array->elements)[i]);
+    each_reference(object, reach);
 }
 
 // Called when `main` has returned, so only static fields can still lead to an
@@ -387,16 +414,31 @@ static void deallocate(struct object *object) {
 }
 #endif
 
-// Called when the last count is gone. What the array holds loses one each.
+void zjar_free(struct object *object);
+
+static void release(struct object *object) {
+    if (object != NULL && --object->count == 0) zjar_free(object);
+}
+
+// Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
-    if (object->type->component != NULL) {
-        struct array *array = (struct array *)object;
-        for (int32_t i = 0; i < array->length; i++) {
-            struct object *element = ((struct object **)array->elements)[i];
-            if (element != NULL && --element->count == 0) zjar_free(element);
-        }
-    }
+    each_reference(object, release);
     deallocate(object);
+}
+
+static void *allocate_or_exit(size_t size) {
+    void *memory = allocate(size);
+    if (memory != NULL) return memory;
+    start_uncaught(true);
+    fputs("java.lang.OutOfMemoryError: Java heap space\n", stderr);
+    exit(1);
+}
+
+struct object *zjar_new_object(const struct type *type) {
+    struct object *object = allocate_or_exit(type->size);
+    object->type = type;
+    object->count = 1;
+    return object;
 }
 
 static void check_size(int32_t length) {
@@ -408,12 +450,7 @@ static void check_size(int32_t length) {
 
 struct array *zjar_new_array(const struct type *type, int32_t length) {
     check_size(length);
-    struct array *array = allocate(sizeof(struct array) + (size_t)length * type->size);
-    if (array == NULL) {
-        start_uncaught(true);
-        fputs("java.lang.OutOfMemoryError: Java heap space\n", stderr);
-        exit(1);
-    }
+    struct array *array = allocate_or_exit(sizeof(struct array) + (size_t)length * type->size);
     array->object.type = type;
     array->object.count = 1;
     array->length = length;

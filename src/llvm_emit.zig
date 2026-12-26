@@ -16,9 +16,11 @@
 //! the block's terminator, so phis name that label.
 //!
 //! An object starts with a pointer to its type and its count, 8 bytes each.
-//! In an array the length follows, and the elements start at offset 24.
+//! In an array the length follows, and the elements start at offset 24. In
+//! another object the fields follow (`program.zig` lays them out).
 //! `runtime.c` has the same layout as a struct. `@zjar_t` constants are the
-//! types of arrays: `@zjar_tI2` is `int[][]`. The functions that count
+//! types of arrays: `@zjar_tI2` is `int[][]`. `@zjar_c` constants are the
+//! classes, with the index in `Ir.classes`. The functions that count
 //! and that check an access are written in LLVM IR next to the program, so
 //! that LLVM can put them into the loops that use them.
 
@@ -39,6 +41,7 @@ const object_code =
     \\
     \\declare noalias ptr @zjar_new_array(ptr, i32) nounwind
     \\declare noalias ptr @zjar_new_arrays(ptr, i32, ...) nounwind
+    \\declare noalias ptr @zjar_new_object(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare void @zjar_uncaught_null(ptr) noreturn nounwind cold
     \\declare void @zjar_uncaught_index(i32, i32) noreturn nounwind cold
@@ -80,6 +83,17 @@ const object_code =
     \\  %at = getelementptr i8, ptr %array, i64 16
     \\  %length = load i32, ptr %at
     \\  ret i32 %length
+    \\throw:
+    \\  call void @zjar_uncaught_null(ptr %message)
+    \\  unreachable
+    \\}
+    \\
+    \\define internal ptr @zjar_field(ptr %object, i64 %offset, ptr %message) {
+    \\  %null = icmp eq ptr %object, null
+    \\  br i1 %null, label %throw, label %some
+    \\some:
+    \\  %at = getelementptr i8, ptr %object, i64 %offset
+    \\  ret ptr %at
     \\throw:
     \\  call void @zjar_uncaught_null(ptr %message)
     \\  unreachable
@@ -140,9 +154,21 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll("]\n\n");
 }
 
-/// The types of the arrays that the program makes and of those in them: the
-/// name, the size of an element and the type of an element that is an array.
+/// In a format string.
+const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr }}";
+
+/// The types of the objects that the program makes, as `struct type` in
+/// runtime.c, and those that they lead to.
 fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    for (ir.classes, 0..) |class, i| {
+        try w.print("@zjar_cn{d} = private constant [{d} x i8] ", .{ i, class.name.len + 1 });
+        try writeText(w, class.name);
+        try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, class.references.len });
+        for (class.references, 0..) |offset, n| try w.print("{s}i32 {d}", .{ if (n == 0) "" else ", ", offset });
+        try w.print("]\n@zjar_c{d} = internal constant " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, i, class.size });
+        if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
+        try w.print(", i64 {d}, ptr @zjar_cr{d} }}\n", .{ class.references.len, i });
+    }
     for (std.enums.values(bytecode.Elem)) |elem| {
         if (elem == .ref) continue;
         const letter = elem.arrayName()[1];
@@ -155,12 +181,13 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         for (1..most + 1) |dimensions| {
             try w.print("@zjar_n{c}{d} = private constant [{d} x i8] c\"{t}", .{ letter, dimensions, @tagName(elem).len + 2 * dimensions + 1, elem });
             for (0..dimensions) |_| try w.writeAll("[]");
-            try w.print("\\00\"\n@zjar_t{c}{d} = internal constant {{ ptr, i64, ptr }} {{ ptr @zjar_n{c}{d}, ", .{ letter, dimensions, letter, dimensions });
+            try w.print("\\00\"\n@zjar_t{c}{d} = internal constant " ++ type_ty ++ " {{ ptr @zjar_n{c}{d}, ", .{ letter, dimensions, letter, dimensions });
             if (dimensions == 1) {
-                try w.print("i64 {d}, ptr null }}\n", .{layout(elem).size});
+                try w.print("i64 {d}, ptr null", .{elem.size()});
             } else {
-                try w.print("i64 {d}, ptr @zjar_t{c}{d} }}\n", .{ layout(.ref).size, letter, dimensions - 1 });
+                try w.print("i64 {d}, ptr @zjar_t{c}{d}", .{ bytecode.Elem.size(.ref), letter, dimensions - 1 });
             }
+            try w.writeAll(", ptr null, i64 0, ptr null }\n");
         }
     }
     try w.writeAll("\n");
@@ -195,18 +222,16 @@ fn tyName(ty: ?bytecode.Prim) []const u8 {
 
 const Layout = struct {
     ty: []const u8,
-    size: u8,
     /// How an element narrower than an int becomes one.
     widen: ?[]const u8 = null,
 };
 
 fn layout(elem: bytecode.Elem) Layout {
     return switch (elem) {
-        .boolean, .byte => .{ .ty = "i8", .size = 1, .widen = "sext" },
-        .char => .{ .ty = "i16", .size = 2, .widen = "zext" },
-        .short => .{ .ty = "i16", .size = 2, .widen = "sext" },
-        .int, .float, .long, .double => .{ .ty = tyName(elem.prim()), .size = @as(u8, 4) * elem.prim().slots() },
-        .ref => .{ .ty = "ptr", .size = 8 },
+        .boolean, .byte => .{ .ty = "i8", .widen = "sext" },
+        .char => .{ .ty = "i16", .widen = "zext" },
+        .short => .{ .ty = "i16", .widen = "sext" },
+        else => .{ .ty = tyName(elem.prim()) },
     };
 }
 
@@ -351,25 +376,22 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
                 try writeVal(w, f, a.array);
                 try w.print(", ptr @zjar_m{d}_{d})\n", .{ index, a.message });
             },
+            .new_object => |n| try w.print("  %v{d} = call ptr @zjar_new_object(ptr @zjar_c{d})\n", .{ n.dst, n.class }),
             .array_load => |a| {
-                const l = layout(a.elem);
                 try emitElement(w, f, index, a);
-                try w.print("  %v{d}{s} = load {s}, ptr %e{d}\n", .{ a.dst, if (l.widen == null) "" else ".narrow", l.ty, a.message });
-                if (l.widen) |widen| try w.print("  %v{d} = {s} {s} %v{d}.narrow to i32\n", .{ a.dst, widen, l.ty, a.dst });
+                try emitLoad(w, a);
+            },
+            .field_load => |a| {
+                try emitField(w, f, index, a);
+                try emitLoad(w, a);
             },
             .array_store => |a| {
-                const l = layout(a.elem);
                 try emitElement(w, f, index, a);
-                if (a.old) |old| try w.print("  %v{d} = load {s}, ptr %e{d}\n", .{ old, l.ty, a.message });
-                if (l.widen != null) {
-                    try w.print("  %e{d}.narrow = trunc i32 ", .{a.message});
-                    try writeVal(w, f, a.arg);
-                    try w.print(" to {s}\n  store {s} %e{d}.narrow", .{ l.ty, l.ty, a.message });
-                } else {
-                    try w.print("  store {s} ", .{l.ty});
-                    try writeVal(w, f, a.arg);
-                }
-                try w.print(", ptr %e{d}\n", .{a.message});
+                try emitStore(w, f, a);
+            },
+            .field_store => |a| {
+                try emitField(w, f, index, a);
+                try emitStore(w, f, a);
             },
             .println => |p| {
                 try w.print("  call void @zjar_println_{s}({s} ", .{ @tagName(p.ty), tyName(p.ty) });
@@ -410,13 +432,19 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, f: lower.Func)
     if (hasDivision(f)) try w.writeAll("div0:\n  call void @zjar_uncaught_div_by_zero()\n  unreachable\n");
     try w.writeAll("}\n\n");
     for (f.messages, 0..) |text, i| {
-        try w.print("@zjar_m{d}_{d} = private constant [{d} x i8] c\"", .{ index, i, text.len + 1 });
-        for (text) |c| switch (c) {
-            ' ', '!', '#'...'[', ']'...'~' => try w.writeByte(c),
-            else => try w.print("\\{X:0>2}", .{c}),
-        };
-        try w.writeAll("\\00\"\n");
+        try w.print("@zjar_m{d}_{d} = private constant [{d} x i8] ", .{ index, i, text.len + 1 });
+        try writeText(w, text);
     }
+}
+
+/// A constant with these bytes and a 0, and the end of the line.
+fn writeText(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
+    try w.writeAll("c\"");
+    for (text) |c| switch (c) {
+        ' ', '!', '#'...'[', ']'...'~' => try w.writeByte(c),
+        else => try w.print("\\{X:0>2}", .{c}),
+    };
+    try w.writeAll("\\00\"\n");
 }
 
 fn emitCount(w: *std.Io.Writer, f: lower.Func, what: []const u8, v: lower.Value) std.Io.Writer.Error!void {
@@ -431,7 +459,35 @@ fn emitElement(w: *std.Io.Writer, f: lower.Func, index: usize, access: anytype) 
     try writeVal(w, f, access.array);
     try w.writeAll(", i32 ");
     try writeVal(w, f, access.index);
-    try w.print(", i64 {d}, ptr @zjar_m{d}_{d})\n", .{ layout(access.elem).size, index, access.message });
+    try w.print(", i64 {d}, ptr @zjar_m{d}_{d})\n", .{ access.elem.size(), index, access.message });
+}
+
+/// The same for a field.
+fn emitField(w: *std.Io.Writer, f: lower.Func, index: usize, access: anytype) std.Io.Writer.Error!void {
+    try w.print("  %e{d} = call ptr @zjar_field(ptr ", .{access.message});
+    try writeVal(w, f, access.object);
+    try w.print(", i64 {d}, ptr @zjar_m{d}_{d})\n", .{ access.offset, index, access.message });
+}
+
+/// Reads what is at `%eN`.
+fn emitLoad(w: *std.Io.Writer, a: anytype) std.Io.Writer.Error!void {
+    const l = layout(a.elem);
+    try w.print("  %v{d}{s} = load {s}, ptr %e{d}\n", .{ a.dst, if (l.widen == null) "" else ".narrow", l.ty, a.message });
+    if (l.widen) |widen| try w.print("  %v{d} = {s} {s} %v{d}.narrow to i32\n", .{ a.dst, widen, l.ty, a.dst });
+}
+
+fn emitStore(w: *std.Io.Writer, f: lower.Func, a: anytype) std.Io.Writer.Error!void {
+    const l = layout(a.elem);
+    if (a.old) |old| try w.print("  %v{d} = load {s}, ptr %e{d}\n", .{ old, l.ty, a.message });
+    if (l.widen != null) {
+        try w.print("  %e{d}.narrow = trunc i32 ", .{a.message});
+        try writeVal(w, f, a.arg);
+        try w.print(" to {s}\n  store {s} %e{d}.narrow", .{ l.ty, l.ty, a.message });
+    } else {
+        try w.print("  store {s} ", .{l.ty});
+        try writeVal(w, f, a.arg);
+    }
+    try w.print(", ptr %e{d}\n", .{a.message});
 }
 
 fn emitDivision(w: *std.Io.Writer, f: lower.Func, dst: lower.Value, rem: bool, ty: []const u8, lhs: lower.Value, rhs: lower.Value) std.Io.Writer.Error!void {

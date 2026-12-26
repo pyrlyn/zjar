@@ -9,11 +9,10 @@
 //! refuses exception handlers: a zero divisor always ends the program with
 //! an uncaught `ArithmeticException` (plan.md section 12).
 //!
-//! `getstatic` and `putstatic` are supported for fields of primitive types and
-//! arrays of them.
-//! The other `getstatic` and every `invokevirtual` in the subset belong to
-//! `System.out.println`. Any other use is refused by the verifier, not by
-//! this table.
+//! The instructions for fields are supported for fields of primitive types,
+//! arrays of them, `Object` and classes of the JAR. The other `getstatic` and
+//! every `invokevirtual` in the subset belong to `System.out.println`. Any
+//! other use is refused by the verifier, not by this table.
 
 const Form = enum {
     /// Not an instruction. Includes the reserved debugger and implementation-defined bytes.
@@ -106,7 +105,9 @@ const supported = blk: {
         0xa7, 0xc8, // goto goto_w
         0xaa, 0xab, // tableswitch lookupswitch
         0xac, 0xad, 0xae, 0xaf, 0xb1, // ireturn lreturn freturn dreturn return
-        0xb2, 0xb3, // getstatic, putstatic
+        0xb2, 0xb3, 0xb4, 0xb5, // getstatic putstatic getfield putfield
+        0xb7, // invokespecial, only of constructors
+        0xbb, // new, of a class in this JAR or Object
         0xb6, // invokevirtual, only PrintStream.println of int, long, float or double
         0xb8, // invokestatic of a subset descriptor in this JAR
     };
@@ -372,7 +373,8 @@ test "opcode table classifies every byte" {
     try t.expect(describe(0x73).supported); // drem
     try t.expect(describe(0x6e).supported); // fdiv
     try t.expect(describe(0x72).supported); // frem
-    try t.expect(!describe(0xbb).supported); // new
+    try t.expect(describe(0xbb).supported); // new
+    try t.expect(!describe(0xbf).supported); // athrow
     try t.expectEqualStrings("idiv", describe(0x6c).name);
     try t.expectEqualStrings("unknown", describe(0xca).name);
 }

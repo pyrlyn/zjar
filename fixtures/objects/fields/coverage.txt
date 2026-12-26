@@ -1,0 +1,5 @@
+Main.flag:(Lcom/example/Main$Base;Z)Z * putfield getfield
+Main.large:(Lcom/example/Main$Base;J)J * putfield getfield
+Main.exact:(Lcom/example/Main$Base;D)D * putfield getfield
+Main.numbers:(Lcom/example/Main$Base;[I)[I * putfield getfield
+Main.pair:()I new invokespecial putfield getfield
