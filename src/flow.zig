@@ -335,7 +335,10 @@ const Following = struct {
         const m = &f.in.methods[callee];
         if (m.insts.len == 0) {
             if (m.native) |native| if (native.symbol) |symbol| {
-                if (std.mem.eql(u8, symbol, library.clone_symbol)) return f.edge(args[0].?, to.?, null);
+                // The copy of an array counts as the array itself.
+                for ([_][]const u8{ library.clone_symbol, library.range_symbol }) |copies| {
+                    if (std.mem.eql(u8, symbol, copies)) return f.edge(args[0].?, to.?, null);
+                }
                 if (std.mem.eql(u8, symbol, library.copy_symbol)) {
                     const between = try f.node();
                     try f.use(args[0].?, .{ .load = between });
@@ -790,8 +793,10 @@ test "objects get into arrays" {
     const copy: T.Code = .{ .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .native = .{ .symbol = library.copy_symbol } };
     const copied = [_]T.Op{ zero, array, T.set(0), zero, array, T.set(1), T.load(0), zero, T.new("B"), T.into, T.load(0), zero, T.load(1), zero, zero, T.call(.static, 1, copy.descriptor), .ret };
     try expect("array0.1 B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy });
-    const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = library.clone_symbol } };
-    try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
+    for ([_][]const u8{ library.clone_symbol, library.range_symbol }) |symbol| {
+        const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = symbol } };
+        try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
+    }
     // Only the arrays that the late instructions store in.
     try T.expectWith("array0.1 late B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 9 }});
     try T.expectWith("array0.1 B0.8, array0.4 late B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 15 }});

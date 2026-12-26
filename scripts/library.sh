@@ -1,0 +1,28 @@
+#!/bin/sh
+# Compiles the Java sources of the library in library/ to src/library.jar, which `zig build` puts
+# into zjar. With --check, fails when the committed JAR is not exactly what the sources produce.
+# The pinned Java of mise.toml gives the same bytes on every computer. Both compare the classes
+# with those of that Java (LibraryApi.java).
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+jar="$root/src/library.jar"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cd "$root"
+find library -name '*.java' | LC_ALL=C sort >"$work/sources"
+# The names of variables are in the messages of a NullPointerException.
+javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"
+cd "$work/classes"
+find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
+jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
+java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar"
+
+if [ "${1:-}" = "--check" ]; then
+    cmp "$work/library.jar" "$jar" || {
+        echo "library: src/library.jar is out of date; run: mise run library:gen" >&2
+        exit 1
+    }
+else
+    cp "$work/library.jar" "$jar"
+fi

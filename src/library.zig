@@ -137,6 +137,7 @@ const four: []const Constructor = &.{ .nothing, .message, .message_and_cause, .c
 pub const clone_array = "-clone";
 /// Of the methods of the runtime that move references from one array to another.
 pub const clone_symbol = "zjar_clone_array";
+pub const range_symbol = "zjar_copy_range";
 pub const copy_symbol = "zjar_array_copy";
 
 const object_methods = [_]Method{

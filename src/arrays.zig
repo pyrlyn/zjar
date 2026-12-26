@@ -178,7 +178,7 @@ fn primitive(comptime of: u8) []const Method {
 }
 
 /// With these arguments, the call also tells whether the start is wrong.
-const copy_range: Native = .{ .symbol = "zjar_copy_range", .fails = .{ .check = "zjar_has_no_start", .throw = "copy_start" } };
+const copy_range: Native = .{ .symbol = library.range_symbol, .fails = .{ .check = "zjar_has_no_start", .throw = "copy_start" } };
 
 fn setAll(comptime A: []const u8, comptime of: []const u8, comptime name: []const u8, comptime descriptor: []const u8, comptime store: u8) [3]Method {
     const start = [_]Op{ a(1), required, pop } ++ need(a(0), "Cannot read the array length because \"array\" is null") ++ [_]Op{ a(1), iconst_0, static("-set", "(" ++ A ++ "L" ++ of ++ ";I)V"), @"return" };

@@ -30,6 +30,14 @@ run = "zig build test --fuzz=15000"
 description = "All tests"
 depends = ["test:unit", "test:fixtures"]
 
+[tasks."library:gen"]
+description = "Compile the Java sources in library/ to src/library.jar"
+run = "scripts/library.sh"
+
+[tasks."library:check"]
+description = "Fail if src/library.jar is not what the sources in library/ produce"
+run = "scripts/library.sh --check"
+
 [tasks."ci:gen"]
 description = "Regenerate .github/workflows/ci.yml and ci-command.yml from ci/ci.cue"
 run = "scripts/ci-gen.sh"

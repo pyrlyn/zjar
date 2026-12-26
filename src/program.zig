@@ -844,6 +844,17 @@ fn isPlatform(name: []const u8) bool {
     return modules.isPlatformPackage(modules.packageOf(name));
 }
 
+/// Adds the classes of the library that are written in Java. `scripts/library.sh`
+/// makes the JAR from the sources in `library`.
+fn addJava(gpa: Allocator, arena: Allocator, classes: *std.ArrayList(Loaded)) !void {
+    var archive = try zip.open(gpa, @embedFile("library.jar"), .{}, null);
+    defer archive.deinit(gpa);
+    for (archive.entries) |*e| {
+        var diag: classfile.Diagnostic = .{};
+        try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try classfile.parse(arena, try archive.read(arena, e), &diag) });
+    }
+}
+
 /// A sealed package may have classes in one file only.
 fn checkSealed(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: []const Loaded, diag: *Diag) !void {
     for (path.elements) |*e| {
@@ -911,6 +922,7 @@ fn loadInner(
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
     for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
+    try addJava(gpa, arena, &classes);
     for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
         var class = classes.items[i];
         class.cf = cf;
