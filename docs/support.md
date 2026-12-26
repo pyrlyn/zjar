@@ -358,7 +358,7 @@ These codes apply to the `zjar` command. The generated executable has its own ex
 | Code | Meaning | Examples |
 | --- | --- | --- |
 | `0` | Success | Help, version, a completed build or an inspection report, including one with notes |
-| `1` | Invalid command line or I/O failure | Unknown option, invalid `--main-class` syntax, unreadable JAR or unwritable destination |
+| `1` | Invalid command line or I/O failure | Unknown option, invalid `--main-class` syntax, unreadable JAR, unwritable destination or an output that would replace the JAR |
 | `2` | Malformed input or invalid entry point | Damaged ZIP, malformed class, missing `Main-Class` without an override, missing class or unusable `main` |
 | `3` | Input outside the supported subset | Incompatible class-file version, preview features, unsupported bytecode or archive limits exceeded |
 | `4` | Toolchain or linker failure | Missing Zig, compiler failure, linker timeout or invalid Mach-O output |
