@@ -352,7 +352,7 @@ static void put_name(const char *name) {
 
 // Whether the class comes with Java and not from the JAR.
 static bool is_builtin(const char *name) {
-    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0;
+    if (name[0] != '[') return strcmp(name, "java/lang/Object") == 0 || strcmp(name, "java/io/PrintStream") == 0;
     while (*name == '[') name++;
     return *name != 'L' || strcmp(name, "Ljava/lang/Object;") == 0;
 }
@@ -432,9 +432,16 @@ static void deallocate(struct object *object) {
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
 
+// `System.out` starts with this count, and no program can take that many away.
+// It is not made with `allocate`.
+#define constant_count (INT64_C(1) << 62)
+static bool is_constant(const struct object *object) {
+    return object->count > constant_count / 2;
+}
+
 // Sets the count of the object, and of all that it leads to, to 0.
 static void reach(struct object *object) {
-    if (object == NULL || object->count == 0) return;
+    if (object == NULL || is_constant(object) || object->count == 0) return;
     object->count = 0;
     each_reference(object, reach);
 }
