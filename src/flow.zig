@@ -104,7 +104,7 @@ const Context = union(enum) {
     /// Static code that no object calls.
     none,
     object: usize,
-    /// A static method of the library: where the program calls it.
+    /// A static method of the library: where it is called.
     site: usize,
 };
 
@@ -123,8 +123,9 @@ const Following = struct {
     objects: std.ArrayList(Object) = .empty,
     object_at: std.AutoHashMapUnmanaged(struct { Origin, Parent }, usize) = .empty,
     /// Where the program calls a static method of the library or makes an
-    /// object, each with what the program runs for there.
-    sites: std.AutoArrayHashMapUnmanaged(struct { Origin, ?Origin }, void) = .empty,
+    /// object, each with what the program runs for there. And where the library
+    /// calls a method that only passes its arguments on.
+    sites: std.AutoArrayHashMapUnmanaged(struct { Origin, Parent }, void) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
     /// Of each object: the site that it stems from, and the node of its elements.
     stems: std.ArrayList(?usize) = .empty,
@@ -521,10 +522,13 @@ const Following = struct {
     }
 
     /// What a static method runs for that the instruction calls. Only those are
-    /// told apart by their calls that can return an object with others.
+    /// told apart by their calls that can return an object with others. Of those
+    /// that the library calls, only the ones that make none.
     fn contextOf(f: *Following, key: struct { usize, Context }, i: usize, call: bytecode.Call) Error!Context {
         const world = f.in.world;
-        if (!f.precise or f.inLibrary(key[0]) or !f.inLibrary(call.target.method)) return key[1];
+        if (!f.precise or !f.inLibrary(call.target.method)) return key[1];
+        const inner = f.inLibrary(key[0]);
+        if (inner and !try f.passes(call.target.method)) return key[1];
         const returned = bytecode.resultDescriptor(call.descriptor);
         switch (returned[0]) {
             '[' => if (bytecode.leafClass(returned) == null) return key[1],
@@ -537,11 +541,26 @@ const Following = struct {
             },
             else => return key[1],
         }
-        return .{ .site = try f.siteOf(key, i) };
+        if (!inner) return .{ .site = try f.siteOf(key, i) };
+        return .{ .site = (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, f.parentOf(key[1]) })).index };
     }
 
+    /// Where the program does something. A site does not count for the next one,
+    /// or there would be no end of them.
     fn siteOf(f: *Following, key: struct { usize, Context }, i: usize) Error!usize {
-        return (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, f.parentOf(key[1]).origin })).index;
+        return (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, .{ .origin = f.parentOf(key[1]).origin } })).index;
+    }
+
+    /// Whether a method calls none but the constructors of exceptions, and so
+    /// makes nothing that is told apart, like `Objects.requireNonNull`.
+    fn passes(f: *Following, of: usize) !bool {
+        for (f.in.methods[of].insts) |*in| switch (in.op) {
+            .new_array => return false,
+            .new_object => |new| if (try f.leads(.{ .name = new.class_name, .class = f.in.world.find(new.class_name).? })) return false,
+            .call => |call| if (call.how != .constructor) return false,
+            else => {},
+        };
+        return true;
     }
 
     fn inLibrary(f: *const Following, of: usize) bool {
@@ -864,6 +883,11 @@ test "objects of the library are told apart by the calls" {
     const held: T.Code = .{ .class = 0, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.new("A"), T.load(1), T.put, .ret } };
     const both = [_]T.Op{ T.new("A"), T.new("B"), T.call(.special, 1, outer.descriptor), T.new("A"), T.new("C"), T.call(.special, 1, outer.descriptor), .ret };
     try expect("A2.0 C0.4, A2.0 B0.1", &.{ .{ .ops = &both }, outer, held });
+    // Two calls in the library, for one object, of a method that only passes on.
+    const pass: T.Code = .{ .class = 0, .descriptor = "(LA;)LA;", .ops = &.{ T.load(0), .{ .ret_value = .ref } } };
+    const twice_passed: T.Code = .{ .class = 0, .descriptor = "(LA;LA;)V", .receiver = true, .ops = &.{ T.load(0), T.load(1), T.call(.static, 2, pass.descriptor), T.put, T.load(2), T.call(.static, 2, pass.descriptor), T.pop, .ret } };
+    const passed = [_]T.Op{ T.new("A"), T.new("B"), T.new("C"), T.call(.special, 1, twice_passed.descriptor), .ret };
+    try expect("A0.0 B0.1", &.{ .{ .ops = &passed }, twice_passed, pass });
     const texts = [_]T.Op{ T.new("B"), T.call(.static, 1, text.descriptor), T.pop, T.new("C"), T.call(.static, 1, text.descriptor), T.pop, .ret };
     try expect("A1.0 B0.0 C0.3", &.{ .{ .ops = &texts }, text });
 }
