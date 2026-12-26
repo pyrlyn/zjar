@@ -104,11 +104,6 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
 ([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
 
-### random.zig
-
-[src/random.zig](../src/random.zig) has the entries of `library.zig` for `java/util/Random` and `RandomGenerator`
-([[support#Random numbers]]). It depends on `classfile.zig`, `library.zig`, `arrays.zig` and `streams.zig`.
-
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write

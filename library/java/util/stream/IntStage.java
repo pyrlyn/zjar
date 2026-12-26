@@ -690,12 +690,25 @@ class IntStage extends Stage<Integer, IntStream> implements IntStream {
         }
     }
 
-    static final class Generated extends Spliterators.AbstractIntSpliterator {
+    static final class Generated implements Spliterator.OfInt {
         private final IntSupplier supplier;
+        private long estimate;
 
-        Generated(IntSupplier supplier) {
-            super(Long.MAX_VALUE, IMMUTABLE);
+        Generated(IntSupplier supplier, long estimate) {
             this.supplier = supplier;
+            this.estimate = estimate;
+        }
+
+        public long estimateSize() {
+            return estimate;
+        }
+
+        public int characteristics() {
+            return IMMUTABLE;
+        }
+
+        public Spliterator.OfInt trySplit() {
+            return estimate == 0 ? null : new Generated(supplier, estimate >>>= 1);
         }
 
         public boolean tryAdvance(IntConsumer action) {

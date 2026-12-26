@@ -17,7 +17,6 @@ const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
-const random = @import("random.zig");
 const traces = @import("traces.zig");
 const writers = @import("writers.zig");
 const formatter = @import("formatter.zig");
@@ -1919,7 +1918,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries ++ random.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{

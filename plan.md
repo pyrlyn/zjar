@@ -104,7 +104,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - [Boxing](docs/support.md#wrapper-classes) is done with `Number` and the eight wrapper classes, their caches and what reads and writes numbers (`fixtures/boxes`).
 - [Classes and cases of characters](docs/support.md#characters) are done for `Character` and `String` (`fixtures/library/characters`, `fixtures/strings/cases`), with tables made from Java 17. [Code points](docs/support.md#code-points) of strings, builders and arrays are done too (`fixtures/strings/code-points`). Locales with cases of their own are not there yet.
 - [`Math`, `StrictMath` and `Objects`](docs/support.md#math-and-objects) are done (`fixtures/library`), with the results of fdlibm for `sin`, `exp`, `pow` and the like.
-- [`Random` and `RandomGenerator`](docs/support.md#random-numbers) are done with the numbers of Java for each seed (`fixtures/library/random*`), except streams of numbers and what `RandomGenerator` calls Gaussian and exponential.
+- [`Random` and `RandomGenerator`](docs/support.md#random-numbers) are done with the numbers of Java for each seed (`fixtures/library/random*`), except what `RandomGenerator` calls Gaussian and exponential.
 - [Regular expressions](docs/support.md#patterns) are done with `java/util/regex` and the methods of `String` (`fixtures/strings/patterns`, `fixtures/library/regex-*`). `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are open.
 - [`System.exit`, the two clocks and three small methods](docs/support.md#system) are done (`fixtures/library/system`, `fixtures/exceptions/exit*`).
 - [`Arrays` and `System.arraycopy`](docs/support.md#methods-for-arrays) are done (`fixtures/library/arrays` and `array-*`), except what needs a class that is known only when the program runs.
@@ -137,7 +137,7 @@ Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) a
 
 [`ArrayList`](docs/support.md#collections) is done (`fixtures/collections`) with its iterators and sublists, and with `Iterable`, `Collection`, `List`, `AbstractCollection` and `AbstractList` for classes of the program. So are `List.of`, `List.copyOf` and `Arrays.asList`. `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Set.of` and `Map.of` are done too: their entries are linked by numbers and not by references. So are `ArrayDeque`, `LinkedList`, `PriorityQueue`, `TreeMap`, `TreeSet`, `EnumMap`, `EnumSet`, `Vector`, `Stack`, `BitSet`, `Hashtable`, `Properties`, `IdentityHashMap` and `ConcurrentHashMap`, and `Collections` without its synchronized and checked views. None of them needs a declaration of its own. `Optional`, `StringJoiner` and `StringTokenizer` are written in the same way.
 
-[`java/util/stream`](docs/support.md#streams) is done (`fixtures/streams`) with the collectors and spliterators, in one thread. The streams of `Random` are open.
+[`java/util/stream`](docs/support.md#streams) is done (`fixtures/streams`) with the collectors and spliterators, in one thread.
 
 [`java/math`](docs/support.md#big-numbers) is done (`fixtures/library/big-integer`, `big-decimal` and `format-big`), written for Zjar like the collections.
 

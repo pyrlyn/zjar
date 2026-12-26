@@ -153,7 +153,7 @@ public interface Stream<T> extends BaseStream<T, Stream<T>> {
 
     static <T> Stream<T> generate(Supplier<? extends T> s) {
         Objects.requireNonNull(s);
-        return StreamSupport.stream(new RefStage.Generated<>(s), false);
+        return StreamSupport.stream(new RefStage.Generated<>(s, Long.MAX_VALUE), false);
     }
 
     @SuppressWarnings("unchecked")

@@ -132,7 +132,7 @@ public interface IntStream extends BaseStream<Integer, IntStream> {
 
     static IntStream generate(IntSupplier s) {
         Objects.requireNonNull(s);
-        return StreamSupport.intStream(new IntStage.Generated(s), false);
+        return StreamSupport.intStream(new IntStage.Generated(s, Long.MAX_VALUE), false);
     }
 
     static IntStream range(int startInclusive, int endExclusive) {

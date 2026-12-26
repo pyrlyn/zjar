@@ -659,13 +659,14 @@ The tests are the fixtures in [fixtures/library](../fixtures/library/) and the r
 
 `java/util/random/RandomGenerator` is the interface with the methods for bounds and ranges. A class or a lambda that gives `nextLong` gets the others from it.
 
+`ints`, `longs` and `doubles` of both give [streams](#streams) of numbers. Those of a `Random` have the spliterators of Java and do not call the methods for ranges that a subclass overrides, as in Java.
+
 These are refused:
 
-- `ints`, `longs` and `doubles`.
 - `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
 - `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
 
-The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java), [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java) and [`library/random-streams`](../fixtures/library/random-streams/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
 ### Big numbers
 
@@ -754,7 +755,7 @@ These things differ from Java:
 
 A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
 
-The streams of `Pattern` and `Matcher` are there. Those of `Random` are refused.
+The streams of `Pattern`, `Matcher` and `Random` are there too.
 
 The tests are the fixtures in [fixtures/streams](../fixtures/streams/).
 

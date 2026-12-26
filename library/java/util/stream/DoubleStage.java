@@ -657,12 +657,25 @@ class DoubleStage extends Stage<Double, DoubleStream> implements DoubleStream {
         }
     }
 
-    static final class Generated extends Spliterators.AbstractDoubleSpliterator {
+    static final class Generated implements Spliterator.OfDouble {
         private final DoubleSupplier supplier;
+        private long estimate;
 
-        Generated(DoubleSupplier supplier) {
-            super(Long.MAX_VALUE, IMMUTABLE);
+        Generated(DoubleSupplier supplier, long estimate) {
             this.supplier = supplier;
+            this.estimate = estimate;
+        }
+
+        public long estimateSize() {
+            return estimate;
+        }
+
+        public int characteristics() {
+            return IMMUTABLE;
+        }
+
+        public Spliterator.OfDouble trySplit() {
+            return estimate == 0 ? null : new Generated(supplier, estimate >>>= 1);
         }
 
         public boolean tryAdvance(DoubleConsumer action) {

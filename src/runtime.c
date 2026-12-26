@@ -3201,23 +3201,6 @@ SEARCH(zjar_search_long, int64_t, long_at, order)
 SEARCH(zjar_search_float, float, float_at, compare_doubles)
 SEARCH(zjar_search_double, double, double_at, compare_doubles)
 
-// The generator of `java.util.Random`, as its documentation says it.
-enum : int64_t { random_mask = (INT64_C(1) << 48) - 1 };
-
-int64_t zjar_random_first(int64_t seed) {
-    return (seed ^ INT64_C(0x5DEECE66D)) & random_mask;
-}
-
-int64_t zjar_random_step(int64_t seed) {
-    return (int64_t)((uint64_t)seed * UINT64_C(0x5DEECE66D) + 0xB) & random_mask;
-}
-
-int64_t zjar_random_seed(void) {
-    int64_t seed;
-    arc4random_buf(&seed, sizeof seed);
-    return seed;
-}
-
 // Objects that are left are no leaks: the program can still use them.
 void zjar_exit(int32_t status) {
     exit(status);
