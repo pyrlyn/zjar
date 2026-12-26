@@ -240,10 +240,6 @@ const type_size = 72;
 /// The types of the objects that the program makes, as `struct type` in
 /// runtime.c, and those that they lead to.
 fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    // Casts see it in an `Object`. It is of no class of the JAR.
-    try w.writeAll("@zjar_on = private constant [20 x i8] c\"java/io/PrintStream\\00\"\n");
-    try w.print("@zjar_ot = private constant {{ ptr, [{d} x i8] }} {{ ptr @zjar_on, [{d} x i8] zeroinitializer }}, align 8\n", .{ type_size - 8, type_size - 8 });
-    try w.writeAll("@zjar_out = internal global { ptr, i64 } { ptr @zjar_ot, i64 4611686018427387904 }\n");
     for (ir.classes, 0..) |class, i| {
         try w.print("@zjar_cn{d} = private constant [{d} x i8] ", .{ i, class.name.len + 1 });
         try writeText(w, class.name);
