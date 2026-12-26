@@ -39,7 +39,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Class files | Version 61.0 (Java 17), every class in the JAR | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited, that does not use its array | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, static interface methods, library methods, native methods |
+| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | `System.out.println` of an `int`, `long`, `float` or `double` | Every other method of `System.out`, also `println(char)`, `println(boolean)` and `println(String)` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -215,7 +215,10 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb3` | `putstatic` | see [Static fields and initialization](#static-fields-and-initialization) |
 | `0xb4` | `getfield` | see [Objects](#objects) |
 | `0xb5` | `putfield` | see [Objects](#objects) |
-| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private and superclass methods](#method-calls) |
+| `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
+| `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
+| `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
+| `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
 | `0x01` | `aconst_null` | |
 | `0x19` | `aload` | not of the argument of `main` |
@@ -295,12 +298,12 @@ The tests are [the static fixtures](../fixtures/statics/) and two of the [failin
 
 ### Arrays
 
-Arrays of the eight primitive types work, with up to 255 dimensions: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of objects is refused (`UnsupportedType`), as `new Object[1]` and `new String[1][2]`, and so are the methods of an array, as `clone()`, and casts.
+Arrays of the eight primitive types work, with up to 255 dimensions: in locals, arguments, results and static fields, with `null`, `==` and `!=`. An array of objects is refused (`UnsupportedType`), as `new Object[1]` and `new String[1][2]`, and so are the methods of an array, as `clone()`.
 
 - `newarray` fills the array with zeros and `anewarray` with null. A negative size throws `NegativeArraySizeException`. `multianewarray` checks all of its sizes before it makes an array, so `new int[0][-1]` throws too.
 - A load, a store and `arraylength` check for null first, then the index (JVMS 6.5). They throw `NullPointerException` and `ArrayIndexOutOfBoundsException`.
 - A store keeps the low bits that fit the element, for a `boolean` the lowest bit. A load extends them again, for a `char` with zeros and for the others with the sign.
-- A store of an array into an array of arrays needs a value that has the type of the elements when it is compiled. Java checks the others when they run and may throw `ArrayStoreException`; here they are refused (`UnsupportedType aastore`). They need an `Object[]` or a cast in the source.
+- A store of an array into an array of arrays needs a value that has the type of the elements when it is compiled. Java checks the others when they run and may throw `ArrayStoreException`; here they are refused (`UnsupportedType aastore`). `javac` writes a cast in such places, so only other compilers reach this.
 - Where a frame calls two different array types an `Object`, the reference can still be stored and compared.
 
 No compiled code can catch these exceptions, as [with a division](#division): the native program prints the first line of the JVM's report on stderr and exits with status 1. A `NullPointerException` has the message of Java 17, which names what was null:
@@ -311,7 +314,7 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself. It is refused, like every array of objects. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked int[], count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array holds only arrays with one dimension less, so no cycle can form and nothing has to be declared weak ([[arc-weak-policy]]). An `Object[]` could hold itself. It is refused, like every array of objects. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
@@ -330,7 +333,7 @@ The tests are [the array fixtures](../fixtures/arrays/), the array programs amon
 These are refused:
 
 - Some [method calls](#method-calls), see there.
-- `checkcast` and `instanceof` (`UnsupportedOpcode`), and objects of JDK classes. `javac` writes a call of `Objects.requireNonNull` for `outer.new Inner()` and for a constant instance field, so these are refused too (`UnresolvedMethod`).
+- Objects of JDK classes. `javac` writes a call of `Objects.requireNonNull` for `outer.new Inner()` and for a constant instance field, so these are refused too (`UnresolvedMethod`).
 - A value that is not known to implement an interface, where one is needed. The JVM's verifier accepts any object there and checks it later or not at all; here it is `UnsupportedType`.
 - A reachable class whose objects could form a cycle, see below.
 
@@ -346,26 +349,46 @@ This refuses lists and trees, whether or not they ever form a cycle, and most us
 
 ### Method calls
 
-`invokevirtual` calls the methods of the classes in the JAR, and `invokespecial` their private methods and those of a superclass.
+`invokevirtual` and `invokeinterface` call the methods of the classes and interfaces in the JAR, and `invokespecial` their private methods and those of a superclass or an interface.
 
-- The method is looked up in the named class and its superclasses, and its access is checked (JVMS 5.4.3.3, 5.4.4). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
+- The method is looked up in the named class and its superclasses, then in their interfaces, and its access is checked (JVMS 5.4.3.3, 5.4.3.4, 5.4.4). An instruction that names an interface where the constant says class, or the other way round, is malformed input (`BadMethodRef`). A `protected` method of a superclass in another package needs an object of the calling class (JVMS 4.10.1.8). A static method is malformed input (`BadMethodRef`), and so is a class that overrides a `final` method (`OverriddenFinalMethod`, JVMS 4.10).
 - `invokevirtual` runs the method that the class of the object selects (JVMS 5.4.6). A private method is never overridden. A method without `public` or `protected` is overridden only in its own package, or by a method that overrides one which does (JVMS 5.4.5).
-- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5).
+- A method of an interface is selected in the class of the object and its superclasses first. If none of them has it, the default method of the most specific interface runs.
+- `invokespecial` runs the resolved method for every object. For a superclass, the search starts at the direct superclass, also when the instruction names one above it (JVMS 6.5). `Interface.super.method()` can name only an interface that the class itself lists (JVMS 4.10.1.9).
+- A static method of an interface is called with `invokestatic` and initializes the interface.
 - The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`. Nothing catches it, [as with an array](#arrays).
 
 All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
 
 These are refused:
 
-- `invokeinterface` (`UnsupportedOpcode`), and a method that only an interface declares, by either instruction (`UnsupportedInvoke`).
-- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`).
-- A call that could select an `abstract` or `native` method (`MissingCode`). Java throws `AbstractMethodError` or `UnsatisfiedLinkError` when it runs one.
+- An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
+- Methods of `java/lang/Object` and other JDK classes, such as `hashCode` where no class in the JAR declares it, and those of arrays (`UnsupportedInvoke`, or `MissingCode` when an interface in the JAR declares it too).
+- A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
 A `synchronized` method runs like any other: there is one thread.
 
-The tests are [the object fixtures](../fixtures/objects/) `calls` and `special-calls`, and [the failing programs](../fixtures/throws/) `null-call*`.
+The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
+
+### Casts and instanceof
+
+`checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object` or an array of primitive types.
+
+- Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array has only its own type and `Object`.
+- An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
+
+```text
+Exception in thread "main" java.lang.ClassCastException: class com.example.Base cannot be cast to class com.example.Derived (com.example.Base and com.example.Derived are in unnamed module of loader 'app')
+```
+
+- Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
+- A cast to a class that is not in the JAR, as `String` or `Cloneable`, or to an array of objects is refused (`UnsupportedType`).
+
+All classes are known when zjar compiles, so each check has a set with one bit for each class. The type of an object holds the number of its bit.
+
+The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing programs](../fixtures/throws/) `cast-*` and the refusals `cast-*` and `instanceof-objects` in [fixtures/negative](../fixtures/negative/).
 
 ### Division
 

@@ -1,0 +1,1 @@
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "com.example.Main$Source.next(int, long)" because the return value of "com.example.Main.pick(int)" is null

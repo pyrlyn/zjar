@@ -97,6 +97,11 @@ pub const Effect = union(enum) {
     /// `class` is an index into `Ir.classes`. The new object has a count of
     /// one, and its fields are 0.
     new_object: struct { dst: Value, class: usize },
+    /// Ends the program unless the object passes the test, an index into
+    /// `Ir.tests`, or is null.
+    check_cast: struct { object: Value, index: usize },
+    /// 1 if the object is not null and passes, else 0.
+    instance_of: struct { dst: Value, object: Value, index: usize },
     /// As for arrays, but at `offset` bytes in an object.
     field_load: struct { dst: Value, elem: bytecode.Elem, object: Value, offset: u32, message: usize },
     field_store: struct { elem: bytecode.Elem, object: Value, offset: u32, arg: Value, message: usize, old: ?Value = null },
@@ -172,6 +177,7 @@ pub const Ir = struct {
     /// `clinit` in `inits` is an index into `funcs`.
     fields: []const program.StaticField = &.{},
     classes: []const program.Class = &.{},
+    tests: []const program.Test = &.{},
     inits: []const program.ClassInit = &.{},
     /// Runs before `main_func`.
     main_init: ?usize = null,
@@ -190,6 +196,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .main_func = main_func orelse return error.BadIr,
         .fields = loaded.fields,
         .classes = loaded.classes,
+        .tests = loaded.tests,
         .inits = loaded.inits,
         .main_init = loaded.main_init,
     };
@@ -378,6 +385,17 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, selectors: []cons
                     try messages.append(arena, access.message);
                     if (old) |v| try effects[bi].append(arena, .{ .release = v });
                     try counts.drop(array);
+                },
+                .check_cast => |cast| {
+                    const slot = stack.items[stack.items.len - 1];
+                    if (slot.v) |v| try effects[bi].append(arena, .{ .check_cast = .{ .object = v, .index = cast.index } });
+                },
+                .instance_of => |cast| {
+                    const object = try popSlot(&stack);
+                    const dst = try addVal(&vals, arena, .inst);
+                    try effects[bi].append(arena, .{ .instance_of = .{ .dst = dst, .object = object.v.?, .index = cast.index } });
+                    try counts.drop(object);
+                    try push(&stack, arena, dst);
                 },
                 .array_length => |access| {
                     const array = try popSlot(&stack);

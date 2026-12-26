@@ -425,6 +425,8 @@ pub const Call = struct {
     method_name: []const u8,
     descriptor: []const u8,
     how: How = .static,
+    /// The instruction says that the class is an interface.
+    interface: bool = false,
     /// What runs, and an index into `Program.inits` of what may still have to
     /// run before it. Filled by the loader.
     target: Target = .{ .method = 0 },
@@ -493,6 +495,13 @@ pub const Access = struct {
     message: []const u8 = "",
 };
 
+pub const TypeTest = struct {
+    /// Of a class in the JAR, `Object` or an array of primitive types.
+    class_name: []const u8,
+    /// Index into `Program.tests`, filled by the loader.
+    index: usize = 0,
+};
+
 pub const InstOp = union(enum) {
     nop,
     null,
@@ -505,6 +514,8 @@ pub const InstOp = union(enum) {
     },
     get_field: Field,
     put_field: Field,
+    check_cast: TypeTest,
+    instance_of: TypeTest,
     /// `sizes` is how many lengths are on the stack: `multianewarray` makes the
     /// arrays in the array too.
     new_array: struct { class_name: []const u8, sizes: u8 = 1 },
@@ -1283,19 +1294,29 @@ fn exec(
             try w.push(made);
             return .{ .new_object = .{ .class_name = name } };
         },
+        0xc0, 0xc1 => {
+            const name = classNameAt(cf, in.cp orelse return mark(spot, code, in, error.BadConstant)) orelse return mark(spot, code, in, error.BadConstant);
+            const ty = classTy(world, name);
+            if (try w.popObject() == .foreign or ty == .foreign) return mark(spot, code, in, error.UnsupportedType);
+            if (in.op == 0xc1) {
+                try w.push(.int);
+                return .{ .instance_of = .{ .class_name = name } };
+            }
+            try w.push(ty);
+            return .{ .check_cast = .{ .class_name = name } };
+        },
         0xb7 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
-            // `Interface.super.method()`, or a private method of an interface.
-            if (cp < cf.constants.len and cf.constants[cp] == .interface_methodref)
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            const m = try member(cf, cp, .method, spot, code, in);
+            const m = try member(cf, cp, .any_method, spot, code, in);
             if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
             if (!std.mem.eql(u8, m.name, "<init>")) {
                 if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
                 if (std.mem.eql(u8, m.class_name, "java/lang/Object")) return mark(spot, code, in, error.UnsupportedInvoke);
-                if (world.superclass(cf, m.class_name) == null) return mark(spot, code, in, error.BadStack);
+                const above = if (m.interface) world.directInterface(cf, m.class_name) else world.superclass(cf, m.class_name) != null;
+                if (!above) return mark(spot, code, in, error.BadStack);
                 return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
             }
+            if (m.interface) return mark(spot, code, in, error.BadConstant);
             if (!acceptsDescriptor(world, m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
             var args = std.mem.reverseIterator(try paramDescriptors(arena, m.descriptor));
             while (args.next()) |param| try w.popDescriptor(param);
@@ -1356,10 +1377,7 @@ fn exec(
         },
         0xb8 => {
             const cp = in.cp orelse return mark(spot, code, in, error.BadConstant);
-            // A static interface method is valid Java 17, but outside the subset.
-            if (cp < cf.constants.len and cf.constants[cp] == .interface_methodref)
-                return mark(spot, code, in, error.UnsupportedInvoke);
-            const m = try member(cf, cp, .method, spot, code, in);
+            const m = try member(cf, cp, .any_method, spot, code, in);
             if (!acceptsDescriptor(world, m.descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
             var args = std.mem.reverseIterator(try paramDescriptors(arena, m.descriptor));
             while (args.next()) |param| try w.popDescriptor(param);
@@ -1368,7 +1386,19 @@ fn exec(
                 .class_name = m.class_name,
                 .method_name = m.name,
                 .descriptor = m.descriptor,
+                .interface = m.interface,
             } };
+        },
+        0xb9 => {
+            const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .interface_method, spot, code, in);
+            if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
+            const before = depth.*;
+            const call = try w.instanceCall(m, .virtual, m.class_name);
+            // The instruction repeats how many slots it pops, and ends with 0.
+            const slots = before + (if (resultOf(m.descriptor)) |ty| ty.slots() else 0) - depth.*;
+            if (code.code[in.at + 3] != slots or code.code[in.at + 4] != 0) return mark(spot, code, in, error.BadConstant);
+            return .{ .call = call };
         },
         else => return mark(spot, code, in, error.UnsupportedOpcode),
     }
@@ -1486,7 +1516,7 @@ const Work = struct {
         while (args.next()) |param| try w.popDescriptor(param);
         try w.needAssignable(try w.popReference(), .{ .object = class_name });
         if (resultOf(m.descriptor) != null) try w.pushDescriptor(resultDescriptor(m.descriptor));
-        return .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = how };
+        return .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor, .how = how, .interface = m.interface };
     }
 
     /// An array for an instruction that names this element type, or null.
@@ -1549,12 +1579,14 @@ const Resolved = struct {
     class_name: []const u8,
     name: []const u8,
     descriptor: []const u8,
+    /// The constant is a `CONSTANT_InterfaceMethodref`.
+    interface: bool,
 };
 
 fn member(
     cf: *const classfile.ClassFile,
     index: u16,
-    want: enum { field, method },
+    want: enum { field, method, interface_method, any_method },
     spot: *Spot,
     code: classfile.Code,
     in: Raw,
@@ -1569,6 +1601,14 @@ fn member(
             .methodref => |r| r,
             else => return mark(spot, code, in, error.BadConstant),
         },
+        .interface_method => switch (cf.constants[index]) {
+            .interface_methodref => |r| r,
+            else => return mark(spot, code, in, error.BadConstant),
+        },
+        .any_method => switch (cf.constants[index]) {
+            .methodref, .interface_methodref => |r| r,
+            else => return mark(spot, code, in, error.BadConstant),
+        },
     };
     const class_name = classNameAt(cf, ref.class) orelse return mark(spot, code, in, error.BadConstant);
     if (ref.name_and_type == 0 or ref.name_and_type >= cf.constants.len) return mark(spot, code, in, error.BadConstant);
@@ -1578,7 +1618,12 @@ fn member(
     };
     const name = resolvedName(cf, nt.name) orelse return mark(spot, code, in, error.BadConstant);
     const descriptor = resolvedName(cf, nt.descriptor) orelse return mark(spot, code, in, error.BadConstant);
-    return .{ .class_name = class_name, .name = name, .descriptor = descriptor };
+    return .{
+        .class_name = class_name,
+        .name = name,
+        .descriptor = descriptor,
+        .interface = cf.constants[index] == .interface_methodref,
+    };
 }
 
 fn intConstant(
