@@ -14,8 +14,22 @@ public final class SHA3 extends Digest {
     private long[] state = new long[25];
     private long[] row = new long[5];
 
+    private final int rate;
+    private final byte suffix;
+
     public SHA3(int bits) {
-        super("SHA3-" + bits, bits / 8, 200 - bits / 4);
+        this("SHA3-" + bits, bits / 8, 200 - bits / 4, 6);
+    }
+
+    /** SHAKE with this strength and twice as many bits of output. */
+    public static SHA3 shake(int bits) {
+        return new SHA3("SHAKE" + bits + "-" + 2 * bits, bits / 4, 200 - bits / 4, 31);
+    }
+
+    private SHA3(String name, int size, int rate, int suffix) {
+        super(name, size, rate);
+        this.rate = rate;
+        this.suffix = (byte) suffix;
     }
 
     void restart() {
@@ -23,7 +37,7 @@ public final class SHA3 extends Digest {
     }
 
     void add(byte[] bytes, int from) {
-        addPart(bytes, from, 200 - 2 * engineGetDigestLength());
+        addPart(bytes, from, rate);
         mix();
     }
 
@@ -32,7 +46,7 @@ public final class SHA3 extends Digest {
     }
 
     void end(byte[] block, int used, long count, byte[] to, int at, int size) {
-        block[used] = 6;
+        block[used] = suffix;
         block[block.length - 1] |= (byte) 0x80;
         add(block, 0);
         for (int i = 0; i < size; i++) to[at + i] = (byte) (state[i >> 3] >> 8 * (i & 7));

@@ -25,19 +25,22 @@ public abstract class MessageDigest extends MessageDigestSpi {
     }
 
     private static MessageDigestSpi make(String name) {
-        switch (name) {
+        // The numbers are the names of the algorithms in ASN.1.
+        switch (name.startsWith("OID.1.3.14.") || name.startsWith("OID.2.") ? name.substring(4) : name) {
             case "MD5": return new MD5();
-            case "SHA", "SHA-1", "SHA1": return new SHA();
-            case "SHA-224", "SHA224": return new SHA2(true);
-            case "SHA-256", "SHA256": return new SHA2(false);
-            case "SHA-384", "SHA384": return new SHA5(384, false);
-            case "SHA-512", "SHA512": return new SHA5(512, false);
-            case "SHA-512/224", "SHA512/224": return new SHA5(224, true);
-            case "SHA-512/256", "SHA512/256": return new SHA5(256, true);
-            case "SHA3-224": return new SHA3(224);
-            case "SHA3-256": return new SHA3(256);
-            case "SHA3-384": return new SHA3(384);
-            case "SHA3-512": return new SHA3(512);
+            case "SHA", "SHA-1", "SHA1", "1.3.14.3.2.26": return new SHA();
+            case "SHA-224", "SHA224", "2.16.840.1.101.3.4.2.4": return new SHA2(true);
+            case "SHA-256", "SHA256", "2.16.840.1.101.3.4.2.1": return new SHA2(false);
+            case "SHA-384", "SHA384", "2.16.840.1.101.3.4.2.2": return new SHA5(384, false);
+            case "SHA-512", "SHA512", "2.16.840.1.101.3.4.2.3": return new SHA5(512, false);
+            case "SHA-512/224", "SHA512/224", "2.16.840.1.101.3.4.2.5": return new SHA5(224, true);
+            case "SHA-512/256", "SHA512/256", "2.16.840.1.101.3.4.2.6": return new SHA5(256, true);
+            case "SHA3-224", "2.16.840.1.101.3.4.2.7": return new SHA3(224);
+            case "SHA3-256", "2.16.840.1.101.3.4.2.8": return new SHA3(256);
+            case "SHA3-384", "2.16.840.1.101.3.4.2.9": return new SHA3(384);
+            case "SHA3-512", "2.16.840.1.101.3.4.2.10": return new SHA3(512);
+            case "SHAKE128", "SHAKE128-256", "2.16.840.1.101.3.4.2.11": return SHA3.shake(128);
+            case "SHAKE256", "SHAKE256-512", "2.16.840.1.101.3.4.2.12": return SHA3.shake(256);
             default: return null;
         }
     }
