@@ -356,7 +356,7 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that makes one is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can change one late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
@@ -387,13 +387,19 @@ Objects are counted and freed [like arrays](#arrays), and what an object holds g
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This concerns lists and trees whose links change, whether or not they ever form a cycle, many uses of an instance field of type `Object`, and every `new Object[n]`. The [ownership file](#ownership-file) answers it.
+This concerns lists and trees whose links change later, whether or not they ever form a cycle, and many uses of an `Object[]` or an instance field of type `Object` that change later. The [ownership file](#ownership-file) answers it.
 
 ##### Fields that are set once
 
-A chain does not count when every field in it is only set by constructors, for the object that they make, and before anything else knows this object. An object must be known before a field can refer to it. So in a circle of such fields each object would have got its field before the one that refers to it did, and that cannot go round. Immutable lists and trees, inner classes with their outer object and most [records](#records) need no ownership file for this reason. `final` does not matter: zjar looks at all reachable code that writes the field.
+A chain does not count when every field and element in it is only set before anything but the code that makes the object or array knows it. An object must be known before another one can refer to it. So in a circle each object would have got its field before the one that refers to it did, and that cannot go round. For this reason these need no ownership file:
 
-A constructor lets others know the object when it stores `this` in a field, a static field, an array or a local variable, passes it as an argument, or throws it. Calling a method on `this` does so if the method does, or any method that overrides it. After that, each field that the constructor writes counts as one that changes. So does a field whose value may be `this`, and one that a method writes, even if only a constructor calls it. The elements of an array always count as changing.
+- immutable lists and trees, inner classes with their outer object and most [records](#records)
+- a list whose nodes get their neighbour before the list gets them: `node.next = top; top = node;`
+- an array with all its elements, `{a, b}`, or one that a method fills before it returns it, and the array of a call such as `Objects.hash(a, b)`
+
+The objects are those that a method makes itself, and in a constructor also `this`. zjar follows them through the stack, the local variables and all paths of the method. `final` does not matter: zjar looks at all reachable code that writes the field.
+
+Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store counts for all arrays that can hold a value of that type, and one with `System.arraycopy` for all arrays, unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
 
 #### Ownership file
 
@@ -422,7 +428,7 @@ A wrong declaration shows when the program runs:
 
 An object in a weak field gives its own references back when it is freed, but its memory stays until no weak field holds it. A program that uses a weak field needs 8 more bytes for each object, and other programs need none. Objects are freed one after the other, so a long list does not need a deep stack.
 
-The tests are the object fixtures `weak-fields`, `acyclic` and `set-once`, the refusals `late-field`, `array-cycle-record` and `suppressed-cycle-once`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
+The tests are the object fixtures `weak-fields`, `acyclic`, `set-once` and `set-early`, the refusals `late-field`, `late-loop`, `late-argument`, `late-copy`, `array-cycle-record` and `suppressed-cycle-once`, [the wrong declarations](../fixtures/ownership/) and [a control of the memory](../fixtures/runtime/weak.c).
 
 ### Method calls
 
@@ -573,7 +579,7 @@ The tests of the other methods are the fixtures [`library/characters`](../fixtur
 
 `Math` has the same results as `StrictMath`. Java allows `Math` an error of one or two units in the last place in the functions of the last point, and a JVM can use that: Temurin 17 on arm64 gives another last digit for `Math.sin` or `Math.cos` for about 7 in 100 numbers, never more than one unit away. The other functions gave the same results there. So a program that prints `Math.sin(x)` in full can print another last digit than on a JVM; `StrictMath.sin(x)` prints the same.
 
-`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. The call `Objects.hash(a, b)` makes an `Object[]`, so the program needs `acyclic [Ljava/lang/Object;` in its [ownership file](#ownership-file). `deepEquals` compares arrays as [`Arrays.deepEquals`](#methods-for-arrays) does.
+`java/util/Objects` has `equals`, `hashCode`, `hash`, `toString`, `isNull`, `nonNull`, `requireNonNull` without and with a message or a `Supplier` of one, `requireNonNullElse`, `requireNonNullElseGet`, `compare`, and `checkIndex`, `checkFromToIndex` and `checkFromIndexSize` for `int` and `long`. `deepEquals` compares arrays as [`Arrays.deepEquals`](#methods-for-arrays) does.
 
 The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusal `objects-hash` in [fixtures/negative](../fixtures/negative/).
 
@@ -631,7 +637,7 @@ Every other method, as `getProperty` and `getenv`, is refused (`UnsupportedInvok
 
 `java/io/Serializable` and `java/lang/Cloneable` have no methods. The classes of [the library](#math-and-objects) that implement them in Java 17 do so here, and so does every array (JLS 10.7; JVMS 4.10.1.2 and 6.5, `checkcast`, `instanceof`, `aastore`).
 
-- An array can be held where one of the two is wanted, and `int[][]` is also a `Serializable[]` and a `Cloneable[]`. So the elements of a `Serializable[]` can lead back to it: the array needs an answer in the [ownership file](#ownership-file) (`PossibleCycle`).
+- An array can be held where one of the two is wanted, and `int[][]` is also a `Serializable[]` and a `Cloneable[]`. So the elements of a `Serializable[]` can lead back to it: if they change [late](#fields-that-are-set-once), the array needs an answer in the [ownership file](#ownership-file) (`PossibleCycle`).
 - Nothing writes or reads objects. `ObjectOutputStream` and `ObjectInputStream` are refused as any other class that is not there.
 
 The tests are `fixtures/library/markers`, `fixtures/negative/marker-cycle` and `fixtures/negative/serialization`.
@@ -672,11 +678,23 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
 
-These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, and a [`StringBuilder` or `StringBuffer`](#stringbuilder). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`, `format` and the constructors from a `byte[]`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split` and `format`. `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
+
+#### Bytes and charsets
+
+`getBytes` and the constructors of `String` from a `byte[]` take one of the six constants of `java/nio/charset/StandardCharsets`, or no charset. Without one they use UTF-8, as Java 17 does on macOS unless the locale or `file.encoding` says otherwise. The results are those of Java 17 also for what is not valid:
+
+- Half of a surrogate pair, and a character that the charset does not have, become `?`, or U+FFFD in the three forms of UTF-16. A whole pair becomes one `?`.
+- Bytes that are not valid give U+FFFD, once or more often as in Java.
+- `UTF_16` writes the mark for the order of the bytes (FE FF) in front, except for an empty string, and reads both orders. `UTF_16BE` and `UTF_16LE` take the mark as text.
+
+`java/nio/charset/Charset` has `name`, `displayName`, `toString`, `hashCode`, `equals`, `compareTo`, `canEncode`, `isRegistered` and `defaultCharset`.
+
+A charset with a name that is known only when the program runs is refused (`UnsupportedInvoke`), also `UTF-8`: `Charset.forName`, `getBytes(String)` and `new String(byte[], String)`. Java has many more charsets, and zjar could not tell a name that Java lacks from one that only zjar lacks. Encoders, decoders and buffers are refused too.
 
 #### StringBuilder
 

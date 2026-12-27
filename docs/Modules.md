@@ -99,9 +99,9 @@ decodes the instruction as a static call. It depends on `bytecode.zig`, `classfi
 
 ### construction.zig
 
-[src/construction.zig](../src/construction.zig) finds the fields that can be written once others know the object
-([[support#Fields that are set once]]). `changing` follows `this` through the constructors and the methods that they
-call on it. `program.zig` needs no answer for a cycle of other fields. It depends on `bytecode.zig`, `npe.zig` and
+[src/construction.zig](../src/construction.zig) finds the fields and arrays that can be written once others know the object
+([[support#Fields that are set once]]). `changing` follows `this` through the constructors, and each object that a method
+makes through that method and the methods it calls on it. `program.zig` needs no answer for a cycle of others. It depends on `bytecode.zig`, `library.zig`, `npe.zig` and
 `program.zig`.
 
 ### program.zig
