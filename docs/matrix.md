@@ -110,9 +110,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
 | `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
 | `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
-| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. In one thread. `Properties` cannot write a file |
-| `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference` | tested | [[support#Atomic values]]. In one thread |
-| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. In one thread |
+| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` cannot write a file |
+| `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`, their arrays, adders and accumulators | tested | [[support#Atomic values]]. No field updaters |
+| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. A parallel one works in the thread that calls it |
 | `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]] |
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
@@ -121,16 +121,15 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]]. No channels and no `RandomAccessFile` |
 | `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No channels, watching, owners, attribute views or other file systems |
-| `TimeUnit` | tested | [[support#Paths]]. Conversions only |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
-| `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
+| `clone` of other objects, `finalize` | unsupported | plan.md sections 3.3 and 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No hooks and no processes |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |
@@ -138,8 +137,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
-| `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |
-| Threads, `wait` and `notify`, reflection, JNI | unsupported | plan.md sections 3.4 and 3.6 |
+| `synchronized` | tested | [[support#Monitors]] |
+| `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. One thread runs at a time, so they do not make a program faster |
+| `java/util/concurrent` with its locks, queues, pools and futures | tested | [[support#Threads]] lists what is there and what is not |
+| Virtual threads | unsupported | They are not part of Java 17 |
+| Reflection, JNI | unsupported | plan.md section 3.6 |
 
 ## Packaging
 
