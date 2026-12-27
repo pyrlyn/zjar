@@ -855,6 +855,34 @@ fn addJava(gpa: Allocator, arena: Allocator, classes: *std.ArrayList(Loaded)) !v
     }
 }
 
+/// All classes of the library, with those that `dynamic.zig` makes for them.
+/// Nothing changes them, so they are read once, however many programs a test loads.
+fn libraryClasses(gpa: Allocator) ![]const Loaded {
+    const once = struct {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        var classes: []const Loaded = &.{};
+    };
+    if (once.classes.len != 0) return once.classes;
+    const arena = once.arena.allocator();
+    var classes: std.ArrayList(Loaded) = .empty;
+    for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
+    try addJava(gpa, arena, &classes);
+    try addDynamic(arena, &classes);
+    once.classes = classes.items;
+    return once.classes;
+}
+
+/// Adds the classes that `dynamic.zig` makes for those in the list.
+fn addDynamic(arena: Allocator, classes: *std.ArrayList(Loaded)) !void {
+    for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
+        var class = classes.items[i];
+        class.cf = cf;
+        // Its name does not say that it is in another class.
+        class.library = false;
+        try classes.append(arena, class);
+    };
+}
+
 /// A sealed package may have classes in one file only.
 fn checkSealed(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: []const Loaded, diag: *Diag) !void {
     for (path.elements) |*e| {
@@ -921,15 +949,8 @@ fn loadInner(
     try addReferenced(gpa, arena, path, &classes, main_path, diag);
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
-    for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
-    try addJava(gpa, arena, &classes);
-    for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
-        var class = classes.items[i];
-        class.cf = cf;
-        // Its name does not say that it is in another class.
-        class.library = false;
-        try classes.append(arena, class);
-    };
+    try addDynamic(arena, &classes);
+    try classes.appendSlice(arena, try libraryClasses(gpa));
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
     for (loaded, 0..) |*c, i| {
