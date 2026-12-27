@@ -20,6 +20,11 @@ cmp "$work/OtherCharsets.java" library/java/nio/charset/OtherCharsets.java || {
     echo "library: library/java/nio/charset/OtherCharsets.java is not what scripts/CharsetNames.java prints" >&2
     exit 1
 }
+java scripts/ZoneTable.java >"$work/ZoneTable.java"
+cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
+    echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do
