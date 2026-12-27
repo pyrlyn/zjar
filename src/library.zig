@@ -876,6 +876,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
     .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
     .{ "java/time/Clock", "micros", "()J", "zjar_micros" },
+    .{ "sun/security/provider/SystemRandom", "fill", "([B)V", "zjar_fill_random" },
     .{ "java/util/TimeZone", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
@@ -1451,7 +1452,17 @@ fn parses(comptime of: u8, comptime name: []const u8, comptime parse: []const u8
 }
 const parse_int = staticOf(integer, "parseInt", "(Ljava/lang/String;I)I");
 
+/// Written in Java, in library/java/lang/TextNumbers.java.
+fn ofParts(comptime name: []const u8, comptime descriptor: []const u8, comptime arguments: []const Op, comptime return_it: Op) Method {
+    const takes = if (std.mem.eql(u8, descriptor[0 .. descriptor.len - 1], "(Ljava/lang/String;)")) "(Ljava/lang/String;I)" ++ descriptor[descriptor.len - 1 ..] else descriptor;
+    return computed(name, descriptor, arguments ++ [_]Op{ staticOf("java/lang/TextNumbers", name, takes), return_it });
+}
+
 const integer_methods = parses('I', integer, "parseInt") ++ bits('I') ++ [_]Method{
+    ofParts("parseInt", "(Ljava/lang/CharSequence;III)I", &.{ aload_0, iload_1, iload_2, iload_3 }, ireturn),
+    ofParts("parseUnsignedInt", "(Ljava/lang/CharSequence;III)I", &.{ aload_0, iload_1, iload_2, iload_3 }, ireturn),
+    ofParts("parseUnsignedInt", "(Ljava/lang/String;I)I", &.{ aload_0, iload_1 }, ireturn),
+    ofParts("parseUnsignedInt", "(Ljava/lang/String;)I", &([_]Op{aload_0} ++ ten), ireturn),
     decodes("Integer"),
     valued("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;", &.{ aload_0, aload_1 }, areturn),
     computed("getInteger", "(Ljava/lang/String;)Ljava/lang/Integer;", &.{ aload_0, aconst_null, static("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;"), areturn }),
@@ -1475,6 +1486,10 @@ const unsigned = static("toUnsignedLong", "(I)J");
 const unsigned_text = staticOf(long, "toUnsignedString", "(JI)Ljava/lang/String;");
 
 const long_methods = parses('J', long, "parseLong") ++ bits('J') ++ [_]Method{
+    ofParts("parseLong", "(Ljava/lang/CharSequence;III)J", &.{ aload_0, iload_1, iload_2, iload_3 }, lreturn),
+    ofParts("parseUnsignedLong", "(Ljava/lang/CharSequence;III)J", &.{ aload_0, iload_1, iload_2, iload_3 }, lreturn),
+    ofParts("parseUnsignedLong", "(Ljava/lang/String;I)J", &.{ aload_0, iload_1 }, lreturn),
+    ofParts("parseUnsignedLong", "(Ljava/lang/String;)J", &([_]Op{aload_0} ++ ten), lreturn),
     decodes("Long"),
     valued("getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;", &.{ aload_0, aload_1 }, areturn),
     computed("getLong", "(Ljava/lang/String;)Ljava/lang/Long;", &.{ aload_0, aconst_null, static("getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;"), areturn }),

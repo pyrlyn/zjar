@@ -3414,6 +3414,10 @@ int32_t zjar_file_sync(int32_t file) {
     return failed == 0 ? 0 : -errno;
 }
 
+void zjar_fill_random(struct array *bytes) {
+    arc4random_buf(bytes->elements, (size_t)bytes->length);
+}
+
 int32_t zjar_file_read(int32_t file, struct array *bytes, int32_t offset, int32_t count) {
     ssize_t size;
     struct thread *self = leave_turn();
