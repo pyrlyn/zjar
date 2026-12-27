@@ -861,6 +861,7 @@ const open_file = "sun/nio/ch/OpenFile";
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
     .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },

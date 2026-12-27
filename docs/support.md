@@ -828,9 +828,20 @@ These things differ from Java:
 - A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
 - Base64 or hexadecimal text that is longer than an array can be ends in a `NegativeArraySizeException`, where Java throws an `OutOfMemoryError`.
 - A damaged archive whose long numbers are negative can give another exception.
-- `ZipFile` and `ZipInputStream` do not know `java/util/jar`, which is refused, with the signatures of JARs.
 
 The tests are the library fixtures `base64`, `hex-format`, `uuids`, `digests`, `deflate`, `inflate`, `inflate-headers`, `compressed-streams`, `gzip-members`, `zip-streams`, `zip-files`, `zip-checks` and `observers`, most of them with random and damaged bytes.
+
+### JAR files
+
+`java/util/jar` is there: `JarFile`, `JarEntry`, `JarInputStream`, `JarOutputStream`, `Manifest`, `Attributes` with its `Name`, and `JarException`. Manifests are read and written byte for byte as in Java, with its limits for the length of a line and its exceptions. A `JarFile` with `Multi-Release: true` gives the entry of the version that the program asks for. These files are data for the program: it cannot load classes from them.
+
+These things differ from Java:
+
+- Signatures are not checked. A program that opens a signed JAR to check it, as is the default, stops when it reads an entry of a `JarFile` or gets to the signature in a `JarInputStream`, and says `zjar: not supported: the signature of a JAR file`. With `verify` as `false` it goes on as in Java.
+- `JarEntry.getCertificates` and `getCodeSigners` are refused.
+- Java writes a warning to the standard error output when a section of a manifest has a name twice. zjar only takes the last value, as Java does.
+
+The tests are the library fixtures `jar-manifests`, with random manifests, `jar-files` and `jar-stops`, and the refusal `jar-certificates`.
 
 ### Collections
 
@@ -995,11 +1006,11 @@ A compiled program has no Java around it, so it has only these properties:
 
 Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
 
-`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these.
+`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
 
-Every other method of the two, as `System.console`, `System.getLogger`, `Runtime.exec` and `Runtime.version`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+Every other method of the two, as `System.console`, `System.getLogger` and `Runtime.exec`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
 
-The tests are the fixture [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and the refusals `system-method` and `runtime-version`.
+The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and `library/runtime-version`, with random texts of versions, and the refusals `system-method` and `runtime-exec`.
 
 ### Arrays and marker interfaces
 
@@ -1332,7 +1343,7 @@ A program can throw and catch its own subclasses and these classes of `java.base
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 - The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError` and the errors of linking, but not `OutOfMemoryError`, which is refused as is said below.
-- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
+- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `JarException` of `java.util.jar`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

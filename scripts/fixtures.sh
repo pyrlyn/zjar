@@ -482,18 +482,20 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
-# What zjar does not know about a locale. A program never gets a wrong answer.
-work="$out/library/locale-stops"
-while read -r argument message; do
-    for opt in none speed; do
-        code=0
-        sandboxed "$work/native-$opt" "$argument" >"$work/stop.stdout" 2>"$work/stop.stderr" || code=$?
-        [ "$code" = 70 ] || fail "library/locale-stops: exit $code instead of 70 for $argument"
-        echo before | cmp - "$work/stop.stdout" || fail "library/locale-stops: wrong stdout for $argument"
-        echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "library/locale-stops: $argument stopped with $(cat "$work/stop.stderr")"
-    done
-done <"$root/fixtures/library/locale-stops/expected.stops"
-echo "fixtures: ok: what zjar does not know about a locale stops the program"
+# What zjar does not know about a locale or a JAR. A program never gets a wrong answer.
+for name in locale-stops jar-stops; do
+    work="$out/library/$name"
+    while read -r argument message; do
+        for opt in none speed; do
+            code=0
+            sandboxed "$work/native-$opt" "$argument" >"$work/stop.stdout" 2>"$work/stop.stderr" || code=$?
+            [ "$code" = 70 ] || fail "library/$name: exit $code instead of 70 for $argument"
+            echo before | cmp - "$work/stop.stdout" || fail "library/$name: wrong stdout for $argument"
+            echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "library/$name: $argument stopped with $(cat "$work/stop.stderr")"
+        done
+    done <"$root/fixtures/library/$name/expected.stops"
+done
+echo "fixtures: ok: what zjar does not know about a locale or a JAR stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
