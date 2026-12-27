@@ -608,6 +608,8 @@ pub const Text = struct {
         char,
         boolean,
         string,
+        /// An object of a class for a primitive type.
+        box,
 
         pub fn ofDescriptor(desc: []const u8) ?Kind {
             return switch (desc[0]) {
@@ -617,7 +619,7 @@ pub const Text = struct {
                 'D' => .double,
                 'C' => .char,
                 'Z' => .boolean,
-                else => if (std.mem.eql(u8, desc, "L" ++ library.string ++ ";")) .string else null,
+                else => if (std.mem.eql(u8, desc, "L" ++ library.string ++ ";")) .string else if (library.isBox(desc)) .box else null,
             };
         }
 
@@ -627,7 +629,7 @@ pub const Text = struct {
                 .long => .long,
                 .float => .float,
                 .double => .double,
-                .string => .ref,
+                .string, .box => .ref,
             };
         }
     };

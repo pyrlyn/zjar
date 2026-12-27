@@ -3,7 +3,7 @@ package com.example;
 /** `instanceof` with an array of a class that is not in the JAR. */
 public final class Main {
     static int test(Object o) {
-        return o instanceof Integer[] ? 1 : 0;
+        return o instanceof Runtime[] ? 1 : 0;
     }
 
     public static void main(String[] args) {
