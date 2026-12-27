@@ -244,6 +244,8 @@ test {
     _ = @import("bytecode.zig");
     _ = @import("program.zig");
     _ = @import("library.zig");
+    _ = @import("dynamic.zig");
+    _ = @import("construction.zig");
     _ = @import("lower.zig");
     _ = @import("text.zig");
     _ = @import("diagnostic.zig");

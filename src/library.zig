@@ -12,10 +12,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const acc = classfile.acc;
 
-const Entry = struct {
+pub const Entry = struct {
     name: []const u8,
     /// Null only for `Object`.
     super: ?[]const u8 = object,
@@ -24,6 +25,7 @@ const Entry = struct {
     methods: []const Method = &.{},
     interfaces: []const []const u8 = &.{},
     flags: u16 = acc.public | acc.super,
+    max_stack: u16 = 9,
 };
 
 /// What a constructor of an exception takes. All but those of `Throwable`
@@ -58,7 +60,7 @@ const Method = struct {
     direct: ?Native = null,
 };
 
-const Op = union(enum) {
+pub const Op = union(enum) {
     /// An instruction without operands.
     byte: u8,
     /// `ldc_w` of a string.
@@ -75,6 +77,9 @@ const Op = union(enum) {
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     /// `invokeinterface` of a method without arguments or with an `int`.
     interface: struct { class: []const u8, name: []const u8, descriptor: []const u8 },
+    /// What `javac` writes for `+`, with the start of the descriptor up to the
+    /// last argument.
+    text: struct { recipe: []const u8, takes: []const u8 },
 };
 
 /// A method that is no bytecode. It borrows its arguments, and a reference
@@ -117,7 +122,101 @@ const object_methods = [_]Method{
     helper("-hash", "(Ljava/lang/Object;)I", .{ .symbol = "zjar_identity_hash" }),
     helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = "zjar_clone_array" }),
     helper("-text", "(Ljava/lang/Object;I)Ljava/lang/String;", .{ .symbol = "zjar_object_text" }),
+    .{ .flags = acc.public | acc.final, .name = "getClass", .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{ aload_0, static(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;"), areturn } }, .direct = class_of_object },
+    helper(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;", class_of_object),
 };
+const class_of_object: Native = .{ .symbol = "zjar_class_of", .in_ir = true };
+
+pub const class = "java/lang/Class";
+/// These methods need something from program.zig when a program can reach them.
+pub const class_of = "-class";
+pub const is_instance = "-is";
+/// Takes an object of `Class`. llvm_emit.zig writes the body, since only the
+/// compiler knows the enum classes of the program.
+pub const constants_of = "-constants";
+
+/// The methods that ask one thing, in the order of the bits of `flags`.
+pub const class_questions = [_][]const u8{ "isInterface", "isArray", "isPrimitive", "isEnum", "isAnnotation", "isSynthetic", "isMemberClass", "isLocalClass", "isAnonymousClass", "isRecord" };
+pub const array_flag = 1 << 1;
+pub const primitive_flag = 1 << 2;
+pub const enum_flag = 1 << 3;
+
+const class_texts = [_][]const u8{ "getName", "getSimpleName", "getTypeName", "getCanonicalName", "getPackageName" };
+const class_fields = fields: {
+    var fields: []const classfile.Field = &.{};
+    for (class_texts) |name| fields = fields ++ [_]classfile.Field{hidden(name, "Ljava/lang/String;")};
+    break :fields fields ++ [_]classfile.Field{ hidden("super", "Ljava/lang/Class;"), hidden("component", "Ljava/lang/Class;"), hidden("instances", "J"), hidden("flags", "I"), hidden("number", "I") };
+};
+
+const constants: Op = staticOf(class, constants_of, "(Ljava/lang/Class;)[Ljava/lang/Enum;");
+const get_name: Op = .{ .call = .{ .opcode = 0xb6, .class = class, .name = "getName", .descriptor = "()Ljava/lang/String;" } };
+const get_class: Op = .{ .call = .{ .opcode = 0xb6, .class = object, .name = "getClass", .descriptor = "()Ljava/lang/Class;" } };
+
+/// All objects are constants of the program (llvm_emit.zig), one for each class.
+const class_methods = methods: {
+    @setEvalBranchQuota(10000);
+    var methods: []const Method = &.{};
+    for (class_texts) |name| methods = methods ++ [_]Method{.{ .name = name, .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, hidden(name, "Ljava/lang/String;")), areturn } } }};
+    for ([_][]const u8{ "getSuperclass", "getComponentType", "componentType" }, [_][]const u8{ "super", "component", "component" }) |name, from|
+        methods = methods ++ [_]Method{.{ .name = name, .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{ aload_0, field(0xb4, hidden(from, "Ljava/lang/Class;")), areturn } } }};
+    for (class_questions, 0..) |name, bit| methods = methods ++ [_]Method{.{ .name = name, .descriptor = "()Z", .body = .{ .code = &.{ aload_0, field(0xb4, hidden("flags", "I")), bipush, .{ .byte = bit }, iushr, iconst_1, iand, ireturn } } }};
+    break :methods methods ++ [_]Method{
+        .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{
+            aload_0,                     call("isInterface", "()Z"), branch(ifeq, 0),
+            .{ .string = "interface " }, aload_0,                    get_name,
+            concat,                      areturn,                    target(0),
+            aload_0,                     call("isPrimitive", "()Z"), branch(ifeq, 1),
+            aload_0,                     get_name,                   areturn,
+            target(1),                   .{ .string = "class " },    aload_0,
+            get_name,                    concat,                     areturn,
+        } } },
+        // Assertions are off, as in Java without `-ea`.
+        .{ .name = "desiredAssertionStatus", .descriptor = "()Z", .body = .{ .code = &.{ iconst_0, ireturn } } },
+        .{ .name = "isInstance", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, static(is_instance, "(Ljava/lang/Class;Ljava/lang/Object;)Z"), ireturn } } },
+        helper(is_instance, "(Ljava/lang/Class;Ljava/lang/Object;)Z", .{ .symbol = "zjar_is_instance", .in_ir = true }),
+        .{ .name = "cast", .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .body = .{ .code = [_]Op{
+            aload_1, branch(ifnull, 0), aload_0, aload_1, call("isInstance", "(Ljava/lang/Object;)Z"), branch(ifne, 0),
+        } ++ new("java/lang/ClassCastException", "(Ljava/lang/String;)V", &.{
+            .{ .string = "Cannot cast " }, aload_1, get_class, get_name, concat, .{ .string = " to " }, concat, aload_0, get_name, concat,
+        }) ++ [_]Op{ athrow, target(0), aload_1, areturn } } },
+        .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
+        .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
+    };
+};
+
+/// What the name of a primitive type is among the names of classes. No class
+/// has a dot in its name.
+pub fn primitiveType(descriptor: u8) []const u8 {
+    return switch (descriptor) {
+        'B' => ".byte",
+        'C' => ".char",
+        'D' => ".double",
+        'F' => ".float",
+        'I' => ".int",
+        'J' => ".long",
+        'S' => ".short",
+        'Z' => ".boolean",
+        'V' => ".void",
+        else => unreachable,
+    };
+}
+
+pub fn isPrimitive(name: []const u8) bool {
+    return name[0] == '.';
+}
+
+/// The primitive type that a static field stands for: `int.class` is
+/// `Integer.TYPE`.
+pub fn typeOf(class_name: []const u8, field_name: []const u8) ?[]const u8 {
+    if (!std.mem.eql(u8, field_name, "TYPE")) return null;
+    const names = [_]struct { []const u8, u8 }{
+        .{ "Byte", 'B' }, .{ "Character", 'C' }, .{ "Double", 'D' },  .{ "Float", 'F' }, .{ integer["java/lang/".len..], 'I' },
+        .{ "Long", 'J' }, .{ "Short", 'S' },     .{ "Boolean", 'Z' }, .{ "Void", 'V' },
+    };
+    for (names) |it| if (std.mem.startsWith(u8, class_name, "java/lang/") and std.mem.eql(u8, class_name["java/lang/".len..], it[0])) return primitiveType(it[1]);
+    return null;
+}
+const type_field: classfile.Field = .{ .access_flags = acc.public | acc.static | acc.final, .name = "TYPE", .descriptor = "Ljava/lang/Class;", .attributes = &.{} };
 
 fn helper(name: []const u8, descriptor: []const u8, native_code: Native) Method {
     return .{ .flags = acc.private | acc.static, .name = name, .descriptor = descriptor, .body = .{ .native = native_code } };
@@ -348,10 +447,10 @@ const units = hidden("-units", "Ljava/lang/String;");
 const count = hidden("-count", "I");
 
 const builder_methods = [_]Method{
-    .{ .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, aload_0, iconst_0, bipush, sixteen, open, @"return" } } },
-    .{ .name = "<init>", .descriptor = "(I)V", .body = .{ .code = &.{ aload_0, make_object, iload_1, static("-size", "(I)V"), aload_0, iload_1, iconst_0, open, @"return" } } },
-    .{ .name = "<init>", .descriptor = "(Ljava/lang/String;)V", .body = .{ .code = &([_]Op{ aload_0, make_object, aload_0 } ++ need(aload_1, "Cannot invoke \"String.length()\" because \"str\"") ++ [_]Op{ string_length, bipush, sixteen, open, aload_0, aload_1, append_string, pop, @"return" }) } },
-    .{ .name = "<init>", .descriptor = "(Ljava/lang/CharSequence;)V", .body = .{ .code = &([_]Op{ aload_0, make_object, aload_0 } ++ need(aload_1, "Cannot invoke \"java.lang.CharSequence.length()\" because \"seq\"") ++ [_]Op{
+    .{ .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_text, aload_0, iconst_0, bipush, sixteen, open, @"return" } } },
+    .{ .name = "<init>", .descriptor = "(I)V", .body = .{ .code = &.{ aload_0, make_text, iload_1, static("-size", "(I)V"), aload_0, iload_1, iconst_0, open, @"return" } } },
+    .{ .name = "<init>", .descriptor = "(Ljava/lang/String;)V", .body = .{ .code = &([_]Op{ aload_0, make_text, aload_0 } ++ need(aload_1, "Cannot invoke \"String.length()\" because \"str\"") ++ [_]Op{ string_length, bipush, sixteen, open, aload_0, aload_1, append_string, pop, @"return" }) } },
+    .{ .name = "<init>", .descriptor = "(Ljava/lang/CharSequence;)V", .body = .{ .code = &([_]Op{ aload_0, make_text, aload_0 } ++ need(aload_1, "Cannot invoke \"java.lang.CharSequence.length()\" because \"seq\"") ++ [_]Op{
         sequence_length, static("-not-negative", "(I)I"), bipush, sixteen, open, aload_0, aload_1, call("append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;"), pop, @"return",
     }) } },
     helper("-open", "(Ljava/lang/StringBuilder;II)V", .{ .symbol = "zjar_builder_open" }),
@@ -513,6 +612,7 @@ const string_length: Op = .{ .call = .{ .opcode = 0xb6, .class = string, .name =
 const sequence_length: Op = .{ .interface = .{ .class = sequence, .name = "length", .descriptor = "()I" } };
 const text_of_int: Op = .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valueOf", .descriptor = "(I)Ljava/lang/String;" } };
 const concat: Op = .{ .call = .{ .opcode = 0xb6, .class = string, .name = "concat", .descriptor = "(Ljava/lang/String;)Ljava/lang/String;" } };
+const make_text: Op = .{ .call = .{ .opcode = 0xb7, .class = "java/lang/AbstractStringBuilder", .name = "<init>", .descriptor = "()V" } };
 const make_object: Op = .{ .call = .{ .opcode = 0xb7, .class = object, .name = "<init>", .descriptor = "()V" } };
 
 /// Calls a method of the same class for an object of it.
@@ -550,9 +650,9 @@ fn stream(name: []const u8) classfile.Field {
 
 const stream_methods = [_]Method{
     .{ .flags = acc.private, .name = "<init>", .descriptor = "(Z)V", .body = .{ .code = &.{
-        aload_0,               .{ .call = .{ .opcode = 0xb7, .class = object, .name = "<init>", .descriptor = "()V" } },
-        aload_0,               iload_1,
-        field(0xb5, is_error), @"return",
+        aload_0,   iconst_0, .{ .call = .{ .opcode = 0xb7, .class = "java/io/FilterOutputStream", .name = "<init>", .descriptor = hidden_constructor } },
+        aload_0,   iload_1,  field(0xb5, is_error),
+        @"return",
     } } },
     .{ .flags = acc.public | acc.static, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;", .body = .{ .code = &.{
         .{ .class = .{ .opcode = 0xbb, .name = print_stream } },                  dup,     iload_0,
@@ -661,19 +761,14 @@ const throwable_methods = [_]Method{
     helper("-seen", "(Ljava/lang/Throwable;)Z", .{ .symbol = "zjar_seen" }),
     helper("-line", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;", .{ .symbol = "zjar_report_line" }),
     .{ .name = "initCause", .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .body = .{ .code = &.{
-        aload_0,   field(0xb4, has_cause), branch(ifeq, 0),
-        aload_0,   aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
-        athrow,    target(0),              aload_1,
-        aload_0,   branch(if_acmpne, 1),   .{ .string = "Self-causation not permitted" },
-        aload_0,   itself,                 athrow,
-        target(1), aload_0,                aload_1,
-        set_cause, aload_0,                areturn,
-    } } },
-    // The cause, which only a constructor or `initCause` sets.
-    .{ .flags = acc.private, .name = "-set", .descriptor = "(Ljava/lang/Throwable;)V", .body = .{ .code = &.{
-        aload_0,   aload_1,  field(0xb5, cause),
-        aload_0,   iconst_1, field(0xb5, has_cause),
-        @"return",
+        aload_0,                field(0xb4, has_cause), branch(ifeq, 0),
+        aload_0,                aload_1,                static("-overwritten", "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;"),
+        athrow,                 target(0),              aload_1,
+        aload_0,                branch(if_acmpne, 1),   .{ .string = "Self-causation not permitted" },
+        aload_0,                itself,                 athrow,
+        target(1),              aload_0,                aload_1,
+        field(0xb5, cause),     aload_0,                iconst_1,
+        field(0xb5, has_cause), aload_0,                areturn,
     } } },
     .{ .flags = acc.private | acc.static, .name = "-fill", .descriptor = "(Ljava/lang/Throwable;Z)V", .body = .{ .code = &([_]Op{ iload_1, branch(ifeq, 0) } ++ fill ++ [_]Op{ target(0), @"return" }) } },
     .{ .flags = acc.private | acc.static, .name = "-overwritten", .descriptor = "(Ljava/lang/Throwable;Ljava/lang/Throwable;)Ljava/lang/IllegalStateException;", .body = .{
@@ -720,7 +815,6 @@ const throwable_methods = [_]Method{
     helper("-count", "(Ljava/lang/Throwable;)I", .{ .symbol = "zjar_suppressed_count" }),
     helper("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;", .{ .symbol = "zjar_suppressed" }),
 };
-const set_cause: Op = .{ .call = .{ .opcode = 0xb7, .name = "-set", .descriptor = "(Ljava/lang/Throwable;)V" } };
 const seen: Op = static("-seen", "(Ljava/lang/Throwable;)Z");
 const rest: Op = static("-rest", "(Ljava/lang/Throwable;Ljava/lang/String;)V");
 const enclosed: Op = static("-enclosed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V");
@@ -803,6 +897,7 @@ const i2s: Op = .{ .byte = 0x93 };
 const ldiv: Op = .{ .byte = 0x6d };
 const ishl: Op = .{ .byte = 0x78 };
 const lushr: Op = .{ .byte = 0x7d };
+const iushr: Op = .{ .byte = 0x7c };
 const iand: Op = .{ .byte = 0x7e };
 const land: Op = .{ .byte = 0x7f };
 const ior: Op = .{ .byte = 0x80 };
@@ -842,6 +937,7 @@ const ixor: Op = .{ .byte = 0x82 };
 const iinc: Op = .{ .byte = 0x84 };
 const slot_1: Op = .{ .byte = 1 };
 const slot_2: Op = .{ .byte = 2 };
+const slot_3: Op = .{ .byte = 3 };
 const slot_4: Op = .{ .byte = 4 };
 const bipush: Op = .{ .byte = 0x10 };
 const sixteen: Op = .{ .byte = 16 };
@@ -865,9 +961,18 @@ fn field(opcode: u8, of: classfile.Field) Op {
     return .{ .field = .{ .opcode = opcode, .name = of.name, .descriptor = of.descriptor } };
 }
 
-const enumeration = "java/lang/Enum";
+pub const enumeration = "java/lang/Enum";
+pub const record = "java/lang/Record";
+const record_methods = [_]Method{
+    .{ .flags = acc.protected, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } },
+    .{ .flags = acc.public | acc.abstract, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .abstract },
+    .{ .flags = acc.public | acc.abstract, .name = "hashCode", .descriptor = "()I", .body = .abstract },
+    .{ .flags = acc.public | acc.abstract, .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .abstract },
+};
 const enum_name = hidden("name", "Ljava/lang/String;");
 const ordinal = hidden("ordinal", "I");
+
+const get_super: Op = .{ .call = .{ .opcode = 0xb6, .class = class, .name = "getSuperclass", .descriptor = "()Ljava/lang/Class;" } };
 
 const enum_methods = [_]Method{
     .{ .flags = acc.protected, .name = "<init>", .descriptor = "(Ljava/lang/String;I)V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, enum_name), aload_0, iload_2, field(0xb5, ordinal), @"return" } } },
@@ -887,6 +992,27 @@ const enum_methods = [_]Method{
     helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
     // Whether both are constants of the same class.
     helper("-same", "(Ljava/lang/Enum;Ljava/lang/Enum;)Z", .{ .symbol = "zjar_same_enum" }),
+    // A constant with a body has a class of its own below the enum class.
+    .{ .flags = acc.public | acc.final, .name = "getDeclaringClass", .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{
+        aload_0,              get_class, get_super, .{ .class = .{ .opcode = 0x13, .name = enumeration } },
+        branch(if_acmpne, 0), aload_0,   get_class, areturn,
+        target(0),            aload_0,   get_class, get_super,
+        areturn,
+    } } },
+    computed("valueOf", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;", &(need(aload_0, "Cannot invoke \"java.lang.Class.enumConstantDirectory()\" because \"enumClass\"") ++
+        [_]Op{ aload_1, aload_0, constants, iconst_0, static("-find", "(Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Enum;I)Ljava/lang/Enum;"), areturn })),
+    // From this index on.
+    hiddenMethod("-find", "(Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Enum;I)Ljava/lang/Enum;", [_]Op{ aload_2, branch(ifnonnull, 0) } ++
+        new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{ aload_0, get_name, .{ .string = " is not an enum class" }, concat }) ++ [_]Op{
+        athrow,               target(0), iload_3, aload_2,                arraylength, branch(if_icmpge, 1),
+        aload_2,              iload_3,   aaload,  field(0xb4, enum_name), aload_1,     ofString("equals", "(Ljava/lang/Object;)Z"),
+        branch(ifeq, 2),      aload_2,   iload_3, aaload,                 areturn,     target(2),
+        iinc,                 slot_3,    by_1,    branch(goto, 0),        target(1),   aload_1,
+        branch(ifnonnull, 3),
+    } ++ new("java/lang/NullPointerException", "(Ljava/lang/String;)V", &.{.{ .string = "Name is null" }}) ++ [_]Op{ athrow, target(3) } ++
+        new("java/lang/IllegalArgumentException", "(Ljava/lang/String;)V", &.{
+            .{ .string = "No enum constant " }, aload_0, .{ .call = .{ .opcode = 0xb6, .class = class, .name = "getCanonicalName", .descriptor = "()Ljava/lang/String;" } }, text_of, concat, .{ .string = "." }, concat, aload_1, concat,
+        }) ++ [_]Op{athrow}),
 };
 
 const any_number = "java/lang/Number";
@@ -910,7 +1036,7 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
     return .{
         .name = name,
         .super = if (is_number) any_number else object,
-        .fields = &([_]classfile.Field{hidden("value", &.{of})} ++ switch (of) {
+        .fields = &([_]classfile.Field{ hidden("value", &.{of}), type_field } ++ switch (of) {
             'F', 'D' => [_]classfile.Field{},
             'Z' => [_]classfile.Field{ box_named(name, "TRUE"), box_named(name, "FALSE") },
             else => [_]classfile.Field{cache(name)},
@@ -918,6 +1044,21 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
         .methods = wrapperMethods(of, name) ++ own,
         .interfaces = &.{"java/lang/Comparable"},
         .flags = acc.public | acc.super | acc.final,
+    };
+}
+
+/// The class for the values of a primitive type.
+pub fn boxOf(of: u8) []const u8 {
+    return switch (of) {
+        'B' => "java/lang/Byte",
+        'C' => "java/lang/Character",
+        'D' => "java/lang/Double",
+        'F' => "java/lang/Float",
+        'I' => integer,
+        'J' => long,
+        'S' => "java/lang/Short",
+        'Z' => "java/lang/Boolean",
+        else => unreachable,
     };
 }
 
@@ -1399,7 +1540,7 @@ fn mathMethods(comptime strict: bool) []const Method {
         "sin",  "cos",  "tan",  "asin", "acos",  "atan",  "exp",  "expm1",
         "sinh", "cosh", "tanh", "log",  "log10", "log1p", "cbrt",
     }) |name| methods = methods ++ [_]Method{function(name, "(D)D", "fdlibm_" ++ name)};
-    for ([_]u8{ 'I', 'J' }, [_][]const u8{ integer, long }, [_][]const u8{ "integer", "long" }, [_][]const u8{ "Integer", "Long" }, 0..) |of, class, kind, big, i| {
+    for ([_]u8{ 'I', 'J' }, [_][]const u8{ integer, long }, [_][]const u8{ "integer", "long" }, [_][]const u8{ "Integer", "Long" }, 0..) |of, box, kind, big, i| {
         const p: []const u8 = &.{of};
         const one = "(" ++ p ++ ")" ++ p;
         const both = "(" ++ p ++ p ++ ")" ++ p;
@@ -1424,8 +1565,8 @@ fn mathMethods(comptime strict: bool) []const Method {
             // Only the smallest value is negative here.
             computed("absExact", one, [_]Op{ a, static("abs", one) } ++ (if (of == 'J') [_]Op{ zero, lcmp } else [_]Op{}) ++ [_]Op{ branch(iflt, 0), a, static("abs", one), give, target(0) } ++
                 overflow("Overflow to represent absolute value of " ++ big ++ ".MIN_VALUE")),
-            computed("max", both, &.{ a, b, staticOf(class, "max", both), give }),
-            computed("min", both, &.{ a, b, staticOf(class, "min", both), give }),
+            computed("max", both, &.{ a, b, staticOf(box, "max", both), give }),
+            computed("min", both, &.{ a, b, staticOf(box, "min", both), give }),
         };
     }
     for ([_]u8{ 'F', 'D' }, [_][]const u8{ "float", "double" }, [_][]const u8{ "f32", "f64" }, 0..) |of, kind, ir, i| {
@@ -1514,8 +1655,14 @@ const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
     .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = builder, .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
+    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    // Only for the objects of `Class` of annotation types.
+    .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = class, .fields = class_fields, .methods = class_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
+    .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
@@ -1532,7 +1679,10 @@ const entries = [_]Entry{
     .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = print_stream, .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
+    // Only what `getSuperclass` finds.
+    .{ .name = "java/io/OutputStream", .methods = &.{hiddenConstructor(object, "()V", &.{})}, .interfaces = &.{"java/io/Closeable"}, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = "java/io/FilterOutputStream", .super = "java/io/OutputStream", .methods = &.{hiddenConstructor("java/io/OutputStream", hidden_constructor, &.{iconst_0})} },
+    .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .flags = acc.public | acc.super | acc.final },
     .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
@@ -1610,6 +1760,14 @@ const initializer_methods = [_]Method{
     } } },
 };
 
+/// Java has no such constructor in the class, so the program cannot name it and
+/// cannot extend the class.
+const hidden_constructor = "(Z)V";
+
+fn hiddenConstructor(comptime super: []const u8, comptime descriptor: []const u8, comptime args: []const Op) Method {
+    return .{ .flags = 0, .name = "<init>", .descriptor = hidden_constructor, .body = .{ .code = [_]Op{aload_0} ++ args ++ [_]Op{ .{ .call = .{ .opcode = 0xb7, .class = super, .name = "<init>", .descriptor = descriptor } }, @"return" } } };
+}
+
 fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
     return .{ .access_flags = acc.private, .name = name, .descriptor = descriptor, .attributes = &.{} };
 }
@@ -1668,37 +1826,41 @@ pub const Thrown = enum {
 
 pub fn classes(arena: Allocator) error{OutOfMemory}![]const classfile.ClassFile {
     const out = try arena.alloc(classfile.ClassFile, entries.len);
-    for (entries, out) |entry, *cf| {
-        var writer: Writer = .{ .arena = arena, .name = entry.name };
-        try writer.constants.append(arena, .unused);
-        var methods: std.ArrayList(classfile.Method) = .empty;
-        for (entry.constructors) |constructor| try methods.append(arena, try writer.method(try constructorOf(arena, entry, constructor)));
-        for (entry.methods) |m| try methods.append(arena, try writer.method(m));
-        const this_class = try writer.class(entry.name);
-        const interfaces = try arena.alloc(u16, entry.interfaces.len);
-        for (entry.interfaces, interfaces) |name, *index| index.* = try writer.class(name);
-        const super_class = if (entry.super) |super| try writer.class(super) else 0;
-        cf.* = .{
-            .minor = 0,
-            .major = 61,
-            .constants = writer.constants.items,
-            .access_flags = entry.flags,
-            .this_class = this_class,
-            .super_class = super_class,
-            .interfaces = interfaces,
-            .fields = entry.fields,
-            .methods = methods.items,
-            .attributes = &.{},
-            .bootstrap_methods = &.{},
-        };
-    }
+    for (entries, out) |entry, *cf| cf.* = try classOf(arena, entry);
     return out;
+}
+
+pub fn classOf(arena: Allocator, entry: Entry) error{OutOfMemory}!classfile.ClassFile {
+    var writer: Writer = .{ .arena = arena, .name = entry.name, .max_stack = entry.max_stack };
+    try writer.constants.append(arena, .unused);
+    var methods: std.ArrayList(classfile.Method) = .empty;
+    for (entry.constructors) |constructor| try methods.append(arena, try writer.method(try constructorOf(arena, entry, constructor)));
+    for (entry.methods) |m| try methods.append(arena, try writer.method(m));
+    const this_class = try writer.class(entry.name);
+    const interfaces = try arena.alloc(u16, entry.interfaces.len);
+    for (entry.interfaces, interfaces) |name, *index| index.* = try writer.class(name);
+    const super_class = if (entry.super) |super| try writer.class(super) else 0;
+    return .{
+        .minor = 0,
+        .major = 61,
+        .constants = writer.constants.items,
+        .access_flags = entry.flags,
+        .this_class = this_class,
+        .super_class = super_class,
+        .interfaces = interfaces,
+        .fields = entry.fields,
+        .methods = methods.items,
+        .attributes = &.{},
+        .bootstrap_methods = writer.bootstrap_methods.items,
+    };
 }
 
 const Writer = struct {
     arena: Allocator,
     name: []const u8,
+    max_stack: u16,
     constants: std.ArrayList(classfile.Constant) = .empty,
+    bootstrap_methods: std.ArrayList(classfile.BootstrapMethod) = .empty,
 
     fn method(w: *Writer, m: Method) error{OutOfMemory}!classfile.Method {
         const slots = classfile.methodDescriptorSlots(m.descriptor).? + @intFromBool(m.flags & acc.static == 0);
@@ -1756,6 +1918,11 @@ const Writer = struct {
                     try out.appendSlice(w.arena, &.{ 0xb9, @intCast(index >> 8), @truncate(index), if (i.descriptor[1] == ')') 1 else 2, 0 });
                     continue;
                 },
+                .text => |text| {
+                    const index = try w.concatenation(text.recipe, text.takes);
+                    try out.appendSlice(w.arena, &.{ 0xba, @intCast(index >> 8), @truncate(index), 0, 0 });
+                    continue;
+                },
             };
             const index = try w.add(constant);
             try out.appendSlice(w.arena, &.{ opcode, @intCast(index >> 8), @truncate(index) });
@@ -1766,7 +1933,7 @@ const Writer = struct {
         }
         const number: [2]u8 = .{ @intCast(frame_count >> 8), @truncate(frame_count) };
         return .{
-            .max_stack = 9,
+            .max_stack = w.max_stack,
             .max_locals = slots,
             .code = out.items,
             .code_offset = 0,
@@ -1776,11 +1943,26 @@ const Writer = struct {
         };
     }
 
+    fn concatenation(w: *Writer, recipe: []const u8, takes: []const u8) !u16 {
+        const method_ref = try w.add(.{ .methodref = try w.member(bytecode.concat_class, bytecode.concat_name, bytecode.concat_descriptor) });
+        const arguments = try w.arena.alloc(u16, 1);
+        arguments[0] = try w.add(.{ .string = try w.add(.{ .utf8 = recipe }) });
+        try w.bootstrap_methods.append(w.arena, .{
+            .method_ref = try w.add(.{ .method_handle = .{ .kind = 6, .reference = method_ref } }),
+            .arguments = arguments,
+        });
+        return w.add(.{ .invoke_dynamic = .{
+            .bootstrap = @intCast(w.bootstrap_methods.items.len - 1),
+            .name_and_type = try w.signature(bytecode.concat_name, try std.mem.concat(w.arena, u8, &.{ takes, ")Ljava/lang/String;" })),
+        } });
+    }
+
     fn member(w: *Writer, class_name: []const u8, name: []const u8, descriptor: []const u8) !classfile.MemberRef {
-        const class_index = try w.class(class_name);
-        const name_index = try w.add(.{ .utf8 = name });
-        const descriptor_index = try w.add(.{ .utf8 = descriptor });
-        return .{ .class = class_index, .name_and_type = try w.add(.{ .name_and_type = .{ .name = name_index, .descriptor = descriptor_index } }) };
+        return .{ .class = try w.class(class_name), .name_and_type = try w.signature(name, descriptor) };
+    }
+
+    fn signature(w: *Writer, name: []const u8, descriptor: []const u8) !u16 {
+        return w.add(.{ .name_and_type = .{ .name = try w.add(.{ .utf8 = name }), .descriptor = try w.add(.{ .utf8 = descriptor }) } });
     }
 
     fn class(w: *Writer, name: []const u8) !u16 {
@@ -1815,8 +1997,8 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
     const ops: []const Op = if (entry.fields.len != 0) switch (takes) {
         .nothing => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{@"return"}),
         .message => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), @"return" }),
-        .message_and_cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), aload_0, aload_2, set_cause, @"return" }),
-        .cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, describe, field(0xb5, message), aload_0, aload_1, set_cause, @"return" }),
+        .message_and_cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, field(0xb5, message), aload_0, aload_2, field(0xb5, cause), aload_0, iconst_1, field(0xb5, has_cause), @"return" }),
+        .cause => &([_]Op{ aload_0, plain } ++ fill ++ [_]Op{ aload_0, aload_1, describe, field(0xb5, message), aload_0, aload_1, field(0xb5, cause), aload_0, iconst_1, field(0xb5, has_cause), @"return" }),
         .all => &([_]Op{ aload_0, plain, aload_0 } ++ iload_4 ++ [_]Op{
             static("-fill", "(Ljava/lang/Throwable;Z)V"),
             aload_0,
@@ -1824,7 +2006,10 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
             field(0xb5, message),
             aload_0,
             aload_2,
-            set_cause,
+            field(0xb5, cause),
+            aload_0,
+            iconst_1,
+            field(0xb5, has_cause),
             aload_0,
             iload_3,
             iconst_1,
@@ -1848,11 +2033,12 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 pub const throwable = "java/lang/Throwable";
 
 /// Whether this method of `Throwable` makes one exception hold another.
-pub fn links(name: []const u8) bool {
-    return std.mem.eql(u8, name, "-set") or linksLate(name);
+pub fn links(name: []const u8, descriptor: []const u8) bool {
+    return linksLate(name) or std.mem.eql(u8, name, "<init>") and std.mem.indexOf(u8, descriptor, throwable) != null;
 }
 
-/// The same for one that exists already. So exceptions can hold each other.
+/// The same for one that others know already. So exceptions can hold each
+/// other.
 pub fn linksLate(name: []const u8) bool {
     return std.mem.eql(u8, name, "initCause") or std.mem.eql(u8, name, "addSuppressed");
 }
@@ -1902,13 +2088,14 @@ test "only the methods in links make a library object hold one of the program" {
     for (entries) |entry| {
         for (entry.fields) |f| {
             if (std.mem.eql(u8, f.descriptor, "Ljava/lang/String;") or f.descriptor[0] != 'L' or f.access_flags & acc.static != 0) continue;
-            try std.testing.expect(std.mem.eql(u8, entry.name, throwable) or std.mem.eql(u8, entry.name, suppressed));
+            // Those of `Class` lead only to other constants.
+            try std.testing.expect(std.mem.eql(u8, entry.name, throwable) or std.mem.eql(u8, entry.name, suppressed) or std.mem.eql(u8, entry.name, class));
         }
         for (entry.methods) |m| {
             if (m.body != .code) continue;
             for (m.body.code) |op| {
-                if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name));
-                if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name));
+                if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name, m.descriptor));
+                if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name, m.descriptor));
             }
         }
     }
