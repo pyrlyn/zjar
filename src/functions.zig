@@ -51,7 +51,6 @@ pub const entries = entries: {
     @setEvalBranchQuota(100_000);
     var all: []const Entry = &.{
         interfaceOf("java/lang/Runnable", &.{abstract("run", "()V")}, &.{}),
-        interfaceOf("java/util/concurrent/Callable", &.{abstract("call", "()O")}, &.{}),
         interfaceOf(package ++ "BiFunction", &([_]Method{abstract("apply", "(OO)O")} ++ then(package ++ "BiFunction", "apply", "(OO)O", package ++ "Function", "apply", "(O)O")), &.{}),
         interfaceOf(package ++ "UnaryOperator", &identity(package ++ "UnaryOperator", "apply", "(O)O"), &.{package ++ "Function"}),
         interfaceOf(package ++ "BinaryOperator", &(choice("minBy", ifle) ++ choice("maxBy", ifge)), &.{package ++ "BiFunction"}),
