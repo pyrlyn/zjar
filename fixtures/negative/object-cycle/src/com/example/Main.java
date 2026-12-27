@@ -8,8 +8,12 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        Node a = new Node();
-        a.next = new Node();
-        System.out.println(a.next.value);
+        Node last = new Node();
+        Node first = last;
+        for (int i = 0; i < 2; i++) {
+            last.next = new Node();
+            last = last.next;
+        }
+        System.out.println(first.next.value);
     }
 }

@@ -11,7 +11,12 @@ public final class Main {
 
     public static void main(String[] args) {
         Node root = new Leaf();
-        root.children = new Leaf[2];
+        fill(root);
         System.out.println(root.children.length);
+    }
+
+    /** Its caller knows the node, so the field can change late. */
+    static void fill(Node node) {
+        node.children = new Leaf[2];
     }
 }

@@ -1,6 +1,6 @@
-# The answers to the possible cycles of this program.
+# The answers to the possible cycles of this program. The list needs only one:
+# "next" is written before others know the node, and later only with null.
 com/example/Main$Node.previous:Lcom/example/Main$Node; weak
-acyclic com/example/Main$Node
 
 com/example/Main$Tree.parent:Lcom/example/Main$Tree; weak
 acyclic com/example/Main$Tree

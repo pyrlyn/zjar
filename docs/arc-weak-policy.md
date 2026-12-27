@@ -7,7 +7,7 @@ tags:
 
 # Policy: weak fields and cycles under ARC
 
-Status: **adopted, implemented for the classes of the application.** Arrays and objects are counted, and rule 5 reports them when they leak ([[support#Arrays]], [[support#Objects]]). Rules 2 and 3 refuse a program with a possible cycle, and `inspect` reports the same; every field in the message is a candidate for a weak one. [[support#Ownership file]] describes the file of rule 1 and what rule 4 does. Not there yet: declarations for library classes, since zjar has no library, and the hash of the file in the build metadata, since a build writes none. The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3. Still open: whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
+Status: **adopted, implemented for the classes of the application.** Arrays and objects are counted, and rule 5 reports them when they leak ([[support#Arrays]], [[support#Objects]]). Rules 2 and 3 refuse a program with a possible cycle, and `inspect` reports the same; every field in the message is a candidate for a weak one. [[support#Ownership file]] describes the file of rule 1 and what rule 4 does. zjar has one declaration for library classes: the links that `initCause` and `addSuppressed` make between exceptions count as acyclic as long as no field of the program is part of the circle, because `javac` writes `addSuppressed` for every `try` with resources ([[support#Exceptions]]). Not there yet: the hash of the file in the build metadata, since a build writes none. The owner decided rule 3 and then the remaining rules on 2026-12-20; both decisions are in [plan.md section 12](../plan.md#12-ownership-and-decision-log). They bind the object support of plan.md section 3.3. Still open: whether rule 4's check may ever be turned off. This document resolves [plan.md question 13](../plan.md#13-open-questions-and-known-inconsistencies) and touches questions 14 and 15, which stay open.
 
 Scope: the standalone AOT path, which uses reference counting (ARC) with weak references and no garbage collector (plan.md section 12, decisions of 2026-12-12 and 2026-12-13). The JIT path adds a GC and is not covered.
 
@@ -30,6 +30,10 @@ Java has no weak fields: every reference field is strong, and the JVM reclaims c
 AOT is closed-world: every class is known at build time. The compiler builds a **strong-field graph** with one node per class. Each instance reference field adds an edge to every class that can be stored in it, meaning the declared type and its loaded subtypes. Array fields (`[L…;`) count as references to their element classes. Weak fields add no edge.
 
 Every strongly connected component of this graph is a **possible cycle**. It shows where cycles can form, not that they do: a singly linked `Node.next` is a self-loop, although a normal list is acyclic.
+
+> **What zjar does instead of the paragraph above.** A component counts only if one of its edges can change once others know the object. The owner has not confirmed this refinement yet.
+>
+> An edge that cannot change is a field or an array element that is only written by the code that makes the object, before that object is stored or passed anywhere ([[support#Fields that are set once]]). A circle of such edges alone is impossible: each object in it would have to be complete before the one that refers to it, all the way round. This is a proof about the whole program and not a guess, so it needs no declaration and makes nothing weak. The links that `initCause` and `addSuppressed` make can always change. The cause that a constructor takes cannot: it was known before the new exception.
 
 ### 3. Every possible cycle needs an explicit answer
 

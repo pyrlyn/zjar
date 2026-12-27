@@ -84,7 +84,7 @@ pub fn addMessages(
 
     var namer: Namer = .{ .arena = arena, .cf = cf, .method = method, .insts = insts, .operands = operands };
     for (insts, operands) |*in, op| switch (in.op) {
-        inline .array_load, .array_store, .array_length, .get_field, .put_field, .call, .throw => |*access, tag| {
+        inline .array_load, .array_store, .array_length, .get_field, .put_field, .call, .throw, .monitor => |*access, tag| {
             if (tag == .call and !access.throws()) continue;
             namer.out = .empty;
             try namer.message(tag, access.*, op.object);
@@ -152,7 +152,7 @@ fn sourceOf(insts: []const Inst, at: ?usize, written: std.DynamicBitSetUnmanaged
 /// for one that works on none.
 fn belowObject(arena: Allocator, op: bytecode.InstOp) error{OutOfMemory}!?usize {
     return switch (op) {
-        .array_length, .get_field, .throw => 0,
+        .array_length, .get_field, .throw, .monitor => 0,
         .array_load => 1,
         .array_store => |access| 1 + @as(usize, access.elem.prim().slots()),
         .put_field => |field| field.elem().prim().slots(),
@@ -179,73 +179,63 @@ fn enter(arena: Allocator, entry: []?State, at: usize, stack: []const ?usize, wr
     }
 }
 
-/// What the instruction does to the stack.
-fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, index: usize) error{OutOfMemory}!void {
-    var pops: usize = 0;
-    var pushes: usize = 0;
-    switch (op) {
-        // Java names what was cast.
-        .nop, .iinc, .goto, .ret, .check_cast => {},
-        .iconst, .fconst, .string, .null, .push_out, .new_object => pushes = 1,
-        .lconst, .dconst => pushes = 2,
-        .load => |v| pushes = v.ty.slots(),
-        .store => |v| pops = v.ty.slots(),
-        .bin => |b| {
-            pops = @as(usize, b.ty.slots()) + (if (b.op.isShift()) 1 else b.ty.slots());
-            pushes = b.ty.slots();
-        },
-        .neg => |ty| {
-            pops = ty.slots();
-            pushes = pops;
-        },
-        .conv => |c| {
-            pops = c.from().slots();
-            pushes = c.to().slots();
-        },
-        .cmp => |c| {
-            pops = 2 * @as(usize, c.operand().slots());
-            pushes = 1;
-        },
-        .new_array => |n| {
-            pops = n.sizes;
-            pushes = 1;
-        },
-        .narrow, .array_length, .instance_of => {
-            pops = 1;
-            pushes = 1;
-        },
-        .array_load => |a| {
-            pops = 2;
-            pushes = a.elem.prim().slots();
-        },
-        .array_store => |a| pops = 2 + @as(usize, a.elem.prim().slots()),
-        .get_field => |f| {
-            pops = 1;
-            pushes = f.elem().prim().slots();
-        },
-        .put_field => |f| pops = 1 + @as(usize, f.elem().prim().slots()),
-        .shuffle => |s| {
-            // Moves what other instructions pushed.
-            const shape = s.shape();
-            const rest = stack.items.len - shape.take;
-            var taken: [bytecode.Shuffle.max_take]?usize = undefined;
-            @memcpy(taken[0..shape.take], stack.items[rest..]);
-            stack.shrinkRetainingCapacity(rest);
-            for (shape.put) |i| try stack.append(arena, taken[i]);
-        },
-        .branch => |b| pops = b.cond.pops(),
-        .@"switch", .throw => pops = 1,
-        .ret_value => |ty| pops = ty.slots(),
-        .get_static => |f| pushes = f.prim().slots(),
-        .put_static => |f| pops = f.prim().slots(),
-        .println => |ty| pops = @as(usize, ty.slots()) + 1,
-        .call => |c| {
-            pops = @intFromBool(c.receiver()) + try argumentSlots(arena, c);
-            if (bytecode.resultOf(c.descriptor)) |ty| pushes = ty.slots();
-        },
+/// What the instruction does to the stack. `index` goes in the slots that it
+/// pushes.
+pub fn step(arena: Allocator, stack: *std.ArrayList(?usize), op: bytecode.InstOp, index: ?usize) error{OutOfMemory}!void {
+    if (op == .shuffle) {
+        // Moves what other instructions pushed.
+        const shape = op.shuffle.shape();
+        const rest = stack.items.len - shape.take;
+        var taken: [bytecode.Shuffle.max_take]?usize = undefined;
+        @memcpy(taken[0..shape.take], stack.items[rest..]);
+        stack.shrinkRetainingCapacity(rest);
+        for (shape.put) |i| try stack.append(arena, taken[i]);
+        return;
     }
-    stack.shrinkRetainingCapacity(stack.items.len - pops);
-    for (0..pushes) |_| try stack.append(arena, index);
+    stack.shrinkRetainingCapacity(stack.items.len - try pops(arena, op));
+    for (0..pushes(op)) |_| try stack.append(arena, index);
+}
+
+/// How many slots the instruction takes from the stack.
+pub fn pops(arena: Allocator, op: bytecode.InstOp) error{OutOfMemory}!usize {
+    return switch (op) {
+        // Java names what was cast.
+        .nop, .iinc, .goto, .ret, .check_cast => 0,
+        .iconst, .fconst, .string, .class, .null, .new_object, .lconst, .dconst, .load, .get_static => 0,
+        .store => |v| v.ty.slots(),
+        .bin => |b| @as(usize, b.ty.slots()) + (if (b.op.isShift()) 1 else b.ty.slots()),
+        .neg => |ty| ty.slots(),
+        .conv => |c| c.from().slots(),
+        .cmp => |c| 2 * @as(usize, c.operand().slots()),
+        .new_array => |n| n.sizes,
+        .narrow, .array_length, .instance_of, .get_field, .@"switch", .throw, .monitor => 1,
+        .array_load => 2,
+        .array_store => |a| 2 + @as(usize, a.elem.prim().slots()),
+        .put_field => |f| 1 + @as(usize, f.elem().prim().slots()),
+        .shuffle => |s| s.shape().take,
+        .branch => |b| b.cond.pops(),
+        .ret_value => |ty| ty.slots(),
+        .put_static => |f| f.prim().slots(),
+        .text => |text| text.slots(),
+        .call => |c| @intFromBool(c.receiver()) + try argumentSlots(arena, c),
+    };
+}
+
+fn pushes(op: bytecode.InstOp) usize {
+    return switch (op) {
+        .iconst, .fconst, .string, .class, .null, .new_object => 1,
+        .lconst, .dconst => 2,
+        .load => |v| v.ty.slots(),
+        .bin => |b| b.ty.slots(),
+        .neg => |ty| ty.slots(),
+        .conv => |c| c.to().slots(),
+        .cmp, .new_array, .narrow, .array_length, .instance_of, .text => 1,
+        .array_load => |a| a.elem.prim().slots(),
+        .get_field => |f| f.elem().prim().slots(),
+        .get_static => |f| f.prim().slots(),
+        .call => |c| if (bytecode.resultOf(c.descriptor)) |ty| ty.slots() else 0,
+        else => 0,
+    };
 }
 
 const Namer = struct {
@@ -263,6 +253,7 @@ const Namer = struct {
         switch (what) {
             .array_length => try n.out.appendSlice(n.arena, "Cannot read the array length"),
             .throw => try n.out.appendSlice(n.arena, "Cannot throw exception"),
+            .monitor => try n.out.print(n.arena, "Cannot {s} synchronized block", .{if (access.enter) "enter" else "exit"}),
             .get_field => try n.out.print(n.arena, "Cannot read field \"{s}\"", .{access.name}),
             .put_field => try n.out.print(n.arena, "Cannot assign field \"{s}\"", .{access.name}),
             .call => {

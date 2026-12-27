@@ -1,0 +1,1 @@
+Ops.nested:(Ljava/lang/Object;Ljava/lang/Object;)V aload_0 monitorenter aload_1 monitorenter aload_1 monitorexit aload_0 monitorexit return

@@ -8,7 +8,8 @@ public final class Main {
 
     public static void main(String[] args) {
         Holder holder = new Holder();
-        holder.parts = new Holder[1];
+        Holder[] parts = {holder};
+        holder.parts = parts;
         System.out.println(holder.parts.length);
     }
 }

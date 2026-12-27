@@ -11,7 +11,7 @@
 //!
 //! The instructions for fields are supported for fields of primitive types,
 //! arrays of them, `Object` and classes of the JAR. The other `getstatic` and
-//! every `invokevirtual` in the subset belong to `System.out.println`. Any
+//! every `invokedynamic` belong to printing and to `+` with a string. Any
 //! other use is refused by the verifier, not by this table.
 
 const Form = enum {
@@ -91,6 +91,7 @@ const supported = blk: {
         0x4f, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, // array stores, not aastore
         0xa5, 0xa6, 0xb0, 0xc6, 0xc7, // references: if_acmp, areturn, ifnull
         0xbc, 0xbd, 0xc5, 0xbe, 0xbf, // newarray anewarray multianewarray arraylength athrow
+        0xc2, 0xc3, // monitorenter monitorexit
         0x32, 0x53, // aaload aastore
         0x36, 0x3b, 0x3c, 0x3d, 0x3e, // istore
         0x84, // iinc
@@ -108,9 +109,10 @@ const supported = blk: {
         0xb2, 0xb3, 0xb4, 0xb5, // getstatic putstatic getfield putfield
         0xb7, // invokespecial
         0xbb, // new, of a class in this JAR or Object
-        0xb6, // invokevirtual in this JAR, or PrintStream.println of int, long, float or double
+        0xb6, // invokevirtual
         0xb8, // invokestatic of a subset descriptor in this JAR
         0xb9, // invokeinterface in this JAR
+        0xba, // invokedynamic for `+` with a string
         0xc0, 0xc1, // checkcast instanceof
     };
     for (ops) |op| table[op] = true;
