@@ -124,6 +124,14 @@ class Line<E> {
         return true;
     }
 
+    /** Takes the element out if it is this one that has the number. */
+    final boolean remove(long number, Object it) {
+        int i = placeOf(number);
+        if (i == size || numbers[place(i)] != number || at(i) != it) return false;
+        cut(i);
+        return true;
+    }
+
     /** The number of the first or last element that is equal, or {@code NONE}. */
     final long find(Object o, boolean first) {
         if (o == null) return NONE;
