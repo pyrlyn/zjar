@@ -1,0 +1,1 @@
+com/example/Main$Worker.class: com/example/Main$Worker: unsupported input: PossibleCycle through com/example/Main$Worker.main:Lcom/example/Main;, com/example/Main.worker:Lcom/example/Main$Worker;
