@@ -1,6 +1,8 @@
 package java.nio.file;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +41,31 @@ final class UnixPath implements Path {
             }
         }
         return new UnixPath(text);
+    }
+
+    static Path of(URI uri) {
+        if (!uri.isAbsolute()) throw new IllegalArgumentException("URI is not absolute");
+        if (uri.isOpaque()) throw new IllegalArgumentException("URI is not hierarchical");
+        if (uri.getRawAuthority() != null) throw new IllegalArgumentException("URI has an authority component");
+        if (uri.getRawFragment() != null) throw new IllegalArgumentException("URI has a fragment component");
+        if (uri.getRawQuery() != null) throw new IllegalArgumentException("URI has a query component");
+        if (!uri.toString().startsWith("file:///")) return new File(uri).toPath();
+        String raw = uri.getRawPath();
+        for (int i = 0; i < raw.length(); i++) if (raw.charAt(i) >= 0x80) throw new IllegalArgumentException("Bad escape");
+        if (raw.contains("%00")) throw new IllegalArgumentException("Nul character not allowed");
+        return of(uri.getPath());
+    }
+
+    public URI toUri() {
+        String text = ((UnixPath) toAbsolutePath()).path;
+        StringBuilder uri = new StringBuilder("file://");
+        for (byte value : text.getBytes(StandardCharsets.UTF_8)) {
+            char c = (char) (value & 0xff);
+            if (c < 0x80 && (Character.isLetterOrDigit(c) || "-_.!~*'();/:@&=+$,".indexOf(c) >= 0)) uri.append(c);
+            else uri.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16))).append(Character.toUpperCase(Character.forDigit(c & 15, 16)));
+        }
+        if (!text.endsWith("/") && Files.isDirectory(this)) uri.append('/');
+        return URI.create(uri.toString());
     }
 
     /** The path that a method of Files gets. */

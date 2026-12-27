@@ -124,7 +124,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
-| `java.util.jar`, `ResourceBundle`, `ServiceLoader`, the rest of `java.security` | unsupported | plan.md section 3.5 |
+| `ServiceLoader` | tested | [[support#Services]]. No class loaders and module layers |
+| `URI`, `URLEncoder`, `URLDecoder` | tested | [[support#Addresses]] |
+| `java.util.jar`, `ResourceBundle`, the rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
@@ -165,7 +167,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No `ServiceLoader`, no reflection on modules, none of the `--add-*` options |
+| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No reflection on modules, none of the `--add-*` options |
 
 ## Targets
 

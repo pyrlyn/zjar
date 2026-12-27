@@ -1154,6 +1154,42 @@ jar --create --no-compress --file res-stored.jar --date "$jar_date" -C res .
     run_modules res-stored res-stored.jar res/com.example.Main jars '' $names
 }
 set +f
+# Services: what modules, a JAR without a descriptor and the class path provide.
+# After javac has seen that they fit, some classes of `bad` change. `jar` would
+# find that too, so that module stays a directory.
+mkdir -p services/jars services/auto services/old
+cd services
+sources="$root/fixtures/services"
+javac --release 17 --module-source-path "$sources" -d open -m main,api,one,bad
+rm open/bad/bad/Gone.class
+javac --release 17 --module-path open -d open/bad --patch-module "bad=$sources/changed" "$sources"/changed/bad/*.java
+javac --release 17 -cp open/api -d auto "$sources/auto/auto/Found.java"
+javac --release 17 -cp open/api -d old "$sources/old/old/Old.java"
+mkdir -p auto/META-INF/services old/META-INF/services
+echo auto.Found >auto/META-INF/services/api.Service
+printf '# of the class path\none.Plain\r\n\n  old.Old\t# text\nold.Old\nold.Gone' >old/META-INF/services/api.Service
+echo one.Another >old/META-INF/services/api.Other
+for module in api one; do
+    jar --create --file "jars/$module.jar" --date "$jar_date" -C "open/$module" .
+done
+jar --create --file jars/auto-1.jar --date "$jar_date" -C auto .
+jar --create --file main.jar --main-class main.Main --date "$jar_date" -C open/main .
+run_modules services main.jar main jars:open/bad old
+run_modules services-without main.jar main jars/api.jar ''
+run_modules services-exploded main.jar main/main.Main open:jars/auto-1.jar old
+grep -q 'old of class old.Old' services.java || fail "services: $(cat services.java)"
+# Without modules only the files count.
+bounded java -Xint -cp main.jar:jars/api.jar:old:auto:open/one main.Main >path.java
+for level in none speed; do
+    bounded "$zjar" build main.jar -o "path-$level" --opt "$level" --class-path jars/api.jar:old:auto:open/one || fail "services: build failed"
+    sandboxed "$PWD/path-$level" >path.stdout 2>&1 || fail "services: exit $?: $(cat path.stdout)"
+    cmp path.java path.stdout || fail "services: output differs from the JVM at --opt $level"
+done
+mkdir -p wrong/META-INF/services
+echo 'old.Old and more' >wrong/META-INF/services/api.Service
+refuse_build 2 services-wrong main.jar 'wrong/META-INF/services/api.Service: malformed input: BadServiceFile' --class-path jars/api.jar:wrong
+cd "$mods"
+set +f
 stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'
 stop_resource 'file of a module in a directory' exploded-none text 'lib/api/text'
 bounded "$zjar" inspect app.jar --module-path jars --class-path old:old.jar >inspect.txt || fail "modules: inspect failed"

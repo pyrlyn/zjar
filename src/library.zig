@@ -924,6 +924,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ path_calls, "target", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_target" },
     .{ path_calls, "real", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_real" },
     .{ path_calls, "marks", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
+    .{ "java/net/UriText", "composed", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
     .{ path_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
 };
 

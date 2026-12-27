@@ -2,11 +2,19 @@ package java.nio.file;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.util.Iterator;
 
 public interface Path extends Comparable<Path>, Iterable<Path>, Watchable {
     static Path of(String first, String... more) {
         return FileSystems.getDefault().getPath(first, more);
+    }
+
+    static Path of(URI uri) {
+        String scheme = uri.getScheme();
+        if (scheme == null) throw new IllegalArgumentException("Missing scheme");
+        if (scheme.equalsIgnoreCase("file")) return UnixPath.of(uri);
+        throw new FileSystemNotFoundException("Provider \"" + scheme + "\" not installed");
     }
 
     FileSystem getFileSystem();
@@ -56,6 +64,8 @@ public interface Path extends Comparable<Path>, Iterable<Path>, Watchable {
     }
 
     Path relativize(Path other);
+
+    URI toUri();
 
     Path toAbsolutePath();
 

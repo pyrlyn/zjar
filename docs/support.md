@@ -86,7 +86,7 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 The modules of the program are found as in Java 17 (`java.lang.module`, JVMS 4.7.25):
 
 - `requires` brings a module, and `requires static` does not. The modules of the JDK are known by name with what they require, export and use (`src/platform_modules.txt`).
-- A module that provides a service which another one uses comes too, although `ServiceLoader` is refused.
+- A module that provides a service which another one uses comes too ([Services](#services)).
 - A JAR without a descriptor is an automatic module. It gets its name from `Automatic-Module-Name` or the file, exports all its packages, reads all other modules and brings the other automatic ones.
 - In one directory no module may be there twice. Among the parts of the list the first one with a name wins.
 - `Multi-Release` holds for the descriptor too.
@@ -113,7 +113,7 @@ The message of a `ClassCastException` names the modules, as `class lib.Text is i
 
 [Resources](#resources) in a module are found by the classes of this module only, and by others if the package is open to them or if the directory is no package. A class outside of the modules, in a program that has some, stops the program when it looks for a resource. So does a class that finds a file in a module that is a directory.
 
-Not supported: `Class.getModule`, `ModuleLayer`, `ServiceLoader`, and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
+Not supported: `Class.getModule`, `ModuleLayer` and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
 
 The tests are in `fixtures/modules`: `cases.txt` has small modules for each of these rules, for which the output and the list of modules are the same as Java's, and there is a program with its own modules, an automatic one and a class path.
 
@@ -738,6 +738,35 @@ These things differ from Java:
 
 The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
 
+### Services
+
+`java/util/ServiceLoader` finds the providers that Java finds: first those that the [modules](#modules) of the program provide, then those in the files `META-INF/services/<service>` of the [class path](#class-path), in its order. It has `load(Class)`, `iterator`, `stream` with `Provider`, `findFirst`, `forEach` and `reload`. As in Java, it makes a provider when the program asks for it, keeps those of `iterator`, and goes on after a wrong one.
+
+A program loads no classes while it runs, so zjar reads the files and the descriptors when it builds one. If the program names `ServiceLoader`, the providers of each service whose class it has become part of it, with what they call. `src/services.zig` writes the class that makes them.
+
+What is wrong with a provider is thrown when Java does it, as a `ServiceConfigurationError` with the message and the cause of Java 17: a class that is not there, is no subtype or has no public constructor without parameters, one that is not public or abstract, and what the constructor or the method `provider` of a module throws. A module that does not declare `uses` for a service gets the error of Java from `load`.
+
+These things differ from Java:
+
+- Java asks the modules in an order that can be another one in each run. zjar takes that of `inspect --module-path`.
+- A file with a line that is no name of a class is an error in the input (`BadServiceFile`), if the program has the service. Java throws an error that names the address of the file.
+- A file that names a class of the JDK which zjar does not have is refused (`UnsupportedProvider`).
+- `load` does not check that the calling class can see the class of the service.
+
+`load` with a `ClassLoader` or a `ModuleLayer` and `loadInstalled` are refused.
+
+The tests are the library fixture `services`, the modules of `fixtures/services` with sixteen wrong providers, which also run from the class path, and the refusals `service-file` and `service-platform`.
+
+### Addresses
+
+`java/net/URI`, `URLEncoder`, `URLDecoder` and `URISyntaxException` have their methods of Java 17 and are written in Java ([[Build#Library JAR]]), by zjar's own code. `URI` follows RFC 2396 with the additions of its class description, as Java does: other characters than ASCII, addresses of IPv6 with a scope, authorities that name no server, and what `resolve`, `relativize`, `normalize` and `toASCIIString` do in unusual cases. `File.toURI`, `Path.toUri`, `Path.of(URI)`, `Paths.get(URI)` and `new File(URI)` turn paths into addresses and back.
+
+Two things differ: the bytes of an escape in the address of a file that are no UTF-8, as `%ff`, become U+FFFD in a path, and only addresses with the scheme `file` name a path. Java has a `jar` file system too.
+
+The rest of `java.net` is refused: `URL`, connections and sockets.
+
+The tests are the library fixtures `uris` and `url-encoding`, with random texts, and `file-uris`.
+
 ### Checksums, digests and compressed files
 
 These classes have their methods of Java 17, with the same results, exceptions and messages:
@@ -1135,7 +1164,7 @@ One thing differs: a stream that the program does not close keeps its file open 
 
 These are refused:
 
-- `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+- `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
 
 The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`. `getChannel` is [below](#channels).
 
@@ -1152,7 +1181,7 @@ The tests are the library fixtures `files`, `file-streams`, `scanner-files` and 
 These are refused:
 
 - `WatchService`.
-- `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
+- `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
 - Other file systems, as one for a ZIP file.
 
 The tests are the library fixtures `paths` for names and matchers, `file-times`, `time-units` for a `FileTime` as an `Instant`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `path-uri` and `file-attribute`. `newByteChannel` is [below](#channels).

@@ -10,6 +10,7 @@ const Io = std.Io;
 const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
 const modules = @import("modules.zig");
+const services = @import("services.zig");
 const classfile = @import("classfile.zig");
 const diagnostic = @import("diagnostic.zig");
 
@@ -98,7 +99,7 @@ pub const ClassPath = struct {
         return if (p.elements[0].manifest) |mf| mf.mainClass() else null;
     }
 
-    fn readFrom(p: *const ClassPath, from: usize, to: usize, name: []const u8, diag: *Diag) !?Found {
+    pub fn readFrom(p: *const ClassPath, from: usize, to: usize, name: []const u8, diag: *Diag) !?Found {
         for (p.elements[from..to], from..) |*element, i| {
             if (element.archive) |*archive| {
                 const entry = element.files.get(name) orelse continue;
@@ -417,18 +418,22 @@ const Builder = struct {
         m.element = at;
         // The services that `META-INF/services` says it has.
         var provides: std.ArrayList([]const u8) = .empty;
-        const services = "META-INF/services/";
+        var providers: std.ArrayList([]const []const u8) = .empty;
         var files = element.files.iterator();
         while (files.next()) |file_of| {
             const name = file_of.key_ptr.*;
-            if (!std.mem.startsWith(u8, name, services)) continue;
-            const service = try b.arena.dupe(u8, name[services.len..]);
+            if (!std.mem.startsWith(u8, name, services.directory)) continue;
+            const service = try b.arena.dupe(u8, name[services.directory.len..]);
             if (!modules.isName(service, '.')) continue;
             std.mem.replaceScalar(u8, service, '.', '/');
             b.diag.at = p.location(at, name);
-            if (try modules.provides(b.arena, &m, try archive.read(b.arena, file_of.value_ptr.*))) try provides.append(b.arena, service);
+            const named = try modules.provides(b.arena, &m, try archive.read(b.arena, file_of.value_ptr.*));
+            if (named.len == 0) continue;
+            try provides.append(b.arena, service);
+            try providers.append(b.arena, named);
         }
         m.provides = provides.items;
+        m.providers = providers.items;
         return m;
     }
 

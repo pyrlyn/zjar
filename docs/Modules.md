@@ -50,6 +50,13 @@ descriptor, `automatic` names a JAR without one, `resolve` finds the modules tha
 which packages of them a module can use. `classpath.zig` finds the files. What the modules of the JDK require, export
 and use is in [src/platform_modules.txt](../src/platform_modules.txt). It depends on `classfile.zig`.
 
+### services.zig
+
+[src/services.zig](../src/services.zig) finds the providers of a service ([[support#Services]]). `named` lists them
+from the modules and from the files of the class path. `providersClass`, `tableClass` and `userClass` write the class
+files that `java/util/ServiceLoader` uses to make them. `program.zig` checks the providers and adds these classes when
+the program names `ServiceLoader`.
+
 ### classfile.zig
 
 [src/classfile.zig](../src/classfile.zig) is the class-file reader. `parse` checks the format:
@@ -267,6 +274,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |
+| `fixtures/services/` | Modules that provide services to a program, and wrong providers. They run from the module path and from the class path |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |
