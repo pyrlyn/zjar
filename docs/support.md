@@ -601,7 +601,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 
 - `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
-- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
@@ -663,12 +663,14 @@ The tests are the fixtures in [fixtures/library](../fixtures/library/) and the r
 
 `ints`, `longs` and `doubles` of both give [streams](#streams) of numbers. Those of a `Random` have the spliterators of Java and do not call the methods for ranges that a subclass overrides, as in Java.
 
+`java/util/SplittableRandom` gives the numbers of Java too, also after `split` and in the streams of `splits`. `java/security/SecureRandom` takes each number from the random numbers of macOS: a seed adds nothing to them, and there are no algorithms or providers to choose.
+
 These are refused:
 
 - `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
-- `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
+- `RandomGenerator.of` and `getDefault`, the interfaces `JumpableGenerator`, `LeapableGenerator` and `ArbitrarilyJumpableGenerator`, and the other generators of Java, as `L64X128MixRandom`.
 
-The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java), [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java) and [`library/random-streams`](../fixtures/library/random-streams/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java), [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), [`library/random-streams`](../fixtures/library/random-streams/src/com/example/Main.java), `splittable-random` and `secure-random`, and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
 ### Big numbers
 
@@ -735,6 +737,26 @@ These things differ from Java:
 `NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer` and `Bidi` are refused.
 
 The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
+
+### Checksums, digests and compressed files
+
+These classes have their methods of Java 17, with the same results, exceptions and messages:
+
+- `java/util/Base64`, `HexFormat` and `UUID`.
+- `java/util/zip`: `CRC32`, `CRC32C` and `Adler32`, `Deflater` and `Inflater`, the streams that compress, expand or sum up, `GZIPInputStream` and `GZIPOutputStream`, and `ZipEntry`, `ZipInputStream`, `ZipOutputStream` and `ZipFile`. `Deflater` makes the choices of zlib 1.3.2, which the pinned Java has, so that the compressed bytes are the same ones, for each level and strategy.
+- `java/security/MessageDigest` with `DigestInputStream` and `DigestOutputStream`. A class of the program can extend `MessageDigest`. `getInstance` knows MD5, SHA-1, SHA-2, SHA-3 and SHAKE by the names that Java has for them, also by their numbers, as `2.16.840.1.101.3.4.2.1`.
+- `java/util/Observable` and `Observer`, `EventObject` and `EventListenerProxy`.
+
+All of them are in Java, so nothing else is linked. A program built with `--opt speed` compresses in about twice the time of Java, expands and makes a SHA-256 in about three times, and with `--opt none` in ten times that.
+
+These things differ from Java:
+
+- There is no MD2. `MessageDigest` has no providers, and its `toString` always names `SUN`, as Java's does.
+- A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
+- A damaged archive whose long numbers are negative can give another exception.
+- `ZipFile` and `ZipInputStream` do not know `java/util/jar`, which is refused, with the signatures of JARs.
+
+The tests are the library fixtures `base64`, `hex-format`, `uuids`, `digests`, `deflate`, `inflate`, `inflate-headers`, `compressed-streams`, `gzip-members`, `zip-streams`, `zip-files`, `zip-checks` and `observers`, most of them with random and damaged bytes.
 
 ### Collections
 
@@ -1220,6 +1242,8 @@ A program can throw and catch its own subclasses and these classes of `java.base
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
+- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError` and the errors of linking, but not `OutOfMemoryError`, which is refused as is said below.
+- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

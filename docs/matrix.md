@@ -121,7 +121,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
 | `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Texts in English |
 | `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
-| `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
+| `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
+| `java.util.jar`, `ResourceBundle`, `ServiceLoader`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |

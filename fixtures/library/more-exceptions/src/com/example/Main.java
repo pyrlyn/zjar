@@ -90,8 +90,6 @@ public class Main {
         show(new InternalError("text"));
         show(new InternalError("text", cause));
         show(new InternalError(cause));
-        show(new OutOfMemoryError());
-        show(new OutOfMemoryError("text"));
         show(new UnknownError());
         show(new UnknownError("text"));
         show(new ZipError("text"));
