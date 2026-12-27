@@ -1,4 +1,4 @@
-package jdk.internal.io;
+package sun.nio.ch;
 
 import java.io.IOException;
 

@@ -1,6 +1,6 @@
 package java.io;
 
-import jdk.internal.io.OpenFile;
+import sun.nio.ch.OpenFile;
 
 /** Streams that have the same one are closed together. */
 public final class FileDescriptor {

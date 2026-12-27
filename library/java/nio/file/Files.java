@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
-import jdk.internal.io.OpenFile;
+import sun.nio.ch.OpenFile;
 import sun.nio.ch.FileChannelImpl;
 
 public final class Files {
