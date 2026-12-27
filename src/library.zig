@@ -1758,6 +1758,10 @@ const charset_methods = [_]Method{
     .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), ofString("hashCode", "()I"), ireturn } } },
     .{ .name = "newDecoder", .descriptor = "()Ljava/nio/charset/CharsetDecoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardDecoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetDecoder;"), areturn } } },
     .{ .name = "newEncoder", .descriptor = "()Ljava/nio/charset/CharsetEncoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardEncoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetEncoder;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "decode", .descriptor = "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardDecoder", "decode", "(Ljava/nio/charset/Charset;Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "encode", .descriptor = "(Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardEncoder", "encode", "(Ljava/nio/charset/Charset;Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "encode", .descriptor = "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardEncoder", "encode", "(Ljava/nio/charset/Charset;Ljava/lang/String;)Ljava/nio/ByteBuffer;"), areturn } } },
+    .{ .name = "displayName", .descriptor = "(Ljava/util/Locale;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "canEncode", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "isRegistered", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, charset_name) } ++
