@@ -1,0 +1,57 @@
+# name|Class-Path|--class-path|java, or the exit code and the error|main class
+# An app.jar in a directory of its own starts in that directory.
+two|../jars/first.jar ../jars/second.jar||java
+turned|../jars/second.jar ../jars/first.jar||java
+tab|gone.jar	../jars/second.jar	../jars/first.jar||java
+missing|gone.jar ../gone/ ../jars/gone.jar/ ../classes ../jars/first.jar||java
+directory|../classes/||java
+directory-dot|../classes/.||java
+spaces|../jars/a%20b.jar||java
+encoded|..%2Fjars%2F%66irst.jar||java
+letters|../jars/%C3%A9.jar||java
+no-suffix|../jars/first||java
+dots|../gone/../jars/./first.jar||java
+chain|../jars/chain.jar ../jars/first.jar||java
+circle|../jars/circle.jar||java
+listing|app.jar gone.jar ../gone/ ../classes ../jars/circle.jar ../classes/|../jars/first.jar:../jars/second.jar|java
+symlink|../../jars/first.jar||java
+option||../jars/first.jar:../jars/second.jar|java
+option-turned||../jars/second.jar:../jars/first.jar|java
+option-directory||../classes|java
+option-slash||../classes/|java
+option-chain||../jars/chain.jar:../jars/first.jar|java
+option-link||../links/first.jar|java
+option-link-chain||../links/chain.jar|java
+option-last|../jars/second.jar|../jars/first.jar|java
+main-in-library|../jars/first.jar||java|lib.Holder
+main-in-option||../jars/first.jar|java|lib.Holder
+unsealed||../jars/unsealed.jar|java
+java-8|../jars/java-8.jar||java
+old-unused||../jars/second.jar:../jars/old.jar|java
+none|||3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
+no-slash|../classes||3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
+main-missing|../jars/first.jar||2 app.jar!/lib/Gone.class: lib.Gone: invalid entry point: EntryNotFound|lib.Gone
+url|http://127.0.0.1/first.jar||3 app.jar!/META-INF/MANIFEST.MF: unsupported input: ClassPathUnsupported http://127.0.0.1/first.jar
+query|../jars/first.jar?x||3 app.jar!/META-INF/MANIFEST.MF: unsupported input: ClassPathUnsupported ../jars/first.jar?x
+broken|../jars/broken.jar ../jars/first.jar||2 /jars/broken.jar: malformed input: NoEndOfCentralDirectory
+broken-manifest||../jars/bad-manifest.jar|2 ../jars/bad-manifest.jar!/META-INF/MANIFEST.MF:2: malformed input: InvalidHeader
+broken-class||../jars/bad-class.jar|2 ../jars/bad-class.jar!/lib/Answer.class: class-file offset 
+broken-crc||../jars/bad-crc.jar|2 ../jars/bad-crc.jar!/lib/Answer.class: malformed input: CrcMismatch
+broken-multi||../jars/bad-multi.jar|2 ../jars/bad-multi.jar!/META-INF/versions/17/lib/Answer.class: class-file offset 0
+broken-in-directory||../bad-classes|2 ../bad-classes/lib/Answer.class: class-file offset 
+wrong-name||../jars/wrong-name.jar|3 app.jar!/com/example/Main.class: com/example/Main.main([Ljava/lang/String;)V: bytecode offset 122: unsupported input: UnsupportedType exception_table
+option-missing||../jars/gone.jar:../jars/first.jar|1 zjar: error: ../jars/gone.jar: I/O error: FileNotFound
+option-empty||../jars/first.jar:|3 app.jar: unsupported input: ClassPathUnsupported (an empty name)
+signed||../jars/signed.jar|3 ../jars/signed.jar!/META-INF/T.SF: unsupported input: SignedArchive
+sealed||../jars/sealed-lib.jar|3 ../jars/sealed-lib.jar!/lib/Answer.class: lib/Answer: unsupported input: SealedPackage
+sealed-first||../jars/sealed-part.jar:../jars/first.jar|3 unsupported input: SealedPackage
+multi||../jars/multi.jar|java
+multi-later||../jars/first.jar:../jars/multi.jar|java
+multi-off||../jars/single.jar|java
+multi-app|||java|lib.Holder
+old-named||../jars/old-named.jar|java
+sealed-own||../jars/first.jar:../jars/sealed-own.jar|java|own.Start
+old-used||../jars/old.jar|3 ../jars/old.jar!/lib/Answer.class: lib/Answer: class-file offset 6: incompatible class-file version: UnsupportedClassVersion
+platform||../jars/platform.jar|2 org/w3c/dom/Answer.class: org.w3c.dom.Answer: invalid entry point: EntryNotFound|org.w3c.dom.Answer
+platform-broken||../jars/bad-platform.jar|2 org/w3c/dom/Answer.class: org.w3c.dom.Answer: invalid entry point: EntryNotFound|org.w3c.dom.Answer
+platform-java||../jars/platform.jar|2 java/dim/Answer.class: java.dim.Answer: invalid entry point: EntryNotFound|java.dim.Answer

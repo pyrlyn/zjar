@@ -5,7 +5,7 @@
 //! reference is checked for range and kind, names and descriptors are
 //! validated, and attribute lengths must match their contents. It does not
 //! decode instructions; the verifier does that from `Code.code`. The caller
-//! enforces the M1 build requirement of version 61.0. The parser checks
+//! enforces the versions that `build` accepts. The parser checks
 //! that it can read the format and that the declared version allows the
 //! constants used, so `inspect` can report other readable versions.
 //!
@@ -184,6 +184,14 @@ pub const ClassFile = struct {
 
     pub fn superName(cf: *const ClassFile) ?[]const u8 {
         return if (cf.super_class == 0) null else cf.className(cf.super_class);
+    }
+
+    /// The contents of an attribute of the class. One that is later than the
+    /// version of the class file means nothing.
+    pub fn attribute(cf: *const ClassFile, known: Parser.Known) ?[]const u8 {
+        if (!known.applies(.class, cf.major)) return null;
+        for (cf.attributes) |a| if (std.mem.eql(u8, a.name, @tagName(known))) return a.data;
+        return null;
     }
 
     pub fn findMethod(cf: *const ClassFile, name: []const u8, descriptor: []const u8) ?*const Method {
@@ -1342,6 +1350,18 @@ fn expectSpecError(expected: anyerror, spec: T.Spec) !void {
     try t.expect(diag.offset != null);
 }
 
+test "an attribute counts from its version on" {
+    const attributes = [_]Attribute{ .{ .name = "NestHost", .data = "ab", .offset = 0 }, .{ .name = "Record", .data = "", .offset = 0 } };
+    var cf: ClassFile = undefined;
+    cf.attributes = &attributes;
+    for ([_]u16{ 54, 55, 59, 60 }, [_]bool{ false, true, true, true }, [_]bool{ false, false, false, true }) |major, nest, record| {
+        cf.major = major;
+        try t.expectEqual(nest, cf.attribute(.NestHost) != null);
+        try t.expectEqual(record, cf.attribute(.Record) != null);
+        try t.expect(cf.attribute(.InnerClasses) == null);
+    }
+}
+
 test "baseline class parses" {
     const f = try Fixture.create();
     defer f.destroy();
@@ -1736,6 +1756,25 @@ test "flags the format ignores do not reject a class" {
     methods[0].access |= 0x2000;
     s.methods = &methods;
     _ = try parseSpec(&arena, s, &diag);
+}
+
+test "strictfp does not go with abstract below version 61" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    var methods = f.methods;
+    s.methods = &methods;
+    s.access |= acc.abstract;
+    methods[2].access = acc.public | acc.abstract | acc.strict;
+    methods[2].attributes = &.{};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    _ = try parseSpec(&arena, s, &diag);
+    for ([_]u16{ 51, 60 }) |major| {
+        s.major = major;
+        try expectSpecError(error.BadAccessFlags, s);
+    }
 }
 
 test "an interface entry must name a class, not an array" {

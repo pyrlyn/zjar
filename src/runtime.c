@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 // Java throws this one like any other, but here nothing can catch it.
 __attribute__((noreturn)) static void out_of_memory(void) {
@@ -2663,6 +2664,19 @@ SEARCH(zjar_search_int, int32_t, int_at, order)
 SEARCH(zjar_search_long, int64_t, long_at, order)
 SEARCH(zjar_search_float, float, float_at, compare_doubles)
 SEARCH(zjar_search_double, double, double_at, compare_doubles)
+
+// Objects that are left are no leaks: the program can still use them.
+void zjar_exit(int32_t status) {
+    exit(status);
+}
+
+int64_t zjar_nano_time(void) {
+    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+int64_t zjar_time(void) {
+    return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000);
+}
 
 extern void zjar_entry(void);
 

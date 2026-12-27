@@ -76,14 +76,17 @@ check_binary() {
 
 # Compiles the fixture in $1 and packs $2/$3.jar. Gen.java, if there is one,
 # first writes classes with bytecode that javac does not produce. It uses the
-# copy of ASM inside the pinned JDK.
+# copy of ASM inside the pinned JDK. The file release has the version of Java
+# to compile for, if it is not 17.
 fixture_jar() {
+    release=17
+    [ ! -f "$1/release" ] || release=$(cat "$1/release")
     mkdir -p "$2/classes"
     if [ -f "$1/Gen.java" ]; then
         java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$1/Gen.java" "$2/classes"
     fi
     # shellcheck disable=SC2046
-    javac --release 17 -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    javac --release "$release" -Xlint:-options -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
     jar --create --file "$2/$3.jar" --date "$jar_date" \
         --main-class com.example.Main -C "$2/classes" .
 }
@@ -231,7 +234,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -306,8 +309,8 @@ check_fixture() {
                 || fail "$suite/$name: inspect did not reach $method"
         done
     fi
-    grep -Eqx '  61\.0: [0-9]+ class\(es\)' "$work/inspect.stdout" \
-        || fail "$suite/$name: inspect did not report class-file version 61.0"
+    grep -Eqx "  $((release + 44))\.0: [0-9]+ class\(es\)" "$work/inspect.stdout" \
+        || fail "$suite/$name: inspect did not report class-file version $((release + 44)).0"
     if grep -q '^  - ' "$work/inspect.stdout"; then
         fail "$suite/$name: unexpected inspect notes: $(grep '^  - ' "$work/inspect.stdout")"
     fi
@@ -596,16 +599,38 @@ refuse_build 2 no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
 damaged_jar ancient 'substr($_, 7, 1) = "\x2c"'
 expect_failure 3 inspect "$neg/ancient.jar"
 grep -qF 'UnsupportedClassVersion' "$neg/stderr" || fail "inspect did not report the unsupported version"
-# Minor version 65535 marks preview features; major 60 is Java 16.
+# Minor version 65535 marks preview features; major 50 is Java 6.
 damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
-refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: ClassVersionNotBaseline'
-damaged_jar java-16 'substr($_, 7, 1) = "\x3c"'
-bounded "$zjar" inspect "$neg/java-16.jar" >"$neg/stdout" 2>"$neg/stderr" \
-    || fail "inspect failed on Java 16: $(cat "$neg/stderr")"
-[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 16 note to stderr"
-grep -qxF '  - class-file version 60.0 (build accepts only 61.0)' "$neg/stdout" \
-    || fail "inspect did not explain the Java 16 version mismatch: $(cat "$neg/stdout")"
-refuse_build 3 java-16 "$neg/java-16.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar minor 'substr($_, 4, 4) = "\x00\x01\x00\x38"'
+refuse_build 3 minor "$neg/minor.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar java-18 'substr($_, 7, 1) = "\x3e"'
+refuse_build 3 java-18 "$neg/java-18.jar" 'incompatible class-file version: UnsupportedClassVersion'
+damaged_jar java-6 'substr($_, 7, 1) = "\x32"'
+bounded "$zjar" inspect "$neg/java-6.jar" >"$neg/stdout" 2>"$neg/stderr" \
+    || fail "inspect failed on Java 6: $(cat "$neg/stderr")"
+[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 6 note to stderr"
+grep -qxF '  - class-file version 50.0 (build accepts 51.0 to 61.0)' "$neg/stdout" \
+    || fail "inspect did not explain the version of Java 6: $(cat "$neg/stdout")"
+refuse_build 3 java-6 "$neg/java-6.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+
+# Changes the version of Main.class in the fixture versions/$1.
+older_jar() {
+    rm -rf "$neg/classes"
+    cp -R "$out/versions/$1/classes" "$neg/classes"
+    perl -0777 -pe "substr(\$_, 4, 4) = pack('n2', $3, $2)" "$out/versions/$1/classes/com/example/Main.class" \
+        >"$neg/classes/com/example/Main.class"
+    jar --create --file "$neg/$1-$2.jar" --date "$jar_date" --main-class com.example.Main -C "$neg/classes" .
+}
+# Before version 56 any minor version is good.
+older_jar java-8 52 3
+bounded "$zjar" build "$neg/java-8-52.jar" -o "$neg/java-8" 2>"$neg/stderr" || fail "version 52.3: $(cat "$neg/stderr")"
+bounded "$neg/java-8" | cmp -s - "$out/versions/java-8/oracle.stdout" || fail "version 52.3: other output"
+# Nests begin with version 55, static methods of interfaces with version 52.
+older_jar java-11 54 0
+refuse_build 2 no-nest "$neg/java-11-54.jar" 'IllegalAccess'
+older_jar java-8 51 0
+refuse_build 2 no-interface-static "$neg/java-8-51.jar" 'malformed input'
 
 # A manifest without Main-Class.
 printf 'Created-By: test\n' >"$neg/manifest.txt"
@@ -692,11 +717,184 @@ refuse_build 2 no-line-end "$neg/no-line-end.jar" 'invalid entry point: MainClas
 echo "fixtures: ok: Main-Class as java -jar reads it"
 
 # The manifest is checked even when --main-class names the entry class.
-for header in 'Class-Path: lib.jar' 'Multi-Release: true'; do
+for header in 'Class-Path: http://127.0.0.1/lib.jar' \
+    'Launcher-Agent-Class: com.example.Main' 'JavaFX-Application-Class: com.example.Main'; do
     printf '%s\n' "$header" >"$neg/manifest.txt"
     jar --create --file "$neg/manifest.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
     refuse_build 3 "$header" "$neg/manifest.jar" 'META-INF/MANIFEST.MF: unsupported input: ' --main-class com.example.Main
 done
+
+# The class path: fixtures/classpath/cases.txt says what each case has in
+# Class-Path and in --class-path. Every app.jar has a directory of its own.
+paths="$out/classpath"
+sources="$root/fixtures/classpath"
+jars="$paths/jars"
+mkdir -p "$jars" "$paths/links" "$paths/deep/down" "$paths/bad-classes/lib"
+for part in first second platform; do
+    # shellcheck disable=SC2046
+    javac --release 17 -d "$paths/$part" $(find "$sources/$part" -name '*.java')
+done
+# shellcheck disable=SC2046
+javac --release 17 -cp "$paths/first" -d "$paths/app" $(find "$sources/app" -name '*.java')
+javac --release 17 -cp "$paths/first" -d "$paths/own" "$sources/own/own/Start.java"
+cp -R "$paths/first" "$paths/classes"
+
+# library_jar <name> <directory> [<manifest line>...] packs one of the libraries.
+library_jar() {
+    file=$1
+    from=$2
+    shift 2
+    printf 'Manifest-Version: 1.0\n' >"$paths/manifest.txt"
+    for line do printf '%s\n' "$line" >>"$paths/manifest.txt"; done
+    jar --create --no-compress --file "$jars/$file" --date "$jar_date" --manifest "$paths/manifest.txt" -C "$from" .
+}
+mkdir -p "$paths/nothing" "$paths/part/lib" "$paths/signed/META-INF" "$paths/platform/org/w3c/dom" "$paths/wrong"
+cp "$paths/first/lib/More.class" "$paths/part/lib/"
+cp -R "$paths/first/." "$paths/signed/"
+echo 'Signature-Version: 1.0' >"$paths/signed/META-INF/T.SF"
+library_jar first.jar "$paths/first"
+library_jar second.jar "$paths/second"
+cp "$jars/first.jar" "$jars/a b.jar"
+cp "$jars/first.jar" "$jars/é.jar"
+cp "$jars/first.jar" "$jars/first"
+library_jar chain.jar "$paths/nothing" 'Class-Path: second.jar'
+library_jar circle.jar "$paths/nothing" 'Class-Path: circle.jar ../jars/circle.jar first.jar'
+# Each class for another set of versions. Java 17 takes the newest up to 17 and
+# never reads those that are damaged here.
+cp -R "$paths/second" "$paths/multi"
+version() {
+    mkdir -p "$paths/multi/META-INF/versions/$1/lib"
+    perl -0777 -pe "$3" "$paths/first/lib/$2.class" >"$paths/multi/META-INF/versions/$1/lib/$2.class"
+}
+version 8 More 's/\x04more/\x04mor8/'
+version 8 Named 's/hello/hi  8/'
+version 9 Named 's/hello/hi  9/'
+version 9 Holder 's/Holder starts/Holder in 9  /'
+version 10 Holder 's/Holder starts/Holder in 10 /'
+version 16 Answer 's/first/in 16/g'
+version 17 Answer 's/first/in 17/g'
+for other in 7 18 09 017 x; do version $other Answer '$_ = ""'; done
+library_jar single.jar "$paths/multi" 'Multi-Release: true '
+echo damaged >"$paths/multi/lib/Holder.class"
+library_jar multi.jar "$paths/multi" 'multi-release: TRUE'
+echo damaged >"$paths/multi/META-INF/versions/17/lib/Answer.class"
+library_jar bad-multi.jar "$paths/multi" 'Multi-Release: true'
+library_jar unsealed.jar "$paths/first" 'Sealed: false' 'Launcher-Agent-Class: lib.Gone'
+library_jar sealed-lib.jar "$paths/first" 'Sealed: true'
+library_jar sealed-part.jar "$paths/part" '' 'Name: lib/' 'Sealed: true'
+library_jar signed.jar "$paths/signed"
+ln -s ../jars/first.jar "$paths/links/first.jar"
+ln -s ../jars/chain.jar "$paths/links/chain.jar"
+head -c 200 "$jars/first.jar" >"$jars/broken.jar"
+perl -0777 -pe 's/seen in first/seen in third/' "$jars/first.jar" >"$jars/bad-crc.jar"
+head -c 40 "$paths/first/lib/Answer.class" >"$paths/bad-classes/lib/Answer.class"
+library_jar bad-class.jar "$paths/bad-classes"
+# As javac wrote them for Java 8. For Java 6 only the version differs.
+# shellcheck disable=SC2046
+javac --release 8 -d "$paths/java-8" $(find "$sources/first" -name '*.java')
+library_jar java-8.jar "$paths/java-8"
+cp -R "$paths/first" "$paths/old"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/Answer.class" >"$paths/old/lib/Answer.class"
+library_jar old.jar "$paths/old"
+library_jar sealed-own.jar "$paths/own" 'Sealed: true'
+library_jar sealed-app.jar "$paths/app" 'Main-Class: com.example.Main' 'Sealed: true'
+cp -R "$paths/first" "$paths/old-named"
+perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
+library_jar old-named.jar "$paths/old-named"
+cp -R "$paths/first" "$paths/wrong/lib"
+cp "$paths/first/lib/More.class" "$paths/wrong/lib/Answer.class"
+library_jar wrong-name.jar "$paths/wrong"
+# javac does not compile a class into a package of a module.
+perl -0777 -pe 's{org/w3c/dim}{org/w3c/dom}g' "$paths/platform/org/w3c/dim/Answer.class" >"$paths/platform/org/w3c/dom/Answer.class"
+mkdir -p "$paths/platform/java/dim"
+perl -0777 -pe 's{\x12org/w3c/dim/Answer}{\x0fjava/dim/Answer}g' "$paths/platform/org/w3c/dim/Answer.class" >"$paths/platform/java/dim/Answer.class"
+library_jar platform.jar "$paths/platform"
+mkdir -p "$paths/bad-platform/org/w3c/dom"
+head -c 40 "$paths/platform/org/w3c/dom/Answer.class" >"$paths/bad-platform/org/w3c/dom/Answer.class"
+library_jar bad-platform.jar "$paths/bad-platform"
+perl -MIO::Compress::Zip=:all -e '
+    my $z = IO::Compress::Zip->new($ARGV[0], Name => "META-INF/MANIFEST.MF") or die;
+    $z->print("Manifest-Version: 1.0\nbroken\n"); $z->close or die;
+' "$jars/bad-manifest.jar"
+
+check_path() {
+    name=${1##*/case-}
+    IFS='|' read -r _ header option expected main <<EOF
+$(grep "^$name|" "$sources/cases.txt")
+EOF
+    cd "$1"
+    printf 'Manifest-Version: 1.0\nMain-Class: com.example.Main\n' >manifest.txt
+    [ -z "$header" ] || printf 'Class-Path: %s\n' "$header" >>manifest.txt
+    jar --create --file app.jar --date "$jar_date" --manifest manifest.txt -C "$paths/app" .
+    [ "$name" != multi-app ] || cp "$jars/multi.jar" app.jar
+    if [ "$name" = symlink ]; then
+        mv app.jar "$paths/deep/down/app.jar"
+        ln -s ../deep/down/app.jar app.jar
+    fi
+    set -- -jar app.jar
+    [ -z "$option$main" ] || set -- -cp "app.jar${option:+:$option}" "${main:-com.example.Main}"
+    code=0
+    bounded java -Xint "$@" >oracle.stdout 2>oracle.stderr || code=$?
+    set --
+    [ -z "$option" ] || set -- "$@" --class-path "$option"
+    [ -z "$main" ] || set -- "$@" --main-class "$main"
+    if [ "$expected" = java ]; then
+        [ "$code" = 0 ] && [ ! -s oracle.stderr ] || fail "$name: Java failed: $(cat oracle.stderr)"
+        bounded "$zjar" inspect app.jar "$@" >inspect.txt || fail "$name: inspect failed"
+        grep -q '^reachable:$' inspect.txt || fail "$name: inspect did not follow the class path: $(cat inspect.txt)"
+        for level in none speed; do
+            bounded "$zjar" build app.jar -o "native-$level" --opt "$level" "$@" 2>error || fail "$name: build failed: $(cat error)"
+            check_binary "native-$level" "$name"
+            sandboxed "$PWD/native-$level" >stdout 2>stderr || fail "$name: exit $?: $(cat stderr)"
+            cmp oracle.stdout stdout && cmp oracle.stderr stderr || fail "$name: output differs from the JVM at --opt $level"
+        done
+    else
+        neg=$PWD
+        refuse_build "${expected%% *}" "$name" app.jar "${expected#* }" "$@"
+        case $expected in
+        *SealedPackage) grep -q SecurityException oracle.stderr || fail "$name: Java took the sealed package" ;;
+        esac
+        case $expected in
+        3*)
+            bounded "$zjar" inspect app.jar "$@" >inspect.txt || fail "$name: inspect failed"
+            needle=${expected#* }
+            needle=${needle#app.jar: }
+            grep -F -- "${needle#app.jar!/}" inspect.txt | grep -q '^  - ' || fail "$name: inspect does not note the refusal: $(cat inspect.txt)"
+            [ "$(grep -c '^  - ' inspect.txt)" = 1 ] || fail "$name: inspect has other notes: $(cat inspect.txt)"
+            ;;
+        esac
+    fi
+}
+set --
+for name in $(sed -n 's/^\([^#|]*\)|.*/\1/p' "$sources/cases.txt"); do
+    mkdir "$paths/case-$name"
+    set -- "$@" "$paths/case-$name"
+done
+side_by_side check_path "$@"
+sed -n '/^class path:$/,/^main-class/p' "$paths/case-listing/inspect.txt" >"$paths/listing"
+cat <<EOF | cmp - "$paths/listing" || fail "inspect lists another class path: $(cat "$paths/listing")"
+class path:
+  $jars/circle.jar
+  $jars/first.jar
+  $paths/classes/
+  ../jars/second.jar
+  $paths/case-listing/gone.jar (not found)
+  $paths/gone/ (not found)
+  $paths/classes (not found)
+main-class: com.example.Main
+EOF
+refuse_build 2 platform "$jars/platform.jar" 'org/w3c/dom/Answer.class: org/w3c/dom/Answer: invalid entry point: WrongClassName' \
+    --main-class org.w3c.dom.Answer
+if java -cp "$jars/sealed-app.jar:$jars/first.jar" com.example.Main >/dev/null 2>&1; then fail "Java took the package of a sealed app"; fi
+grep -qx 'for other versions of Java: 12 class(es)' "$paths/case-multi-app/inspect.txt" ||
+    fail "multi-app: inspect does not count the other versions"
+# Without the header the versions are classes under wrong names.
+refuse_build 2 single "$jars/single.jar" 'META-INF/versions/' --main-class lib.Holder
+refuse_build 3 sealed-app "$jars/sealed-app.jar" 'unsupported input: SealedPackage' --class-path "$jars/first.jar"
+# The program's own JAR may not have one, even if no code uses it.
+refuse_build 3 old-own "$jars/old-named.jar" 'lib/OnlyMethod.class: lib/OnlyMethod: class-file offset 6: incompatible class-file version' \
+    --main-class lib.Holder
+echo "fixtures: ok: $count class paths"
 
 # Publishing the output fails after linking. This is a filesystem error.
 mkdir -p "$neg/occupied/inside"

@@ -9,7 +9,7 @@ tags:
 
 The matrix that [plan.md](../plan.md) section 4 asks for. [[support]] has the exact rules for what compiles. This note lists the rest too, so that nothing in the Java 17 class-file format is missing without a word.
 
-It describes class-file version 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
+It describes class-file versions 51.0 to 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
 
 ## Levels
 
@@ -71,7 +71,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 
 | Feature | Level | Note |
 | --- | --- | --- |
-| Class files of version 61.0 | tested | [[support#Input]] |
+| Class files of versions 51.0 to 61.0 | tested | [[support#Class-file versions]] |
+| Class files of versions 45 to 50, preview features | recognized | Refused with exit code 3 |
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
@@ -110,6 +111,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties, environment or `System.in` |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
@@ -122,9 +124,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | --- | --- | --- |
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
-| `Class-Path`, multi-release JARs | recognized | Refused with exit code 3 |
+| `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
+| Multi-release JARs | tested | [[support#Multi-release JARs]] |
+| Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| Class directories, class path, module path | unsupported | plan.md section 3.1 |
+| Module path | unsupported | plan.md section 3.1 |
 
 ## Targets
 

@@ -1899,7 +1899,9 @@ fn member(
             else => return mark(spot, code, in, error.BadConstant),
         },
         .any_method => switch (cf.constants[index]) {
-            .methodref, .interface_methodref => |r| r,
+            .methodref => |r| r,
+            // JVMS 4.9.1
+            .interface_methodref => |r| if (cf.major >= 52) r else return mark(spot, code, in, error.BadConstant),
             else => return mark(spot, code, in, error.BadConstant),
         },
     };
