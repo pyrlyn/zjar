@@ -40,8 +40,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner) | Files, sockets |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java/util/Date` and times in formats |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -681,6 +681,27 @@ These things differ from Java:
 
 The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`.
 
+### Dates and times
+
+`java.time` has all its classes and methods of Java 17 for the calendar of ISO 8601, with the same results, texts and messages of exceptions: `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime`, `Instant`, `Duration`, `Period`, `Clock` and the others, `java.time.temporal`, and `DateTimeFormatter` with its builder, patterns, styles and strict, smart and lenient parsing. They are written in Java ([[Build#Library JAR]]), by zjar's own code. `TimeUnit` and `FileTime` have their methods for `Duration`, `ChronoUnit` and `Instant`.
+
+The time zones and their names are in the program, as the pinned Java has them (tzdata 2026f, `scripts/ZoneTable.java` and `scripts/ZoneNames.java`). A program does not read those of the system, so it needs a new build for new rules, as Java needs an update. `ZoneId.systemDefault` is the zone of `TZ`, or else of `/etc/localtime`, and the offset of the system's clock when Java does not know that zone.
+
+These things differ from Java:
+
+- A formatter without a locale is in English (`Locale.ENGLISH`), whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
+- The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
+- The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
+
+These are refused:
+
+- The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception of Java for a name that it does not know.
+- `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
+- `java/util/Date`, `Calendar` and `TimeZone`, and [formats](#formats) with `%t`.
+
+JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusals `time-calendar` and `time-format`.
+
 ### Collections
 
 `java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
@@ -892,7 +913,7 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date` or a `java/time/Duration`.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date`.
 
 The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop`, `field-updater` and `timer-date`.
 
@@ -1076,9 +1097,8 @@ These are refused:
 - `WatchService`.
 - `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
 - Other file systems, as one for a ZIP file.
-- `FileTime.toInstant` and `from(Instant)`, as there is no `java.time` yet.
 
-The tests are the library fixtures `paths` for names and matchers, `file-times`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `path-uri` and `file-attribute`. `newByteChannel` is [below](#channels).
+The tests are the library fixtures `paths` for names and matchers, `file-times`, `time-units` for a `FileTime` as an `Instant`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `path-uri` and `file-attribute`. `newByteChannel` is [below](#channels).
 
 #### Buffers
 

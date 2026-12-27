@@ -233,6 +233,8 @@ location and an error in the form both commands use.
 | [scripts/Buffers.java](../scripts/Buffers.java) | Writes the 14 classes of `library/java/nio` for the buffers of seven types from its templates. `library.sh` compares the two |
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
+| [scripts/ZoneTable.java](../scripts/ZoneTable.java) | Prints `library/java/time/zone/ZoneTable.java`: the rules of all time zones of the pinned Java. `library.sh` compares the two |
+| [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/java/time/format/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
 

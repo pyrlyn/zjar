@@ -117,6 +117,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
+| `java.time` with `chrono`, `format`, `temporal` and `zone` | tested | [[support#Dates and times]]. Only the ISO calendar, and texts in English |
+| `java/util/Date`, `Calendar`, `TimeZone`, `java.text` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
