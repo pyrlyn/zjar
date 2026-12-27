@@ -132,10 +132,12 @@ public class Main {
             x.setDaemon(true);
             return x;
         });
+        CountDownLatch seen = new CountDownLatch(1);
         for (int i = 0; i < 4; i++) t.execute(() -> {
-            try { Thread.sleep(3); } catch (InterruptedException e) { }
+            try { seen.await(); } catch (InterruptedException e) { }
         });
         System.out.println(t.getPoolSize());
+        seen.countDown();
         while (t.getPoolSize() > 0) Thread.sleep(1);
         System.out.println(t.getLargestPoolSize() + " " + t.getCompletedTaskCount() + t.getKeepAliveTime(TimeUnit.MICROSECONDS));
         t.setCorePoolSize(2);
