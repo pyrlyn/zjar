@@ -17,4 +17,10 @@ public final class ClassLoaders {
     public static final ClassLoader platform = new PlatformClassLoader(), app = new AppClassLoader(platform);
 
     private ClassLoaders() {}
+
+    /** Whether a loader finds what the program has. */
+    public static boolean findsProgram(ClassLoader loader) {
+        while (loader != null && loader != app) loader = loader.getParent();
+        return loader != null;
+    }
 }

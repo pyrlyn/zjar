@@ -1201,6 +1201,30 @@ done
 mkdir -p wrong/META-INF/services
 echo 'old.Old and more' >wrong/META-INF/services/api.Service
 refuse_build 2 services-wrong main.jar 'wrong/META-INF/services/api.Service: malformed input: BadServiceFile' --class-path jars/api.jar:wrong
+# Bundles in the other files of the class path, a JAR and a directory.
+sources="$root/fixtures/bundles"
+mkdir -p "$mods/bundles"
+cd "$mods/bundles"
+javac --release 17 -d main "$sources/main/main/Main.java"
+javac --release 17 -d lib "$sources"/lib/lib/*.java
+javac --release 17 -cp lib -d other "$sources"/other/lib/*.java
+head -c 100 lib/lib/Broken.class >broken && mv broken lib/lib/Broken.class
+cp lib/lib/Texts.class lib/lib/Renamed.class
+echo 'a = of the other file' >other/words_de.properties
+echo 'a = of the first file' | tee lib/lib/Words.properties >words.properties
+jar --create --file lib.jar --date "$jar_date" -C lib .
+jar --create --file main.jar --main-class main.Main --date "$jar_date" -C main .
+bounded java -Xint -Duser.language=en -Duser.country=US -cp main.jar:lib.jar:other:. main.Main >java.txt
+for level in none speed; do
+    bounded "$zjar" build main.jar -o "native-$level" --opt "$level" --class-path lib.jar:other:. || fail "bundles: build failed"
+    sandboxed "$PWD/native-$level" >native.txt 2>&1 || fail "bundles: exit $?: $(cat native.txt)"
+    cmp java.txt native.txt || fail "bundles: output differs from the JVM at --opt $level"
+done
+grep -q 'of the first file' java.txt || fail "bundles: $(cat java.txt)"
+echo 'module main { }' >module-info.java
+javac --release 17 -d main --patch-module main=main module-info.java
+jar --create --file module.jar --main-class main.Main --date "$jar_date" -C main .
+refuse_build 3 bundles-module module.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path module.jar
 cd "$mods"
 set +f
 stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'

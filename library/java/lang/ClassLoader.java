@@ -45,19 +45,13 @@ public abstract class ClassLoader {
         return module == 0 ? null : ClassLoaders.app;
     }
 
-    /** Whether it finds what the program has. */
-    private static boolean findsProgram(ClassLoader loader) {
-        while (loader != null && loader != ClassLoaders.app) loader = loader.parent;
-        return loader != null;
-    }
-
     public final boolean isRegisteredAsParallelCapable() {
         return this instanceof BuiltinClassLoader;
     }
 
     public InputStream getResourceAsStream(String name) {
         Objects.requireNonNull(name);
-        return Resources.open(name, findsProgram(this) ? 1 : 0);
+        return Resources.open(name, ClassLoaders.findsProgram(this) ? 1 : 0);
     }
 
     public static InputStream getSystemResourceAsStream(String name) {

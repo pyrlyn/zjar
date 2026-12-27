@@ -129,7 +129,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ServiceLoader` | tested | [[support#Services]]. No module layers |
 | `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
 | `URI`, `URLEncoder`, `URLDecoder` | tested | [[support#Addresses]] |
-| `java.util.jar`, `ResourceBundle`, the rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
+| `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
+| `java.util.jar`, the rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |

@@ -784,6 +784,23 @@ With the loader `platform`, or one that does not have `app` above it, no provide
 
 The tests are the library fixture `services`, the modules of `fixtures/services` with sixteen wrong providers, which also run from the class path, and the refusals `service-file` and `service-platform`.
 
+### Resource bundles
+
+`java/util/ResourceBundle`, `ListResourceBundle`, `PropertyResourceBundle` and `ResourceBundle.Control` work as in Java 17, by zjar's own code: the locales to try with the special cases of Norwegian and Chinese, the bundle of the default locale and the one without a locale, the parents, what is kept and for how long, `clearCache`, the messages and causes of errors, and files in UTF-8 or ISO-8859-1. A program can have its own subclass of `Control`: its methods are called in the order and with the arguments of Java.
+
+A program names a bundle only in a text, so it cannot be known which ones it needs. If the program names `ResourceBundle`, all classes of the [class path](#class-path) that extend one of these classes become part of it, with what they call. `src/bundles.zig` finds them and writes the class that makes them. One of them that zjar refuses makes it refuse the program. Files with properties are [resources](#resources).
+
+These things differ from Java:
+
+- `needsReload` of `Control` is false. Java compares the time of the file, but the files are part of the program here.
+- For a class that is no bundle, or whose file is broken, the `MissingResourceException` has no cause, or a later one. `Control.newBundle` gives null for it.
+- A file with properties that is longer than 8192 bytes and is in ISO-8859-1 only after that is read as ISO-8859-1 as a whole. Java keeps what it has read before.
+- The class loader is always `app`, if the call does not have one.
+- In a program with [modules](#modules), `getBundle` and `Control.newBundle` are refused (`UnsupportedInvoke`), and so are the methods with a `Module` and `ResourceBundleProvider`.
+- A bundle whose parents form a circle by `setParent` stays in memory.
+
+The tests are the library fixture `bundles` and `fixtures/bundles`, with a JAR and a directory on the class path, and refused as a module.
+
 ### Addresses
 
 `java/net/URI`, `URLEncoder`, `URLDecoder` and `URISyntaxException` have their methods of Java 17 and are written in Java ([[Build#Library JAR]]), by zjar's own code. `URI` follows RFC 2396 with the additions of its class description, as Java does: other characters than ASCII, addresses of IPv6 with a scope, authorities that name no server, and what `resolve`, `relativize`, `normalize` and `toASCIIString` do in unusual cases. `File.toURI`, `Path.toUri`, `Path.of(URI)`, `Paths.get(URI)` and `new File(URI)` turn paths into addresses and back.

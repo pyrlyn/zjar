@@ -57,6 +57,12 @@ from the modules and from the files of the class path. `providersClass`, `tableC
 files that `java/util/ServiceLoader` uses to make them. `program.zig` checks the providers and adds these classes when
 the program names `ServiceLoader`.
 
+### bundles.zig
+
+[src/bundles.zig](../src/bundles.zig) finds the classes of the class path that are resource bundles
+([[support#Resource bundles]]). `named` lists them, and `tableClass` writes the class with which
+`java/util/ResourceBundle` makes them. `program.zig` adds both when the program names `ResourceBundle`.
+
 ### classfile.zig
 
 [src/classfile.zig](../src/classfile.zig) is the class-file reader. `parse` checks the format:

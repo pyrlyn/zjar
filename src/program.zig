@@ -16,6 +16,7 @@ const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
+const bundles = @import("bundles.zig");
 const services = @import("services.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
@@ -836,6 +837,7 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     var next_name: usize = 0;
     var next_class: usize = 0;
     var next_service: usize = 0;
+    var has_bundles = path.graph != null;
     while (true) {
         while (next_name < names.count()) : (next_name += 1) {
             const name = names.keys()[next_name];
@@ -851,7 +853,17 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
         if (next_class == classes.items.len) {
-            if (next_service == names.count() or !namesLoader(classes.items)) return;
+            if (!has_bundles and namesClass(classes.items, bundles.bundle)) {
+                has_bundles = true;
+                var pdiag: classpath.Diag = .{};
+                const all = bundles.named(gpa, arena, path, &pdiag) catch |err| {
+                    try publishFile(gpa, diag, pdiag.at, "");
+                    return err;
+                };
+                for (all) |name| try names.put(arena, name, {});
+                continue;
+            }
+            if (next_service == names.count() or !namesClass(classes.items, services.loader)) return;
             // They get into a program with the class of the service.
             const all = try servicesOf(gpa, arena, path, names.keys()[next_service], diag);
             next_service += 1;
@@ -873,9 +885,9 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     }
 }
 
-fn namesLoader(classes: []const Loaded) bool {
+fn namesClass(classes: []const Loaded, name: []const u8) bool {
     for (classes) |*class| for (class.cf.constants) |constant| {
-        if (constant == .class and std.mem.eql(u8, class.cf.utf8(constant.class), services.loader)) return true;
+        if (constant == .class and std.mem.eql(u8, class.cf.utf8(constant.class), name)) return true;
     };
     return false;
 }
@@ -923,6 +935,24 @@ fn addServices(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPat
         made.cf = try services.userClass(arena, i, m);
         try classes.append(arena, made);
     };
+}
+
+/// Adds the table that `ResourceBundle` asks for the bundles that are classes.
+fn addBundles(arena: Allocator, world: *const Classes, classes: *std.ArrayList(Loaded)) !void {
+    const base = world.find(bundles.bundle).?;
+    var found: std.ArrayList(bundles.Found) = .empty;
+    for (world.list, 0..) |*class, i| {
+        const cf = &class.cf;
+        const name = cf.thisName();
+        if (class.library or world.find(name) != i or try extends(world, name, base) != .yes) continue;
+        const constructor = methodIndex(cf, "<init>", "()V") orelse continue;
+        try found.append(arena, .{
+            .name = name,
+            // In this order.
+            .state = if (cf.methods[constructor].access_flags & classfile.acc.public == 0) .closed else if (cf.access_flags & classfile.acc.abstract != 0) .abstract else .open,
+        });
+    }
+    if (found.items.len != 0) try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try bundles.tableClass(arena, found.items) });
 }
 
 /// What Java says about a class that is named as a provider.
@@ -1132,9 +1162,12 @@ fn loadInner(
         if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
-    if (namesLoader(classes.items[0..in_path])) {
+    const has_services = namesClass(classes.items[0..in_path], services.loader);
+    const has_bundles = world.graph == null and namesClass(classes.items[0..in_path], bundles.bundle);
+    if (has_services or has_bundles) {
         const known = classes.items.len;
-        try addServices(gpa, arena, path, &world, &classes, diag);
+        if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
+        if (has_bundles) try addBundles(arena, &world, &classes);
         world.list = classes.items;
         // The answers so far do not have the new classes.
         for (world.list) |*class| class.supers = null;
@@ -1405,6 +1438,16 @@ fn usesServices(world: *const Classes, user: Job, call: *const bytecode.Call) !?
     return if (g.modules[module].automatic) null else try services.userName(world.arena, module);
 }
 
+/// Java looks for a bundle in the module that calls, and in others that provide
+/// it, which is not done here.
+fn asksForBundle(world: *const Classes, user: Job, call: *const bytecode.Call) bool {
+    if (world.graph == null or comesWithZjar(world, user.class_index)) return false;
+    for ([_][2][]const u8{ .{ bundles.bundle, "getBundle" }, .{ bundles.control, "newBundle" } }) |it| {
+        if (std.mem.eql(u8, call.class_name, it[0]) and std.mem.eql(u8, call.method_name, it[1])) return true;
+    }
+    return false;
+}
+
 /// Finds what an instruction names, and adds a method or a static field to the
 /// plan. Null for an instruction that needs no class of the JAR.
 fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst) !?Target {
@@ -1412,6 +1455,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
     switch (op.*) {
         .call => |*call| {
             if (try usesServices(world, user, call)) |name| call.class_name = name;
+            if (asksForBundle(world, user, call)) return error.UnsupportedInvoke;
             const found = try resolve(world, user.class_index, call.*);
             // What it finds depends on who asks.
             if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.eql(u8, call.method_name, "getResourceAsStream"))

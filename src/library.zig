@@ -2493,6 +2493,9 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     // Null when the action has run.
     if (std.mem.eql(u8, class_name, "java/lang/ref/Cleaner$Action")) return std.mem.eql(u8, name, "work");
     if (std.mem.eql(u8, class_name, "java/util/Timer$Tasks")) return std.mem.eql(u8, name, "heap");
+    // `getBundle` makes the parent first. A program that makes a circle with
+    // `setParent` keeps it.
+    if (std.mem.eql(u8, class_name, "java/util/ResourceBundle")) return std.mem.eql(u8, name, "parent");
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{
         .{ "CompletableFuture", "stack" },

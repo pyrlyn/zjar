@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import jdk.internal.loader.ClassLoaders;
 
 public final class ServiceLoader<S> implements Iterable<S> {
     public static interface Provider<S> extends Supplier<S> {
@@ -104,9 +105,7 @@ public final class ServiceLoader<S> implements Iterable<S> {
 
     private ServiceLoader(Class<S> service, ClassLoader loader) {
         this.service = Objects.requireNonNull(service);
-        ClassLoader app = ClassLoader.getSystemClassLoader();
-        while (loader != null && loader != app) loader = loader.getParent();
-        finds = loader != null;
+        finds = ClassLoaders.findsProgram(loader);
         reload();
     }
 
