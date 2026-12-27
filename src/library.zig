@@ -2447,20 +2447,30 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 
 pub const throwable = "java/lang/Throwable";
 
-/// Whether the field holds nothing any more when the thread has ended, or when
-/// it has got or given back the lock that it is about. So a circle through it
-/// does not last, unless nobody starts the thread or gives back the lock.
+/// Whether the field holds nothing any more when a thread has ended, has got or
+/// given back the lock that this is about, or has done the task. So a circle
+/// through it does not last, unless nobody starts the thread, gives back the
+/// lock or ends the pool.
 pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
-    const locks_package = "java/util/concurrent/locks/";
-    if (std.mem.startsWith(u8, class_name, locks_package)) {
-        const inner = class_name[locks_package.len..];
-        if (std.mem.eql(u8, name, "exclusiveOwnerThread")) return std.mem.eql(u8, inner, "AbstractOwnableSynchronizer");
-        return std.mem.eql(u8, name, "thread") and
-            (std.mem.eql(u8, inner, "Waiter") or std.mem.eql(u8, inner, "ReentrantReadWriteLock$Hold"));
+    if (std.mem.eql(u8, class_name, thread)) {
+        for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
+        return false;
     }
-    if (std.mem.eql(u8, class_name, concurrent ++ "Want")) return std.mem.eql(u8, name, "thread");
-    if (!std.mem.eql(u8, class_name, thread)) return false;
-    for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
+    if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
+    for ([_][2][]const u8{
+        .{ "ExecutorCompletionService$QueueingFuture", "completionQueue" },
+        .{ "FutureTask", "callable" },
+        .{ "FutureTask", "runner" },
+        .{ "ScheduledThreadPoolExecutor$ScheduledFutureTask", "outerTask" },
+        .{ "ThreadPoolExecutor", "workQueue" },
+        .{ "ThreadPoolExecutor", "workers" },
+        .{ "ThreadPoolExecutor$Worker", "pool" },
+        .{ "ThreadPoolExecutor$Worker", "thread" },
+        .{ "Want", "thread" },
+        .{ "locks/AbstractOwnableSynchronizer", "exclusiveOwnerThread" },
+        .{ "locks/ReentrantReadWriteLock$Hold", "thread" },
+        .{ "locks/Waiter", "thread" },
+    }) |other| if (std.mem.eql(u8, class_name[concurrent.len..], other[0]) and std.mem.eql(u8, name, other[1])) return true;
     return false;
 }
 
@@ -2500,7 +2510,7 @@ const concurrent = "java/util/concurrent/";
 /// far. It never loses the turn, not even in a loop.
 pub fn isAtomic(class_name: []const u8) bool {
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
-    for ([_][]const u8{ "Blocking", "ConcurrentHashMap", "CountDownLatch", "Line", "Semaphore", "Want", "atomic/", "locks/" }) |other| {
+    for ([_][]const u8{ "Blocking", "ConcurrentHashMap", "CountDownLatch", "FutureTask", "Line", "Semaphore", "ThreadPoolExecutor", "Want", "atomic/", "locks/" }) |other| {
         if (std.mem.startsWith(u8, class_name[concurrent.len..], other)) return true;
     }
     return false;
