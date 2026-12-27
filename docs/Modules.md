@@ -67,7 +67,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 
 [src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
 their fields and methods, and makes a class file for each: `Object`, `String` and its
-interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
+interfaces, `StringBuilder`, `StringBuffer`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
 `Record`, `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
 `src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
@@ -77,6 +77,11 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/functions.zig](../src/functions.zig) has the entries of `library.zig` for the interfaces that lambdas use: those of
 `java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
 `classfile.zig` and `library.zig`.
+
+### arrays.zig
+
+[src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
+([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
 
 ### dynamic.zig
 
