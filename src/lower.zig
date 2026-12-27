@@ -129,9 +129,10 @@ pub const Effect = union(enum) {
     field_load: struct { dst: Value, elem: bytecode.Elem, object: Value, offset: u32, message: usize },
     field_store: struct { elem: bytecode.Elem, object: Value, offset: u32, arg: Value, message: usize, old: ?Value = null },
     /// The same for a weak field. `dst` has a count of its own, and the field
-    /// takes none from `arg`. `field` is an index into `Ir.weak`.
+    /// takes none from `arg`. `field` is an index into `Ir.weak`, or
+    /// `library.referent`.
     weak_load: struct { dst: Value, object: Value, offset: u32, message: usize, field: usize },
-    weak_store: struct { object: Value, offset: u32, arg: Value, message: usize },
+    weak_store: struct { object: Value, offset: u32, arg: Value, message: usize, field: usize },
 
     /// In how many places it checks for something to throw.
     pub fn checks(e: Effect) usize {
@@ -640,7 +641,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     if (field.weak != null) {
                         const held = try popSlot(&stack);
                         const object = try popSlot(&stack);
-                        try effects[bi].append(arena, .{ .weak_store = .{ .object = object.v.?, .offset = field.offset, .arg = held.v orelse 0, .message = messages.items.len } });
+                        try effects[bi].append(arena, .{ .weak_store = .{ .object = object.v.?, .offset = field.offset, .arg = held.v orelse 0, .message = messages.items.len, .field = field.weak.? } });
                         try ways.exit(&.{ held, object });
                         try messages.append(arena, field.message);
                         try counts.drop(held);

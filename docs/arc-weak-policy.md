@@ -67,10 +67,10 @@ An `acyclic` assertion can be wrong too, and that leaks. In test and debug build
 
 ## What this does not cover
 
-- `java.lang.ref.WeakReference` and `SoftReference` are library classes. Their referent slot is weak, and clearing it is legal Java behavior, so rule 4's trap does not apply to them. Under ARC a soft reference clears as soon as the last strong reference is gone, which is earlier than on a JVM. Tests must not depend on that timing.
+- `java.lang.ref.WeakReference` and `SoftReference` are library classes ([[support#References]]). Their referent slot is weak, and clearing it is legal Java behavior, so rule 4's trap does not apply to them. Under ARC a soft reference clears as soon as the last strong reference is gone, which is earlier than on a JVM. Tests must not depend on that timing.
 - Weak array elements, weak static fields and per-instance strength are not proposed. Each can be added later with its own declaration form.
-- Finalization and `Cleaner` stay with question 15. Decrements on the way of an exception are [done](support.md#exceptions), and [threads](support.md#threads) need no atomic counts, because one runs at a time.
-- A field of a library class that is emptied when its thread, task, lock or pool is done does not count for rule 2 (`endsWithThread` in `src/library.zig`). A pool that is never shut down can so keep objects until the program ends. The leak report shows them. The owner has not confirmed that.
+- Finalization stays with question 15. `Cleaner` runs its actions in a thread of its own. Decrements on the way of an exception are [done](support.md#exceptions), and [threads](support.md#threads) need no atomic counts, because one runs at a time.
+- A field of a library class that is emptied when its thread, task, lock or pool is done, or when a `Reference` gets into its queue or a `Cleaner` has run the action, does not count for rule 2 (`endsWithThread` in `src/library.zig`). A pool that is never shut down can so keep objects until the program ends. The leak report shows them. The owner has not confirmed that.
 - Deterministic reclamation (question 14, still open): this policy suggests treating the timing of frees as an implementation detail that programs must not observe. Only rule 4's check and the debug leak report observe it, and both report errors rather than produce behavior.
 
 ## Decisions recorded

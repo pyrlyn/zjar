@@ -875,6 +875,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },
     .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
     .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
+    .{ reference, "enqueue", "(Ljava/lang/ref/Reference;)Z", "zjar_reference_enqueue" },
+    .{ "java/lang/ref/ReferenceQueue", "take", "(Ljava/lang/ref/ReferenceQueue;Ljava/lang/ref/Reference;)Z", "zjar_reference_take" },
     .{ "java/time/Clock", "micros", "()J", "zjar_micros" },
     .{ "sun/security/provider/SystemRandom", "fill", "([B)V", "zjar_fill_random" },
     .{ "java/util/TimeZone", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
@@ -2508,6 +2510,11 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 
 pub const throwable = "java/lang/Throwable";
 
+pub const reference = "java/lang/ref/Reference";
+/// Stands for the number of a weak field in `Program.weak`. The runtime clears
+/// this one, and it is null then.
+pub const referent = std.math.maxInt(usize);
+
 /// Whether the field holds nothing any more when a thread has ended, has got or
 /// given back the lock that this is about, or has done the task. So a circle
 /// through it does not last, unless nobody starts the thread, gives back the
@@ -2517,6 +2524,11 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
         for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
         return false;
     }
+    // A reference in the list of a queue does not know the queue any more, and
+    // is in one place of it.
+    if (std.mem.eql(u8, class_name, reference)) return std.mem.eql(u8, name, "queue") or std.mem.eql(u8, name, "next");
+    // Null when the action has run.
+    if (std.mem.eql(u8, class_name, "java/lang/ref/Cleaner$Action")) return std.mem.eql(u8, name, "work");
     if (std.mem.eql(u8, class_name, "java/util/Timer$Tasks")) return std.mem.eql(u8, name, "heap");
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{

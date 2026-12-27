@@ -113,6 +113,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` cannot write a file |
 | `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`, their arrays, adders and accumulators | tested | [[support#Atomic values]]. No field updaters |
 | `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. A parallel one works in the thread that calls it |
+| `java.lang.ref` with `Cleaner`, `WeakHashMap` | tested | [[support#References]]. Objects go when their count is zero, soft references too |
 | `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]] |
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |

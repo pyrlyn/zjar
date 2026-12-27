@@ -385,8 +385,10 @@ struct type {
     int64_t weak_count;
     // The object of java.lang.Class, if the program can get it.
     struct object *class;
+    // Whether it is of a `java.lang.ref.Reference`.
+    int64_t refers;
 };
-_Static_assert(sizeof(struct type) == 80, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 88, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, class) == 72, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, holds) == 56, "llvm_emit.zig");
@@ -774,8 +776,16 @@ void zjar_close(int32_t is_error) {
 // Those without a count whose own references are not released yet.
 static struct object *dying;
 
+#ifdef ZJAR_REFERENCES
+static void forget(struct object *object);
+void zjar_free(struct object *object);
+#endif
+
 static void release(struct object *object) {
     if (object == NULL || --object->count != 0) return;
+#ifdef ZJAR_REFERENCES
+    if (object->type->refers != 0) forget(object);
+#endif
     object->next = dying;
     dying = object;
 }
@@ -805,14 +815,147 @@ static void leave_pool(const struct array *string) {
     pooled--;
 }
 
+#ifdef ZJAR_REFERENCES
+#ifdef ZJAR_THREADS
+static void announce(struct object *lock);
+#endif
+
+// The objects of java.lang.ref. Their fields are in the order of the sources.
+struct reference_queue {
+    struct object object;
+    struct reference *head;
+    struct object *lock;
+};
+struct reference {
+    struct object object;
+    // Without a count. Null once the object is freed.
+    struct object *referent;
+    // In the list of a queue.
+    struct reference *next;
+    // Null when it was put there.
+    struct reference_queue *queue;
+    // Among those whose referents have the same place in `referring`.
+    struct reference *link;
+    bool enqueued;
+};
+// Every one that has a referent, by the address of that.
+static struct { struct reference **all; size_t size, count; } referring;
+
+static struct reference **place_of_referent(const struct object *object) {
+    return &referring.all[((uintptr_t)object >> 4) * 0x9E3779B97F4A7C15 >> 32 & (referring.size - 1)];
+}
+
+static void remember(struct reference *reference) {
+    struct reference **at = place_of_referent(reference->referent);
+    reference->link = *at;
+    *at = reference;
+}
+
+static void more_references(void) {
+    struct reference **old = referring.all;
+    size_t size = referring.size;
+    referring.size = size == 0 ? 64 : 2 * size;
+    referring.all = calloc(referring.size, sizeof *referring.all);
+    if (referring.all == NULL) out_of_memory();
+    for (size_t i = 0; i < size; i++) {
+        for (struct reference *reference = old[i], *next; reference != NULL; reference = next) {
+            next = reference->link;
+            remember(reference);
+        }
+    }
+    free(old);
+}
+
+static void forget(struct object *object) {
+    struct reference *reference = (struct reference *)object;
+    if (reference->referent == NULL || is_constant(reference->referent)) return;
+    struct reference **at = place_of_referent(reference->referent);
+    while (*at != reference) at = &(*at)->link;
+    *at = reference->link;
+    referring.count--;
+    reference->referent = NULL;
+}
+
+void zjar_store_referent(struct object **field, struct object *referent) {
+    struct reference *reference = (struct reference *)(field - 2);
+    forget(&reference->object);
+    reference->referent = referent;
+    if (referent == NULL || is_constant(referent)) return;
+    if (referring.count++ == referring.size) more_references();
+    remember(reference);
+}
+
+struct object *zjar_load_referent(struct object *const *field) {
+    if (*field != NULL) (*field)->count++;
+    return *field;
+}
+
+// Returns what loses a count then. Null if it has no queue or was in it.
+static struct object *put_in_queue(struct reference *reference) {
+    struct reference_queue *queue = reference->queue;
+    if (queue == NULL) return NULL;
+    reference->queue = NULL;
+    reference->enqueued = true;
+    reference->next = queue->head;
+    reference->object.count++;
+    queue->head = reference;
+#ifdef ZJAR_THREADS
+    announce(queue->lock);
+#endif
+    return &queue->object;
+}
+
+int32_t zjar_reference_enqueue(struct reference *reference) {
+    struct object *queue = put_in_queue(reference);
+    if (queue == NULL) return 0;
+    if (--queue->count == 0) zjar_free(queue);
+    return 1;
+}
+
+// Whether it was still there.
+int32_t zjar_reference_take(struct reference_queue *queue, struct reference *reference) {
+    struct reference **at = &queue->head;
+    while (*at != NULL && *at != reference) at = &(*at)->next;
+    if (*at == NULL) return 0;
+    *at = reference->next;
+    reference->next = NULL;
+    reference->enqueued = false;
+    reference->object.count--;
+    return 1;
+}
+
+// Called when an object is freed.
+static void clear_references(struct object *object) {
+    if (referring.count == 0) return;
+    struct reference **at = place_of_referent(object);
+    while (*at != NULL) {
+        struct reference *reference = *at;
+        if (reference->referent != object) {
+            at = &reference->link;
+            continue;
+        }
+        *at = reference->link;
+        referring.count--;
+        reference->referent = NULL;
+        release(put_in_queue(reference));
+    }
+}
+#endif
+
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
+#ifdef ZJAR_REFERENCES
+    if (object->type->refers != 0) forget(object);
+#endif
     object->next = NULL;
     dying = object;
     while (dying != NULL) {
         object = dying;
         dying = object->next;
         if (object->type == zjar_string_type && ((struct array *)object)->interned) leave_pool((struct array *)object);
+#ifdef ZJAR_REFERENCES
+        clear_references(object);
+#endif
         each_reference(object, release);
 #ifdef ZJAR_WEAK_FIELDS
         each_weak(object, release_weak);

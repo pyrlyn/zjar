@@ -202,6 +202,8 @@ struct monitor {
     // Threads that hold on to this although they are not the owner.
     int64_t users;
     struct queue entering, waiting;
+    // A reference went to the queue with this lock while a thread had it.
+    bool announced;
 };
 static struct { struct monitor **all; size_t size, count; struct monitor *unused; } monitors;
 
@@ -295,6 +297,10 @@ void zjar_await_unlocked(struct object *object) {
 
 int32_t zjar_thread_waits(struct object *object, int64_t nanos) {
     struct monitor *monitor = monitor_of(object);
+    if (monitor->announced) {
+        monitor->announced = false;
+        return true;
+    }
     struct thread *self = current;
     int64_t depth = monitor->depth;
     monitor->users++;
@@ -328,6 +334,22 @@ void zjar_thread_notify(struct object *object, int32_t all) {
         if (still) add(&monitor->entering, thread);
     } while (all != 0);
 }
+
+#ifdef ZJAR_REFERENCES
+// Like `notifyAll` in ReferenceQueue.java. An object can be freed anywhere, so
+// the thread does not wait for the lock here.
+static void announce(struct object *lock) {
+    if (monitors.count == 0 || *monitor_at(lock) == NULL) return;
+    struct monitor *monitor = *monitor_at(lock);
+    if (monitor->owner != NULL) {
+        monitor->announced = true;
+        return zjar_thread_notify(lock, true);
+    }
+    zjar_lock(lock);
+    zjar_thread_notify(lock, true);
+    zjar_unlock(lock);
+}
+#endif
 
 int32_t zjar_thread_has_locked(const struct object *object) {
     return !zjar_is_not_locked(object);

@@ -842,6 +842,21 @@ The tests are the fixtures in [fixtures/collections](../fixtures/collections/), 
 
 The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
 
+### References
+
+`java.lang.ref` has `WeakReference`, `SoftReference`, `PhantomReference`, `ReferenceQueue` and `Cleaner`, and `java/util/WeakHashMap` uses them. JLS 12.6.1 and 12.6.2 say when an object can go. zjar [counts references](#objects), so this happens earlier than on a JVM:
+
+- An object is freed when nothing refers to it any more, and its references are cleared and in their queues at once, without `System.gc()`. That can be right after the last use of a local variable. `Reference.reachabilityFence` keeps the object until then, as in Java.
+- A `SoftReference` goes at the same time as a weak one. A cache with soft references so keeps only what is in use elsewhere.
+- A `Cleaner` runs an action in its thread, as in Java, soon after the object is freed. As in Java, the actions of objects that are still there when the program ends do not run.
+- Constants, objects of `Class` and small boxed numbers never go.
+
+`WeakHashMap` gives its entries in the order of Java. Only the place of the key `null` is another one in each run, there as here. As in Java, an entry whose value refers to its key stays.
+
+An object with references in both directions is [no cycle](#ownership-file) if one of them is a `WeakReference`, so a program can also use one in place of a weak field.
+
+A program without these classes pays nothing for them. The tests are the fixtures `library/references`, `collections/weak-hash-map` and `threads/cleaner`. They call `System.gc()` until an object is gone, since Java needs that.
+
 ### Atomic values
 
 `java/util/concurrent/atomic` has all its classes of Java 17 with all their methods, but not the three field updaters. Only one [thread](#threads) runs at a time, so a weak comparison never fails without a reason. The simple ones are also what a lambda can count with.

@@ -305,7 +305,13 @@ const Loaded = struct {
     instantiated: bool = false,
 
     fn isWeak(l: *const Loaded, field: usize) bool {
-        return l.weak.len != 0 and l.weak[field];
+        return l.weak.len != 0 and l.weak[field] or l.isReferent(field);
+    }
+
+    /// Whether the library says that the field is weak, and not the ownership
+    /// file.
+    fn isReferent(l: *const Loaded, field: usize) bool {
+        return l.library and std.mem.eql(u8, l.cf.thisName(), library.reference) and std.mem.eql(u8, l.cf.fields[field].name, "referent");
     }
 };
 
@@ -712,6 +718,7 @@ const Plan = struct {
 
     /// The number of a weak field in the messages of the runtime.
     fn addWeak(p: *Plan, class: *const Loaded, index: usize) !usize {
+        if (class.isReferent(index)) return library.referent;
         const field = &class.cf.fields[index];
         const name = try std.fmt.allocPrint(p.arena, "{s}.{s}:{s}", .{ class.cf.thisName(), field.name, field.descriptor });
         for (p.weak.items, 0..) |known, i| if (std.mem.eql(u8, known, name)) return i;
@@ -743,7 +750,8 @@ const Plan = struct {
                 const elem = bytecode.Elem.ofDescriptor(field.descriptor);
                 offset.* = std.mem.alignForward(u32, size, elem.size());
                 size = offset.* + elem.size();
-                if (elem == .ref) try (if (class.isWeak(at_field)) &weak else &references).append(p.arena, offset.*);
+                // The runtime sees to that of a `Reference`.
+                if (elem == .ref and !class.isReferent(at_field)) try (if (class.isWeak(at_field)) &weak else &references).append(p.arena, offset.*);
             }
             class.offsets = offsets;
             class.class = p.classes.items.len;
