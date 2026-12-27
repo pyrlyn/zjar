@@ -696,7 +696,7 @@ These things differ from Java:
 
 These are refused:
 
-- The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception of Java for a name that it does not know.
+- The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception for an unknown calendar for their names, too.
 - `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
 - `java/util/Date`, `Calendar` and `TimeZone`, and [formats](#formats) with `%t`.
 
