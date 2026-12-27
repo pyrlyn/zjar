@@ -283,7 +283,7 @@ pub const Classes = struct {
     /// Names of the types of arrays that the ownership file calls acyclic.
     acyclic_arrays: std.ArrayList([]const u8) = .empty,
 
-    fn find(c: *const Classes, name: []const u8) ?usize {
+    pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
     }
 
@@ -785,7 +785,7 @@ fn loadInner(
     }
     const in_jar = classes.items.len;
     for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
-    for (0..in_jar) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
+    for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
         try classes.append(arena, .{ .entry_name = classes.items[i].entry_name, .cf = cf });
     };
     const loaded = classes.items;
@@ -1330,10 +1330,8 @@ const Graph = struct {
     /// The type of an array.
     const ArrayOf = struct { class: usize, dimensions: usize };
 
-    /// The type `Object`.
-    fn any(g: Graph) usize {
-        return g.world.list.len + g.world.find(object_name).?;
-    }
+    /// The classes and interfaces whose fields can hold any array.
+    const of_arrays = [_][]const u8{object_name} ++ library.of_arrays;
 
     fn arrays(g: Graph) usize {
         return 2 * g.world.list.len;
@@ -1358,11 +1356,12 @@ const Graph = struct {
         return known.value_ptr.*;
     }
 
-    /// The same for the type of a field of the JAR.
+    /// The same for the type of a field.
     fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
         const field = &class.cf.fields[index];
         const desc = field.descriptor;
-        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index) or class.library) return null;
+        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index)) return null;
+        if (class.library and !library.holds(class.cf.thisName())) return null;
         return switch (desc[0]) {
             'L' => g.typeNode(desc[1 .. desc.len - 1]),
             '[' => g.typeNode(desc),
@@ -1454,9 +1453,12 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
     // All types of arrays are known now.
     for (plan.arrays.items, graph.arrays()..) |array, node| {
         const is = graph.arrayOf(array.name) orelse continue;
-        try graph.connect(graph.any(), node);
-        for (1..is.dimensions) |dimensions| {
-            if (graph.types.get(.{ .class = graph.any() - n, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+        for (Graph.of_arrays) |name| {
+            const wide = world.find(name).?;
+            try graph.connect(n + wide, node);
+            for (1..is.dimensions) |dimensions| {
+                if (graph.types.get(.{ .class = wide, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
+            }
         }
         var supers = (try world.supersOf(is.class)).set.iterator(.{});
         while (supers.next()) |super| {
@@ -1595,7 +1597,8 @@ fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: 
     const cf = &world.list[user.class_index].cf;
     const named = world.find(class_name) orelse return error.UnresolvedField;
     if (!classAccessible(cf, &world.list[named].cf)) return error.IllegalAccess;
-    const found = (try findField(world, named, name, descriptor)) orelse return error.UnresolvedField;
+    // Java has more of them than library.zig.
+    const found = (try findField(world, named, name, descriptor)) orelse return if (world.list[named].library) error.UnsupportedField else error.UnresolvedField;
     const owner = &world.list[found.class_index].cf;
     const flags = owner.fields[found.field_index].access_flags;
     if ((flags & classfile.acc.static != 0) != static) return error.BadFieldRef;
@@ -1757,21 +1760,28 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     if (!classAccessible(caller, named)) return error.IllegalAccess;
     if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
     const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
-        // Java has more of them than library.zig.
-        if (missesMethods(world, class_index, call.how == .constructor)) return error.UnsupportedInvoke;
+        // Java has more of them than library.zig, which has all that an
+        // interface inherits.
+        const misses = missesMethods(world, class_index, call.how == .constructor);
+        if (misses and !call.interface) return error.UnsupportedInvoke;
         if (call.how == .constructor) return error.UnresolvedMethod;
         if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
         const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
-        break :found above.only orelse above.any orelse return error.UnresolvedMethod;
+        break :found above.only orelse above.any orelse return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
     };
     if (call.how == .constructor and found.class_index != class_index) return error.UnresolvedMethod;
     const cf = &world.list[found.class_index].cf;
     const flags = cf.methods[found.method_index].access_flags;
     // Java does not have the helpers in library.zig.
-    if (call.method_name[0] == '-' and world.list[found.class_index].library and !world.list[caller_index].library) return error.UnsupportedInvoke;
+    if (call.method_name[0] == '-' and world.list[found.class_index].library and !comesWithZjar(world, caller_index)) return error.UnsupportedInvoke;
     if (!memberAccessible(world, caller, cf, flags)) return error.IllegalAccess;
     if ((flags & classfile.acc.static == 0) != call.receiver()) return error.BadMethodRef;
     return found;
+}
+
+fn comesWithZjar(world: *const Classes, index: usize) bool {
+    const class = &world.list[index];
+    return class.library or if (class.cf.host) |host| world.list[world.find(host).?].library else false;
 }
 
 fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
@@ -1859,8 +1869,9 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         texts[0] = full;
         return .{ .texts = texts, .flags = library.array_flag };
     }
-    const cf = &world.list[world.find(name).?].cf;
-    const inner = innerClass(cf);
+    const class = &world.list[world.find(name).?];
+    const cf = &class.cf;
+    const inner = innerClass(cf, class.library);
     const local = attribute(cf, "EnclosingMethod") != null;
     const package = try binaryName(arena, packageOf(name));
     const access = inner.flags orelse cf.access_flags;
@@ -1877,12 +1888,12 @@ fn describe(world: *const Classes, name: []const u8) error{OutOfMemory}!Names {
         local and inner.name == null,
         access & classfile.acc.final != 0 and std.mem.eql(u8, cf.superName() orelse "", library.record) and attribute(cf, "Record") != null,
     }, 0..) |is, bit| flags |= @as(u32, @intFromBool(is)) << @intCast(bit);
-    return .{ .texts = .{ full, try simpleName(arena, cf), full, try canonicalName(world, name), package }, .flags = flags };
+    return .{ .texts = .{ full, try simpleName(arena, cf, class.library), full, if (cf.host == null) try canonicalName(world, name) else null, package }, .flags = flags };
 }
 
 /// Without the classes that it is in. Empty for an anonymous class.
-pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile) error{OutOfMemory}![]const u8 {
-    const inner = innerClass(cf);
+pub fn simpleName(arena: Allocator, cf: *const classfile.ClassFile, in_library: bool) error{OutOfMemory}![]const u8 {
+    const inner = innerClass(cf, in_library);
     if (inner.outer != null or attribute(cf, "EnclosingMethod") != null) return inner.name orelse "";
     const name = cf.thisName();
     const package = packageOf(name);
@@ -1896,9 +1907,9 @@ fn canonicalName(world: *const Classes, name: []const u8) error{OutOfMemory}!?[]
     defer parts.deinit(world.arena);
     var at = name;
     for (0..world.list.len) |_| {
-        const cf = &world.list[world.find(at) orelse break].cf;
-        if (attribute(cf, "EnclosingMethod") != null) return null;
-        const inner = innerClass(cf);
+        const class = &world.list[world.find(at) orelse break];
+        if (attribute(&class.cf, "EnclosingMethod") != null) return null;
+        const inner = innerClass(&class.cf, class.library);
         at = inner.outer orelse break;
         try parts.append(world.arena, inner.name orelse "");
     }
@@ -1916,8 +1927,13 @@ fn binaryName(arena: Allocator, name: []const u8) error{OutOfMemory}![]const u8 
 
 const Nested = struct { outer: ?[]const u8 = null, name: ?[]const u8 = null, flags: ?u16 = null };
 
-/// What the class says about itself as a member of another one.
-fn innerClass(cf: *const classfile.ClassFile) Nested {
+/// What the class says about itself as a member of another one. For a class of
+/// library.zig its name says it.
+fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
+    if (in_library) {
+        const at = std.mem.lastIndexOfScalar(u8, cf.thisName(), '$') orelse return .{};
+        return .{ .outer = cf.thisName()[0..at], .name = cf.thisName()[at + 1 ..] };
+    }
     const data = attribute(cf, "InnerClasses") orelse return .{};
     var i: usize = 2;
     while (i + 8 <= data.len) : (i += 8) {

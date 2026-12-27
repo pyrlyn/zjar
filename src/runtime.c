@@ -814,7 +814,7 @@ struct array *zjar_there(struct array *string) {
 // The same for an exception with this message.
 static struct throwable *made(enum thrown which, struct text *message) {
     struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
-    exception->message = string_of(message);
+    if (message != NULL) exception->message = string_of(message);
     exception->has_cause = which == initializer;
     return exception;
 }
@@ -828,7 +828,8 @@ struct throwable *zjar_throw_div_by_zero(void) {
 struct throwable *zjar_throw_null(const char *message) {
     struct text text = {0};
     put_text(&text, message);
-    return made(null_pointer, &text);
+    // The generated code of a lambda has no message to give.
+    return made(null_pointer, *message == '\0' ? NULL : &text);
 }
 
 struct throwable *zjar_throw_element(const struct array *array, int32_t index, const char *message) {

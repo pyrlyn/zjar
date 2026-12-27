@@ -709,7 +709,7 @@ pub fn paramDescriptors(arena: Allocator, desc: []const u8) error{OutOfMemory}![
     return list.items;
 }
 
-fn resultDescriptor(desc: []const u8) []const u8 {
+pub fn resultDescriptor(desc: []const u8) []const u8 {
     return desc[std.mem.indexOfScalar(u8, desc, ')').? + 1 ..];
 }
 
@@ -855,7 +855,8 @@ pub fn verify(
             .handlers = handlers,
         });
     }
-    npe.addMessages(arena, cf, method, out.items) catch |err| {
+    // Java hides the methods of lambdas, and there it has no message.
+    if (cf.host == null) npe.addMessages(arena, cf, method, out.items) catch |err| {
         if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
         return err;
     };
@@ -1593,6 +1594,13 @@ fn exec(
             const takes = try paramDescriptors(arena, descriptor);
             for (cf.calls) |call| if (call.constant == cp) {
                 if (!acceptsDescriptor(world, descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
+                for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
+                for (call.fits) |pair| if (try fits(world, tyOf(world, pair[0]), tyOf(world, pair[1])) != .yes) return mark(spot, code, in, error.UnsupportedOpcode);
+                const made = &world.list[world.find(call.class_name).?].cf;
+                for (made.interfaces) |index| {
+                    const i = world.find(made.className(index)) orelse continue;
+                    if (world.list[i].cf.access_flags & classfile.acc.interface == 0) return mark(spot, code, in, error.UnsupportedOpcode);
+                }
                 var args = std.mem.reverseIterator(takes);
                 while (args.next()) |param| try w.popDescriptor(param);
                 if (resultOf(descriptor) != null) try w.pushDescriptor(resultDescriptor(descriptor));
@@ -2013,7 +2021,10 @@ pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory
     }
     if (w[0] == '[') return .no;
     if (std.mem.eql(u8, w, "java/lang/Object")) return .yes;
-    if (h[0] == '[') return if (world.has(w)) .no else .unknown;
+    if (h[0] == '[') {
+        for (library.of_arrays) |name| if (std.mem.eql(u8, w, name)) return .yes;
+        return if (world.has(w)) .no else .unknown;
+    }
     return world.fits(h, w);
 }
 
@@ -2968,6 +2979,12 @@ test "a primitive array is only assignable to its own type" {
     defer same.arena.deinit();
     try t.expectEqual(Prim.ref, same.insts[1].op.ret_value);
     try expectFail(error.BadStack, "([J)[I", "\x2a\xb0", 1, 1, null, 1);
+    // Every array has these two interfaces, but no other class.
+    inline for ([_][]const u8{ "([I)Ljava/lang/Cloneable;", "([[J)Ljava/io/Serializable;", "([[J)[Ljava/io/Serializable;" }) |descriptor| {
+        const marked = try run(descriptor, "\x2a\xb0", 1, 1, null);
+        defer marked.arena.deinit();
+    }
+    try expectFail(error.BadStack, "([I)[Ljava/io/Serializable;", "\x2a\xb0", 1, 1, null, 1);
     // aconst_null areturn, and an int for a reference and the other way round
     const none = try run("()[I", "\x01\xb0", 1, 0, null);
     defer none.arena.deinit();

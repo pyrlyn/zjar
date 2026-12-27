@@ -1,0 +1,2 @@
+# No array here leads back to itself.
+acyclic [Ljava/lang/Object;

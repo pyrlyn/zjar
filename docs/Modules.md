@@ -72,12 +72,18 @@ interfaces, `StringBuilder`, `Enum`, `Number` and the wrapper classes, `Math`, `
 `src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
+### functions.zig
+
+[src/functions.zig](../src/functions.zig) has the entries of `library.zig` for the interfaces that lambdas use: those of
+`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
+`classfile.zig` and `library.zig`.
+
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
-a record ([[support#Records]]), with the parts that `library.zig` makes its classes from. `classes` returns them
+a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. `classes` returns them
 and notes in the class with the instruction which one belongs to which constant. `bytecode.zig` then
-decodes the instruction as a static call. It depends on `classfile.zig`, `library.zig` and `program.zig`.
+decodes the instruction as a static call. It depends on `bytecode.zig`, `classfile.zig`, `library.zig` and `program.zig`.
 
 ### construction.zig
 
@@ -179,6 +185,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/library/` | `Math`, `StrictMath` and `Objects`, and what `Character` says about each character |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
+| `fixtures/lambdas/` | Lambdas and method references, the interfaces of `java/util/function` and comparators |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |

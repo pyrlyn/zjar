@@ -14,6 +14,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
+const dynamic_zig = @import("dynamic.zig");
+const functions = @import("functions.zig");
 const acc = classfile.acc;
 
 pub const Entry = struct {
@@ -46,7 +48,7 @@ const Constructor = enum {
     long,
 };
 
-const Method = struct {
+pub const Method = struct {
     flags: u16 = acc.public,
     name: []const u8,
     descriptor: []const u8,
@@ -74,12 +76,16 @@ pub const Op = union(enum) {
     /// Of branches. No instruction.
     target: u8,
     /// Of the class with this name, or of this one.
-    call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
-    /// `invokeinterface` of a method without arguments or with an `int`.
+    call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8, in_interface: bool = false },
+    /// `invokeinterface`.
     interface: struct { class: []const u8, name: []const u8, descriptor: []const u8 },
     /// What `javac` writes for `+`, with the start of the descriptor up to the
     /// last argument.
     text: struct { recipe: []const u8, takes: []const u8 },
+    /// What `javac` writes for a lambda: an object of the interface `of`, whose
+    /// method calls a static one of this class. That one takes the values from
+    /// the stack first, whose descriptors are `takes`.
+    lambda: struct { of: []const u8, name: []const u8, descriptor: []const u8, takes: []const u8, method: []const u8, serializable: bool = false },
 };
 
 /// A method that is no bytecode. It borrows its arguments, and a reference
@@ -1042,7 +1048,7 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
             else => [_]classfile.Field{cache(name)},
         }),
         .methods = wrapperMethods(of, name) ++ own,
-        .interfaces = &.{"java/lang/Comparable"},
+        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ "java/lang/Comparable", serializable },
         .flags = acc.public | acc.super | acc.final,
     };
 }
@@ -1599,6 +1605,7 @@ fn overflow(comptime text: []const u8) []const Op {
     return new(arithmetic, "(Ljava/lang/String;)V", &.{.{ .string = text }}) ++ [_]Op{athrow};
 }
 
+const supplied: Op = .{ .interface = .{ .class = "java/util/function/Supplier", .name = "get", .descriptor = "()Ljava/lang/Object;" } };
 const no_index = "java/lang/IndexOutOfBoundsException";
 const no_null = "java/lang/NullPointerException";
 
@@ -1626,6 +1633,21 @@ const objects_methods = checks('I') ++ checks('J') ++ [_]Method{
     computed("requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", [_]Op{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0) } ++ new(no_null, "()V", &.{}) ++ [_]Op{athrow}),
     computed("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", [_]Op{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0) } ++ new(no_null, "(Ljava/lang/String;)V", &.{aload_1}) ++ [_]Op{athrow}),
     computed("requireNonNullElse", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &.{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0), aload_1, .{ .string = "defaultObj" }, static("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"), areturn }),
+    computed("requireNonNull", "(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;", [_]Op{ aload_0, branch(ifnull, 0), aload_0, areturn, target(0), aload_1, branch(ifnonnull, 1) } ++ new(no_null, "(Ljava/lang/String;)V", &.{aconst_null}) ++ [_]Op{ athrow, target(1) } ++
+        new(no_null, "(Ljava/lang/String;)V", &.{ aload_1, supplied, as(string) }) ++ [_]Op{athrow}),
+    computed("compare", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)I", &([_]Op{ aload_0, aload_1, branch(if_acmpne, 0), iconst_0, ireturn, target(0) } ++
+        need(aload_2, "Cannot invoke \"java.util.Comparator.compare(Object, Object)\" because \"c\"") ++
+        [_]Op{ as("java/util/Comparator"), aload_0, aload_1, .{ .interface = .{ .class = "java/util/Comparator", .name = "compare", .descriptor = "(Ljava/lang/Object;Ljava/lang/Object;)I" } }, ireturn })),
+    computed("requireNonNullElseGet", "(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;", &.{
+        aload_0,                           branch(ifnull, 0),
+        aload_0,                           areturn,
+        target(0),                         aload_1,
+        .{ .string = "supplier" },         static("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"),
+        as("java/util/function/Supplier"), supplied,
+        .{ .string = "supplier.get()" },   static("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"),
+        areturn,
+    }),
+    helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
     helper("-outside", "(JJJI)Z", .{ .symbol = "zjar_outside_range" }),
     helper("-range", "(JJJI)Ljava/lang/String;", .{ .symbol = "zjar_bounds_text" }),
 };
@@ -1651,20 +1673,24 @@ fn indexMessage(descriptor: []const u8, symbol: []const u8) Method {
 
 const close: Method = .{ .name = "close", .descriptor = "()V", .body = .abstract };
 
+pub const serializable = "java/io/Serializable";
+/// The interfaces of every array (JLS 10.7). They have no methods.
+pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
+
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
-    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = class, .fields = class_fields, .methods = class_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{"java/lang/Comparable"}, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = any_number, .methods = &number_methods, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
     wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort")),
     wrapper('I', integer, integer_methods),
@@ -1676,7 +1702,9 @@ const entries = [_]Entry{
     .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/util/Objects", .methods = objects_methods, .flags = acc.public | acc.super | acc.final },
-    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .flags = acc.public | acc.super | acc.final },
+    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .interfaces = &of_arrays, .flags = acc.public | acc.super | acc.final },
+    .{ .name = of_arrays[0], .flags = acc.public | acc.interface | acc.abstract },
+    .{ .name = serializable, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/io/Closeable", .methods = &.{close}, .interfaces = &.{"java/lang/AutoCloseable"}, .flags = acc.public | acc.interface | acc.abstract },
     // Only what `getSuperclass` finds.
@@ -1684,7 +1712,7 @@ const entries = [_]Entry{
     .{ .name = "java/io/FilterOutputStream", .super = "java/io/OutputStream", .methods = &.{hiddenConstructor("java/io/OutputStream", hidden_constructor, &.{iconst_0})} },
     .{ .name = print_stream, .super = "java/io/FilterOutputStream", .fields = &.{is_error}, .methods = &stream_methods, .interfaces = &.{"java/io/Closeable"} },
     .{ .name = "java/lang/System", .fields = &.{ system_out, system_err }, .methods = &system_methods, .flags = acc.public | acc.super | acc.final },
-    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods },
+    .{ .name = throwable, .fields = &.{ message, cause, has_cause, unsuppressing, first, last }, .constructors = five, .methods = &throwable_methods, .interfaces = &.{serializable} },
     .{ .name = suppressed, .fields = &.{ exception, next }, .methods = &suppressed_methods, .flags = acc.super | acc.final },
     .{ .name = "java/lang/Exception", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/CloneNotSupportedException", .super = "java/lang/Exception", .constructors = two },
@@ -1713,7 +1741,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-};
+} ++ functions.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -1831,7 +1859,7 @@ pub fn classes(arena: Allocator) error{OutOfMemory}![]const classfile.ClassFile 
 }
 
 pub fn classOf(arena: Allocator, entry: Entry) error{OutOfMemory}!classfile.ClassFile {
-    var writer: Writer = .{ .arena = arena, .name = entry.name, .max_stack = entry.max_stack };
+    var writer: Writer = .{ .arena = arena, .name = entry.name, .is_interface = entry.flags & acc.interface != 0, .max_stack = entry.max_stack };
     try writer.constants.append(arena, .unused);
     var methods: std.ArrayList(classfile.Method) = .empty;
     for (entry.constructors) |constructor| try methods.append(arena, try writer.method(try constructorOf(arena, entry, constructor)));
@@ -1858,6 +1886,7 @@ pub fn classOf(arena: Allocator, entry: Entry) error{OutOfMemory}!classfile.Clas
 const Writer = struct {
     arena: Allocator,
     name: []const u8,
+    is_interface: bool,
     max_stack: u16,
     constants: std.ArrayList(classfile.Constant) = .empty,
     bootstrap_methods: std.ArrayList(classfile.BootstrapMethod) = .empty,
@@ -1912,14 +1941,31 @@ const Writer = struct {
                     continue;
                 },
                 .field => |f| .{ f.opcode, classfile.Constant{ .fieldref = try w.member(f.class orelse w.name, f.name, f.descriptor) } },
-                .call => |c| .{ c.opcode, classfile.Constant{ .methodref = try w.member(c.class orelse w.name, c.name, c.descriptor) } },
+                .call => |c| .{ c.opcode, try w.methodOf(c.class orelse w.name, c.name, c.descriptor, if (c.class == null) w.is_interface else c.in_interface) },
                 .interface => |i| {
                     const index = try w.add(.{ .interface_methodref = try w.member(i.class, i.name, i.descriptor) });
-                    try out.appendSlice(w.arena, &.{ 0xb9, @intCast(index >> 8), @truncate(index), if (i.descriptor[1] == ')') 1 else 2, 0 });
+                    try out.appendSlice(w.arena, &.{ 0xb9, @intCast(index >> 8), @truncate(index), @intCast(1 + classfile.methodDescriptorSlots(i.descriptor).?), 0 });
                     continue;
                 },
                 .text => |text| {
                     const index = try w.concatenation(text.recipe, text.takes);
+                    try out.appendSlice(w.arena, &.{ 0xba, @intCast(index >> 8), @truncate(index), 0, 0 });
+                    continue;
+                },
+                .lambda => |lambda| {
+                    const own = try std.mem.concat(w.arena, u8, &.{ "(", lambda.takes, lambda.descriptor[1..] });
+                    const ty = try w.add(.{ .method_type = try w.add(.{ .utf8 = lambda.descriptor }) });
+                    const body = try w.add(try w.methodOf(w.name, lambda.method, own, w.is_interface));
+                    const handle = try w.add(.{ .method_handle = .{ .kind = 6, .reference = body } });
+                    const index = try w.dynamic(
+                        .{ .methodref = if (lambda.serializable)
+                            try w.member(dynamic_zig.factory, "altMetafactory", dynamic_zig.other_factory_descriptor)
+                        else
+                            try w.member(dynamic_zig.factory, "metafactory", dynamic_zig.factory_descriptor) },
+                        try w.arena.dupe(u16, if (lambda.serializable) &.{ ty, handle, ty, try w.add(.{ .integer = 1 }) } else &.{ ty, handle, ty }),
+                        lambda.name,
+                        try std.mem.concat(w.arena, u8, &.{ "(", lambda.takes, ")L", lambda.of, ";" }),
+                    );
                     try out.appendSlice(w.arena, &.{ 0xba, @intCast(index >> 8), @truncate(index), 0, 0 });
                     continue;
                 },
@@ -1944,17 +1990,25 @@ const Writer = struct {
     }
 
     fn concatenation(w: *Writer, recipe: []const u8, takes: []const u8) !u16 {
-        const method_ref = try w.add(.{ .methodref = try w.member(bytecode.concat_class, bytecode.concat_name, bytecode.concat_descriptor) });
-        const arguments = try w.arena.alloc(u16, 1);
-        arguments[0] = try w.add(.{ .string = try w.add(.{ .utf8 = recipe }) });
+        return w.dynamic(
+            .{ .methodref = try w.member(bytecode.concat_class, bytecode.concat_name, bytecode.concat_descriptor) },
+            try w.arena.dupe(u16, &.{try w.add(.{ .string = try w.add(.{ .utf8 = recipe }) })}),
+            bytecode.concat_name,
+            try std.mem.concat(w.arena, u8, &.{ takes, ")Ljava/lang/String;" }),
+        );
+    }
+
+    fn dynamic(w: *Writer, bootstrap: classfile.Constant, arguments: []const u16, name: []const u8, descriptor: []const u8) !u16 {
         try w.bootstrap_methods.append(w.arena, .{
-            .method_ref = try w.add(.{ .method_handle = .{ .kind = 6, .reference = method_ref } }),
+            .method_ref = try w.add(.{ .method_handle = .{ .kind = 6, .reference = try w.add(bootstrap) } }),
             .arguments = arguments,
         });
-        return w.add(.{ .invoke_dynamic = .{
-            .bootstrap = @intCast(w.bootstrap_methods.items.len - 1),
-            .name_and_type = try w.signature(bytecode.concat_name, try std.mem.concat(w.arena, u8, &.{ takes, ")Ljava/lang/String;" })),
-        } });
+        return w.add(.{ .invoke_dynamic = .{ .bootstrap = @intCast(w.bootstrap_methods.items.len - 1), .name_and_type = try w.signature(name, descriptor) } });
+    }
+
+    fn methodOf(w: *Writer, class_name: []const u8, name: []const u8, descriptor: []const u8, in_interface: bool) !classfile.Constant {
+        const ref = try w.member(class_name, name, descriptor);
+        return if (in_interface) .{ .interface_methodref = ref } else .{ .methodref = ref };
     }
 
     fn member(w: *Writer, class_name: []const u8, name: []const u8, descriptor: []const u8) !classfile.MemberRef {
@@ -2032,6 +2086,14 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 
 pub const throwable = "java/lang/Throwable";
 
+/// Whether the fields of this class can lead to an object of the program, as
+/// fields of the program do. `links` tells it of the exceptions, and `Class`
+/// leads only to other constants.
+pub fn holds(name: []const u8) bool {
+    for ([_][]const u8{ throwable, suppressed, class }) |other| if (std.mem.eql(u8, name, other)) return false;
+    return true;
+}
+
 /// Whether this method of `Throwable` makes one exception hold another.
 pub fn links(name: []const u8, descriptor: []const u8) bool {
     return linksLate(name) or std.mem.eql(u8, name, "<init>") and std.mem.indexOf(u8, descriptor, throwable) != null;
@@ -2084,13 +2146,8 @@ test "no table of methods holds a native method" {
     }
 }
 
-test "only the methods in links make a library object hold one of the program" {
+test "only the methods in links make an exception hold another one" {
     for (entries) |entry| {
-        for (entry.fields) |f| {
-            if (std.mem.eql(u8, f.descriptor, "Ljava/lang/String;") or f.descriptor[0] != 'L' or f.access_flags & acc.static != 0) continue;
-            // Those of `Class` lead only to other constants.
-            try std.testing.expect(std.mem.eql(u8, entry.name, throwable) or std.mem.eql(u8, entry.name, suppressed) or std.mem.eql(u8, entry.name, class));
-        }
         for (entry.methods) |m| {
             if (m.body != .code) continue;
             for (m.body.code) |op| {
