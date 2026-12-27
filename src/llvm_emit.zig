@@ -422,14 +422,28 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     for (ir.classes, 0..) |class, i| {
         try w.print("@zjar_cn{d} = private constant [{d} x i8] ", .{ i, class.name.len + 1 });
         try writeText(w, class.name);
-        try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, class.references.len + class.weak.len });
-        for ([_][]const u32{ class.references, class.weak }, 0..) |offsets, list| for (offsets, 0..) |offset, n| {
-            const first = n == 0 and (list == 0 or class.references.len == 0);
-            try w.print("{s}i32 {d}", .{ if (first) "" else ", ", offset });
-        };
+        // With those of the classes above.
+        var references: usize = 0;
+        var weak: usize = 0;
+        var above: ?usize = i;
+        while (above) |at| : (above = ir.classes[at].super) {
+            references += ir.classes[at].references.len;
+            weak += ir.classes[at].weak.len;
+        }
+        try w.print("@zjar_cr{d} = private constant [{d} x i32] [", .{ i, references + weak });
+        var n: usize = 0;
+        for ([_]bool{ false, true }) |is_weak| {
+            above = i;
+            while (above) |at| : (above = ir.classes[at].super) {
+                for (if (is_weak) ir.classes[at].weak else ir.classes[at].references) |offset| {
+                    try w.print("{s}i32 {d}", .{ if (n == 0) "" else ", ", offset });
+                    n += 1;
+                }
+            }
+        }
         try w.print("]\n@zjar_c{d} = internal constant {{ " ++ type_ty ++ ", [{d} x ptr] }} {{ " ++ type_ty ++ " {{ ptr @zjar_cn{d}, i64 {d}, ptr null, ptr ", .{ i, class.table.len, i, class.size });
         if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
-        try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d}, ptr null, i64 {d}, ptr ", .{ class.references.len, i, i, class.weak.len });
+        try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d}, ptr null, i64 {d}, ptr ", .{ references, i, i, weak });
         try writeClassObject(w, class.object);
         try w.print(" }}, [{d} x ptr] [", .{class.table.len});
         try writeTable(w, class.table);
@@ -624,7 +638,7 @@ fn emitCatchingInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) st
     try writeText(w, init.class_name);
     try w.print("@zjar_ready{d} = internal global i1 false\n@zjar_failure{d} = internal global ptr null\n", .{ index, index });
     try w.print(
-        \\define internal ptr @zjar_init{d}() #0 {{
+        \\define internal ptr @zjar_start{d}() cold #0 {{
         \\entry:
         \\  %ready = load i1, ptr @zjar_ready{d}
         \\  br i1 %ready, label %done, label %first
@@ -654,6 +668,25 @@ fn emitCatchingInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) st
         \\
         \\
     , .{ index, index });
+    try emitReady(w, index);
+}
+
+/// What calls it finds in most cases that the class is ready. That is all that
+/// LLVM puts in the place of the call.
+fn emitReady(w: *std.Io.Writer, index: usize) std.Io.Writer.Error!void {
+    try w.print(
+        \\define internal ptr @zjar_init{0d}() inlinehint #0 {{
+        \\  %ready = load i1, ptr @zjar_ready{0d}
+        \\  br i1 %ready, label %done, label %start
+        \\start:
+        \\  %thrown = call ptr @zjar_start{0d}() [ "deopt"() ]
+        \\  ret ptr %thrown
+        \\done:
+        \\  ret ptr null
+        \\}}
+        \\
+        \\
+    , .{index});
 }
 
 /// The same if there are threads. The class is ready only after all of it, and
@@ -666,7 +699,7 @@ fn emitSharedInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.
         \\@zjar_ready{0d} = internal global i1 false
         \\@zjar_failure{0d} = internal global ptr null
         \\@zjar_owner{0d} = internal global ptr null
-        \\define internal ptr @zjar_init{0d}() #0 {{
+        \\define internal ptr @zjar_start{0d}() cold #0 {{
         \\entry:
         \\  br label %look
         \\look:
@@ -704,6 +737,7 @@ fn emitSharedInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.
         , .{index});
     }
     try w.writeAll("done:\n  ret ptr null\n}\n\n");
+    try emitReady(w, index);
 }
 
 /// Initializes the classes before this one and runs its `<clinit>`, in the
