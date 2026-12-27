@@ -82,7 +82,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
 | Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
 | `StackOverflowError` | tested | [[support#Stack overflow]] |
-| Catching `OutOfMemoryError` | unsupported | It ends the program |
+| `OutOfMemoryError` | tested | [[support#Exceptions]]. A program can throw and catch one, but without memory it ends |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
 | Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
@@ -101,7 +101,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
-| `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
+| `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods. No reflection |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
@@ -147,7 +147,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |

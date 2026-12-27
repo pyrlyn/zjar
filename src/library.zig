@@ -197,7 +197,7 @@ const class_texts = [_][]const u8{ "getName", "getSimpleName", "getTypeName", "g
 const class_fields = fields: {
     var fields: []const classfile.Field = &.{};
     for (class_texts) |name| fields = fields ++ [_]classfile.Field{hidden(name, "Ljava/lang/String;")};
-    break :fields fields ++ [_]classfile.Field{ hidden("super", "Ljava/lang/Class;"), hidden("component", "Ljava/lang/Class;"), hidden("instances", "J"), hidden("flags", "I"), hidden("number", "I") };
+    break :fields fields ++ [_]classfile.Field{ hidden("super", "Ljava/lang/Class;"), hidden("component", "Ljava/lang/Class;"), hidden("instances", "J"), hidden("links", "J"), hidden("flags", "I"), hidden("number", "I") };
 };
 
 const constants: Op = staticOf(class, constants_of, "(Ljava/lang/Class;)[Ljava/lang/Enum;");
@@ -226,6 +226,12 @@ const class_methods = methods: {
         .{ .name = "desiredAssertionStatus", .descriptor = "()Z", .body = .{ .code = &.{ iconst_0, ireturn } } },
         .{ .name = "isInstance", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, static(is_instance, "(Ljava/lang/Class;Ljava/lang/Object;)Z"), ireturn } } },
         helper(is_instance, "(Ljava/lang/Class;Ljava/lang/Object;)Z", .{ .symbol = "zjar_is_instance", .in_ir = true }),
+        linked("getInterfaces", "()[Ljava/lang/Class;", "interfaces", areturn),
+        linked("getDeclaringClass", "()Ljava/lang/Class;", "declaring", areturn),
+        linked("getEnclosingClass", "()Ljava/lang/Class;", "enclosing", areturn),
+        linked("getModifiers", "()I", "modifiers", ireturn),
+        linked("isAssignableFrom", "(Ljava/lang/Class;)Z", "isAssignable", ireturn),
+        linked("asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", "asSubclass", areturn),
         .{ .name = "cast", .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .body = .{ .code = [_]Op{
             aload_1, branch(ifnull, 0), aload_0, aload_1, call("isInstance", "(Ljava/lang/Object;)Z"), branch(ifne, 0),
         } ++ new("java/lang/ClassCastException", "(Ljava/lang/String;)V", &.{
@@ -250,6 +256,14 @@ const class_methods = methods: {
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
 };
+
+pub const class_links = "java/lang/ClassLinks";
+
+/// A method of `Class` that ClassLinks.java has.
+fn linked(comptime name: []const u8, comptime descriptor: []const u8, comptime there: []const u8, comptime return_it: Op) Method {
+    const args: []const Op = if (descriptor[1] == ')') &.{aload_0} else &.{ aload_0, aload_1 };
+    return .{ .name = name, .descriptor = descriptor, .body = .{ .code = args ++ [_]Op{ staticOf(class_links, there, "(Ljava/lang/Class;" ++ descriptor[1..]), return_it } } };
+}
 
 /// What the name of a primitive type is among the names of classes. No class
 /// has a dot in its name.
@@ -511,6 +525,11 @@ const search_methods = [_]Method{
     helper("-part", "([CII)Ljava/lang/String;", .{ .symbol = "zjar_string_of_part" }),
 
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([B)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++ [_]Op{ iconst_0, aload_0, arraylength, static(make_string, "([BII)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BI)Ljava/lang/String;", .body = .{ .code = &([_]Op{ aload_0, iload_1, iconst_0 } ++
+        need(aload_0, no_ascii) ++ [_]Op{ arraylength, static(make_string, "([BIII)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_2, iload_3 } ++
+        need(aload_0, no_ascii) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, iload_3, static("-high", "([BIII)Ljava/lang/String;"), areturn }) } },
+    helper("-high", "([BIII)Ljava/lang/String;", .{ .symbol = "zjar_string_of_low_bytes" }),
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
         [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/nio/charset/Charset;)Ljava/lang/String;"), areturn }) } },
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BII)Ljava/lang/String;", .body = .{ .code = &([_]Op{ iload_1, iload_2 } ++
@@ -551,6 +570,7 @@ const search_methods = [_]Method{
     } } },
     helper("-join", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;", .{ .symbol = "zjar_string_join", .fails = .{ .check = "zjar_joins_null", .throw = "join" } }),
 };
+const no_ascii = "Cannot read the array length because \"ascii\"";
 const no_bytes = "Cannot read the array length because \"bytes\"";
 const decoded: Op = static("-decoded", "([BIII)Ljava/lang/String;");
 const encoded: Op = static("-encoded", "(Ljava/lang/String;I)[B");
@@ -839,6 +859,7 @@ const system_methods = [_]Method{
     valued("setProperties", "(Ljava/util/Properties;)V", &.{aload_0}, @"return"),
     valued("getenv", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
     valued("getenv", "()Ljava/util/Map;", &.{}, areturn),
+    .{ .flags = acc.public | acc.static, .name = "getSecurityManager", .descriptor = "()Ljava/lang/SecurityManager;", .body = .{ .code = &.{ aconst_null, areturn } } },
     // Objects are freed when nothing refers to them, so there is nothing to do.
     .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
 };
@@ -861,6 +882,9 @@ const open_file = "sun/nio/ch/OpenFile";
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
     .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ "java/lang/SecurityManager", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ class_links, "link", "(Ljava/lang/Class;I)Ljava/lang/Object;", "zjar_class_link" },
+    .{ class_links, "modifiers", "(Ljava/lang/Class;)I", "zjar_class_modifiers" },
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
@@ -1274,7 +1298,7 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
             else => [_]classfile.Field{cache(name)},
         }),
         .methods = wrapperMethods(of, name) ++ own,
-        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ "java/lang/Comparable", serializable },
+        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ serializable, "java/lang/Comparable" },
         .flags = acc.public | acc.super | acc.final,
     };
 }
@@ -1997,16 +2021,16 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ serializable, "java/lang/Comparable", sequence, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;", .body = .abstract },
         .{ .name = "append", .descriptor = "(C)Ljava/lang/Appendable;", .body = .abstract },
     }, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .flags = acc.super | acc.abstract },
-    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ "java/lang/Comparable", sequence, serializable, "java/lang/Appendable" }, .flags = acc.public | acc.super | acc.final },
-    .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence, "java/lang/Appendable" }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = "java/lang/AbstractStringBuilder", .methods = &.{.{ .flags = 0, .name = "<init>", .descriptor = "()V", .body = .{ .code = &.{ aload_0, make_object, @"return" } } }}, .interfaces = &.{ "java/lang/Appendable", sequence }, .flags = acc.super | acc.abstract },
+    .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
@@ -2016,7 +2040,7 @@ const entries = [_]Entry{
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte") ++ [_]Method{decodes("Byte")}),
-    wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort") ++ [_]Method{decodes("Short")}),
+    wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort") ++ [_]Method{ decodes("Short"), function("reverseBytes", "(S)S", "zjar_reverse_bytes_short") }),
     wrapper('I', integer, integer_methods),
     wrapper('J', long, long_methods),
     wrapper('F', "java/lang/Float", float_methods),
@@ -2063,6 +2087,8 @@ const entries = [_]Entry{
     .{ .name = "java/lang/AssertionError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message_and_cause }, .methods = &assertion_methods },
     .{ .name = "java/lang/VirtualMachineError", .super = "java/lang/Error", .constructors = four, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = "java/lang/StackOverflowError", .super = "java/lang/VirtualMachineError", .constructors = two },
+    // For programs that throw it. The runtime does not: it ends the program.
+    .{ .name = "java/lang/OutOfMemoryError", .super = "java/lang/VirtualMachineError", .constructors = two },
     .{ .name = "java/lang/LinkageError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message, .message_and_cause } },
     .{ .name = "java/lang/IncompatibleClassChangeError", .super = "java/lang/LinkageError", .constructors = two },
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
@@ -2113,6 +2139,7 @@ const initializer_methods = [_]Method{
         aload_0,   aload_1, aconst_null, .{ .call = .{ .opcode = 0xb7, .class = "java/lang/LinkageError", .name = "<init>", .descriptor = "(Ljava/lang/String;Ljava/lang/Throwable;)V" } },
         @"return",
     } } },
+    .{ .name = "getException", .descriptor = "()Ljava/lang/Throwable;", .body = .{ .code = &.{ aload_0, .{ .call = .{ .opcode = 0xb7, .class = "java/lang/LinkageError", .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } }, areturn } } },
 };
 
 pub fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
@@ -2696,6 +2723,8 @@ fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
 // class with `javap` before its number changes here.
 test "the classes that inherit methods of interfaces do so in Java" {
     const checked = [_]struct { []const u8, usize }{
+        // Its two subclasses have them, and no other class can name it.
+        .{ "java/lang/AbstractStringBuilder", 9 },
         .{ "java/lang/String$CaseInsensitiveComparator", 7 },
         .{ "java/util/Arrays$NaturalOrder", 7 },
         .{ "java/util/Comparators$NaturalOrderComparator", 6 },

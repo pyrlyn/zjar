@@ -547,7 +547,7 @@ fn emitPackages(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void
 /// fields are those that library.zig declares, in the same order.
 fn emitClassObjects(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     for (ir.class_objects, 0..) |object, i| {
-        try w.print("; {f}\n@zjar_k{d} = internal global {{ ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @zjar_c{d}, i64 {d}", .{ safe(object.name), i, object.type, constant_count });
+        try w.print("; {f}\n@zjar_k{d} = internal global {{ ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @zjar_c{d}, i64 {d}", .{ safe(object.name), i, object.type, constant_count });
         for (object.texts) |text| {
             try w.writeAll(", ptr ");
             if (text) |at| try w.print("@zjar_l{d}", .{at}) else try w.writeAll("null");
@@ -558,7 +558,25 @@ fn emitClassObjects(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!
         }
         try w.writeAll(", ptr ");
         if (object.instances) |check| try w.print("@zjar_xs{d}", .{check}) else try w.writeAll("null");
+        try w.writeAll(", ptr ");
+        if (object.links != null) try w.print("@zjar_kl{d}", .{i}) else try w.writeAll("null");
         try w.print(", i32 {d}, i32 {d} }}\n", .{ object.flags, i });
+        const links = object.links orelse continue;
+        try w.print("@zjar_kl{d} = private constant {{ i64, [{d} x ptr] }} {{ i64 {d}, [{d} x ptr] [", .{ i, links.interfaces.len + 3, links.modifiers, links.interfaces.len + 3 });
+        for ([_]?program.ClassLinks.Outer{ links.declaring, links.enclosing }) |outer| {
+            try w.writeAll("ptr ");
+            if (outer) |it| switch (it) {
+                .class => |index| try writeClassObject(w, index),
+                .missing => |text| try w.print("@zjar_l{d}", .{text}),
+            } else try w.writeAll("null");
+            try w.writeAll(", ");
+        }
+        for (links.interfaces) |index| {
+            try w.writeAll("ptr ");
+            try writeClassObject(w, index);
+            try w.writeAll(", ");
+        }
+        try w.writeAll("ptr null] }\n");
     }
 }
 

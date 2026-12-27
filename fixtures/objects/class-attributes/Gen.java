@@ -44,7 +44,19 @@ public final class Gen implements Opcodes {
         m.visitInsn(ARETURN);
         m.visitMaxs(4, 0);
         m.visitEnd();
+        m = ops.visitMethod(ACC_STATIC, "orphan", "()Ljava/lang/Class;", null, null);
+        m.visitCode();
+        m.visitLdcInsn(jdk.internal.org.objectweb.asm.Type.getObjectType("com/example/Orphan"));
+        m.visitInsn(ARETURN);
+        m.visitMaxs(1, 0);
+        m.visitEnd();
         save(ops, OPS);
+
+        // No class file has its outer class.
+        ClassWriter orphan = new ClassWriter(0);
+        orphan.visit(V17, ACC_SUPER, "com/example/Orphan", null, "java/lang/Object", null);
+        orphan.visitInnerClass("com/example/Orphan", "com/example/Gone", "Orphan", ACC_PROTECTED | ACC_STATIC);
+        save(orphan, "com/example/Orphan");
 
         for (String name : NAMES) {
             ClassWriter cw = new ClassWriter(0);

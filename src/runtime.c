@@ -1383,6 +1383,27 @@ static void retain(struct object *object) {
     if (object != NULL) object->count++;
 }
 
+// An object of `Class`, as emitClassObjects in llvm_emit.zig writes it.
+struct class {
+    struct object object;
+    const void *names_and_classes[8];
+    // Null in a program that cannot ask.
+    const struct {
+        int64_t modifiers;
+        struct object *classes[];
+    } *links;
+};
+
+struct object *zjar_class_link(const struct class *class, int32_t place) {
+    struct object *link = class->links->classes[place];
+    retain(link);
+    return link;
+}
+
+int32_t zjar_class_modifiers(const struct class *class) {
+    return (int32_t)class->links->modifiers;
+}
+
 struct array *zjar_copy_range(const struct array *array, int32_t from, int32_t to);
 
 struct array *zjar_clone_array(const struct array *array) {
@@ -2028,6 +2049,15 @@ struct array *zjar_string_of_part(const struct array *chars, int32_t offset, int
     return string_from((const uint16_t *)chars->elements + offset, (size_t)count);
 }
 
+// Each byte is the low half of a character, and all have the same high one.
+struct array *zjar_string_of_low_bytes(const struct array *bytes, int32_t high, int32_t offset, int32_t count) {
+    struct array *string = new_string((size_t)count);
+    for (int32_t i = 0; i < count; i++) {
+        ((uint16_t *)string->elements)[i] = (uint16_t)((uint32_t)high << 8 | (uint8_t)bytes->elements[offset + i]);
+    }
+    return string;
+}
+
 // The first of these numbers that is no character, or -1.
 int32_t zjar_no_character_at(const struct array *characters, int32_t offset, int32_t count) {
     for (int32_t i = offset; i < offset + count; i++) {
@@ -2278,6 +2308,8 @@ int64_t zjar_remainder_unsigned(int64_t a, int64_t b) {
     type zjar_rotate_right_##name(type v, int32_t by) { return zjar_rotate_left_##name(v, -(by & (size - 1))); }
 BITS(int, int32_t, uint32_t, 32, )
 BITS(long, int64_t, uint64_t, 64, ll)
+
+int32_t zjar_reverse_bytes_short(int32_t v) { return (int16_t)__builtin_bswap16((uint16_t)v); }
 
 // Java has one NaN here, and orders all values: -0.0 is below 0.0, and NaN is
 // above infinity.

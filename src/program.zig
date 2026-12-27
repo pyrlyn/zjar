@@ -161,13 +161,31 @@ pub const ClassObject = struct {
     /// Index into `Program.tests`, if the program can ask for its instances
     /// and it is not primitive.
     instances: ?usize = null,
+    /// What library/java/lang/ClassLinks.java asks for, if the program can.
+    links: ?ClassLinks = null,
     /// Of an enum class whose constants the program can ask for: indices into
     /// `Program.inits` and `Program.methods`.
     constants: ?struct { init: ?usize, values: usize } = null,
 };
 
+pub const ClassLinks = struct {
+    modifiers: u16,
+    /// The class that this one is a member of, and the one that it is in.
+    declaring: ?Outer = null,
+    enclosing: ?Outer = null,
+    /// Indices into `Program.class_objects`.
+    interfaces: []const usize = &.{},
+
+    pub const Outer = union(enum) {
+        /// Index into `Program.class_objects`.
+        class: usize,
+        /// Index into `Program.strings`: its name, if the JAR does not have it.
+        missing: usize,
+    };
+};
+
 /// Where the last field of `ClassObject` is: its index.
-pub const class_number_offset = 84;
+pub const class_number_offset = 92;
 
 /// What a cast or `instanceof` asks of an object that is not null.
 pub const Test = struct {
@@ -609,6 +627,15 @@ const Plan = struct {
             while (i < p.instantiated.items.len) : (i += 1) _ = try p.addClassObject(world, world.list[p.instantiated.items[i]].cf.thisName());
             for (p.arrays.items) |array| _ = try p.addClassObject(world, array.name);
         }
+        if (world.find(library.class_links) != null and (p.reaches(world, library.class_links, "link") or p.reaches(world, library.class_links, "modifiers"))) {
+            // They add others.
+            var i: usize = 0;
+            while (i < p.class_objects.count()) : (i += 1) {
+                if (p.class_objects.values()[i].links != null) continue;
+                const links = try p.linksOf(gpa, diag, world, p.class_objects.keys()[i]);
+                p.class_objects.values()[i].links = links;
+            }
+        }
         if (p.reaches(world, library.class, library.is_instance)) {
             for (p.class_objects.values()) |*object| {
                 if (object.instances == null and !library.isPrimitive(object.name)) object.instances = try p.addTest(object.name);
@@ -627,6 +654,38 @@ const Plan = struct {
             try initialize(gpa, diag, world, p, class);
             object.constants = .{ .init = world.list[class].init, .values = try p.addMethod(.{ .class_index = class, .method_index = method }) };
         }
+    }
+
+    fn linksOf(p: *Plan, gpa: Allocator, diag: *Diag, world: *const Classes, name: []const u8) !ClassLinks {
+        const acc = classfile.acc;
+        if (library.isPrimitive(name)) return .{ .modifiers = acc.public | acc.final | acc.abstract };
+        if (name[0] == '[') {
+            const leaf = bytecode.leafClass(name) orelse return .{ .modifiers = acc.public | acc.final | acc.abstract };
+            const held = modifiersOf(&world.list[world.find(leaf).?]);
+            return .{ .modifiers = held & (acc.public | acc.private | acc.protected) | acc.final | acc.abstract };
+        }
+        const class = &world.list[world.find(name).?];
+        var interfaces: std.ArrayList(usize) = .empty;
+        for (class.cf.interfaces) |index| {
+            const above = class.cf.className(index);
+            // Some hold a constant in library.zig.
+            if (class.library and std.mem.indexOfScalar(u8, above, '-') != null) continue;
+            try interfaces.append(p.arena, try p.addClassObject(world, above));
+        }
+        const declaring = if (innerClass(&class.cf, class.library).outer) |outer| try p.outerClass(gpa, diag, world, outer) else null;
+        const around = if (class.cf.attribute(.EnclosingMethod)) |data| classConstant(&class.cf, std.mem.readInt(u16, data[0..2], .big)) else null;
+        return .{
+            .modifiers = modifiersOf(class),
+            .declaring = declaring,
+            .enclosing = if (around) |outer| try p.outerClass(gpa, diag, world, outer) else declaring,
+            .interfaces = interfaces.items,
+        };
+    }
+
+    fn outerClass(p: *Plan, gpa: Allocator, diag: *Diag, world: *const Classes, name: []const u8) !ClassLinks.Outer {
+        const index = world.find(name) orelse return .{ .missing = try p.addString(name) };
+        try link(gpa, diag, world, p, index);
+        return .{ .class = try p.addClassObject(world, name) };
     }
 
     fn addTest(p: *Plan, name: []const u8) !usize {
@@ -2340,10 +2399,15 @@ fn binaryName(arena: Allocator, name: []const u8) error{OutOfMemory}![]const u8 
 
 const Nested = struct { outer: ?[]const u8 = null, name: ?[]const u8 = null, flags: ?u16 = null };
 
+/// What `Class.getModifiers` returns.
+fn modifiersOf(class: *const Loaded) u16 {
+    return (innerClass(&class.cf, class.library).flags orelse class.cf.access_flags) & ~classfile.acc.super;
+}
+
 /// What the class says about itself as a member of another one. For a class of
 /// library.zig its name says it.
 fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
-    if (in_library) {
+    if (in_library and cf.attribute(.InnerClasses) == null) {
         const at = std.mem.lastIndexOfScalar(u8, cf.thisName(), '$') orelse return .{};
         return .{ .outer = cf.thisName()[0..at], .name = cf.thisName()[at + 1 ..] };
     }

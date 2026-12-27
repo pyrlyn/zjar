@@ -592,14 +592,15 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
+- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no other than `Serializable`.
 - `getResourceAsStream` reads [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getPackage`, `getResource`, `newInstance`, `toGenericString` and the ones that find methods, fields, constructors or annotations.
 
-Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
+Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. No method checks that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
-The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), `library/class-links`, which asks `isAssignableFrom` for each pair of 53 classes, and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Wrapper classes
 
@@ -607,7 +608,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 
 - `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
-- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`, and `Short` has `reverseBytes`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
@@ -987,7 +988,7 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 - `identityHashCode` gives what `hashCode` of `Object` would, and 0 for null.
 - `lineSeparator` gives `"\n"`.
 - `gc` does nothing: an object is freed when the last reference to it goes.
-
+- `getSecurityManager` gives null, and there is no `setSecurityManager`. A class of the program can extend `SecurityManager`, but its methods stop the program with exit status 70, all but `getThreadGroup`: Java would ask a policy, and there is none. `AccessController.doPrivileged` runs the action, without a context.
 - `getenv` gives a variable of the environment, or all of them in a map that cannot be changed. It is the environment at the time of the first call. The map has the order of Java if the names are ASCII.
 - `getProperty`, `setProperty`, `clearProperty`, `getProperties` and `setProperties` work as in Java, and so do `Integer.getInteger`, `Long.getLong` and `Boolean.getBoolean`.
 
@@ -1010,7 +1011,7 @@ Every other one is null until the program sets it, also `java.home` and `user.la
 
 Every other method of the two, as `System.console`, `System.getLogger` and `Runtime.exec`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
 
-The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and `library/runtime-version`, with random texts of versions, and the refusals `system-method` and `runtime-exec`.
+The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls` and `library/security-stops`, and the refusals `system-method` and `runtime-exec`.
 
 ### Arrays and marker interfaces
 
@@ -1095,7 +1096,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has all its methods.
 
-These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets), or with the high half of all characters as an `int`. Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
 `split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
 
@@ -1342,8 +1343,8 @@ A program can throw and catch its own subclasses and these classes of `java.base
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
-- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError` and the errors of linking, but not `OutOfMemoryError`, which is refused as is said below.
-- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `JarException` of `java.util.jar`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
+- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError`, `OutOfMemoryError` and the errors of linking.
+- `GeneralSecurityException`, `PrivilegedActionException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `JarException` of `java.util.jar`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
@@ -1368,8 +1369,10 @@ If a class that the program uses overrides one of the methods that the report ca
 These are refused:
 
 - Every other method and constructor of the exception classes (`UnsupportedInvoke`).
-- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`: when no memory is left the native program prints it and ends. A handler for `VirtualMachineError`, `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A `catch` of any other class (`UnsupportedType`).
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
+
+A program can throw an `OutOfMemoryError` of its own and catch it. But when no memory is left the native program prints one and ends: no handler, also not one for `VirtualMachineError`, `Error` or `Throwable`, and no `finally` runs then, although they do in Java.
 
 There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
 
