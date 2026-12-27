@@ -56,8 +56,13 @@ public class Main {
         boolean waited;
         synchronized (lock) {
             other.start();
-            while (other.getState() != Thread.State.BLOCKED && other.getState() != Thread.State.TERMINATED) Thread.sleep(1);
-            waited = other.getState() == Thread.State.BLOCKED;
+            // A thread can wait a moment for a lock of the JVM, but not so long.
+            int times = 0;
+            while (times < 20 && other.getState() != Thread.State.TERMINATED) {
+                times = other.getState() == Thread.State.BLOCKED ? times + 1 : 0;
+                Thread.sleep(1);
+            }
+            waited = times == 20;
         }
         other.join();
         System.out.println(name + " " + waited);

@@ -847,7 +847,7 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
 
 const file_calls = "java/io/FileCalls";
 const path_calls = "java/nio/file/PathCalls";
-const open_file = "jdk/internal/io/OpenFile";
+const open_file = "sun/nio/ch/OpenFile";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{

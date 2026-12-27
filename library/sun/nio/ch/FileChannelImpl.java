@@ -10,7 +10,6 @@ import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.util.Objects;
-import jdk.internal.io.OpenFile;
 
 /** What a channel does with the file that it has, perhaps with a stream. */
 public class FileChannelImpl extends FileChannel {
