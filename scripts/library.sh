@@ -20,6 +20,14 @@ cmp "$work/OtherCharsets.java" library/java/nio/charset/OtherCharsets.java || {
     echo "library: library/java/nio/charset/OtherCharsets.java is not what scripts/CharsetNames.java prints" >&2
     exit 1
 }
+mkdir "$work/nio"
+java scripts/Buffers.java "$work/nio"
+for made in "$work"/nio/*; do
+    cmp "$made" "library/java/nio/${made##*/}" || {
+        echo "library: library/java/nio/${made##*/} is not what scripts/Buffers.java writes" >&2
+        exit 1
+    }
+done
 find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # The names of variables are in the messages of a NullPointerException.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"

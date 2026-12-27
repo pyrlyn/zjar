@@ -2645,7 +2645,7 @@ fn inheritedBy(class_name: []const u8) usize {
 }
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
-    // It is in library/java, and without the one method of Java.
+    // It is in library/java.
     if (std.mem.eql(u8, interface, "java/lang/Readable")) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;

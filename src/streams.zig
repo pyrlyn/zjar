@@ -489,6 +489,16 @@ const standard: classfile.Field = .{ .access_flags = acc.public | acc.static | a
 
 pub const put_in: Op = .{ .field = .{ .opcode = 0xb3, .class = system_name, .name = standard.name, .descriptor = I } };
 
+/// `call` reads as many characters as the buffer has room for.
+fn intoBuffer(comptime call: Op) Method {
+    const room = "java/io/BufferRoom";
+    const B = "Ljava/nio/CharBuffer;";
+    return with(&.{"[C"}, code("read", "(" ++ B ++ ")I", &.{
+        a(1),                                      static(room, "array", "(" ++ B ++ ")[C"), astore(2), a(1), a(2), a(0), a(2), a(1), static(room, "offset", "(" ++ B ++ ")I"), a(1), virtual("java/nio/CharBuffer", "remaining", "()I"), call,
+        static(room, "read", "(" ++ B ++ "[CI)I"), ireturn,
+    }));
+}
+
 /// The field `lock` of a `Reader` or `Writer`, null if it is the object itself: that must not refer to itself.
 /// program.zig makes a call of this method of each instruction that reads it.
 pub const lock_field = guarded("lock", "Ljava/lang/Object;");
@@ -512,6 +522,7 @@ const reader: Entry = .{
         .{ .flags = acc.public | acc.static, .name = "nullReader", .descriptor = "()Ljava/io/Reader;", .body = .{ .code = &.{ static(null_streams, "reader", "()Ljava/io/Reader;"), areturn } } },
         with(&.{"[C"}, code("read", "()I", &.{ iconst_1, newarray, char, astore(1), a(0), a(1), iconst_0, iconst_1, virtual(reader_name, "read", char_range), iconst_m1, branch(if_icmpne, 0), iconst_m1, ireturn, target(0), a(1), iconst_0, caload, ireturn })),
         code("read", "([C)I", needed(1, "cbuf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(reader_name, "read", char_range), ireturn }),
+        intoBuffer(virtual(reader_name, "read", char_range)),
         .{ .name = "read", .descriptor = char_range, .body = .abstract },
         // The locals: the size of a part, what is left, the last count.
         with(&.{ "I", "J", "I" }, code("skip", "(J)J", flat(.{
@@ -673,6 +684,7 @@ const decoding: Entry = .{
             private("-more", "()Z", flat(.{ target(0), load(from), available, branch(ifle, 1), iconst_1, ireturn, target(1), iconst_0, ireturn, @as(Op, .{ .handler = .{ .from = 0, .to = 1, .class = io_exception } }), pop, iconst_0, ireturn })),
             private("-ready", "()Z", flat(.{ load(used), load(filled_to), branch(if_icmpge, 0), iconst_1, ireturn, target(0), a(0), own("-more", "()Z"), ireturn })),
             code("ready", "()Z", flat(.{ open, load(extra), branch(iflt, 0), iconst_1, ireturn, target(0), a(0), own("-ready", "()Z"), ireturn })),
+            intoBuffer(special(decoding_name, "read", char_range)),
             with(&.{I}, code("close", "()V", flat(.{ load(from), astore(1), a(1), branch(ifnull, 0), a(0), aconst_null, store(from), a(1), virtual(input_name, "close", "()V"), target(0), @"return" }))),
         };
     },
