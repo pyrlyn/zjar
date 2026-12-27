@@ -783,6 +783,25 @@ struct object *zjar_new_object(const struct type *type) {
     return object;
 }
 
+// Both have the same fields then.
+struct object *zjar_clone_object(const struct object *object) {
+    struct object *copy = zjar_new_object(object->type);
+    memcpy(copy + 1, object + 1, object->type->size - sizeof(struct object));
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        for (int64_t i = 0; i < type->reference_count; i++) {
+            struct object *held = *(struct object **)((char *)copy + type->references[i]);
+            if (held != NULL) held->count++;
+        }
+#ifdef ZJAR_WEAK_FIELDS
+        for (int64_t i = 0; i < type->weak_count; i++) {
+            struct object *held = *(struct object **)((char *)copy + type->references[type->reference_count + i]);
+            if (held != NULL && !is_constant(held)) front(held)->weak++;
+        }
+#endif
+    }
+    return copy;
+}
+
 struct array *zjar_new_array(const struct type *type, int32_t length) {
     struct array *array = allocate_or_exit(sizeof(struct array) + (size_t)length * type->size);
     array->object.type = type;

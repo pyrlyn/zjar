@@ -6,7 +6,7 @@ public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Ser
     private static final long serialVersionUID = 1;
 
     /** Its keys are the elements. The values are null. */
-    private final transient HashMap<E, Object> map;
+    private transient HashMap<E, Object> map;
 
     public HashSet() {
         map = new HashMap<>();
@@ -72,5 +72,16 @@ public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Ser
 
     public Spliterator<E> spliterator() {
         return map.keySet().spliterator();
+    }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            HashSet<E> copy = (HashSet<E>) super.clone();
+            copy.map = (HashMap<E, Object>) map.clone();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
     }
 }

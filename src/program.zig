@@ -1802,7 +1802,7 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
         if (flags & (classfile.acc.private | classfile.acc.static) == 0) return null; // not accessible
         at = world.find(cf.superName() orelse break) orelse break;
     }
-    if (isObjectMethod(wanted.name, wanted.descriptor)) return null;
+    if (isFinalize(wanted.name, wanted.descriptor)) return null;
     return (try findInInterfaces(world, index, wanted.name, wanted.descriptor)).only;
 }
 
@@ -1857,24 +1857,14 @@ fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call
         if (cf.methods[found.method_index].access_flags & classfile.acc.static == 0) return found;
         at = world.find(cf.superName() orelse break) orelse break;
     }
-    if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+    if (isFinalize(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
     return (try findInInterfaces(world, start, call.method_name, call.descriptor)).only orelse error.MissingCode;
 }
 
-/// The instance methods of `java.lang.Object` that library.zig does not have.
-/// They come before those of the interfaces.
-fn isObjectMethod(name: []const u8, descriptor: []const u8) bool {
-    const methods = [_]struct { []const u8, []const u8 }{
-        .{ "clone", "()Ljava/lang/Object;" },
-        .{ "finalize", "()V" },
-        .{ "notify", "()V" },
-        .{ "notifyAll", "()V" },
-        .{ "wait", "()V" },
-        .{ "wait", "(J)V" },
-        .{ "wait", "(JI)V" },
-    };
-    for (methods) |method| if (std.mem.eql(u8, name, method[0]) and std.mem.eql(u8, descriptor, method[1])) return true;
-    return false;
+/// The instance method of `java.lang.Object` that library.zig does not have. It
+/// comes before those of the interfaces.
+fn isFinalize(name: []const u8, descriptor: []const u8) bool {
+    return std.mem.eql(u8, name, "finalize") and std.mem.eql(u8, descriptor, "()V");
 }
 
 /// The maximally-specific methods in the interfaces of a class (JVMS
@@ -1940,7 +1930,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
         // interface inherits.
         const misses = missesMethods(world, class_index, call.how == .constructor);
         if (call.how == .constructor) return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
-        if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+        if (isFinalize(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
         const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
         const inherited = above.only orelse above.any orelse return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
         // A test in library.zig says which classes do not have their own one.

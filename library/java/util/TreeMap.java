@@ -1247,4 +1247,24 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             return new KeySet<>(m.descendingMap());
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            TreeMap<K, V> copy = (TreeMap<K, V>) super.clone();
+            copy.restart();
+            copy.build(size, entrySet().iterator(), null, null);
+            copy.modCount = 0;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
+
+    private void restart() {
+        reserve(FIRST_CAPACITY);
+        free = 0;
+        last = 0;
+        size = 0;
+    }
 }

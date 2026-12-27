@@ -526,9 +526,11 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
 
-`getClass` returns a [class object](#class-objects). `notify`, `notifyAll` and `wait` are described with the [monitors](#monitors). `clone` of an object that is no [array](#arrays) and `finalize` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
+`getClass` returns a [class object](#class-objects). `notify`, `notifyAll` and `wait` are described with the [monitors](#monitors). A call of `finalize` is refused (`UnsupportedInvoke`), and nothing calls one that a class declares. Java does not promise that either.
 
-The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
+`clone` makes an object of the same class whose fields have the same values, without a constructor. An object whose class does not implement `Cloneable` throws a `CloneNotSupportedException` with the name of the class. A constant of an [enum](#enums) and a [thread](#threads) throw one without a message, also when they are `Cloneable`. A [weak field](#ownership-file) is weak in the copy too. The compiler takes a copy for the object itself when it looks for [cycles](#objects), so an object with a field that can get its copy needs an answer.
+
+The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java), for `clone` [`objects/clone`](../fixtures/objects/clone/src/com/example/Main.java), [`collections/clone`](../fixtures/collections/clone/src/com/example/Main.java) and [`ownership/clone-weak`](../fixtures/ownership/clone-weak/src/com/example/Main.java), and the refusal `clone-cycle`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
@@ -541,7 +543,7 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 - `Enum` implements `Comparable`, and `Serializable`, but not `Constable`.
 - An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
 
-The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*` and `array-method` in [fixtures/negative](../fixtures/negative/).
 
 ### Records
 
@@ -621,7 +623,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
 
-`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
+`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString`, `equals`, `hashCode` and `clone`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
 
 `getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
@@ -704,11 +706,11 @@ JVMS does not describe any of this, so the tests compare with Java 17 what many 
 
 ### Collections
 
-`java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
+`java/util/ArrayList` has all its methods of Java 17. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
 
 `List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
 
-`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
+`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
 
 `java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
 
@@ -716,13 +718,13 @@ JVMS does not describe any of this, so the tests compare with Java 17 what many 
 
 A synchronized view locks itself, and the views that it gives, as `subList` and `keySet`, lock the one that they came from. An iterator or a stream of it locks nothing, as in Java: the program does that.
 
-`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
+`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
 
-`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
+`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
 
-`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
 
-`java/util/BitSet` has all its methods of Java 17 but `clone`. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
+`java/util/BitSet` has all its methods of Java 17. So have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
 
 `java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. It cannot write: `store`, `save`, `storeToXML` and `loadFromXML` are refused.
 
@@ -748,7 +750,7 @@ These things differ from Java:
 
 These are refused: the methods named above, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself`, `map-clone` and `properties-store` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `as-list-of-itself`, `map-of-itself` and `properties-store` in [fixtures/negative](../fixtures/negative/).
 
 ### Optional values and joined texts
 

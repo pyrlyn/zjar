@@ -427,4 +427,18 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
             return Spliterators.spliterator(part, 0, count, ORDERED);
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            LinkedList<E> copy = (LinkedList<E>) super.clone();
+            copy.items = items.clone();
+            copy.before = before.clone();
+            copy.after = after.clone();
+            copy.modCount = 0;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

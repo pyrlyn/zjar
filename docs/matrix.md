@@ -129,7 +129,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
-| `clone` of other objects, `finalize` | unsupported | plan.md sections 3.3 and 3.6 |
+| `clone` of other objects | tested | [[support#Objects]] |
+| `finalize` | unsupported | plan.md section 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |

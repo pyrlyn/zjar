@@ -140,8 +140,11 @@ const four: []const Constructor = &.{ .nothing, .message, .message_and_cause, .c
 
 /// Copies an array that is not null.
 pub const clone_array = "-clone";
+/// Copies the fields of an object that is no array.
+const clone_object = "-copy";
 /// Of the methods of the runtime that move references from one array to another.
 pub const clone_symbol = "zjar_clone_array";
+pub const clone_object_symbol = "zjar_clone_object";
 pub const range_symbol = "zjar_copy_range";
 pub const copy_symbol = "zjar_array_copy";
 
@@ -161,6 +164,9 @@ const object_methods = [_]Method{
     helper("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z", .{ .symbol = "zjar_same" }),
     helper("-hash", "(Ljava/lang/Object;)I", .{ .symbol = "zjar_identity_hash" }),
     helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = clone_symbol }),
+    .{ .flags = acc.protected, .name = "clone", .descriptor = "()Ljava/lang/Object;", .body = .{ .code = [_]Op{ aload_0, is("java/lang/Cloneable"), branch(ifne, 0) } ++
+        new("java/lang/CloneNotSupportedException", "(Ljava/lang/String;)V", &.{ aload_0, get_class, get_name }) ++ [_]Op{ athrow, target(0), aload_0, static(clone_object, "(Ljava/lang/Object;)Ljava/lang/Object;"), areturn } } },
+    helper(clone_object, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = clone_object_symbol }),
     helper("-text", "(Ljava/lang/Object;I)Ljava/lang/String;", .{ .symbol = "zjar_object_text" }),
     .{ .flags = acc.public | acc.final, .name = "getClass", .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{ aload_0, static(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;"), areturn } }, .direct = class_of_object },
     helper(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;", class_of_object),
@@ -1195,6 +1201,7 @@ const enum_methods = [_]Method{
     .{ .flags = acc.public | acc.final, .name = "name", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, enum_name), areturn } } },
     .{ .flags = acc.public | acc.final, .name = "ordinal", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, ordinal), ireturn } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, enum_name), areturn } } },
+    .{ .flags = acc.protected | acc.final, .name = "clone", .descriptor = "()Ljava/lang/Object;", .body = .{ .code = new("java/lang/CloneNotSupportedException", "()V", &.{}) ++ [_]Op{athrow} } },
     .{ .flags = acc.public | acc.final, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z" } }, ireturn } } },
     .{ .flags = acc.public | acc.final, .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "hashCode", .descriptor = "()I" } }, ireturn } } },
     .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .code = &.{
@@ -1713,6 +1720,16 @@ const locale_methods = [_]Method{
     .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = makeLocale("ROOT", "", "") ++ makeLocale("ENGLISH", "en", "") ++
         makeLocale("US", "en", "US") ++ makeLocale("UK", "en", "GB") ++ [_]Op{@"return"} } },
     .{ .flags = acc.private, .name = "<init>", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, language), aload_0, aload_2, field(0xb5, country), @"return" } } },
+    .{ .name = "clone", .descriptor = "()Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "clone", .descriptor = "()Ljava/lang/Object;" } }, areturn } } },
+    .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{
+        aload_1,                                     is(locale),            branch(ifeq, 0),
+        aload_0,                                     field(0xb4, language), aload_1,
+        as(locale),                                  field(0xb4, language), ofString("equals", "(Ljava/lang/Object;)Z"),
+        branch(ifeq, 0),                             aload_0,               field(0xb4, country),
+        aload_1,                                     as(locale),            field(0xb4, country),
+        ofString("equals", "(Ljava/lang/Object;)Z"), ireturn,               target(0),
+        iconst_0,                                    ireturn,
+    } } },
     .{ .name = "getLanguage", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, language), areturn } } },
     .{ .name = "getCountry", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, country), areturn } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{

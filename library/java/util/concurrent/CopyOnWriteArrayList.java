@@ -21,7 +21,7 @@ import java.util.function.UnaryOperator;
 public class CopyOnWriteArrayList<E> implements List<E>, RandomAccess, Cloneable, Serializable {
     private static final long serialVersionUID = 8673264195747942595L;
 
-    private final transient Object lock = new Object();
+    private transient Object lock = new Object();
     /** Never changes. Who changes the list makes another one. */
     private transient Object[] array;
 
@@ -97,12 +97,6 @@ public class CopyOnWriteArrayList<E> implements List<E>, RandomAccess, Cloneable
 
     public int lastIndexOf(E e, int index) {
         return findLast(e, array, 0, index + 1);
-    }
-
-    public Object clone() {
-        CopyOnWriteArrayList<E> other = new CopyOnWriteArrayList<>();
-        other.array = array;
-        return other;
     }
 
     public Object[] toArray() {
@@ -568,6 +562,17 @@ public class CopyOnWriteArrayList<E> implements List<E>, RandomAccess, Cloneable
                 check();
                 return Spliterators.spliterator(expected, offset, offset + size, Spliterator.IMMUTABLE | Spliterator.ORDERED);
             }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            CopyOnWriteArrayList<E> copy = (CopyOnWriteArrayList<E>) super.clone();
+            copy.lock = new Object();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
         }
     }
 }

@@ -188,4 +188,10 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements Map<K, V> {
             return nextNode();
         }
     }
+
+    void restart() {
+        super.restart();
+        before = new int[16];
+        after = new int[16];
+    }
 }

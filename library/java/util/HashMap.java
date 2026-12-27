@@ -670,4 +670,30 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             each(node -> action.accept(node));
         }
     }
+
+    /** Forgets all entries and also how many there were. */
+    void restart() {
+        buckets = null;
+        nodes = null;
+        next = null;
+        free = null;
+        freeCount = 0;
+        last = 0;
+        size = 0;
+        modCount = 0;
+        threshold = 0;
+    }
+
+    /** The table of the copy has the size that one for these entries gets, as in Java. */
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            HashMap<K, V> copy = (HashMap<K, V>) super.clone();
+            copy.restart();
+            copy.putEach(this, false);
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

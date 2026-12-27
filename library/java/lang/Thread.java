@@ -454,4 +454,8 @@ public class Thread implements Runnable {
             currentThread().blocker = blocker;
         }
     }
+
+    protected Object clone() throws CloneNotSupportedException {
+        throw new CloneNotSupportedException();
+    }
 }

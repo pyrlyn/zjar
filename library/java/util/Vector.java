@@ -469,4 +469,16 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
             return new Each();
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clone() {
+        try {
+            Vector<E> copy = (Vector<E>) super.clone();
+            copy.elementData = Arrays.copyOf(elementData, elementCount);
+            copy.modCount = 0;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

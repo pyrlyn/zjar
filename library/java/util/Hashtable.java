@@ -539,4 +539,28 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>, Clon
             return take(entry.getKey(), true, entry.getValue()) != null;
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public synchronized Object clone() {
+        Hashtable<K, V> copy = (Hashtable<K, V>) copy();
+        copy.buckets = buckets.clone();
+        copy.modCount = 0;
+        if (nodes == null) return copy;
+        copy.next = next.clone();
+        copy.nodes = nodes.clone();
+        for (int i = 0; i < copy.nodes.length; i++) {
+            Node<K, V> node = nodes[i];
+            if (node != null) copy.nodes[i] = new Node<>(node.hash, node.key, node.value);
+        }
+        return copy;
+    }
+
+    /** With the same arrays. */
+    final Object copy() {
+        try {
+            return super.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

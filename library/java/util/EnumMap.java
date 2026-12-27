@@ -334,4 +334,15 @@ public class EnumMap<K extends Enum<K>, V> extends AbstractMap<K, V> implements 
             return at < 0 ? super.toString() : map.keyUniverse[at] + "=" + current();
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public EnumMap<K, V> clone() {
+        try {
+            EnumMap<K, V> copy = (EnumMap<K, V>) super.clone();
+            copy.vals = vals.clone();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

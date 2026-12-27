@@ -339,4 +339,15 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
         if (element == null) throw new ConcurrentModificationException();
         return element;
     }
+
+    @SuppressWarnings("unchecked")
+    public ArrayDeque<E> clone() {
+        try {
+            ArrayDeque<E> copy = (ArrayDeque<E>) super.clone();
+            copy.elements = elements.clone();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

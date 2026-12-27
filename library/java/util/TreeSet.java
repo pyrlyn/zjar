@@ -143,4 +143,15 @@ public class TreeSet<E> extends AbstractSet<E> implements NavigableSet<E>, Clone
     public Spliterator<E> spliterator() {
         return m.navigableKeySet().spliterator();
     }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            TreeSet<E> copy = (TreeSet<E>) super.clone();
+            copy.m = new TreeMap<>(m);
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }
