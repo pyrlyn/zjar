@@ -112,8 +112,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties, environment or `System.in` |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties or environment |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
+| `System.in`, `InputStream`, `OutputStream` and those with a buffer or an array | tested | [[support#Streams of bytes]]. No files |
+| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, the class `Writer`, `Appendable` | tested | [[support#Readers]]. Six charsets, no `BufferedReader.lines`, no class of Java that extends `Writer` |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]]. For the one thread that there is |
@@ -126,6 +128,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
 | `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
+| Resources: `Class.getResourceAsStream` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource`, no `ClassLoader` |
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |

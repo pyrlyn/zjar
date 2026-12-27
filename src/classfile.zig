@@ -274,7 +274,7 @@ pub fn isClassRefName(s: []const u8) bool {
 }
 
 /// Index just past one field type starting at `start`, or null.
-fn fieldTypeEnd(s: []const u8, start: usize) ?usize {
+pub fn fieldTypeEnd(s: []const u8, start: usize) ?usize {
     var i = start;
     while (i < s.len and s[i] == '[') i += 1;
     if (i - start > 255) return null;

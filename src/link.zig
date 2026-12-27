@@ -2,7 +2,8 @@
 //!
 //! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c,
 //! and fdlibm.c and characters.c if the program needs them, and links the
-//! executable. Work happens in a new scratch directory next to the output. The output path is replaced, by a rename, only after the file
+//! executable. If the program can ask for resources, runtime.c includes them.
+//! Work happens in a new scratch directory next to the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
 //! build machine out of it, so the same input gives the same bytes.
 
@@ -43,6 +44,7 @@ pub fn link(
     io: Io,
     zig_exe: []const u8,
     ir: []const u8,
+    resources: ?[]const u8,
     output_path: []const u8,
     level: Level,
     weak_fields: bool,
@@ -83,8 +85,14 @@ pub fn link(
         try cwd.writeFile(io, .{ .sub_path = path, .data = file[1] });
     };
     const classes: []const u8 = if (has_characters) "-DZJAR_CHARACTERS" else "-UZJAR_CHARACTERS";
+    if (resources) |bytes| {
+        const path = try std.fmt.allocPrint(gpa, "{s}/resources", .{scratch});
+        defer gpa.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = bytes });
+    }
+    const with_resources: []const u8 = if (resources != null) "-DZJAR_RESOURCES" else "-UZJAR_RESOURCES";
     const compile = [_][]const u8{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, classes, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, classes, with_resources, "runtime.c", "program.o", "-o", "linked",
     };
     // Only a program that uses one of its functions gets fdlibm.
     if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {
@@ -96,13 +104,13 @@ pub fn link(
         try runTool(gpa, io, scratch, detail, &compile);
     }
 
-    const bytes = cwd.readFileAlloc(io, bin, gpa, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+    var header: [16]u8 = undefined;
+    const start = cwd.readFile(io, bin, &header) catch |err| switch (err) {
         // A successful linker must have produced an executable.
-        error.FileNotFound, error.StreamTooLong => return error.BadMachO,
+        error.FileNotFound => return error.BadMachO,
         else => return err,
     };
-    defer gpa.free(bytes);
-    if (!isArm64Executable(bytes)) return error.BadMachO;
+    if (!isArm64Executable(start)) return error.BadMachO;
     try cwd.rename(bin, cwd, output_path, io);
 }
 
@@ -173,7 +181,7 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     }) |c| {
         var detail: std.ArrayList(u8) = .empty;
         defer detail.deinit(t.allocator);
-        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", output, .none, false, &detail));
+        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", null, output, .none, false, &detail));
     }
 
     const kept = try tmp.dir.readFileAlloc(t.io, "app", t.allocator, .limited(64));

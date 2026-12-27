@@ -40,7 +40,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()` and `flush()` | Every other method of `PrintStream`, as `printf`. Streams that the program makes, `System.in`, `setOut` and `setErr` |
+| Output | [`print` and `println`](#printing) of `System.out` and `System.err` with a primitive type, an object or a `char[]`, `println()`, `write`, `flush()` and `close()` | Every other method of `PrintStream`, as `printf`. `new PrintStream`, `setOut` and `setErr` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner`, `setIn`, every `Writer` that Java has |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -83,6 +84,24 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 With `Multi-Release: true` in the main section of its manifest, a JAR can have classes for certain versions of Java in `META-INF/versions/<N>/`. zjar takes those that Java 17 takes: for each class the one with the highest `N` from 8 to 17, or else the one outside these directories. As in Java, `N` is written without zeros in front, `true` in any case and without a space after it. This holds for the program's own JAR and for each JAR on the [class path](#class-path).
 
 `build` does not read the classes that Java 17 does not take, so they may be damaged or of another version. `inspect` counts them as `for other versions of Java`. Without the header, `META-INF/versions/9/a/B.class` is a class file stored under a wrong name.
+
+### Resources
+
+`Class.getResourceAsStream` finds the files on the [class path](#class-path) that are no class files. The name counts from the package of the class, or from the root if it starts with `/`, and an array is in the package of its elements. The first file on the class path that has the name wins, and [multi-release JARs](#multi-release-jars) give what they give to Java 17. If there is no file, the result is null, also for the classes of Java itself and for `int.class`, which Java looks up elsewhere.
+
+If the program can call the method, `build` puts all these files into the executable, uncompressed. So the executable needs none of them later and does not see their changes. One file can have up to 64 MiB and all together 1 GiB (`EntryTooLarge`, `ClassPathTooLong`).
+
+The streams do what those of Java 17 do, which depends on where the file comes from: from a JAR compressed, from a JAR as it is, or from a directory. That includes `skip` backwards, reading after `close` and the messages of exceptions. One thing differs: from 65,535 bytes on, Java's stream for a compressed file can give fewer bytes at a time than `read` asks for.
+
+Where Java finds something that zjar does not have, the program stops with exit status 70 and a message on stderr, such as `zjar: cannot read the class file "com/example/Main.class" as a resource`. That happens for:
+
+- names that end in `.class`, since Java also finds the class files of its own library
+- a directory on the class path or in one, for which Java gives the list of its files
+- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
+
+With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
+
+`getResource`, `getClassLoader` and everything in `ClassLoader` are refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
 
 ## Instructions
 
@@ -515,9 +534,10 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
+- `getResourceAsStream` reads [resources](#resources).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `getClassLoader`, `newInstance` and the ones that find methods, fields, constructors or annotations.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
@@ -623,7 +643,7 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 
 ### System
 
-`java/lang/System` has `out`, `err`, [`arraycopy`](#methods-for-arrays) and these methods:
+`java/lang/System` has [`out`, `err`](#printing), [`in`](#streams-of-bytes), [`arraycopy`](#methods-for-arrays) and these methods:
 
 - `exit` ends the program at once with the last eight bits of its argument as the exit code. As in Java, no `finally` block runs. Objects that are left then are not reported as leaks.
 - `nanoTime` counts from the start of the computer and stands still while it sleeps, as in Java on macOS. `currentTimeMillis` is the time of the system clock.
@@ -729,15 +749,55 @@ Each other `invokedynamic`, except those of [records](#records) and [lambdas](#l
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `flush` does nothing, because no text waits in a buffer. After `close`, text for the stream is lost, also the report of an uncaught exception. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`.
+
+`write` writes bytes as they are, so the two are also [streams for bytes](#streams-of-bytes). As in Java, single bytes wait until there are 128 of them, or a line ends, or more text or an array of bytes comes, or `flush`. Those that still wait at the end of the program are never written.
 
 A call on a null stream throws a `NullPointerException` with Java's message.
 
 The output is UTF-8, with `?` for half of a surrogate pair. Java does this when the locale is UTF-8 or not set. In another locale, as `LC_ALL=C`, it writes other bytes, and zjar still writes UTF-8. If the first half is at the end of the text of a call, it waits for the next call on the same stream, as in Java: when that starts with the second half, both make one character. A first half that still waits at the end of the program is never written. One that waits in `System.err` when an exception is uncaught becomes `?` before the report.
 
-Each call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
+Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. There is no `checkError` to ask for it.
 
 The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
+
+#### Streams of bytes
+
+These classes of `java.io` have the public and protected methods and fields of Java 17, apart from what is listed below:
+
+- `InputStream` and `OutputStream`, which a class of the program can extend, and `FilterInputStream`
+- `BufferedInputStream`, `ByteArrayInputStream` and `ByteArrayOutputStream`
+- `Closeable`, `Flushable`, `IOException` and `EOFException`
+
+They call the methods that a subclass can override as Java does: as often, in the same order and with the same arrays and lengths. So `read(byte[])` of a class that only has `read()` calls that for each byte, and an `IOException` after the first one ends the count instead of the call. `BufferedInputStream` reads as much at a time as in Java, and what `mark` keeps is the same.
+
+`System.in` is a `BufferedInputStream` for the standard input. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+
+The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later. `close` of a `BufferedInputStream` sets it to null, which does not count.
+
+These are refused:
+
+- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with the name of a charset or a number (`UnsupportedInvoke`). `toString(Charset)` works for [the six charsets](#bytes-and-charsets).
+- A subclass of `FilterOutputStream` or `PrintStream`, and every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from the [readers](#readers).
+
+The tests are the library fixtures `streams`, `stream-sequences` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Readers
+
+`java/io/Reader` and `java/io/Writer`, which a class of the program can extend, `InputStreamReader`, `BufferedReader` and `StringReader` work as in Java 17. As for the streams of bytes, that includes which methods they call, how often and with which arrays and lengths, what a mark keeps, and the messages of their exceptions.
+
+`InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
+
+`java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
+
+These are refused:
+
+- `BufferedReader.lines` and everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
+- `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
+- The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
+- `Reader.nullReader`, `Writer.nullWriter`, and the classes that extend `Writer` in Java, as `StringWriter` and `PrintWriter`.
+
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
 
 ### Exceptions
 
@@ -746,11 +806,11 @@ The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
-- `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
+- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
-`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the [streams](#printing). Apart from [`CharSequence` and `Comparable`](#strings), these two are the only interfaces of the JDK that a class can implement.
+`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the streams [of text](#printing) and [of bytes](#streams-of-bytes).
 
 With these methods, exceptions can hold each other in a circle without a field of the program: `a.addSuppressed(b); b.initCause(a)`. That is not refused, since each `try` with resources could do it, and hardly any does. Java prints such a circle and so does zjar, but its objects are never freed. With `--opt none` they are reported at exit, like [a wrong declaration](#ownership-file).
 

@@ -1,6 +1,8 @@
 // C code that link.zig compiles into every executable: `main`, the text
 // of values, uncaught exceptions, and the arrays.
 
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -10,7 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 // Java throws this one like any other, but here nothing can catch it.
 __attribute__((noreturn)) static void out_of_memory(void) {
@@ -572,10 +577,77 @@ void zjar_text_string(const struct array *string) {
     else put_string(&written, string);
 }
 
+// What the program wrote byte by byte. Java keeps so many until the end of a
+// line, more output or `flush`, and drops what is left when the program ends.
+static struct { unsigned char bytes[128]; size_t count; } kept_bytes[2];
+static bool closed[2];
+
+void zjar_flush(int32_t is_error) {
+    FILE *file = is_error != 0 ? stderr : stdout;
+    fwrite(kept_bytes[is_error].bytes, 1, kept_bytes[is_error].count, file);
+    fflush(file);
+    kept_bytes[is_error].count = 0;
+}
+
+int32_t zjar_is_closed(int32_t is_error) {
+    return closed[is_error];
+}
+
+void zjar_write_byte(int32_t is_error, int32_t byte) {
+    if (closed[is_error]) return;
+    if (kept_bytes[is_error].count == sizeof kept_bytes[0].bytes) zjar_flush(is_error);
+    kept_bytes[is_error].bytes[kept_bytes[is_error].count++] = (unsigned char)byte;
+    if (byte == '\n') zjar_flush(is_error);
+}
+
+void zjar_write_bytes(int32_t is_error, const struct array *bytes, int32_t offset, int32_t count) {
+    FILE *file = is_error != 0 ? stderr : stdout;
+    zjar_flush(is_error);
+    fwrite(bytes->elements + offset, 1, (size_t)count, file);
+    fflush(file);
+}
+
+// The standard input. -2 tells of an error, whose text `zjar_error_text` has,
+// and -1 of the end.
+int32_t zjar_read(struct array *bytes, int32_t offset, int32_t count) {
+    ssize_t size;
+    do size = read(0, bytes->elements + offset, (size_t)count);
+    while (size < 0 && errno == EINTR);
+    return size < 0 ? -2 : size == 0 ? -1 : (int32_t)size;
+}
+
+// How much comes without a wait: of a pipe or a terminal what is there, of a
+// file the rest.
+int32_t zjar_available(void) {
+    struct stat status;
+    int there;
+    if (fstat(0, &status) != 0) return -2;
+    if ((S_ISCHR(status.st_mode) || S_ISFIFO(status.st_mode) || S_ISSOCK(status.st_mode)) && ioctl(0, FIONREAD, &there) >= 0) return there;
+    off_t at = lseek(0, 0, SEEK_CUR);
+    if (at < 0) return -2;
+    off_t end = S_ISREG(status.st_mode) ? status.st_size : lseek(0, 0, SEEK_END);
+    if (end < 0 || lseek(0, at, SEEK_SET) < 0) return -2;
+    return end < at ? 0 : end - at > INT32_MAX ? INT32_MAX : (int32_t)(end - at);
+}
+
+int64_t zjar_skip(int64_t count) {
+    off_t from = lseek(0, 0, SEEK_CUR);
+    off_t to = from < 0 ? -1 : lseek(0, count, SEEK_CUR);
+    return to < 0 ? -2 : to - from;
+}
+
+// The number 0 stays in use, so that no other file gets it.
+void zjar_close_input(void) {
+    int nothing = open("/dev/null", O_RDWR);
+    if (nothing > 0) {
+        dup2(nothing, 0);
+        close(nothing);
+    }
+}
+
 // Java waits for the other half when the text ends with the first half of a
 // surrogate pair. If the program ends without more text, it is never written.
 static struct text waiting[2];
-static bool closed[2];
 
 static void print(bool is_error, const uint16_t *units, size_t length) {
     if (closed[is_error]) return;
@@ -585,6 +657,7 @@ static void print(bool is_error, const uint16_t *units, size_t length) {
     uint16_t last = text->units[text->length - 1];
     bool half = last >= 0xD800 && last < 0xDC00;
     FILE *file = is_error ? stderr : stdout;
+    if (text->length > half) zjar_flush(is_error);
     write_units(file, text->units, text->length - half);
     fflush(file);
     text->length = 0;
@@ -601,6 +674,7 @@ void zjar_write(int32_t is_error, const struct array *string, int32_t line) {
 // Later text is lost, as in Java. Half a character that waits is not.
 void zjar_close(int32_t is_error) {
     FILE *file = is_error != 0 ? stderr : stdout;
+    zjar_flush(is_error);
     write_units(file, waiting[is_error].units, waiting[is_error].length);
     fflush(file);
     waiting[is_error].length = 0;
@@ -787,6 +861,12 @@ static struct array *string_of(struct text *text) {
     if (text->length != 0) memcpy(string->elements, text->units, text->length * sizeof *text->units);
     free(text->units);
     return string;
+}
+
+struct array *zjar_error_text(void) {
+    struct text text = {0};
+    put_text(&text, strerror(errno));
+    return string_of(&text);
 }
 
 int32_t zjar_same(const struct object *object, const struct object *other) {
@@ -2230,7 +2310,8 @@ __attribute__((noreturn)) void zjar_reported(const struct throwable *exception) 
 // Reads one character of UTF-8 and moves `*at` past it. What is not UTF-8
 // gives U+FFFD, as often as in Java: for a surrogate and for a character that
 // the text ends in once, else once for each byte that cannot go on.
-static uint32_t next_character(const unsigned char **at, const unsigned char *end) {
+// `*cut` tells that it is the end which is missing.
+static uint32_t next_character(const unsigned char **at, const unsigned char *end, bool *cut) {
     const unsigned char *in = *at;
     uint32_t first = in[0];
     *at += 1;
@@ -2243,6 +2324,7 @@ static uint32_t next_character(const unsigned char **at, const unsigned char *en
         // U+10FFFF, show.
         bool goes_on = in + i < end && (in[i] & 0xC0) == 0x80 && !(i == 1 && ((first == 0xE0 && in[i] < 0xA0) ||
                        (first == 0xF0 && in[i] < 0x90) || (first == 0xF4 && in[i] >= 0x90)));
+        *cut = in + i >= end;
         if (!goes_on) return 0xFFFD;
         character = character << 6 | (in[i] & 0x3F);
         *at += 1;
@@ -2255,12 +2337,13 @@ enum charset { us_ascii, iso_8859_1, utf_8, utf_16be, utf_16le, utf_16 };
 
 // A half of a surrogate pair without the other half gives U+FFFD, and so does
 // what the text ends in. In Java the first half takes what follows it along.
-static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end, bool little) {
+static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end, bool little, bool *cut) {
     const unsigned char *in = *at;
     uint32_t units[2] = {0, 0};
     for (int i = 0; i < 2; i++) {
         *at = end;
-        if (end - in < 2 * i + 2) return 0xFFFD;
+        *cut = end - in < 2 * i + 2;
+        if (*cut) return 0xFFFD;
         units[i] = little ? in[2 * i] | (uint32_t)in[2 * i + 1] << 8 : (uint32_t)in[2 * i] << 8 | in[2 * i + 1];
         *at = in + 2 * i + 2;
         if (i == 0 && (units[0] & 0xFC00) != 0xD800) return (units[0] & 0xFC00) == 0xDC00 ? 0xFFFD : units[0];
@@ -2268,32 +2351,69 @@ static uint32_t next_of_pairs(const unsigned char **at, const unsigned char *end
     return (units[1] & 0xFC00) == 0xDC00 ? 0x10000 + ((units[0] & 0x3FF) << 10 | (units[1] & 0x3FF)) : 0xFFFD;
 }
 
-static uint32_t next_of(const unsigned char **at, const unsigned char *end, enum charset charset) {
-    if (charset == utf_8) return next_character(at, end);
-    if (charset > utf_8) return next_of_pairs(at, end, charset == utf_16le);
+static uint32_t next_of(const unsigned char **at, const unsigned char *end, enum charset charset, bool *cut) {
+    *cut = false;
+    if (charset == utf_8) return next_character(at, end, cut);
+    if (charset > utf_8) return next_of_pairs(at, end, charset == utf_16le, cut);
     uint32_t byte = *(*at)++;
     return charset == us_ascii && byte > 0x7F ? 0xFFFD : byte;
 }
 
-static struct array *decode(const unsigned char *text, const unsigned char *end, enum charset charset) {
-    // The mark for the order of the bytes is part of the text for the others.
-    if (charset == utf_16 && end - text >= 2) {
-        if (text[0] == 0xFF && text[1] == 0xFE) charset = utf_16le;
-        if (charset == utf_16le || (text[0] == 0xFE && text[1] == 0xFF)) text += 2;
+// The mark for the order of the bytes is part of the text for the other charsets.
+static enum charset after_mark(const unsigned char **text, const unsigned char *end, enum charset charset) {
+    if (charset != utf_16 || end - *text < 2) return charset;
+    const unsigned char *mark = *text;
+    bool little = mark[0] == 0xFF && mark[1] == 0xFE;
+    if (little || (mark[0] == 0xFE && mark[1] == 0xFF)) *text += 2;
+    return little ? utf_16le : utf_16be;
+}
+
+static uint16_t *put_units(uint16_t *units, uint32_t character) {
+    if (character > 0xFFFF) {
+        *units++ = (uint16_t)(0xD7C0 + (character >> 10));
+        character = 0xDC00 | (character & 0x3FF);
     }
+    *units++ = (uint16_t)character;
+    return units;
+}
+
+static struct array *decode(const unsigned char *text, const unsigned char *end, enum charset charset) {
+    bool cut;
+    charset = after_mark(&text, end, charset);
     size_t length = 0;
-    for (const unsigned char *at = text; at < end;) length += next_of(&at, end, charset) > 0xFFFF ? 2 : 1;
+    for (const unsigned char *at = text; at < end;) length += next_of(&at, end, charset, &cut) > 0xFFFF ? 2 : 1;
     struct array *string = new_string(length);
     uint16_t *units = (uint16_t *)string->elements;
-    for (const unsigned char *at = text; at < end;) {
-        uint32_t character = next_of(&at, end, charset);
-        if (character > 0xFFFF) {
-            *units++ = (uint16_t)(0xD7C0 + (character >> 10));
-            character = 0xDC00 | (character & 0x3FF);
-        }
-        *units++ = (uint16_t)character;
-    }
+    for (const unsigned char *at = text; at < end;) units = put_units(units, next_of(&at, end, charset, &cut));
     return string;
+}
+
+// Decodes from a part of the bytes to a part of the characters, as much as fits.
+// A character whose end is missing stays, unless these are the last bytes. The
+// result has the number of characters in the low half, with the highest bit set
+// if no room was left for a pair, then 16 bits with the number of bytes, and the
+// charset, which the mark for the order of the bytes changes.
+int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, struct array *characters, int32_t at, int32_t end, int32_t charset, int32_t last) {
+    const unsigned char *start = (const unsigned char *)bytes->elements;
+    const unsigned char *text = start + from;
+    uint16_t *units = (uint16_t *)characters->elements + at;
+    int32_t room = end - at;
+    bool full = false;
+    enum charset now = after_mark(&text, start + to, (enum charset)charset);
+    while (text < start + to && room > 0 && !full) {
+        bool cut;
+        const unsigned char *next = text;
+        uint32_t character = next_of(&next, start + to, now, &cut);
+        if (cut && !last) break;
+        // Java looks at the last byte of four only if there is room for a pair.
+        full = room < 2 && (character > 0xFFFF || (now == utf_8 && *text >= 0xF0 && next - text == 3 && !cut));
+        if (full) break;
+        units = put_units(units, character);
+        room -= character > 0xFFFF ? 2 : 1;
+        text = next;
+    }
+    uint32_t count = (uint32_t)(end - at - room) | (uint32_t)full << 31;
+    return (int64_t)now << 48 | (text - start - from) << 32 | count;
 }
 
 struct array *zjar_decode(const struct array *bytes, int32_t offset, int32_t count, int32_t charset) {
@@ -2780,4 +2900,144 @@ int main(int argc, char **argv) {
 
 #ifdef ZJAR_CHARACTERS
 #include "characters.c"
+#endif
+
+#ifdef ZJAR_RESOURCES
+// What classpath.zig wrote: the number of names, the names in order, and the
+// bytes. All places count from the start.
+__asm__(".const\n.p2align 3\n_zjar_resources:\n.incbin \"resources\"\n");
+struct resource { int64_t name, name_size, bytes, size, kind; };
+extern const struct { int64_t count; struct resource all[]; } resources __asm__("_zjar_resources");
+enum { stored, deflated, in_directory, directory };
+
+struct resource_stream {
+    struct object object;
+    struct object *in;
+    const struct resource *resource;
+    int64_t at, rest, closed;
+};
+
+__attribute__((noreturn)) static void no_resource(const struct array *name, const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "zjar: cannot read the %s \"", what);
+    write_units(stderr, units_of(name), (size_t)name->length);
+    fputs("\" as a resource\n", stderr);
+    exit(70);
+}
+
+// Null if there is none. Stops the program where Java finds something that is
+// not here: a class file, which can be one of its own library, the list of the
+// files in a directory, and names that only the file system understands.
+const struct resource *zjar_find_resource(const struct array *name, int32_t of_program) {
+    const uint16_t *units = units_of(name);
+    unsigned char *text = malloc((size_t)name->length * 3 + 1);
+    if (text == NULL) out_of_memory();
+    size_t size = 0;
+    for (int32_t i = 0; i < name->length; i++) {
+        // Java throws an exception for these, but only for a file in a JAR.
+        if (units[i] >= 0xD800 && units[i] < 0xE000 && of_program) no_resource(name, "unusual name");
+        size += (size_t)put_utf_8(text + size, units[i]);
+    }
+    if (size >= 6 && memcmp(text + size - 6, ".class", 6) == 0) no_resource(name, "class file");
+    const char *start = (const char *)&resources;
+    const struct resource *found = NULL;
+    int64_t from = 0, to = of_program ? resources.count : 0;
+    while (found == NULL && from < to) {
+        int64_t middle = (from + to) / 2;
+        const struct resource *it = &resources.all[middle];
+        size_t its_size = (size_t)it->name_size;
+        int order = memcmp(start + it->name, text, its_size < size ? its_size : size);
+        if (order == 0 && its_size == size) found = it;
+        else if (order < 0 || (order == 0 && its_size < size)) from = middle + 1;
+        else to = middle;
+    }
+    if (found != NULL && found->kind == directory) no_resource(name, "directory");
+    // A program with files from a directory has the empty name of the directory
+    // itself, which is the first.
+    if (found == NULL && of_program && resources.count > 0 && resources.all[0].name_size == 0) {
+        size_t begin = 0;
+        for (size_t end = 0; end <= size; end++) {
+            if (end < size && text[end] != '/') continue;
+            size_t part = end - begin;
+            if (part == 0 || (part <= 2 && text[begin] == '.' && text[end - 1] == '.')) no_resource(name, "unusual name");
+            begin = end + 1;
+        }
+    }
+    free(text);
+    return found;
+}
+
+int64_t zjar_resource_size(const struct resource *resource) {
+    return resource->size;
+}
+
+int32_t zjar_is_in_directory(const struct resource *resource) {
+    return resource->kind == in_directory;
+}
+
+static void take_resource(struct resource_stream *stream, int64_t count) {
+    stream->at += count;
+    stream->rest -= count;
+    if (stream->rest == 0 && stream->resource->kind == stored) stream->closed = 1;
+}
+
+// The number of bytes, -1 at the end, -2 if the stream is closed, -3 if there
+// is no array, -4 if the array has no such part. The order in which Java looks
+// at these depends on whether the JAR has the entry compressed.
+int32_t zjar_read_resource(struct resource_stream *stream, struct array *bytes, int32_t offset, int32_t count) {
+    int64_t rest = stream->rest;
+    if (stream->resource->kind == stored) {
+        if (rest == 0) return -1;
+        if (count > rest) count = (int32_t)rest;
+        if (count <= 0) return 0;
+    } else if (stream->closed) return -2;
+    if (bytes == NULL) return -3;
+    if (offset < 0 || count < 0 || count > bytes->length - offset) return -4;
+    if (count == 0) return 0;
+    // A file in a directory can have been skipped beyond its end.
+    if (rest <= 0) return -1;
+    if (count > rest) count = (int32_t)rest;
+    memcpy(bytes->elements + offset, (const char *)&resources + stream->resource->bytes + stream->at, (size_t)count);
+    take_resource(stream, count);
+    return count;
+}
+
+// 0 if `skip` can go on, else 1 for a closed stream, 2 for a negative count and
+// 3 for an error of the system, which `zjar_error_text` has.
+int32_t zjar_resource_problem(const struct resource_stream *stream, int64_t count) {
+    int64_t to;
+    if (stream->resource->kind == in_directory) {
+        // The buffer around it asks for nothing negative.
+        if (!__builtin_add_overflow(stream->at, count, &to)) return 0;
+        errno = EOVERFLOW;
+        return 3;
+    }
+    if (stream->resource->kind != deflated) return 0;
+    return count < 0 ? 2 : stream->closed != 0;
+}
+
+int64_t zjar_skip_resource(struct resource_stream *stream, int64_t count) {
+    int64_t rest = stream->rest;
+    switch (stream->resource->kind) {
+    case deflated:
+        if (count > rest) count = rest;
+        break;
+    case stored:
+        // Java goes back too, and then a closed stream has bytes again.
+        if (count > 0 ? count > rest : count < -stream->at) count = count > 0 ? rest : -stream->at;
+        break;
+    }
+    take_resource(stream, count);
+    return count;
+}
+
+int32_t zjar_resource_available(const struct resource_stream *stream) {
+    // zjar takes no file that is too long for this.
+    return stream->rest < 0 ? 0 : (int32_t)stream->rest;
+}
+
+void zjar_close_resource(struct resource_stream *stream) {
+    if (!stream->closed) stream->rest = 0;
+    stream->closed = 1;
+}
 #endif

@@ -53,5 +53,7 @@ pub fn compile(
     var text: Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
-    try link.link(gpa, io, zig_exe, text.written(), output_path, level, ir.weak.len != 0, &diag.detail);
+    // Only a program that can ask for a resource has them.
+    const resources = if (std.mem.indexOf(u8, text.written(), "@zjar_find_resource") == null) null else try program.resources(gpa, path, &diag.program);
+    try link.link(gpa, io, zig_exe, text.written(), resources, output_path, level, ir.weak.len != 0, &diag.detail);
 }

@@ -1,8 +1,9 @@
 package com.example;
 
 /** The superclass has none of its methods and constructors. */
-public final class Main extends java.io.OutputStream {
+public final class Main extends java.io.FilterOutputStream {
     private Main() {
+        super(System.out);
     }
 
     @Override
