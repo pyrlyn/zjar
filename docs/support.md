@@ -1096,7 +1096,7 @@ These are refused:
 
 The field `lock` of `Reader` and `Writer` is the object that Java has there, and the readers and writers lock what Java locks. A class of the program can use it and change it. zjar keeps null for a reader or writer that is its own lock, as an object that refers to itself would never be freed, and gives the object when the field is read.
 
-The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `reader-lock`, `writer-lock`, `more-streams` for `nullReader` and `nullWriter`, `stream-locks` in [fixtures/threads](../fixtures/threads/), `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `reader-lock`, `writer-lock`, `more-streams` for `nullReader` and `nullWriter`, `stream-locks` in [fixtures/threads](../fixtures/threads/), `standard-input-lines` and `appendable`, and the refusal `stream-cycle`.
 
 #### Scanner
 
@@ -1127,7 +1127,7 @@ A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what 
 
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `charset-encoder`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-cycle`, `charset-encoder`, `stream-method` and `system-err`.
 
 #### Formats
 
