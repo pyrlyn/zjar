@@ -561,6 +561,7 @@ fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime na
 }
 
 const sequence_methods = textStreams(sequence, "Of", &.{ "chars", "codePoints" }) ++ [_]Method{
+    .{ .flags = acc.public | acc.static, .name = "compare", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)I", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/lang/TextStreams", "compare", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)I"), ireturn } } },
     .{ .name = "length", .descriptor = "()I", .body = .abstract },
     .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
     .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
@@ -846,6 +847,7 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
 
 const file_calls = "java/io/FileCalls";
 const path_calls = "java/nio/file/PathCalls";
+const open_file = "jdk/internal/io/OpenFile";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
@@ -888,6 +890,17 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ file_calls, "real", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_real" },
     .{ file_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ path_calls, "open", "(Ljava/lang/String;II)I", "zjar_path_open" },
+    .{ open_file, "close", "(I)I", "zjar_file_close" },
+    .{ open_file, "sync", "(I)I", "zjar_file_sync" },
+    .{ open_file, "read", "(I[BII)I", "zjar_file_read" },
+    .{ open_file, "write", "(I[BII)I", "zjar_file_write" },
+    .{ open_file, "readAt", "(I[BIIJ)I", "zjar_file_read_at" },
+    .{ open_file, "writeAt", "(I[BIIJ)I", "zjar_file_write_at" },
+    .{ open_file, "move", "(IJ)J", "zjar_file_move" },
+    .{ open_file, "seek", "(IJ)J", "zjar_file_seek" },
+    .{ open_file, "length", "(I)J", "zjar_file_length" },
+    .{ open_file, "setLength", "(IJ)I", "zjar_file_set_length" },
+    .{ open_file, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ path_calls, "close", "(I)I", "zjar_file_close" },
     .{ path_calls, "read", "(I[BII)I", "zjar_file_read" },
     .{ path_calls, "write", "(I[BII)I", "zjar_file_write" },

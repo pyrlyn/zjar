@@ -3419,6 +3419,30 @@ int64_t zjar_file_move(int32_t file, int64_t by) {
     return to < 0 ? -errno : to;
 }
 
+int32_t zjar_file_read_at(int32_t file, struct array *bytes, int32_t offset, int32_t count, int64_t at) {
+    ssize_t size;
+    struct thread *self = leave_turn();
+    do size = pread(file, bytes->elements + offset, (size_t)count, at);
+    while (size < 0 && errno == EINTR);
+    enter_turn(self);
+    return size < 0 ? -errno : (int32_t)size;
+}
+
+int32_t zjar_file_write_at(int32_t file, const struct array *bytes, int32_t offset, int32_t count, int64_t at) {
+    while (count > 0) {
+        struct thread *self = leave_turn();
+        ssize_t size = pwrite(file, bytes->elements + offset, (size_t)count, at);
+        enter_turn(self);
+        if (size < 0 && errno != EINTR) return -errno;
+        if (size > 0) {
+            offset += (int32_t)size;
+            count -= (int32_t)size;
+            at += size;
+        }
+    }
+    return 0;
+}
+
 int64_t zjar_file_seek(int32_t file, int64_t to) {
     off_t at = lseek(file, to, SEEK_SET);
     return at < 0 ? -errno : at;
@@ -3565,7 +3589,7 @@ static char *place_of(const struct array *path) {
 
 int32_t zjar_path_open(const struct array *path, int32_t how, int32_t mode) {
     static const int also[] = { 0, 0, O_APPEND, O_TRUNC, O_CREAT, O_CREAT | O_EXCL, O_SYNC, O_DSYNC, O_NOFOLLOW };
-    int flags = how & 2 ? O_WRONLY : O_RDONLY;
+    int flags = (how & 3) == 3 ? O_RDWR : how & 2 ? O_WRONLY : O_RDONLY;
     for (int bit = 2; bit < 9; bit++) flags |= how >> bit & 1 ? also[bit] : 0;
     char *text = place_of(path);
     int file = opened(text, flags, (mode_t)mode);

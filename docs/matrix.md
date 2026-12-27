@@ -119,9 +119,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
-| `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]]. No channels |
+| `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
-| `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No channels, watching, owners, attribute views or other file systems |
+| `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No watching, owners, attribute views or other file systems |
+| `ByteBuffer`, `CharBuffer` and the other buffers, `ByteOrder`, `CharsetDecoder` and `CharsetEncoder` with buffers | tested | [[support#Buffers]]. No mapped files |
+| `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` or locks, no sockets |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |

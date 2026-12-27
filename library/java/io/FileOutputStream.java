@@ -1,8 +1,13 @@
 package java.io;
 
+import java.nio.channels.FileChannel;
+import sun.nio.ch.FileChannelImpl;
+
 /** Without a buffer: each call writes. */
 public class FileOutputStream extends OutputStream {
     private final FileDescriptor file;
+    private final boolean append;
+    private FileChannel channel;
 
     public FileOutputStream(String name) throws FileNotFoundException {
         this(name == null ? null : new File(name), false);
@@ -17,16 +22,36 @@ public class FileOutputStream extends OutputStream {
     }
 
     public FileOutputStream(File file, boolean append) throws FileNotFoundException {
+        this.append = append;
         this.file = FileCalls.opened(file, append ? FileCalls.APPEND : FileCalls.WRITE);
     }
 
     public FileOutputStream(FileDescriptor fdObj) {
         if (fdObj == null) throw new NullPointerException();
+        append = false;
         file = fdObj;
     }
 
     public final FileDescriptor getFD() throws IOException {
         return file;
+    }
+
+    public FileChannel getChannel() {
+        synchronized (file) {
+            if (channel == null) {
+                channel = FileChannelImpl.open(file.file, false, true, append);
+                if (!file.valid()) closeChannel();
+            }
+            return channel;
+        }
+    }
+
+    private void closeChannel() {
+        try {
+            channel.close();
+        } catch (IOException e) {
+            throw new Error(e);
+        }
     }
 
     public void write(int b) throws IOException {
@@ -49,6 +74,7 @@ public class FileOutputStream extends OutputStream {
     }
 
     public void close() throws IOException {
+        if (channel != null) channel.close();
         file.close();
     }
 }

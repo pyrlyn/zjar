@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.UncheckedIOException;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
@@ -22,6 +23,8 @@ import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -33,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import jdk.internal.io.OpenFile;
+import sun.nio.ch.FileChannelImpl;
 
 public final class Files {
     private static final int BUFFER = 8192;
@@ -73,15 +78,35 @@ public final class Files {
         return how;
     }
 
-    private static int opened(UnixPath path, int how, OpenOption... options) throws IOException {
+    private static int opened(UnixPath path, int how, int mode, OpenOption... options) throws IOException {
         boolean deletes = Arrays.asList(options).contains(StandardOpenOption.DELETE_ON_CLOSE);
         if (deletes) how |= PathCalls.NO_FOLLOW;
         // A file that is new is no link, also where it is only read.
         if (Arrays.asList(options).contains(StandardOpenOption.CREATE_NEW)) how &= ~PathCalls.NO_FOLLOW;
-        int file = open(path, how, 0666);
+        int file = open(path, how, mode);
         // Its name goes at once, as in Java.
         if (deletes) PathCalls.change(path.path, PathCalls.REMOVE, 0);
         return file;
+    }
+
+    public static SeekableByteChannel newByteChannel(Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
+        UnixPath its = UnixPath.own(path);
+        int mode = modeOf(0666, attrs);
+        OpenOption[] all = options.toArray(new OpenOption[0]);
+        boolean appends = options.contains(StandardOpenOption.APPEND);
+        boolean writes = appends || options.contains(StandardOpenOption.WRITE);
+        boolean reads = !writes || options.contains(StandardOpenOption.READ);
+        if (reads && appends) throw new IllegalArgumentException("READ + APPEND not allowed");
+        int how = how(writes, all) | (reads ? PathCalls.READ : 0);
+        // These need a file that is written.
+        if (!writes) how &= ~(PathCalls.TRUNCATE | PathCalls.CREATE | PathCalls.CREATE_NEW);
+        return FileChannelImpl.open(new OpenFile(opened(its, how, mode, all)), reads, writes, appends);
+    }
+
+    public static SeekableByteChannel newByteChannel(Path path, OpenOption... options) throws IOException {
+        Set<OpenOption> set = new HashSet<>(options.length);
+        Collections.addAll(set, options);
+        return newByteChannel(path, set);
     }
 
     public static InputStream newInputStream(Path path, OpenOption... options) throws IOException {
@@ -91,7 +116,7 @@ public final class Files {
         }
         // These need a file that is written.
         int how = how(false, options) & ~(PathCalls.TRUNCATE | PathCalls.CREATE | PathCalls.CREATE_NEW);
-        return new PathStreams.In(opened(its, how, options));
+        return new PathStreams.In(opened(its, how, 0666, options));
     }
 
     public static OutputStream newOutputStream(Path path, OpenOption... options) throws IOException {
@@ -100,7 +125,7 @@ public final class Files {
         for (OpenOption option : options) {
             if (option == StandardOpenOption.READ) throw new IllegalArgumentException("READ not allowed");
         }
-        return new PathStreams.Out(opened(its, how(true, options), options));
+        return new PathStreams.Out(opened(its, how(true, options), 0666, options));
     }
 
     public static DirectoryStream<Path> newDirectoryStream(Path dir) throws IOException {

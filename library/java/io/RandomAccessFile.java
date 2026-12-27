@@ -1,7 +1,12 @@
 package java.io;
 
+import java.nio.channels.FileChannel;
+import sun.nio.ch.FileChannelImpl;
+
 public class RandomAccessFile implements DataOutput, DataInput, Closeable {
     private final FileDescriptor file;
+    private final boolean writes;
+    private FileChannel channel;
 
     public RandomAccessFile(String name, String mode) throws FileNotFoundException {
         this(name == null ? null : new File(name), mode);
@@ -14,11 +19,30 @@ public class RandomAccessFile implements DataOutput, DataInput, Closeable {
         else if (mode.equals("rws")) how = FileCalls.READ_WRITE_SYNC;
         else if (mode.equals("rwd")) how = FileCalls.READ_WRITE_DATA_SYNC;
         else throw new IllegalArgumentException("Illegal mode \"" + mode + "\" must be one of \"r\", \"rw\", \"rws\", or \"rwd\"");
+        writes = how != FileCalls.READ;
         this.file = FileCalls.opened(file, how);
     }
 
     public final FileDescriptor getFD() throws IOException {
         return file;
+    }
+
+    public final FileChannel getChannel() {
+        synchronized (file) {
+            if (channel == null) {
+                channel = FileChannelImpl.open(file.file, true, writes, false);
+                if (!file.valid()) closeChannel();
+            }
+            return channel;
+        }
+    }
+
+    private void closeChannel() {
+        try {
+            channel.close();
+        } catch (IOException e) {
+            throw new Error(e);
+        }
     }
 
     public int read() throws IOException {
@@ -102,6 +126,7 @@ public class RandomAccessFile implements DataOutput, DataInput, Closeable {
     }
 
     public void close() throws IOException {
+        if (channel != null) channel.close();
         file.close();
     }
 
