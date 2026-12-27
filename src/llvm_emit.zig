@@ -367,10 +367,13 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
             try w.writeAll("\n  call void @zjar_uncaught(ptr %exception)");
         try w.writeAll("\n  unreachable\ndone:\n");
         if (ir.threads) |threads| try w.print("  %ending = call ptr @zjar_f{d}() [ \"deopt\"() ]\n  %broken = icmp ne ptr %ending, null\n  br i1 %broken, label %late, label %ended\nlate:\n  call void @zjar_uncaught(ptr %ending)\n  unreachable\nended:\n", .{threads.finish});
+        if (ir.args != null) try w.writeAll("  call void @zjar_release(ptr %args)\n");
         return w.writeAll("  ret void\n}\n");
     }
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}() [ \"deopt\"() ]\n", .{init});
-    try w.print("  call void @zjar_f0({s}) [ \"deopt\"() ]\n  ret void\n}}\n", .{args});
+    try w.print("  call void @zjar_f0({s}) [ \"deopt\"() ]\n", .{args});
+    if (ir.args != null) try w.writeAll("  call void @zjar_release(ptr %args)\n");
+    try w.writeAll("  ret void\n}\n");
 }
 
 const poll_code =
@@ -874,15 +877,12 @@ fn emitLocking(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, returns: Re
     const locked = if (f.locks_field != null) "%lock" else if (f.locks == .this) "%a0" else for (ir.class_objects, 0..) |object, i| {
         if (std.mem.eql(u8, object.name, f.class_name)) break std.fmt.bufPrint(&buffer, "@zjar_k{d}", .{i}) catch unreachable;
     } else unreachable;
-    // The method releases its parameters.
-    if (f.locks == .this) try w.print("  call void @zjar_retain(ptr {s})\n", .{locked});
     try w.print("  call void @zjar_lock(ptr {s})\n  ", .{locked});
     const nothing = !returns.catches and returns.result == null;
     if (!nothing) try w.writeAll("%result = ");
     try w.print("call {f} @zjar_f{d}_locked(", .{ returns, index });
     for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
     try w.print(") [ \"deopt\"() ]\n  call void @zjar_unlock(ptr {s})\n", .{locked});
-    if (f.locks == .this) try w.print("  call void @zjar_release(ptr {s})\n", .{locked});
     if (nothing) return w.writeAll("  ret void\n}\n");
     try w.print("  ret {f} %result\n}}\n", .{returns});
 }
@@ -910,10 +910,10 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
     try w.print("define internal {f} @zjar_f{d}{s}(", .{ returns, index, if (locks) "_locked" else "" });
     for (f.params, 0..) |ty, p| {
         if (p != 0) try w.writeAll(", ");
-        try w.print("{s} %a{d}", .{ tyName(ty), p });
+        try w.print("{s} {s}%a{d}", .{ tyName(ty), if (p == 0 and f.receiver) "nonnull " else "", p });
     }
     try w.writeAll(") #0 {\nentry:\n");
-    for (f.unused_params) |v| try emitCount(w, f, "release", v, false);
+    for (f.changed_params) |v| try emitCount(w, f, "retain", v, false);
     try w.print("  br label %b{d}\n", .{f.blocks[0].at});
     for (f.blocks, 0..) |b, bi| {
         try w.print("b{d}:\n", .{b.at});
