@@ -446,12 +446,37 @@ EOF
 work="$out/strings/streams"
 mkfifo "$work/pipe"
 exec 3<>"$work/pipe" 4>"$work/pipe" 3>&-
-bounded java -jar "$work/streams.jar" >&4 2>&4 || fail "strings/streams: Java exited $? without a reader"
+# The program ends with 3 if `checkError` told it so.
+code=0
+bounded java -jar "$work/streams.jar" >&4 2>&4 || code=$?
+[ "$code" = 3 ] || fail "strings/streams: Java exited $code without a reader"
 for opt in none speed; do
-    sandboxed "$work/native-$opt" >&4 2>&4 || fail "strings/streams: native exit $? without a reader (--opt $opt)"
+    code=0
+    sandboxed "$work/native-$opt" >&4 2>&4 || code=$?
+    [ "$code" = 3 ] || fail "strings/streams: native exit $code without a reader (--opt $opt)"
 done
 exec 4>&-
+
+# Both streams in one file, which shows their order.
+work="$out/library/standard-output-errors"
+bounded java -jar "$work/standard-output-errors.jar" >"$work/both.oracle" 2>&1 || fail "library/standard-output-errors: Java exited $?"
+for opt in none speed; do
+    sandboxed "$work/native-$opt" >"$work/both.native" 2>&1 || fail "library/standard-output-errors: native exit $? (--opt $opt)"
+    cmp -s "$work/both.oracle" "$work/both.native" || fail "library/standard-output-errors: another order (--opt $opt)"
+done
 echo "fixtures: ok: main gets the arguments of the command line"
+
+# A date in a format, which Java has. All that is before it is written.
+work="$out/library/format"
+for opt in none speed; do
+    code=0
+    sandboxed "$work/native-$opt" before >"$work/date.stdout" 2>"$work/date.stderr" || code=$?
+    [ "$code" = 70 ] || fail "library/format: exit $code instead of 70 for a date"
+    printf 'before ' | cmp - "$work/date.stdout" || fail "library/format: wrong stdout before a date"
+    # shellcheck disable=SC2016
+    printf 'zjar: `format` with %%tY is not supported\n' | cmp - "$work/date.stderr" || fail "library/format: stopped with $(cat "$work/date.stderr")"
+done
+echo "fixtures: ok: a date in a format stops the program"
 
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.

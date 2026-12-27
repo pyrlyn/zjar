@@ -71,5 +71,6 @@ public class Main {
         } catch (NullPointerException e) {
             out.println(e.getMessage());
         }
+        if (System.out.checkError() && System.err.checkError()) System.exit(3);
     }
 }

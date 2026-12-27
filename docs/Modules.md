@@ -76,7 +76,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 [src/library.zig](../src/library.zig) lists the classes of `java.base` that a program can use, with
 their fields and methods, and makes a class file for each: `Object`, `String` and its
 interfaces, `StringBuilder`, `StringBuffer`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
-`Record`, `PrintStream`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
+`Record`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
 `src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
@@ -94,8 +94,22 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
-to an array, `System.in` ([[support#Streams of bytes]]) readers ([[support#Readers]]) and the streams of resources ([[support#Resources]]). `PrintStream` is in `library.zig`. It depends on
+to an array, `System.in` ([[support#Streams of bytes]]), readers ([[support#Readers]]) and the streams of resources ([[support#Resources]]). It depends on
 `classfile.zig`, `library.zig` and `arrays.zig`, whose names for instructions it uses.
+
+### writers.zig
+
+[src/writers.zig](../src/writers.zig) has the entries of `library.zig` for the writers, `PrintStream` and the streams of bytes
+with a buffer or a filter that write ([[support#Writers and print streams]]). `System.out` and `System.err` are print
+streams whose hidden target is a pair of functions of `src/runtime.c`; every other one has a writer. It depends on
+`classfile.zig`, `library.zig`, `streams.zig` and `formatter.zig`.
+
+### formatter.zig
+
+[src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
+wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
+format into numbers, six for each part, and makes the text of a number. It depends on `classfile.zig`, `library.zig`,
+`arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### dynamic.zig
 
