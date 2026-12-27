@@ -332,7 +332,6 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
 
     public Map<String, Integer> getDisplayNames(int field, int style, Locale locale) {
         if (!check(field, style, ALL_STYLES, locale)) return null;
-        complete();
         Map<String, Integer> names = style == SHORT && field != ERA || style == LONG || style == ALL_STYLES ? new HashMap<>() : new TreeMap<>();
         if (style != ALL_STYLES) return add(names, field, style, locale) ? names : null;
         for (int one : new int[] {SHORT_FORMAT, LONG_FORMAT, NARROW_FORMAT, SHORT_STANDALONE, LONG_STANDALONE, NARROW_STANDALONE}) {
