@@ -2447,10 +2447,17 @@ fn constructorOf(arena: Allocator, entry: Entry, takes: Constructor) error{OutOf
 
 pub const throwable = "java/lang/Throwable";
 
-/// Whether the runtime sees to it that the field holds nothing when the thread
-/// has ended. So a circle through it does not last, unless nobody starts the
-/// thread.
+/// Whether the field holds nothing any more when the thread has ended, or when
+/// it has got or given back the lock that it is about. So a circle through it
+/// does not last, unless nobody starts the thread or gives back the lock.
 pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
+    const locks_package = "java/util/concurrent/locks/";
+    if (std.mem.startsWith(u8, class_name, locks_package)) {
+        const inner = class_name[locks_package.len..];
+        if (std.mem.eql(u8, name, "exclusiveOwnerThread")) return std.mem.eql(u8, inner, "AbstractOwnableSynchronizer");
+        return std.mem.eql(u8, name, "thread") and
+            (std.mem.eql(u8, inner, "Waiter") or std.mem.eql(u8, inner, "ReentrantReadWriteLock$Hold"));
+    }
     if (!std.mem.eql(u8, class_name, thread)) return false;
     for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
     return false;
@@ -2486,10 +2493,16 @@ fn locks(class_name: []const u8, m: Method) bool {
     return false;
 }
 
+const concurrent = "java/util/concurrent/";
+
 /// Whether other threads must not see what a method of this class has done so
 /// far. It never loses the turn, not even in a loop.
 pub fn isAtomic(class_name: []const u8) bool {
-    return std.mem.startsWith(u8, class_name, "java/util/concurrent/atomic/") or std.mem.startsWith(u8, class_name, "java/util/concurrent/ConcurrentHashMap");
+    if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
+    for ([_][]const u8{ "ConcurrentHashMap", "CountDownLatch", "Semaphore", "atomic/", "locks/" }) |other| {
+        if (std.mem.startsWith(u8, class_name[concurrent.len..], other)) return true;
+    }
+    return false;
 }
 
 /// Whether the fields of this class can lead to an object of the program, as

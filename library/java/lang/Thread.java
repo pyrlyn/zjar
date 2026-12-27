@@ -3,6 +3,8 @@ package java.lang;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import jdk.internal.access.JavaLangAccess;
+import jdk.internal.access.SharedSecrets;
 
 /**
  * The system runs each thread, but one at a time has its turn to run code of
@@ -25,6 +27,10 @@ public class Thread implements Runnable {
     // What `state` of runtime.c gives.
     private static final State[] states = {State.RUNNABLE, State.BLOCKED, State.WAITING, State.TIMED_WAITING};
     private static final int begun = 1, ended = 2;
+
+    static {
+        SharedSecrets.setJavaLangAccess(new Access());
+    }
 
     // Java has given these to threads of its own.
     private static long last = 1;
@@ -427,28 +433,25 @@ public class Thread implements Runnable {
         notify(o, all);
     }
 
-    // For `java.util.concurrent.locks.LockSupport`. Below 0 is without an end.
-
-    static void parkFor(Object blocker, long nanos) {
-        Thread it = currentThread();
-        if (!it.permit && !it.interrupted) {
-            it.blocker = blocker;
-            park(nanos);
-            it.blocker = null;
+    /** For {@code java.util.concurrent.locks.LockSupport}. */
+    private static final class Access implements JavaLangAccess {
+        public void park(long nanos) {
+            Thread it = currentThread();
+            if (!it.permit && !it.interrupted) Thread.park(nanos);
+            it.permit = false;
         }
-        it.permit = false;
-    }
 
-    static void permit(Thread it) {
-        it.permit = true;
-        if (it.status == begun) unpark(it.place);
-    }
+        public void unpark(Thread it) {
+            it.permit = true;
+            if (it.status == begun) Thread.unpark(it.place);
+        }
 
-    static Object blocker(Thread it) {
-        return it.blocker;
-    }
+        public Object blocker(Thread it) {
+            return it.blocker;
+        }
 
-    static void setBlocker(Object blocker) {
-        currentThread().blocker = blocker;
+        public void setBlocker(Object blocker) {
+            currentThread().blocker = blocker;
+        }
     }
 }

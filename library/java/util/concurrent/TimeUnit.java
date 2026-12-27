@@ -47,4 +47,26 @@ public enum TimeUnit {
     public long toDays(long duration) {
         return DAYS.convert(duration, this);
     }
+
+    private void wait(Object obj, Thread thread, long duration) throws InterruptedException {
+        if (duration <= 0) return;
+        long nanos = toNanos(duration);
+        long millis = nanos / 1000000;
+        int rest = (int) (nanos - millis * 1000000);
+        if (obj != null) obj.wait(millis, rest);
+        else if (thread != null) thread.join(millis, rest);
+        else Thread.sleep(millis, rest);
+    }
+
+    public void timedWait(Object obj, long timeout) throws InterruptedException {
+        wait(obj, null, timeout);
+    }
+
+    public void timedJoin(Thread thread, long timeout) throws InterruptedException {
+        wait(null, thread, timeout);
+    }
+
+    public void sleep(long timeout) throws InterruptedException {
+        wait(null, null, timeout);
+    }
 }

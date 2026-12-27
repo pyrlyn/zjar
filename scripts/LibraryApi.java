@@ -83,7 +83,8 @@ public final class LibraryApi {
         }
         for (String name : ours.keySet()) {
             Shape have = ours.get(name);
-            if ((have.access & Opcodes.ACC_PUBLIC) == 0) continue;
+            // No module of Java offers `jdk.internal` to programs.
+            if ((have.access & Opcodes.ACC_PUBLIC) == 0 || name.startsWith("jdk/internal/")) continue;
             InputStream in = ClassLoader.getSystemResourceAsStream(name + ".class");
             if (in == null) {
                 wrong.add(name + " is not in Java");
