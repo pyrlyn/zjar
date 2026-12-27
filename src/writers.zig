@@ -243,8 +243,8 @@ const string_writer: Entry = .{
         const add = [_]Op{ pop, @"return" };
         const D = "L" ++ buffer_name ++ ";";
         break :methods &([_]Method{
-            code("<init>", "()V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(buffer, new(buffer_name, "()V", &.{})), @"return" })),
-            code("<init>", "(I)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), i(1), branch(ifge, 0), throw(illegal, "Negative buffer size"), target(0), set(buffer, new(buffer_name, "(I)V", &.{i(1)})), @"return" })),
+            code("<init>", "()V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(buffer, new(buffer_name, "()V", &.{})), a(0), load(buffer), put(streams.writer_name, streams.lock_field), @"return" })),
+            code("<init>", "(I)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), i(1), branch(ifge, 0), throw(illegal, "Negative buffer size"), target(0), set(buffer, new(buffer_name, "(I)V", &.{i(1)})), a(0), load(buffer), put(streams.writer_name, streams.lock_field), @"return" })),
             code("write", "(I)V", flat(.{ load(buffer), i(1), i2c, virtual(buffer_name, "append", "(C)" ++ D), add })),
             code("write", chars_range, flat(.{ within(needed(1, "cbuf"), 1), i(3), branch(ifeq, 2), load(buffer), a(1), i(2), i(3), virtual(buffer_name, "append", "([CII)" ++ D), pop, target(2), @"return" })),
             code("write", "(" ++ S ++ ")V", flat(.{ load(buffer), a(1), virtual(buffer_name, "append", "(" ++ S ++ ")" ++ D), add })),

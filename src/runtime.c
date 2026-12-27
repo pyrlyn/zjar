@@ -3356,7 +3356,8 @@ static int opened(char *text, int flags, mode_t mode) {
 }
 
 int32_t zjar_file_open(const struct array *path, int32_t how) {
-    static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL };
+    static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL,
+        O_RDWR | O_CREAT, O_RDWR | O_CREAT | O_SYNC, O_RDWR | O_CREAT | O_DSYNC };
     char *text = path_of(path);
     int file = opened(text, flags[how], 0666);
     int32_t failed = failure(text, file < 0);
@@ -3413,6 +3414,23 @@ int32_t zjar_file_write(int32_t file, const struct array *bytes, int32_t offset,
 int64_t zjar_file_move(int32_t file, int64_t by) {
     off_t to = lseek(file, by, SEEK_CUR);
     return to < 0 ? -errno : to;
+}
+
+int64_t zjar_file_seek(int32_t file, int64_t to) {
+    off_t at = lseek(file, to, SEEK_SET);
+    return at < 0 ? -errno : at;
+}
+
+int64_t zjar_file_length(int32_t file) {
+    struct stat status;
+    return fstat(file, &status) != 0 ? -errno : status.st_size;
+}
+
+int32_t zjar_file_set_length(int32_t file, int64_t length) {
+    int failed;
+    do failed = ftruncate(file, length);
+    while (failed != 0 && errno == EINTR);
+    return failed == 0 ? 0 : -errno;
 }
 
 int32_t zjar_file_available(int32_t file) {

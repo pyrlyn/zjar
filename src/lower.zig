@@ -255,6 +255,7 @@ pub const Func = struct {
     trace: ?program.VerifiedMethod.Trace = null,
     /// What it locks while it runs, if there are threads.
     locks: @FieldType(program.VerifiedMethod, "locks") = .nothing,
+    locks_field: ?u32 = null,
 };
 
 pub const Ir = struct {
@@ -1029,6 +1030,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .unused_params = unused_params.items,
         .trace = method.trace,
         .locks = method.locks,
+        .locks_field = method.locks_field,
     };
 }
 

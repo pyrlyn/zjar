@@ -5,7 +5,7 @@ package java.io;
  * without a null character is needed.
  */
 final class FileCalls {
-    static final int READ = 0, WRITE = 1, APPEND = 2, CREATE = 3;
+    static final int READ = 0, WRITE = 1, APPEND = 2, CREATE = 3, READ_WRITE = 4, READ_WRITE_SYNC = 5, READ_WRITE_DATA_SYNC = 6;
     static final int KIND = 0, LENGTH = 1, MODIFIED = 2, MODE = 3;
     static final int NOTHING = 0, OTHER = 1, REGULAR = 2, DIRECTORY = 3;
     static final int MAKE = 0, REMOVE = 1, SET_MODE = 2, SET_MODIFIED = 3, REMOVE_AT_EXIT = 4;
@@ -28,6 +28,13 @@ final class FileCalls {
 
     /** Moves from where the file is, and returns the place from the start. */
     static native long move(int file, long by);
+
+    /** Moves to a place, and returns it. */
+    static native long seek(int file, long to);
+
+    static native long length(int file);
+
+    static native int setLength(int file, long length);
 
     static native int available(int file);
 
@@ -57,6 +64,12 @@ final class FileCalls {
         int result = open(path, how);
         if (result < 0) throw new FileNotFoundException(path + " (" + problem(-result) + ")");
         return new FileDescriptor(result);
+    }
+
+    /** What a call returns that gives a place in a file. */
+    static long place(long result) throws IOException {
+        if (result < 0) throw new IOException(problem((int) -result));
+        return result;
     }
 
     static int done(int result) throws IOException {

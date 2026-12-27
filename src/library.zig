@@ -263,6 +263,12 @@ pub fn isPrimitive(name: []const u8) bool {
     return name[0] == '.';
 }
 
+/// Whether a read of the field is a call of `lock_method`.
+pub fn isLock(class_name: []const u8, field_name: []const u8) bool {
+    return std.mem.eql(u8, field_name, streams.lock_field.name) and (std.mem.eql(u8, class_name, "java/io/Reader") or std.mem.eql(u8, class_name, streams.writer_name));
+}
+pub const lock_method = streams.lock_method;
+
 /// The primitive type that a static field stands for: `int.class` is
 /// `Integer.TYPE`.
 pub fn typeOf(class_name: []const u8, field_name: []const u8) ?[]const u8 {
@@ -870,6 +876,9 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ file_calls, "read", "(I[BII)I", "zjar_file_read" },
     .{ file_calls, "write", "(I[BII)I", "zjar_file_write" },
     .{ file_calls, "move", "(IJ)J", "zjar_file_move" },
+    .{ file_calls, "seek", "(IJ)J", "zjar_file_seek" },
+    .{ file_calls, "length", "(I)J", "zjar_file_length" },
+    .{ file_calls, "setLength", "(IJ)I", "zjar_file_set_length" },
     .{ file_calls, "available", "(I)I", "zjar_file_available" },
     .{ file_calls, "state", "(Ljava/lang/String;I)J", "zjar_file_state" },
     .{ file_calls, "may", "(Ljava/lang/String;I)Z", "zjar_file_may" },
@@ -2480,8 +2489,7 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
 }
 
 /// Whether the method locks its object. In Java it is `synchronized` or locks
-/// the object in its code. A reader or writer locks another one if that was
-/// given to it as its `lock`; here it is always the object itself.
+/// the object, or the `lock` of a reader or writer, in its code.
 fn locks(class_name: []const u8, m: Method) bool {
     if (m.body == .abstract or m.flags & (acc.static | acc.private) != 0 or m.name[0] == '<' or m.name[0] == '-') return false;
     if (std.mem.eql(u8, class_name, throwable)) {
@@ -2490,6 +2498,7 @@ fn locks(class_name: []const u8, m: Method) bool {
     }
     // Java calls `valueOf` before it locks the stream.
     if (std.mem.eql(u8, m.descriptor, "(Ljava/lang/Object;)V")) return false;
+    if (std.mem.eql(u8, class_name, "java/io/Reader")) return std.mem.eql(u8, m.name, "skip");
     for ([_][]const u8{
         buffer,
         "java/io/BufferedInputStream",
@@ -2507,6 +2516,16 @@ fn locks(class_name: []const u8, m: Method) bool {
         "java/io/Writer",
     }) |other| if (std.mem.eql(u8, class_name, other)) return true;
     return false;
+}
+
+/// The class whose field `lock` a method of the library locks, if it is not
+/// null. Java gives an `InputStreamReader` or `OutputStreamWriter` its stream as
+/// `lock`, but these lock themselves.
+pub fn lockHolder(class_name: []const u8, method_name: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, class_name, "java/io/Reader")) return if (std.mem.eql(u8, method_name, "skip")) class_name else null;
+    for ([_][]const u8{ "java/io/BufferedReader", "java/io/StringReader" }) |other| if (std.mem.eql(u8, class_name, other)) return "java/io/Reader";
+    for ([_][]const u8{ "java/io/BufferedWriter", "java/io/PrintWriter", "java/io/StringWriter", streams.writer_name }) |other| if (std.mem.eql(u8, class_name, other)) return streams.writer_name;
+    return null;
 }
 
 const concurrent = "java/util/concurrent/";

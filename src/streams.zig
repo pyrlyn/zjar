@@ -33,6 +33,8 @@ pub const O = "L" ++ output_name ++ ";";
 pub const S = "Ljava/lang/String;";
 const R = "L" ++ reader_name ++ ";";
 pub const C = "Ljava/nio/charset/Charset;";
+/// library/java/io/NullStreams.java
+const null_streams = "java/io/NullStreams";
 const range = "([BII)I";
 const char_range = "([CII)I";
 
@@ -41,6 +43,7 @@ const abstract_flags = acc.public | acc.super | acc.abstract;
 
 pub const output: Entry = .{ .name = output_name, .interfaces = &.{ "java/io/Closeable", "java/io/Flushable" }, .flags = abstract_flags, .methods = &.{
     constructor("()V", acc.public, &.{}),
+    .{ .flags = acc.public | acc.static, .name = "nullOutputStream", .descriptor = "()Ljava/io/OutputStream;", .body = .{ .code = &.{ static(null_streams, "output", "()Ljava/io/OutputStream;"), areturn } } },
     .{ .name = "write", .descriptor = "(I)V", .body = .abstract },
     code("write", "([B)V", needed(1, "b") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(output_name, "write", "([BII)V"), @"return" }),
     with(&.{"I"}, code("write", "([BII)V", needed(1, "b") ++ [_]Op{
@@ -64,6 +67,7 @@ const input: Entry = .{
     .flags = abstract_flags,
     .methods = &.{
         constructor("()V", acc.public, &.{}),
+        .{ .flags = acc.public | acc.static, .name = "nullInputStream", .descriptor = "()Ljava/io/InputStream;", .body = .{ .code = &.{ static(null_streams, "input", "()Ljava/io/InputStream;"), areturn } } },
         .{ .name = "read", .descriptor = "()I", .body = .abstract },
         code("read", "([B)I", read_all_of_it),
         // The first byte can fail. Another one that does only ends the count.
@@ -485,17 +489,27 @@ const standard: classfile.Field = .{ .access_flags = acc.public | acc.static | a
 
 pub const put_in: Op = .{ .field = .{ .opcode = 0xb3, .class = system_name, .name = standard.name, .descriptor = I } };
 
-/// Java has a field `lock` too, but nothing here has more than one thread.
-const lock_constructor = constructorOf(library.object, "()V", "(Ljava/lang/Object;)V", acc.protected, &.{}, flat(.{ a(1), branch(ifnonnull, 0), new("java/lang/NullPointerException", "()V", &.{}), athrow, target(0) }));
+/// The field `lock` of a `Reader` or `Writer`, null if it is the object itself: that must not refer to itself.
+/// program.zig makes a call of this method of each instruction that reads it.
+pub const lock_field = guarded("lock", "Ljava/lang/Object;");
+pub const lock_method = "-lock";
+fn withLock(comptime class: []const u8) [2]Method {
+    return .{
+        constructorOf(library.object, "()V", "(Ljava/lang/Object;)V", acc.protected, &.{}, flat(.{ a(1), branch(ifnonnull, 0), new("java/lang/NullPointerException", "()V", &.{}), athrow, target(0), a(0), a(1), put(class, lock_field) })),
+        private(lock_method, "()Ljava/lang/Object;", flat(.{ a(0), take(class, lock_field), branch(ifnonnull, 0), a(0), areturn, target(0), a(0), take(class, lock_field), areturn })),
+    };
+}
 
 const reader: Entry = .{
     .name = reader_name,
     .interfaces = &.{ "java/lang/Readable", "java/io/Closeable" },
-    .fields = &.{skipped},
+    .fields = &.{ skipped, lock_field },
     .flags = abstract_flags,
     .methods = &.{
         constructor("()V", acc.protected, &.{}),
-        lock_constructor,
+        withLock(reader_name)[0],
+        withLock(reader_name)[1],
+        .{ .flags = acc.public | acc.static, .name = "nullReader", .descriptor = "()Ljava/io/Reader;", .body = .{ .code = &.{ static(null_streams, "reader", "()Ljava/io/Reader;"), areturn } } },
         with(&.{"[C"}, code("read", "()I", &.{ iconst_1, newarray, char, astore(1), a(0), a(1), iconst_0, iconst_1, virtual(reader_name, "read", char_range), iconst_m1, branch(if_icmpne, 0), iconst_m1, ireturn, target(0), a(1), iconst_0, caload, ireturn })),
         code("read", "([C)I", needed(1, "cbuf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(reader_name, "read", char_range), ireturn }),
         .{ .name = "read", .descriptor = char_range, .body = .abstract },
@@ -750,6 +764,11 @@ const lines: Entry = .{
                 isub,            virtual(lines_name, "-read", char_range), istore(5), i(5),      branch(ifle, 2), i(4),                                     i(5),                 iadd,
                 istore(4),       branch(goto, 1),                          target(2), i(4),      ireturn,
             }))),
+            // For `LineNumberReader`: whether to skip a `\n`, and an array that Java
+            // fills with whether the line had an end, which nothing here reads.
+            .{ .flags = 0, .name = "readLine", .descriptor = "(Z[Z)" ++ S, .body = .{ .code = flat(.{
+                i(1), branch(ifeq, 0), set(skip_lf, iconst_1), target(0), a(0), special(lines_name, "readLine", "()" ++ S), areturn,
+            }) } },
             // The locals: what comes before this part, the place, the character there,
             // the start.
             with(&.{ "Ljava/lang/StringBuilder;", "I", "I", "I" }, code("readLine", "()" ++ S, flat(.{
@@ -854,11 +873,13 @@ pub const CS = "Ljava/lang/CharSequence;";
 const writer: Entry = .{
     .name = writer_name,
     .interfaces = &.{ "java/lang/Appendable", "java/io/Closeable", "java/io/Flushable" },
-    .fields = &.{written},
+    .fields = &.{ written, lock_field },
     .flags = abstract_flags,
     .methods = &([_]Method{
         constructor("()V", acc.protected, &.{}),
-        lock_constructor,
+        withLock(writer_name)[0],
+        withLock(writer_name)[1],
+        .{ .flags = acc.public | acc.static, .name = "nullWriter", .descriptor = "()Ljava/io/Writer;", .body = .{ .code = &.{ static(null_streams, "writer", "()Ljava/io/Writer;"), areturn } } },
         code("write", "(I)V", flat(.{ a(0), one_k, virtual(writer_name, "-room", "(I)V"), a(0), take(writer_name, written), iconst_0, i(1), i2c, castore, a(0), a(0), take(writer_name, written), iconst_0, iconst_1, virtual(writer_name, "write", "([CII)V"), @"return" })),
         private("-room", "(I)V", flat(.{ a(0), take(writer_name, written), branch(ifnonnull, 0), a(0), i(1), newarray, char, put(writer_name, written), target(0), @"return" })),
         code("write", "([C)V", needed(1, "cbuf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(writer_name, "write", "([CII)V"), @"return" }),

@@ -57,9 +57,7 @@ public class FileInputStream extends InputStream {
     }
 
     private long moved(long by) throws IOException {
-        long to = FileCalls.move(file.open(), by);
-        if (to < 0) throw new IOException(FileCalls.problem((int) -to));
-        return to;
+        return FileCalls.place(FileCalls.move(file.open(), by));
     }
 
     public int available() throws IOException {

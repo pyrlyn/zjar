@@ -1021,10 +1021,27 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 
 These are refused:
 
-- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
-- Every other class of `java.io`, as `RandomAccessFile` and `ObjectInputStream`, apart from [readers](#readers), [writers](#writers-and-print-streams) and [files](#files).
+- `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
+- `ObjectInputStream`, `ObjectOutputStream` and what belongs to them, `Console`, and `FilePermission`.
 
-The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Other streams
+
+The rest of `java.io` is written in Java ([[Build#Library JAR]]), by zjar's own code:
+
+- `DataInputStream` and `DataOutputStream` with `DataInput` and `DataOutput`, `PushbackInputStream`, `SequenceInputStream`, `LineNumberInputStream`, `StringBufferInputStream`
+- `LineNumberReader`, `PushbackReader`, `CharArrayReader`, `CharArrayWriter`, `FilterReader`, `FilterWriter`, `StreamTokenizer`
+- `PipedInputStream`, `PipedOutputStream`, `PipedReader` and `PipedWriter`, for two [threads](#threads)
+- `RandomAccessFile`, without `getChannel`
+- `InterruptedIOException`, `CharConversionException`, `UTFDataFormatException` and `IOError`
+
+JVMS does not describe them, so the tests compare with Java 17 what a program sees: results, places, line numbers, exceptions with their messages, and the calls that the stream below gets. Two things differ:
+
+- `DataInputStream.readLine` replaces the field `in` after a line that ends with `\r`, as in Java, but not by a `PushbackInputStream`.
+- `readUTF` reads into an array of its own, and Java into one that can be longer.
+
+The tests are the library fixtures `data-streams`, `random-access-file`, `more-streams` and `stream-tokenizer`, which reads 20,000 random texts with random settings, and `pipes` in [fixtures/threads](../fixtures/threads/).
 
 #### Files
 
@@ -1076,10 +1093,10 @@ A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what e
 These are refused:
 
 - Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` has no method, so a program can name the type but not read from it.
-- The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
-- `Reader.nullReader` and `Writer.nullWriter`.
 
-The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+The field `lock` of `Reader` and `Writer` is the object that Java has there, and the readers and writers lock what Java locks. A class of the program can use it and change it. zjar keeps null for a reader or writer that is its own lock, as an object that refers to itself would never be freed, and gives the object when the field is read.
+
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `reader-lock`, `writer-lock`, `more-streams` for `nullReader` and `nullWriter`, `stream-locks` in [fixtures/threads](../fixtures/threads/), `standard-input-lines` and `appendable`, and the refusals `reader-*`.
 
 #### Scanner
 
@@ -1109,10 +1126,6 @@ The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 
 A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. The encoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it.
 
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
-
-These are refused:
-
-- The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
 The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `charset-encoder`, `stream-method` and `system-err`.
 

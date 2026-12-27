@@ -52,6 +52,8 @@ public class Arrays {
 
     public static native void fill(int[] a, int val);
 
+    public static native void fill(byte[] a, byte val);
+
     public static native void fill(boolean[] a, boolean val);
 
     public static native void fill(Object[] a, Object val);
