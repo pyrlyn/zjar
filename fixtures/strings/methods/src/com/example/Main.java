@@ -127,6 +127,14 @@ public class Main {
         }
         for (int i = 0; i <= 12; i++) missing(i);
         for (int i = 0; i < 4; i++) temporary(i);
+        // The first difference at each place, in texts of each length up to ten.
+        for (int length = 0; length <= 10; length++) {
+            String same = "abcdefghij".substring(0, length);
+            for (int at = 0; at < length; at++) {
+                String other = same.substring(0, at) + "\uffff" + same.substring(at + 1);
+                System.out.println(compare(same, other) + " " + compare(other, same) + " " + compare(same, other.substring(0, at)));
+            }
+        }
         String long1 = repeated("0123456789", 100);
         System.out.println(long1);
         System.out.println(sum(long1));

@@ -168,8 +168,8 @@ has are in [src/platform_packages.txt](../src/platform_packages.txt).
 
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
-explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a load borrows the
-reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]), and a line for the [[support#Stack traces|stack trace]]. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a method borrows its arguments from its caller, a load borrows the
+reference of its local, and what was read from a field or an array gets a count only before something could free it (`mayFree` lists the instructions). A retain is added where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]), and a line for the [[support#Stack traces|stack trace]]. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
@@ -187,6 +187,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.
+
+At `speed`, `runtime.c` keeps the memory of objects up to 256 bytes in a pool of its own: blocks of 64 KiB, each for one size, and a list of freed places for each size. It needs no lock, because one [[support#Threads|thread]] runs at a time. At `none`, and in a program with [[support#Ownership file|weak fields]], all memory comes from `calloc`, so that `MallocScribble` shows a late use. [[Benchmarks]] has the measurements.
 
 ### compile.zig
 
@@ -228,6 +230,7 @@ location and an error in the form both commands use.
 | [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+| [scripts/bench.sh](../scripts/bench.sh) | Measures the programs in `benchmarks/` with Java and as built by zjar ([[Benchmarks]]) |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
 | [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |

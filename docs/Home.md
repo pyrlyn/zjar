@@ -29,6 +29,8 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
   floating-point and division semantics, error kinds and CLI exit codes. A unit test and the
   fixture scripts read its instruction tables.
 
+- [[Benchmarks]]: what programs cost in time and memory, next to the reference JVM.
+
 ## Decisions
 
 - [[arc-weak-policy|Policy: weak fields and cycles under ARC]]: how the AOT path will treat weak

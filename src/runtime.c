@@ -1547,7 +1547,14 @@ int32_t zjar_string_hash(const struct array *string) {
 }
 
 static int32_t compared(const uint16_t *a, int32_t a_length, const uint16_t *b, int32_t b_length) {
-    for (int32_t i = 0; i < a_length && i < b_length; i++) {
+    int32_t i = 0, both = a_length < b_length ? a_length : b_length;
+    // Four at a time as long as they are the same.
+    for (uint64_t in_a, in_b; i + 4 <= both; i += 4) {
+        memcpy(&in_a, a + i, sizeof in_a);
+        memcpy(&in_b, b + i, sizeof in_b);
+        if (in_a != in_b) break;
+    }
+    for (; i < both; i++) {
         if (a[i] != b[i]) return a[i] - b[i];
     }
     return a_length - b_length;

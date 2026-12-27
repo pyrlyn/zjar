@@ -157,6 +157,8 @@ Define a closed-world mode and a way to declare reflective classes/members, serv
 
 Add optimization only after establishing semantics: reachability, devirtualization, bounds-check elimination, inlining, dead-code elimination, LTO, caching and incremental builds. Validate optimized binaries against the JVM and preserve useful diagnostics. Produce debug information, bytecode/source mappings and symbolized crash traces. After macOS arm64, evaluate macOS x86_64, Linux and Windows separately with target-specific object formats, calling conventions, unwinding, linkers, runtime dependencies and CI. Add reproducible distribution, checksums, dependency disclosure and signing/notarization only as deliberate release work. Keep profiles for debug, release and size as measured choices; do not invent performance goals.
 
+Progress: the generated code is measured against the reference JVM ([docs/Benchmarks.md](docs/Benchmarks.md), `mise run bench`). What the measurements showed was changed first: methods borrow their arguments, a reference that was only read is counted only if something could free it, small objects come from a pool, and the check whether a class is initialized is inline. Devirtualization, elimination of bounds checks, caching, debug information and other targets are open.
+
 ## 4. Test strategy and definition of “full”
 
 - Maintain a versioned support matrix: class-file version, attributes/opcodes, runtime feature, library API/module, packaging mode and host/target. Levels: unsupported, recognized, implemented, tested, and conformance-verified. List known deviations and platform skips by name.
