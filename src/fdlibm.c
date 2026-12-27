@@ -875,6 +875,7 @@ double fdlibm_pow(double x, double y) {
     double c = z - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
     double r = (z * c) / (c - 2.0) - (w + z * w);
     z = 1 - (r - z);
-    if ((high(z) >> 20) + n <= 0) return sign * scalbn(z, n);
+    // Subnormal, and rounded only once. `scalbn` of macOS 15 rounds twice.
+    if ((high(z) >> 20) + n <= 0) return sign * (times_two_to(z, n + 1000) * 0x1p-1000);
     return sign * times_two_to(z, n);
 }
