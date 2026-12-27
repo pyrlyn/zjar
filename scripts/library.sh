@@ -25,6 +25,11 @@ cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
     exit 1
 }
+java scripts/ZoneNames.java >"$work/ZoneNames.java"
+cmp "$work/ZoneNames.java" library/java/time/format/ZoneNames.java || {
+    echo "library: library/java/time/format/ZoneNames.java is not what scripts/ZoneNames.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do

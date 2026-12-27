@@ -52,17 +52,22 @@ public abstract class ZoneId implements Serializable {
 
     ZoneId() {}
 
-    /** The zone that the system is set to, or null. */
-    private static native String systemZone();
+    /** The zone that the system is set to, or null; or how far its clock is from UTC now, such as "GMT+02:00". */
+    private static native String systemZone(boolean offset);
 
     public static ZoneId systemDefault() {
         String id = System.getProperty("user.timezone");
-        if (id == null || id.isEmpty()) id = systemZone();
-        try {
-            return id == null ? of("GMT") : of(id, SHORT_IDS);
-        } catch (DateTimeException e) {
-            return of("GMT");
+        if (id == null || id.isEmpty()) id = systemZone(false);
+        if (id != null && (SHORT_IDS.containsKey(id) || ZoneRulesProvider.getAvailableZoneIds().contains(id))) return of(id, SHORT_IDS);
+        if (id != null && id.startsWith("GMT")) {
+            try {
+                return of(id);
+            } catch (DateTimeException e) {
+                // Not an offset.
+            }
         }
+        // A zone that is known to the system alone, such as "UTC-3" of POSIX.
+        return of(systemZone(true));
     }
 
     public static Set<String> getAvailableZoneIds() {

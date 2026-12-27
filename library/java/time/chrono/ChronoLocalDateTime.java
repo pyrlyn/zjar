@@ -2,7 +2,6 @@ package java.time.chrono;
 
 import static java.time.temporal.ChronoField.*;
 
-import java.io.Serializable;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -23,7 +22,7 @@ import java.util.Objects;
 
 public interface ChronoLocalDateTime<D extends ChronoLocalDate> extends Temporal, TemporalAdjuster, Comparable<ChronoLocalDateTime<?>> {
     static Comparator<ChronoLocalDateTime<?>> timeLineOrder() {
-        return (Comparator<ChronoLocalDateTime<?>> & Serializable) (a, b) -> a.order(b);
+        return (a, b) -> a.order(b);
     }
 
     static ChronoLocalDateTime<?> from(TemporalAccessor temporal) {

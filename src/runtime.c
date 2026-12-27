@@ -3271,6 +3271,10 @@ int64_t zjar_time(void) {
     return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000);
 }
 
+int64_t zjar_micros(void) {
+    return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000);
+}
+
 // The numbers in SystemValues.java say what is asked for.
 static struct array *text_of(const char *text) {
     if (text == NULL) return NULL;
@@ -3661,6 +3665,29 @@ struct array *zjar_path_target(const struct array *path, struct array *error) {
 
 struct array *zjar_path_real(const struct array *path, struct array *error) {
     return real_of(place_of(path), (int32_t *)error->elements);
+}
+
+// As Java finds the zone of the system: TZ, or else what /etc/localtime links to.
+// With `offset`, how far the clock of the system is from UTC now.
+struct array *zjar_system_zone(int32_t offset) {
+    char text[PATH_MAX];
+    if (offset) {
+        time_t now = time(NULL);
+        struct tm local;
+        if (localtime_r(&now, &local) == NULL || local.tm_gmtoff == 0) return text_of("GMT");
+        long minutes = labs(local.tm_gmtoff) / 60;
+        snprintf(text, sizeof text, "GMT%c%02ld:%02ld", local.tm_gmtoff < 0 ? '-' : '+', minutes / 60, minutes % 60);
+        return text_of(text);
+    }
+    const char *zone = getenv("TZ");
+    if (zone == NULL || *zone == '\0') {
+        ssize_t size = readlink("/etc/localtime", text, sizeof text - 1);
+        if (size < 0) return NULL;
+        text[size] = '\0';
+        zone = strstr(text, "zoneinfo/");
+        return zone == NULL ? NULL : text_of(zone + strlen("zoneinfo/"));
+    }
+    return text_of(*zone == ':' ? zone + 1 : zone);
 }
 
 extern char **environ;

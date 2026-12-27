@@ -137,7 +137,7 @@ public final class IsoFields {
         WEEK_OF_WEEK_BASED_YEAR("WeekOfWeekBasedYear", WEEKS, ValueRange.of(1, 52, 53)) {
             public String getDisplayName(Locale locale) {
                 Objects.requireNonNull(locale, "locale");
-                return "Week";
+                return locale.getLanguage().isEmpty() ? "Week" : "week";
             }
 
             public TemporalUnit getRangeUnit() {

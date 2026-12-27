@@ -869,6 +869,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },
     .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
     .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
+    .{ "java/time/Clock", "micros", "()J", "zjar_micros" },
+    .{ "java/time/ZoneId", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
     .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },

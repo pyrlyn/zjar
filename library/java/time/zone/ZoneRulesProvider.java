@@ -66,30 +66,30 @@ public abstract class ZoneRulesProvider {
 
     /** The zones in ZoneTable. */
     private static final class Own extends ZoneRulesProvider {
-        private final HashMap<String, Integer> places = new HashMap<>(1024);
-        private final ConcurrentHashMap<Integer, ZoneRules> read = new ConcurrentHashMap<>();
+        private static final HashMap<String, Integer> PLACES = new HashMap<>(1024);
+        private static final ConcurrentHashMap<Integer, ZoneRules> READ = new ConcurrentHashMap<>();
 
-        Own() {
+        static {
             String names = ZoneTable.NAMES;
             for (int at = 0; at < names.length(); ) {
                 int space = names.indexOf(' ', at);
                 int end = names.indexOf('\n', space);
-                places.put(names.substring(at, space), Integer.valueOf(names.substring(space + 1, end)));
+                PLACES.put(names.substring(at, space), Integer.valueOf(names.substring(space + 1, end)));
                 at = end + 1;
             }
         }
 
         protected Set<String> provideZoneIds() {
-            return new HashSet<>(places.keySet());
+            return new HashSet<>(PLACES.keySet());
         }
 
         protected ZoneRules provideRules(String zoneId, boolean forCaching) {
-            Integer place = places.get(zoneId);
+            Integer place = PLACES.get(zoneId);
             if (place == null) throw new ZoneRulesException("Unknown time-zone ID: " + zoneId);
-            ZoneRules rules = read.get(place);
+            ZoneRules rules = READ.get(place);
             if (rules != null) return rules;
             rules = ZoneRules.read(ZoneTable.RULES[place]);
-            ZoneRules other = read.putIfAbsent(place, rules);
+            ZoneRules other = READ.putIfAbsent(place, rules);
             return other == null ? rules : other;
         }
 

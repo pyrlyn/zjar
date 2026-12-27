@@ -43,6 +43,11 @@ public final class LibraryApi {
             above = superName + " " + String.join(" ", interfaces);
         }
 
+        /** A class of Java may be sealed, for which this version of ASM would want another number. */
+        @Override
+        @SuppressWarnings("deprecation")
+        public void visitPermittedSubclassExperimental(String name) {}
+
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
             if ((access & Opcodes.ACC_SYNTHETIC) == 0) methods.put(name + descriptor, access & COMPARED);

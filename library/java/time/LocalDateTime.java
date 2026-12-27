@@ -242,7 +242,11 @@ public final class LocalDateTime implements Temporal, TemporalAdjuster, ChronoLo
     public LocalDateTime plus(long amountToAdd, TemporalUnit unit) {
         if (!(unit instanceof ChronoUnit)) return unit.addTo(this, amountToAdd);
         if (!unit.isTimeBased()) return with(date.plus(amountToAdd, unit), time);
-        return plusTime(amountToAdd, unit.getDuration().toNanos());
+        // As in Java, 256 half days are taken for 256 days.
+        if (unit == ChronoUnit.HALF_DAYS) return plusDays(amountToAdd / 256).plusHours(amountToAdd % 256 * 12);
+        long nanos = unit.getDuration().toNanos();
+        if (unit != ChronoUnit.MICROS && unit != ChronoUnit.MILLIS) return plusTime(amountToAdd, nanos);
+        return plusDays(amountToAdd / (DAY / nanos)).plusNanos(amountToAdd % (DAY / nanos) * nanos);
     }
 
     /** Adds an amount of a unit that is a part of a day. */

@@ -112,7 +112,7 @@ public final class Duration implements TemporalAmount, Comparable<Duration>, Ser
 
         private long value(int from, int end, int each, String what) {
             try {
-                return Math.multiplyExact(Long.parseLong(text, from, end, 10), each);
+                return Math.multiplyExact(Long.parseLong(text.subSequence(from, end).toString()), each);
             } catch (NumberFormatException | ArithmeticException e) {
                 throw wrong(": " + what, e);
             }
@@ -337,7 +337,7 @@ public final class Duration implements TemporalAmount, Comparable<Duration>, Ser
 
     public long dividedBy(Duration divisor) {
         Objects.requireNonNull(divisor, "divisor");
-        if (divisor.isZero()) throw new ArithmeticException("Cannot divide by zero");
+        if (divisor.isZero()) throw new ArithmeticException("Division by zero");
         BigInteger count = all().divide(divisor.all());
         if (count.bitLength() > 63) throw new ArithmeticException("Overflow");
         return count.longValue();

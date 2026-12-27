@@ -99,7 +99,7 @@ public final class Period implements ChronoPeriod, Serializable {
         for (int i = 0; i < 4; i++) {
             if (end[i] == 0) continue;
             try {
-                counts[i] = Math.multiplyExact(Integer.parseInt(text, from[i], end[i], 10), negate ? -1 : 1);
+                counts[i] = Math.multiplyExact(Integer.parseInt(text.subSequence(from[i], end[i]).toString()), negate ? -1 : 1);
             } catch (NumberFormatException | ArithmeticException e) {
                 throw wrong(text, e);
             }

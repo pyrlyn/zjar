@@ -56,7 +56,18 @@ public enum ChronoField implements TemporalField {
 
     public String getDisplayName(Locale locale) {
         Objects.requireNonNull(locale, "locale");
-        return text;
+        boolean root = locale.getLanguage().isEmpty();
+        switch (this) {
+            case SECOND_OF_MINUTE: return root ? "Second" : "second";
+            case MINUTE_OF_HOUR: return root ? "Minute" : "minute";
+            case HOUR_OF_DAY: return root ? "Hour" : "hour";
+            case AMPM_OF_DAY: return root ? "Dayperiod" : locale.getCountry().equals("GB") ? "am/pm" : "AM/PM";
+            case DAY_OF_WEEK: return root ? "Day of the Week" : "day of the week";
+            case MONTH_OF_YEAR: return root ? "Month" : "month";
+            case YEAR: return root ? "Year" : "year";
+            case ERA: return root ? "Era" : "era";
+            default: return text;
+        }
     }
 
     public TemporalUnit getBaseUnit() {
