@@ -1,8 +1,8 @@
 //! Build an arm64 Mach-O using the Zig 0.17.1 executable that built zjar.
 //!
 //! `zig clang` compiles LLVM IR into an object. `zig cc` compiles runtime.c,
-//! and fdlibm.c if the program needs it, and links the executable. Work happens in a new scratch directory next to
-//! the output. The output path is replaced, by a rename, only after the file
+//! and fdlibm.c and characters.c if the program needs them, and links the
+//! executable. Work happens in a new scratch directory next to the output. The output path is replaced, by a rename, only after the file
 //! is a 64-bit arm64 executable. `-g0` keeps paths and timestamps of the
 //! build machine out of it, so the same input gives the same bytes.
 
@@ -25,6 +25,12 @@ pub const LinkError = error{
 
 const runtime = @embedFile("runtime.c");
 const fdlibm = @embedFile("fdlibm.c");
+// Only a program that asks for the class or the case of a character gets
+// these, which runtime.c includes.
+const characters = [_]struct { []const u8, []const u8 }{
+    .{ "characters.c", @embedFile("characters.c") },
+    .{ "character_tables.h", @embedFile("character_tables.h") },
+};
 
 /// M1 builds target the macOS arm64 host. The CLI has no target selector,
 /// so a different host results in WrongHost.
@@ -70,8 +76,15 @@ pub fn link(
     // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
     const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
     const weak: []const u8 = if (weak_fields) "-DZJAR_WEAK_FIELDS" else "-UZJAR_WEAK_FIELDS";
+    const has_characters = std.mem.indexOf(u8, ir, "@zjar_character_") != null;
+    if (has_characters) for (characters) |file| {
+        const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ scratch, file[0] });
+        defer gpa.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = file[1] });
+    };
+    const classes: []const u8 = if (has_characters) "-DZJAR_CHARACTERS" else "-UZJAR_CHARACTERS";
     const compile = [_][]const u8{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, classes, "runtime.c", "program.o", "-o", "linked",
     };
     // Only a program that uses one of its functions gets fdlibm.
     if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {
