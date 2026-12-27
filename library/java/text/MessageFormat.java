@@ -37,7 +37,7 @@ public class MessageFormat extends Format {
     private Format[] formats = {};
 
     public MessageFormat(String pattern) {
-        this(pattern, Texts.LOCALE);
+        this(pattern, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public MessageFormat(String pattern, Locale locale) {

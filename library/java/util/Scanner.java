@@ -24,10 +24,10 @@ import java.util.function.Consumer;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import sun.util.resources.Numbers;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-/** Numbers have the separators `,` and `.`, as all locales that zjar has. */
 public final class Scanner implements Iterator<String>, Closeable {
     private static final Pattern WHITESPACE = Pattern.compile("\\p{javaWhitespace}+");
     private static final Pattern ANY = Pattern.compile("(?s).*");
@@ -69,7 +69,11 @@ public final class Scanner implements Iterator<String>, Closeable {
     private final Text text = new Text();
     private final Matcher matcher;
     private Pattern delimiter = WHITESPACE;
-    private Locale locale = Locale.US;
+    private Locale locale = Locale.getDefault(Locale.Category.FORMAT);
+    /** How it writes numbers. Null if that is as the patterns that all scanners share have it. */
+    private Numbers numbers = numbersOf(locale);
+    private Pattern[] ownIntegers;
+    private Pattern ownDecimal, ownReal;
     private int radix = 10;
     private int at;
     /** The place to come back to after a look ahead, or -1. */
@@ -245,8 +249,29 @@ public final class Scanner implements Iterator<String>, Closeable {
     public Scanner useLocale(Locale locale) {
         if (locale.equals(this.locale)) return this;
         changes++;
-        this.locale = locale;
+        use(locale);
         return this;
+    }
+
+    private static Numbers numbersOf(Locale locale) {
+        Numbers numbers = Numbers.of(locale);
+        return numbers.sign(1) == '.' && numbers.sign(2) == ',' && numbers.symbol(1).equals("\u221e") && numbers.symbol(2).equals("NaN") && numbers.symbol(6).equals("-") ? null : numbers;
+    }
+
+    private void use(Locale locale) {
+        numbers = numbersOf(locale);
+        this.locale = locale;
+        ownIntegers = null;
+        ownDecimal = null;
+        ownReal = null;
+    }
+
+    private char point() {
+        return numbers == null ? '.' : numbers.sign(1);
+    }
+
+    private char group() {
+        return numbers == null ? ',' : numbers.sign(2);
     }
 
     public int radix() {
@@ -267,7 +292,7 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner reset() {
         delimiter = WHITESPACE;
-        locale = Locale.US;
+        use(Locale.getDefault(Locale.Category.FORMAT));
         radix = 10;
         forget();
         changes++;
@@ -281,8 +306,9 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public String toString() {
         return "java.util.Scanner[delimiters=" + delimiter + "][position=" + at + "][match valid=" + matched + "][need input=false][source closed=" + ended
-            + "][skipped=false][group separator=\\x{2c}][decimal separator=\\x{2e}][positive prefix=][negative prefix=\\Q-\\E][positive suffix=][negative suffix=]"
-            + "[NaN string=\\QNaN\\E][infinity string=\\Q\u221e\\E]";
+            + "][skipped=false][group separator=\\x{" + Integer.toHexString(group()) + "}][decimal separator=\\x{" + Integer.toHexString(point())
+            + "}][positive prefix=][negative prefix=\\Q" + (numbers == null ? "-" : numbers.symbol(6)) + "\\E][positive suffix=][negative suffix=][NaN string=\\Q" + (numbers == null ? "NaN" : numbers.symbol(2))
+            + "\\E][infinity string=\\Q" + (numbers == null ? "\u221e" : numbers.symbol(1)) + "\\E]";
     }
 
     private Pattern pattern(String text) {
@@ -548,55 +574,71 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     // Numbers. Each kind has a letter. The next fraction is for each radix, which is written as 0.
 
-    private static Pattern integers(int radix) {
+    private Pattern integers(int radix) {
         check(radix);
-        if (integers[radix] == null) integers[radix] = Pattern.compile("[-+]?" + numeral(radix));
-        return integers[radix];
+        Pattern[] all = numbers == null ? integers : ownIntegers == null ? ownIntegers = new Pattern[integers.length] : ownIntegers;
+        if (all[radix] == null) all[radix] = Pattern.compile(sign() + numeral(radix, group()));
+        return all[radix];
     }
 
-    /** With or without a `,` before each three digits. */
-    private static String numeral(int radix) {
+    private String sign() {
+        return numbers == null || numbers.symbol(6).equals("-") ? "[-+]?" : "(?:[-+]|\\Q" + numbers.symbol(6) + "\\E)?";
+    }
+
+    /** With or without a separator before each three digits. */
+    private static String numeral(int radix, char group) {
         String digit = "[" + "0123456789abcdefghijklmnopqrstuvwxyz".substring(0, radix) + "\\p{javaDigit}]";
-        return "(?i:[\\p{javaDigit}&&[^0]]" + digit + "?" + digit + "?(?:," + digit + "{3})+|" + digit + "++)";
+        return "(?i:[\\p{javaDigit}&&[^0]]" + digit + "?" + digit + "?(?:\\x{" + Integer.toHexString(group) + "}" + digit + "{3})+|" + digit + "++)";
     }
 
-    private static Pattern decimals() {
+    private Pattern decimals() {
+        if (numbers != null) return ownDecimal == null ? ownDecimal = Pattern.compile(decimalText()) : ownDecimal;
         if (decimal == null) decimal = Pattern.compile(decimalText());
         return decimal;
     }
 
-    private static String decimalText() {
-        return "[-+]?(?:" + numeral(10) + "(?:\\.\\p{javaDigit}*+)?|\\.\\p{javaDigit}++)(?:[eE][-+]?\\p{javaDigit}+)?";
+    private String decimalText() {
+        String point = "\\x{" + Integer.toHexString(point()) + "}";
+        return sign() + "(?:" + numeral(10, group()) + "(?:" + point + "\\p{javaDigit}*+)?|" + point + "\\p{javaDigit}++)(?:[eE][-+]?\\p{javaDigit}+)?";
     }
 
-    private static Pattern reals() {
-        if (real == null) real = Pattern.compile(decimalText() + "|[-+]?0[xX][0-9a-fA-F]*\\.[0-9a-fA-F]+(?:[pP][-+]?[0-9]+)?|[-+]?(?:NaN|Infinity|\u221e)");
+    private String realText() {
+        return decimalText() + "|[-+]?0[xX][0-9a-fA-F]*\\.[0-9a-fA-F]+(?:[pP][-+]?[0-9]+)?|" + sign() + "(?:NaN|Infinity|"
+            + (numbers == null ? "\u221e" : "\\Q" + numbers.symbol(1) + "\\E|\\Q" + numbers.symbol(2) + "\\E") + ")";
+    }
+
+    private Pattern reals() {
+        if (numbers != null) return ownReal == null ? ownReal = Pattern.compile(realText()) : ownReal;
+        if (real == null) real = Pattern.compile(realText());
         return real;
     }
 
-    private static String withoutCommas(String text) {
-        return text.indexOf(',') < 0 ? text : text.replace(",", "");
+    private String withoutCommas(String text) {
+        char group = group();
+        return text.indexOf(group) < 0 ? text : text.replace(String.valueOf(group), "");
     }
 
     /** With the digits that the methods to parse a fraction know. */
-    private static String plain(String text) {
+    private String plain(String text) {
+        text = withoutCommas(text);
+        if (point() != '.') text = text.replace(point(), '.');
         StringBuilder out = null;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c < 0x80) continue;
+            if (c < 0x80 || c != '\u221e' && Character.digit(c, 10) < 0) continue;
             // Java matches this but cannot read it.
             if (c == '\u221e') return text;
             if (out == null) out = new StringBuilder(text);
             out.setCharAt(i, (char) ('0' + Character.digit(c, 10)));
         }
-        return withoutCommas(out == null ? text : out.toString());
+        return out == null ? text : out.toString();
     }
 
-    private static Pattern patternFor(char kind, int radix) {
+    private Pattern patternFor(char kind, int radix) {
         return kind == 'F' || kind == 'D' ? reals() : kind == 'd' ? decimals() : integers(radix);
     }
 
-    private static Object number(char kind, String text, int radix) {
+    private Object number(char kind, String text, int radix) {
         switch (kind) {
             case 'B': return Byte.parseByte(withoutCommas(text), radix);
             case 'S': return Short.parseShort(withoutCommas(text), radix);

@@ -14,6 +14,7 @@ import java.util.Date;
 import java.util.IllegalFormatConversionException;
 import java.util.Locale;
 import java.util.TimeZone;
+import sun.util.resources.Numbers;
 import sun.util.resources.Texts;
 
 /** The texts for {@code %t}. A program that has no format for them does without this class. */
@@ -27,7 +28,7 @@ public final class Times {
     private final Locale locale;
 
     private Times(Object time, Locale locale) {
-        this.locale = locale == null ? Texts.LOCALE : locale;
+        this.locale = locale == null ? Locale.getDefault(Locale.Category.FORMAT) : locale;
         temporal = time instanceof TemporalAccessor ? (TemporalAccessor) time : null;
         Calendar copy = null;
         if (time instanceof Calendar) {
@@ -65,7 +66,7 @@ public final class Times {
     public static String text(int conversion, Object time, Locale locale) {
         StringBuilder text = new StringBuilder();
         new Times(time, locale).add(text, (char) conversion);
-        return text.toString();
+        return Numbers.digits(text.toString(), locale);
     }
 
     private int get(ChronoField of, int field) {
@@ -123,6 +124,7 @@ public final class Times {
                 put(text, nanos(), 9);
                 break;
             case 'p':
+                Texts.need(locale);
                 text.append(half() == 0 ? "am" : "pm");
                 break;
             case 'z':

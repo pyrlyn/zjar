@@ -113,7 +113,7 @@ public abstract class DateFormat extends Format {
     }
 
     public static final DateFormat getTimeInstance(int style) {
-        return getTimeInstance(style, Texts.LOCALE);
+        return getTimeInstance(style, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static final DateFormat getTimeInstance(int style, Locale aLocale) {
@@ -125,7 +125,7 @@ public abstract class DateFormat extends Format {
     }
 
     public static final DateFormat getDateInstance(int style) {
-        return getDateInstance(style, Texts.LOCALE);
+        return getDateInstance(style, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static final DateFormat getDateInstance(int style, Locale aLocale) {
@@ -137,7 +137,7 @@ public abstract class DateFormat extends Format {
     }
 
     public static final DateFormat getDateTimeInstance(int dateStyle, int timeStyle) {
-        return getDateTimeInstance(dateStyle, timeStyle, Texts.LOCALE);
+        return getDateTimeInstance(dateStyle, timeStyle, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static final DateFormat getDateTimeInstance(int dateStyle, int timeStyle, Locale aLocale) {
@@ -160,7 +160,7 @@ public abstract class DateFormat extends Format {
     }
 
     public static Locale[] getAvailableLocales() {
-        return new Locale[] {Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US};
+        return Locale.getAvailableLocales();
     }
 
     public void setCalendar(Calendar newCalendar) {

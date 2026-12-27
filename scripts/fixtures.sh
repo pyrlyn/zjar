@@ -482,6 +482,19 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
+# What zjar does not know about a locale. A program never gets a wrong answer.
+work="$out/library/locale-stops"
+while read -r argument message; do
+    for opt in none speed; do
+        code=0
+        sandboxed "$work/native-$opt" "$argument" >"$work/stop.stdout" 2>"$work/stop.stderr" || code=$?
+        [ "$code" = 70 ] || fail "library/locale-stops: exit $code instead of 70 for $argument"
+        echo before | cmp - "$work/stop.stdout" || fail "library/locale-stops: wrong stdout for $argument"
+        echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "library/locale-stops: $argument stopped with $(cat "$work/stop.stderr")"
+    done
+done <"$root/fixtures/library/locale-stops/expected.stops"
+echo "fixtures: ok: what zjar does not know about a locale stops the program"
+
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
 for opt in none speed; do
@@ -992,16 +1005,16 @@ read_resources() {
     option=$3
     shift 3
     code=0
-    bounded java -Xint -cp "$file${option:+:$option}" com.example.Main "$@" >"$label.java" 2>"$label.error" || code=$?
+    bounded java -Xint -cp "$file${option:+:$option}" com.example.Main loaders "$@" >"$label.java" 2>"$label.error" || code=$?
     [ "$code" = 0 ] && [ ! -s "$label.error" ] || fail "$label: Java failed: $(cat "$label.error")"
     for level in none speed; do
         bounded "$zjar" build "$file" -o "$label-$level" --main-class com.example.Main --opt "$level" ${option:+--class-path "$option"} || fail "$label: build failed"
         check_binary "$label-$level" "$label"
-        sandboxed "$PWD/$label-$level" "$@" >"$label.stdout" 2>"$label.stderr" || fail "$label: exit $?: $(cat "$label.stderr")"
+        sandboxed "$PWD/$label-$level" loaders "$@" >"$label.stdout" 2>"$label.stderr" || fail "$label: exit $?: $(cat "$label.stderr")"
         cmp "$label.java" "$label.stdout" && [ ! -s "$label.stderr" ] || fail "$label: output differs from the JVM at --opt $level"
     done
 }
-names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt /com/example/other.txt nothing /nothing /top/ //top TEXT.TXT /META-INF/notes new/9 new/13 new/18 /only /META-INF/versions/9/top /META-INF/versions/13/com/example/text.txt /META-INF/versions/18/top null'
+names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt /com/example/other.txt com/example/text.txt com/example/other.txt nothing /nothing /top/ //top TEXT.TXT /META-INF/notes new/9 new/13 new/18 /only /META-INF/versions/9/top /META-INF/versions/13/com/example/text.txt /META-INF/versions/18/top null'
 cd "$files"
 set -f
 # shellcheck disable=SC2086
@@ -1012,7 +1025,7 @@ set -f
     read_resources late classes.jar late.jar $names
     read_resources last classes.jar multi.jar:other.jar:app.jar $names new new/ /META-INF/versions/9/ /META-INF/versions/13/com
 }
-names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
+names='text.txt sub/text.txt /com/example/text.txt com/example/text.txt /top top //top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
 # shellcheck disable=SC2086
 {
     read_resources directory classes.jar app $names '/a b%20#é'
@@ -1034,7 +1047,7 @@ stop_resource 'directory' directory-speed sub/ 'com/example/sub/'
 stop_resource 'directory' directory-none / ''
 stop_resource 'unusual name' directory-none ./text.txt 'com/example/./text.txt'
 stop_resource 'unusual name' directory-none sub/../text.txt 'com/example/sub/../text.txt'
-stop_resource 'unusual name' directory-speed //top '/top'
+stop_resource 'unusual name' directory-speed sub//text.txt 'com/example/sub//text.txt'
 stop_resource 'unusual name' directory-speed /top/ 'top/'
 stop_resource 'unusual name' stored-none /😀 '😀'
 cd "$root"

@@ -61,11 +61,11 @@ public class SimpleDateFormat extends DateFormat {
     private final NumberFormat firstNumberFormat;
 
     public SimpleDateFormat() {
-        this(Texts.pattern(java.time.format.FormatStyle.SHORT, java.time.format.FormatStyle.SHORT, Texts.LOCALE), Texts.LOCALE);
+        this(Texts.pattern(java.time.format.FormatStyle.SHORT, java.time.format.FormatStyle.SHORT, Locale.getDefault(Locale.Category.FORMAT)), Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public SimpleDateFormat(String pattern) {
-        this(pattern, Texts.LOCALE);
+        this(pattern, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public SimpleDateFormat(String pattern, Locale locale) {
@@ -73,7 +73,7 @@ public class SimpleDateFormat extends DateFormat {
     }
 
     public SimpleDateFormat(String pattern, DateFormatSymbols formatSymbols) {
-        this(pattern, Texts.LOCALE, (DateFormatSymbols) formatSymbols.clone());
+        this(pattern, Locale.getDefault(Locale.Category.FORMAT), (DateFormatSymbols) formatSymbols.clone());
     }
 
     private SimpleDateFormat(String pattern, Locale locale, DateFormatSymbols own) {

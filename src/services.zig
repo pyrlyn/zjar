@@ -174,8 +174,18 @@ pub fn userName(arena: Allocator, module: usize) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(arena, "{d}.services", .{module});
 }
 
-pub const load = "load";
-pub const load_descriptor = "(Ljava/lang/Class;)L" ++ loader ++ ";";
+/// The methods of `ServiceLoader` that ask which module calls them.
+const loads = [_][2][]const u8{
+    .{ "load", "(Ljava/lang/Class;)L" ++ loader ++ ";" },
+    .{ "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)L" ++ loader ++ ";" },
+    .{ "loadInstalled", "(Ljava/lang/Class;)L" ++ loader ++ ";" },
+};
+
+pub fn isLoad(name: []const u8, of: []const u8) bool {
+    return for (loads) |it| {
+        if (std.mem.eql(u8, name, it[0]) and std.mem.eql(u8, of, it[1])) break true;
+    } else false;
+}
 
 /// A module has to say which services it uses.
 pub fn userClass(arena: Allocator, number: usize, module: *const modules.Module) !classfile.ClassFile {
@@ -187,10 +197,15 @@ pub fn userClass(arena: Allocator, number: usize, module: *const modules.Module)
         std.mem.replaceScalar(u8, uses.items[at..], '/', '.');
     }
     try uses.append(arena, ' ');
-    return classOf(arena, try userName(arena, number), &.{.{ .flags = acc.public | acc.static, .name = load, .descriptor = load_descriptor, .body = .{ .code = try arena.dupe(Op, &.{
-        aload_0,                                                                                         .{ .string = module.name }, .{ .string = uses.items },
-        call(loader, load, "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)L" ++ loader ++ ";"), areturn,
-    }) } }});
+    var methods: [loads.len]library.Method = undefined;
+    for (&methods, loads) |*method, it| {
+        var ops: std.ArrayList(Op) = .empty;
+        try ops.appendSlice(arena, &.{ aload_0, .{ .string = module.name }, .{ .string = uses.items }, call(loader, "check", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V"), aload_0 });
+        if (std.mem.indexOf(u8, it[1], "ClassLoader") != null) try ops.append(arena, aload_1);
+        try ops.appendSlice(arena, &.{ call(loader, it[0], it[1]), areturn });
+        method.* = .{ .flags = acc.public | acc.static, .name = it[0], .descriptor = it[1], .body = .{ .code = ops.items } };
+    }
+    return classOf(arena, try userName(arena, number), &methods);
 }
 
 fn classOf(arena: Allocator, name: []const u8, methods: []const library.Method) !classfile.ClassFile {
@@ -239,6 +254,7 @@ const iconst_1: Op = .{ .byte = 0x04 };
 const iload_1: Op = .{ .byte = 0x1b };
 const iload_2: Op = .{ .byte = 0x1c };
 const aload_0: Op = .{ .byte = 0x2a };
+const aload_1: Op = .{ .byte = 0x2b };
 const dup: Op = .{ .byte = 0x59 };
 const iadd: Op = .{ .byte = 0x60 };
 const areturn: Op = .{ .byte = 0xb0 };

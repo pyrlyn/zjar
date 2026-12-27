@@ -6,7 +6,7 @@ import java.util.Currency;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import sun.util.resources.Texts;
+import sun.util.resources.Numbers;
 
 public abstract class NumberFormat extends Format {
     private static final long serialVersionUID = -2308460125733713944L;
@@ -95,15 +95,15 @@ public abstract class NumberFormat extends Format {
     }
 
     public static final NumberFormat getInstance() {
-        return getInstance(Texts.LOCALE);
+        return getInstance(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static NumberFormat getInstance(Locale inLocale) {
-        return of("#,##0.###", inLocale);
+        return of(Numbers.of(inLocale).number, inLocale);
     }
 
     public static final NumberFormat getNumberInstance() {
-        return getInstance(Texts.LOCALE);
+        return getInstance(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static NumberFormat getNumberInstance(Locale inLocale) {
@@ -111,33 +111,40 @@ public abstract class NumberFormat extends Format {
     }
 
     public static final NumberFormat getIntegerInstance() {
-        return getIntegerInstance(Texts.LOCALE);
+        return getIntegerInstance(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static NumberFormat getIntegerInstance(Locale inLocale) {
-        NumberFormat result = of("#,##0", inLocale);
+        String pattern = Numbers.of(inLocale).number;
+        NumberFormat result = of(pattern.substring(0, pattern.indexOf('.')), inLocale);
         result.setParseIntegerOnly(true);
         return result;
     }
 
     public static final NumberFormat getCurrencyInstance() {
-        return getCurrencyInstance(Texts.LOCALE);
+        return getCurrencyInstance(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static NumberFormat getCurrencyInstance(Locale inLocale) {
-        return of(inLocale.getLanguage().isEmpty() ? "\u00a4\u00a0#,##0.00" : "\u00a4#,##0.00", inLocale);
+        NumberFormat result = of(Numbers.of(inLocale).money, inLocale);
+        int digits = result.getCurrency().getDefaultFractionDigits();
+        if (digits >= 0) {
+            result.setMinimumFractionDigits(digits);
+            result.setMaximumFractionDigits(digits);
+        }
+        return result;
     }
 
     public static final NumberFormat getPercentInstance() {
-        return getPercentInstance(Texts.LOCALE);
+        return getPercentInstance(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public static NumberFormat getPercentInstance(Locale inLocale) {
-        return of("#,##0%", inLocale);
+        return of(Numbers.of(inLocale).percent, inLocale);
     }
 
     public static Locale[] getAvailableLocales() {
-        return new Locale[] {Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US};
+        return Locale.getAvailableLocales();
     }
 
     public int hashCode() {

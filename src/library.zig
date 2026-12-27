@@ -243,6 +243,9 @@ const class_methods = methods: {
             aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = module_shift },
             iushr,              streams.open_resource,                                                                 areturn,
         } } },
+        .{ .name = "getClassLoader", .descriptor = "()Ljava/lang/ClassLoader;", .body = .{ .code = &.{
+            aload_0, field(0xb4, hidden("flags", "I")), bipush, .{ .byte = module_shift }, iushr, staticOf("java/lang/ClassLoader", "of", "(I)Ljava/lang/ClassLoader;"), areturn,
+        } } },
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
@@ -341,10 +344,10 @@ const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(
     },
 };
 
-/// Every locale that library.zig has gives the same cases.
+/// library/java/util/CaseRules.java has the languages with other cases.
 fn inLocale(comptime name: []const u8) Method {
     return .{ .name = name, .descriptor = "(Ljava/util/Locale;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_1, branch(ifnonnull, 0) } ++ new("java/lang/NullPointerException", "()V", &.{}) ++
-        [_]Op{ athrow, target(0), aload_0, call(name, "()Ljava/lang/String;"), areturn } } };
+        [_]Op{ athrow, target(0), aload_0, aload_1, .{ .call = .{ .opcode = 0xb8, .class = "java/util/CaseRules", .name = name, .descriptor = "(Ljava/lang/String;Ljava/util/Locale;)Ljava/lang/String;" } }, areturn } } };
 }
 
 const length: Op = static("-length", "(Ljava/lang/String;)I");
@@ -858,6 +861,7 @@ const open_file = "sun/nio/ch/OpenFile";
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
     .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },
@@ -1721,46 +1725,6 @@ fn ofCharacter(comptime name: []const u8, comptime result: []const u8, comptime 
     };
 }
 
-const locale = "java/util/Locale";
-const language = hidden("-language", "Ljava/lang/String;");
-const country = hidden("-country", "Ljava/lang/String;");
-
-fn localeNamed(name: []const u8) classfile.Field {
-    return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "L" ++ locale ++ ";", .attributes = &.{} };
-}
-
-fn makeLocale(comptime name: []const u8, comptime of_language: []const u8, comptime of_country: []const u8) []const Op {
-    return new(locale, "(Ljava/lang/String;Ljava/lang/String;)V", &.{ .{ .string = of_language }, .{ .string = of_country } }) ++ [_]Op{field(0xb3, localeNamed(name))};
-}
-
-/// Only locales whose letters have the same cases as in no language at all.
-const locale_methods = [_]Method{
-    .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = makeLocale("ROOT", "", "") ++ makeLocale("ENGLISH", "en", "") ++
-        makeLocale("US", "en", "US") ++ makeLocale("UK", "en", "GB") ++ [_]Op{@"return"} } },
-    .{ .flags = acc.private, .name = "<init>", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)V", .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, language), aload_0, aload_2, field(0xb5, country), @"return" } } },
-    .{ .name = "clone", .descriptor = "()Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, .{ .call = .{ .opcode = 0xb7, .class = object, .name = "clone", .descriptor = "()Ljava/lang/Object;" } }, areturn } } },
-    .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{
-        aload_1,                                     is(locale),            branch(ifeq, 0),
-        aload_0,                                     field(0xb4, language), aload_1,
-        as(locale),                                  field(0xb4, language), ofString("equals", "(Ljava/lang/Object;)Z"),
-        branch(ifeq, 0),                             aload_0,               field(0xb4, country),
-        aload_1,                                     as(locale),            field(0xb4, country),
-        ofString("equals", "(Ljava/lang/Object;)Z"), ireturn,               target(0),
-        iconst_0,                                    ireturn,
-    } } },
-    .{ .name = "getLanguage", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, language), areturn } } },
-    .{ .name = "getCountry", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, country), areturn } } },
-    .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{
-        aload_0,                                                      field(0xb4, country), ofString("isEmpty", "()Z"), branch(ifeq, 0),    aload_0,                                                      field(0xb4, language), areturn,
-        target(0),                                                    aload_0,              field(0xb4, language),      .{ .string = "_" }, ofString("concat", "(Ljava/lang/String;)Ljava/lang/String;"), aload_0,               field(0xb4, country),
-        ofString("concat", "(Ljava/lang/String;)Ljava/lang/String;"), areturn,
-    } } },
-    // Of the language, the script, the country and the variant. The second and
-    // the last are empty.
-    .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, language), ofString("hashCode", "()I") } ++ sipush(961) ++
-        [_]Op{ imul, aload_0, field(0xb4, country), ofString("hashCode", "()I"), iadd } ++ sipush(31) ++ [_]Op{ imul, ireturn }) } },
-};
-
 fn ofString(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb6, .class = string, .name = name, .descriptor = descriptor } };
 }
@@ -2061,7 +2025,6 @@ const entries = [_]Entry{
     .{ .name = math_class, .methods = mathMethods(false), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/StrictMath", .methods = mathMethods(true), .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/util/Objects", .methods = objects_methods, .flags = acc.public | acc.super | acc.final },
-    .{ .name = locale, .fields = &.{ localeNamed("ROOT"), localeNamed("ENGLISH"), localeNamed("US"), localeNamed("UK"), language, country }, .methods = &locale_methods, .interfaces = &of_arrays, .flags = acc.public | acc.super | acc.final },
     .{ .name = of_arrays[0], .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = serializable, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/AutoCloseable", .methods = &.{close}, .flags = acc.public | acc.interface | acc.abstract },

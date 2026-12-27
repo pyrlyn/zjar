@@ -500,7 +500,7 @@ public final class DateTimeFormatterBuilder {
     }
 
     public DateTimeFormatter toFormatter() {
-        return toFormatter(Texts.LOCALE);
+        return toFormatter(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public DateTimeFormatter toFormatter(Locale locale) {
@@ -508,7 +508,7 @@ public final class DateTimeFormatterBuilder {
     }
 
     DateTimeFormatter toFormatter(ResolverStyle resolverStyle, Chronology chrono) {
-        return toFormatter(Texts.LOCALE, resolverStyle, chrono);
+        return toFormatter(Locale.getDefault(Locale.Category.FORMAT), resolverStyle, chrono);
     }
 
     private DateTimeFormatter toFormatter(Locale locale, ResolverStyle resolverStyle, Chronology chrono) {

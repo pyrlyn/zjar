@@ -58,5 +58,23 @@ public class Main {
         load(String.class);
         load(null);
         System.out.println(Other.all());
+        ClassLoader app = Main.class.getClassLoader();
+        for (ClassLoader loader : new ClassLoader[] {app, null, new ClassLoader() {}, app.getParent(), new ClassLoader(null) {}}) {
+            show("with a loader", ServiceLoader.load(Service.class, loader), Service::name);
+            try {
+                System.out.println(ServiceLoader.load(Other.class, loader));
+            } catch (ServiceConfigurationError e) {
+                System.out.println(text(e).strip());
+            }
+        }
+        show("installed", ServiceLoader.loadInstalled(Service.class), Service::name);
+        try {
+            System.out.println(ServiceLoader.loadInstalled(Other.class));
+        } catch (ServiceConfigurationError e) {
+            System.out.println(text(e).strip());
+        }
+        Thread.currentThread().setContextClassLoader(app.getParent());
+        show("without the program", ServiceLoader.load(Service.class), Service::name);
+        System.out.println(Other.all());
     }
 }

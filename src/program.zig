@@ -1399,8 +1399,8 @@ fn namedClass(world: *const Classes, user: Job, name: []const u8) !?Target {
 /// `ServiceLoader`.
 fn usesServices(world: *const Classes, user: Job, call: *const bytecode.Call) !?[]const u8 {
     const g = world.graph orelse return null;
-    if (!std.mem.eql(u8, call.class_name, services.loader) or !std.mem.eql(u8, call.method_name, services.load) or
-        !std.mem.eql(u8, call.descriptor, services.load_descriptor) or comesWithZjar(world, user.class_index)) return null;
+    if (!std.mem.eql(u8, call.class_name, services.loader) or !services.isLoad(call.method_name, call.descriptor) or
+        comesWithZjar(world, user.class_index)) return null;
     const module = world.moduleOf(user.class_index) orelse return null;
     return if (g.modules[module].automatic) null else try services.userName(world.arena, module);
 }

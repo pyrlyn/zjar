@@ -27,12 +27,17 @@ public class DateFormatSymbols implements Serializable, Cloneable {
     final Locale locale;
 
     public DateFormatSymbols() {
-        this(Texts.LOCALE);
+        this(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public DateFormatSymbols(Locale locale) {
         if (locale == null) throw new NullPointerException();
         this.locale = locale;
+    }
+
+    /** The words are there when something asks for one, so formats of numbers alone need none. */
+    private void fill() {
+        if (eras != null) return;
         eras = Texts.eras(TextStyle.SHORT, locale).clone();
         months = Arrays.copyOf(Texts.of(ChronoField.MONTH_OF_YEAR, TextStyle.FULL, locale), 13);
         shortMonths = Arrays.copyOf(Texts.of(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT, locale), 13);
@@ -52,7 +57,7 @@ public class DateFormatSymbols implements Serializable, Cloneable {
     }
 
     public static Locale[] getAvailableLocales() {
-        return new Locale[] {Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US};
+        return Locale.getAvailableLocales();
     }
 
     public static final DateFormatSymbols getInstance() {
@@ -68,50 +73,62 @@ public class DateFormatSymbols implements Serializable, Cloneable {
     }
 
     public String[] getEras() {
+        fill();
         return copy(eras);
     }
 
     public void setEras(String[] newEras) {
+        fill();
         eras = Arrays.copyOf(newEras, newEras.length);
     }
 
     public String[] getMonths() {
+        fill();
         return copy(months);
     }
 
     public void setMonths(String[] newMonths) {
+        fill();
         months = Arrays.copyOf(newMonths, newMonths.length);
     }
 
     public String[] getShortMonths() {
+        fill();
         return copy(shortMonths);
     }
 
     public void setShortMonths(String[] newShortMonths) {
+        fill();
         shortMonths = Arrays.copyOf(newShortMonths, newShortMonths.length);
     }
 
     public String[] getWeekdays() {
+        fill();
         return copy(weekdays);
     }
 
     public void setWeekdays(String[] newWeekdays) {
+        fill();
         weekdays = Arrays.copyOf(newWeekdays, newWeekdays.length);
     }
 
     public String[] getShortWeekdays() {
+        fill();
         return copy(shortWeekdays);
     }
 
     public void setShortWeekdays(String[] newShortWeekdays) {
+        fill();
         shortWeekdays = Arrays.copyOf(newShortWeekdays, newShortWeekdays.length);
     }
 
     public String[] getAmPmStrings() {
+        fill();
         return copy(ampms);
     }
 
     public void setAmPmStrings(String[] newAmpms) {
+        fill();
         ampms = Arrays.copyOf(newAmpms, newAmpms.length);
     }
 
@@ -158,6 +175,7 @@ public class DateFormatSymbols implements Serializable, Cloneable {
     }
 
     public int hashCode() {
+        fill();
         int hash = 5;
         for (String[] strings : new String[][] {eras, months, shortMonths, weekdays, shortWeekdays, ampms}) hash = 11 * hash + Arrays.hashCode(strings);
         hash = 11 * hash + Arrays.deepHashCode(zones());
@@ -168,6 +186,9 @@ public class DateFormatSymbols implements Serializable, Cloneable {
         if (this == obj) return true;
         if (obj == null || getClass() != obj.getClass()) return false;
         DateFormatSymbols other = (DateFormatSymbols) obj;
+        if (eras == null && other.eras == null && zoneStrings == null && other.zoneStrings == null && locale.equals(other.locale)) return Objects.equals(localPatternChars, other.localPatternChars);
+        fill();
+        other.fill();
         return Arrays.equals(eras, other.eras) && Arrays.equals(months, other.months) && Arrays.equals(shortMonths, other.shortMonths)
             && Arrays.equals(weekdays, other.weekdays) && Arrays.equals(shortWeekdays, other.shortWeekdays) && Arrays.equals(ampms, other.ampms)
             && (zoneStrings == null && other.zoneStrings == null && locale.equals(other.locale) || Arrays.deepEquals(zones(), other.zones()))

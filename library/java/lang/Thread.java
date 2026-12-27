@@ -54,6 +54,7 @@ public class Thread implements Runnable {
     /** For `LockSupport`. */
     private boolean permit;
     private Object blocker;
+    private ClassLoader contextClassLoader;
     /** Its `struct thread`, or 0 if it does not run. */
     private long place;
 
@@ -64,6 +65,7 @@ public class Thread implements Runnable {
         number = 1;
         stack = 0;
         priority = NORM_PRIORITY;
+        contextClassLoader = ClassLoader.getSystemClassLoader();
         status = begun;
         place = adopt(this, name);
     }
@@ -110,12 +112,21 @@ public class Thread implements Runnable {
         stack = stackSize;
         daemon = parent.daemon;
         priority = Math.min(parent.priority, group.getMaxPriority());
+        contextClassLoader = parent.contextClassLoader;
         if (inheritThreadLocals && parent.inherited != null) inherited = InheritableThreadLocal.handOn(parent.inherited);
         number = ++last;
     }
 
     private static String nextName() {
         return "Thread-" + unnamed++;
+    }
+
+    public ClassLoader getContextClassLoader() {
+        return contextClassLoader;
+    }
+
+    public void setContextClassLoader(ClassLoader cl) {
+        contextClassLoader = cl;
     }
 
     public static Thread currentThread() {

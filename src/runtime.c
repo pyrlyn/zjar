@@ -4027,7 +4027,9 @@ const struct resource *zjar_find_resource(const struct array *name, int32_t modu
     if (found != NULL && found->kind == in_module_directory) no_resource(name, "file of a module in a directory");
     // A program with files from a directory has the empty name of the directory
     // itself.
-    if (found == NULL && resource_of(module, text, 0) != NULL) {
+    // Java does not leave it, so it has nothing with a slash in front.
+    int outside = module == no_module && size > 0 && text[0] == '/';
+    if (found == NULL && !outside && resource_of(module, text, 0) != NULL) {
         size_t begin = 0;
         for (size_t end = 0; end <= size; end++) {
             if (end < size && text[end] != '/') continue;
@@ -4382,6 +4384,15 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     }
     int32_t flag = c == 'o' || c == 'x' ? first_flag(part, "( +") : 0;
     return flag != 0 ? wrong(like, mismatch, c, part, flag) : NULL;
+}
+
+// Java goes on here. This would give something else.
+__attribute__((noreturn)) void zjar_not_supported(const struct array *what) {
+    fflush(stdout);
+    fputs("zjar: not supported: ", stderr);
+    write_units(stderr, units_of(what), (size_t)what->length);
+    fputc('\n', stderr);
+    exit(70);
 }
 
 // In place of the text of a date, if no text of the program is a format for one.

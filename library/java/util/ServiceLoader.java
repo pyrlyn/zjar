@@ -60,14 +60,16 @@ public final class ServiceLoader<S> implements Iterable<S> {
         private Provider<S> found;
         private ServiceConfigurationError wrong;
 
-        Search(Class<S> service) {
+        Search(Class<S> service, boolean finds) {
             this.service = service;
+            number = finds ? 0 : -1;
         }
 
         /** Also true for a provider that is wrong. */
         @SuppressWarnings("unchecked")
         boolean hasNext() {
             if (found != null || wrong != null) return true;
+            if (number < 0) return false;
             try {
                 Object type = ServiceTable.find(service, number, ServiceTable.TYPE);
                 if (type == null) return false;
@@ -91,6 +93,8 @@ public final class ServiceLoader<S> implements Iterable<S> {
     }
 
     private final Class<S> service;
+    /** Whether the loader finds the classes of the program. */
+    private final boolean finds;
     private final ArrayList<S> objects = new ArrayList<>();
     private Search<S> objectSearch;
     private final ArrayList<Provider<S>> providers = new ArrayList<>();
@@ -98,19 +102,29 @@ public final class ServiceLoader<S> implements Iterable<S> {
     private boolean hasAllProviders;
     private int reloads;
 
-    private ServiceLoader(Class<S> service) {
+    private ServiceLoader(Class<S> service, ClassLoader loader) {
         this.service = Objects.requireNonNull(service);
+        ClassLoader app = ClassLoader.getSystemClassLoader();
+        while (loader != null && loader != app) loader = loader.getParent();
+        finds = loader != null;
         reload();
     }
 
     public static <S> ServiceLoader<S> load(Class<S> service) {
-        return new ServiceLoader<>(service);
+        return load(service, Thread.currentThread().getContextClassLoader());
     }
 
-    /** What a module calls, with its name and the services that it uses, each between spaces. */
-    private static <S> ServiceLoader<S> load(Class<S> service, String module, String uses) {
+    public static <S> ServiceLoader<S> load(Class<S> service, ClassLoader loader) {
+        return new ServiceLoader<>(service, loader == null ? ClassLoader.getSystemClassLoader() : loader);
+    }
+
+    public static <S> ServiceLoader<S> loadInstalled(Class<S> service) {
+        return new ServiceLoader<>(service, ClassLoader.getPlatformClassLoader());
+    }
+
+    /** What a module calls first, with its name and the services that it uses, each between spaces. */
+    private static void check(Class<?> service, String module, String uses) {
         if (!uses.contains(" " + Objects.requireNonNull(service).getName() + " ")) throw failure(service, "module " + module + " does not declare `uses`");
-        return new ServiceLoader<>(service);
     }
 
     private static ServiceConfigurationError failure(Class<?> service, String text) {
@@ -187,9 +201,9 @@ public final class ServiceLoader<S> implements Iterable<S> {
 
     public void reload() {
         objects.clear();
-        objectSearch = new Search<>(service);
+        objectSearch = new Search<>(service, finds);
         providers.clear();
-        providerSearch = new Search<>(service);
+        providerSearch = new Search<>(service, finds);
         hasAllProviders = false;
         reloads++;
     }

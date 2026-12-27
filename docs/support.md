@@ -136,11 +136,17 @@ Where Java finds something that zjar does not have, the program stops with exit 
 - names that end in `.class`, since Java also finds the class files of its own library
 - a directory on the class path or in one, for which Java gives the list of its files
 - a file of a module that is a directory, and any file for a class outside of the [modules](#modules)
-- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
+- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`. For a name that still starts with `/`, such as `//top`, the result is null as in Java
 
 With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
 
-`getResource`, `getClassLoader` and everything in `ClassLoader` are refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+`ClassLoader.getResourceAsStream` and `getSystemResourceAsStream` find the same files. Their names count from the root and do not start with `/`. `getResource` and all that has a `URL` is refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+
+### Class loaders
+
+A program has all its classes from the start, so a class loader only finds resources and [services](#services). There are the two loaders of Java, `app` for the classes of the program and `platform`, which has nothing here. `Class.getClassLoader`, `ClassLoader.getSystemClassLoader`, `getPlatformClassLoader`, `getParent`, `getName`, and `getContextClassLoader` and `setContextClassLoader` of `Thread` give them as Java 17 does. The class loader of a class that comes with Java is null. Java gives `platform` for the few that are not in `java.base`, such as those of `java.sql`, which zjar does not have.
+
+A program can have subclasses of `ClassLoader`. They ask their parents, and may replace `getResourceAsStream`. What finds, makes or prepares classes, `loadClass`, `findClass`, `defineClass` and `Class.forName`, is refused (`UnsupportedInvoke`), as are the packages, assertions and modules of a loader. `getResourceAsStream` of a program with [modules](#modules) stops the program, since Java looks into all of them. The tests are the library fixture `class-loaders`, `fixtures/resources` and `fixtures/services`, and the refusal `load-class`.
 
 ## Instructions
 
@@ -586,10 +592,10 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
-- `getResourceAsStream` reads [resources](#resources).
+- `getResourceAsStream` reads [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `getClassLoader`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `newInstance` and the ones that find methods, fields, constructors or annotations.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
@@ -621,9 +627,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 `String` has `toUpperCase`, `toLowerCase`, `equalsIgnoreCase`, `compareToIgnoreCase` and `regionMatches` with `ignoreCase`. One character can become up to three, as `ß` becomes `SS`. A `Σ` at the end of a word becomes `ς`, where zjar finds the end of the word as Java 17 does.
 
-One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
-
-`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString`, `equals`, `hashCode` and `clone`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
+In Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase(new Locale("tr"))` is `İ`. Without a `Locale` the methods give the cases of all other languages ([locales](#locales)).
 
 `getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
@@ -637,7 +641,30 @@ A character above U+FFFF is a pair of two `char`s in a string.
 
 `Character.codePointCount` and `Character.offsetByCodePoints` read a `CharSequence` of the program once from its start to its end, or the asked part, where Java reads only the characters it needs, some of them twice. The test is [`strings/code-points`](../fixtures/strings/code-points/src/com/example/Main.java).
 
-The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
+The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java) and [`library/locale-cases`](../fixtures/library/locale-cases/src/com/example/Main.java), and the refusal `character-name` in [fixtures/negative](../fixtures/negative/).
+
+### Locales
+
+`java/util/Locale` has all its methods of Java 17: constructors, tags of BCP 47 (RFC 5646), `Builder`, extensions, ISO codes, defaults and names. A program always begins with `Locale.US` as its default, whatever the language of the system, and `Locale.setDefault` changes it.
+
+The program has a table of what the pinned Java (CLDR 39) knows about locales (`scripts/LocaleTable.java`). What it needs of other languages is only in part there:
+
+| What | For which locales |
+|---|---|
+| Numbers, percents, money and the symbols of currencies, in `java.text`, `Formatter`, `Scanner` and `DecimalStyle` | All 1017 of Java, and unknown ones as in Java |
+| The first day of the week, the currency of a country, small and big letters | All |
+| Words: names of months, days, eras, zones, languages, countries and currencies, and the styles of dates | `Locale.ROOT`, `ENGLISH`, `US` and `UK` |
+
+A program that asks for anything else stops with the exit code 70 and a line such as `zjar: not supported: words in the locale de_DE`. It never gets the words of another language. The same happens for:
+
+- The Unicode extensions `ca`, `cf`, `cu`, `fw`, `hc`, `nu`, `rg` and `tz` where they would change the result, as `ar-u-nu-latn`, and the name of a locale with Unicode extensions.
+- A default locale in Turkish, Azerbaijani or Lithuanian, because `toUpperCase()` does not look at it.
+- In these languages, a dot above (U+0307) that follows other marks, and marks on the Lithuanian `I`, `J` and `Į`.
+- Zeros in front of a number with groups in `en_US_POSIX`, which has no groups.
+
+The message of a `NullPointerException` for a `null` argument can be another one, and `getAvailableLocales` has another order.
+
+The tests are the library fixtures `locales`, `locale-names`, `locale-numbers` with every locale of Java, `locale-cases` and `locale-stops`.
 
 ### Math and Objects
 
@@ -693,7 +720,7 @@ The time zones and their names are in the program, as the pinned Java has them (
 
 These things differ from Java:
 
-- A formatter or calendar without a locale is in American English (`Locale.US`), so weeks begin on Sunday, whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- A formatter or calendar without a locale is in American English (`Locale.US`) until the program sets another default, so weeks begin on Sunday, whatever the language of the system. The words of other languages are [not there](#locales).
 - `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
 - The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
 - The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
@@ -730,7 +757,7 @@ These classes have their methods of Java 17, with the same texts, the same resul
 
 These things differ from Java:
 
-- A format without a locale is in American English, and `getAvailableLocales` has only the locales of zjar.
+- A format without a locale is in American English until the program sets another default. Numbers are right in all [locales](#locales), and words are there only in English.
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
@@ -740,7 +767,7 @@ The tests are the library fixtures `text-decimals`, `text-dates` and `text-attri
 
 ### Services
 
-`java/util/ServiceLoader` finds the providers that Java finds: first those that the [modules](#modules) of the program provide, then those in the files `META-INF/services/<service>` of the [class path](#class-path), in its order. It has `load(Class)`, `iterator`, `stream` with `Provider`, `findFirst`, `forEach` and `reload`. As in Java, it makes a provider when the program asks for it, keeps those of `iterator`, and goes on after a wrong one.
+`java/util/ServiceLoader` finds the providers that Java finds: first those that the [modules](#modules) of the program provide, then those in the files `META-INF/services/<service>` of the [class path](#class-path), in its order. It has `load(Class)`, `load(Class, ClassLoader)`, `loadInstalled`, `iterator`, `stream` with `Provider`, `findFirst`, `forEach` and `reload`. As in Java, it makes a provider when the program asks for it, keeps those of `iterator`, and goes on after a wrong one.
 
 A program loads no classes while it runs, so zjar reads the files and the descriptors when it builds one. If the program names `ServiceLoader`, the providers of each service whose class it has become part of it, with what they call. `src/services.zig` writes the class that makes them.
 
@@ -753,7 +780,7 @@ These things differ from Java:
 - A file that names a class of the JDK which zjar does not have is refused (`UnsupportedProvider`).
 - `load` does not check that the calling class can see the class of the service.
 
-`load` with a `ClassLoader` or a `ModuleLayer` and `loadInstalled` are refused.
+With the loader `platform`, or one that does not have `app` above it, no provider is found, and so with `loadInstalled`. As in Java, `load(Class)` takes the loader of the thread. `load` with a `ModuleLayer` is refused.
 
 The tests are the library fixture `services`, the modules of `fixtures/services` with sixteen wrong providers, which also run from the class path, and the refusals `service-file` and `service-platform`.
 
@@ -1014,7 +1041,7 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames`, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
 
 The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop` and `field-updater`.
 
@@ -1248,7 +1275,7 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 These things differ from Java:
 
-- A scanner begins with [`Locale.US`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
+- A scanner begins with the default [locale](#locales), which is `Locale.US` and not the one of the system.
 - After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
 - Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
 
@@ -1275,7 +1302,7 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java. A [`BigInteger` or `BigDecimal`](#big-numbers) has all its digits; `%x` and `%o` show a negative `BigInteger` with a sign.
 
 - A program has the code for `%t` and `%T` only if a text in its classes has such a conversion, or a `%` that ends the text or is followed by an inserted value. Otherwise a date in a format that the program makes or reads when it runs stops it with exit status 70 and a message on stderr, ``zjar: a format has %tY, but no text in the classes of the program has `%t` ``. This code has the zones and their names and adds 1.7 MB to the executable.
-- A format without a locale is made for [`Locale.US`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- A format without a locale is made for the default [locale](#locales), which is `Locale.US` and not the one of the system.
 
 The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, `format-dates` for `%t`, `format-argument` for a format from the command line, and `formatter` for the calls.
 

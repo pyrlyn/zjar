@@ -89,7 +89,7 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
     private int minimalDaysInFirstWeek;
 
     protected Calendar() {
-        this(TimeZone.getDefault(), Texts.LOCALE);
+        this(TimeZone.getDefault(), Locale.getDefault(Locale.Category.FORMAT));
     }
 
     protected Calendar(TimeZone zone, Locale aLocale) {
@@ -116,7 +116,7 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
     }
 
     public static synchronized Locale[] getAvailableLocales() {
-        return new Locale[] {Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US};
+        return Locale.getAvailableLocales();
     }
 
     public static Set<String> getAvailableCalendarTypes() {
@@ -638,7 +638,7 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
         }
 
         public Calendar build() {
-            GregorianCalendar calendar = new GregorianCalendar(zone == null ? TimeZone.getDefault() : zone, locale == null ? Texts.LOCALE : locale, false);
+            GregorianCalendar calendar = new GregorianCalendar(zone == null ? TimeZone.getDefault() : zone, locale == null ? Locale.getDefault(Locale.Category.FORMAT) : locale, false);
             boolean iso = "iso8601".equals(type);
             if (iso) calendar.setGregorianChange(new Date(Long.MIN_VALUE));
             calendar.setLenient(lenient);

@@ -120,12 +120,14 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `java.time` with `chrono`, `format`, `temporal` and `zone` | tested | [[support#Dates and times]]. Only the ISO calendar, and texts in English |
 | `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
-| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Texts in English |
+| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Numbers in all locales, words in English |
+| `java/util/Locale` | tested | [[support#Locales]]. A program that asks for words that are not English stops |
 | `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
-| `ServiceLoader` | tested | [[support#Services]]. No class loaders and module layers |
+| `ServiceLoader` | tested | [[support#Services]]. No module layers |
+| `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
 | `URI`, `URLEncoder`, `URLDecoder` | tested | [[support#Addresses]] |
 | `java.util.jar`, `ResourceBundle`, the rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
@@ -148,7 +150,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
-| `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
+| `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. Numbers in all locales, the words of dates in English |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]] |
@@ -164,7 +166,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
 | `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
-| Resources: `Class.getResourceAsStream` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource`, no `ClassLoader` |
+| Resources: `getResourceAsStream` of `Class` and `ClassLoader` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource` |
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
