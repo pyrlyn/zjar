@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java/util/Date` and times in formats |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java.text` |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -530,7 +530,7 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `clone` makes an object of the same class whose fields have the same values, without a constructor. An object whose class does not implement `Cloneable` throws a `CloneNotSupportedException` with the name of the class. A constant of an [enum](#enums) and a [thread](#threads) throw one without a message, also when they are `Cloneable`. A [weak field](#ownership-file) is weak in the copy too. The compiler takes a copy for the object itself when it looks for [cycles](#objects), so an object with a field that can get its copy needs an answer.
 
-The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java), for `clone` [`objects/clone`](../fixtures/objects/clone/src/com/example/Main.java), [`collections/clone`](../fixtures/collections/clone/src/com/example/Main.java) and [`ownership/clone-weak`](../fixtures/ownership/clone-weak/src/com/example/Main.java), and the refusal `clone-cycle`.
+The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java), for `clone` [`objects/clone`](../fixtures/objects/clone/src/com/example/Main.java), [`collections/clone`](../fixtures/collections/clone/src/com/example/Main.java) and [`objects/clone-weak`](../fixtures/objects/clone-weak/src/com/example/Main.java), and the refusal `clone-cycle`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
@@ -691,7 +691,7 @@ The time zones and their names are in the program, as the pinned Java has them (
 
 These things differ from Java:
 
-- A formatter without a locale is in English (`Locale.ENGLISH`), whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- A formatter or calendar without a locale is in American English (`Locale.US`), so weeks begin on Sunday, whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
 - `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
 - The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
 - The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
@@ -700,9 +700,21 @@ These are refused:
 
 - The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception for an unknown calendar for their names, too.
 - `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
-- `java/util/Date`, `Calendar` and `TimeZone`, and [formats](#formats) with `%t`.
 
 JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusals `time-calendar` and `time-format`.
+
+#### Date and Calendar
+
+`java/util/Date`, `Calendar` with its builder, `GregorianCalendar`, `TimeZone` and `SimpleTimeZone` have their methods of Java 17, with the same fields, texts and rules for lenient and strict calendars and for the change from the Julian calendar. A class of the program can extend them. The zones and their names are those of `java.time`. `Timer` and `Condition.awaitUntil` take a `Date`, and [formats](#formats) have `%t`.
+
+These things differ from Java:
+
+- `Calendar.getAvailableCalendarTypes` has only `gregory`. The Japanese and the Buddhist calendar are not there.
+- `hashCode` of a `TimeZone` whose rules change gives another number.
+- Dates at the ends of the range of `long`, a calendar whose change from the Julian calendar lies there or before the year 200, and a month that was set and then cleared together with only some of the other fields can give other results.
+- The message of a `NullPointerException` for a `null` zone, locale or name can be another one.
+
+The tests are the library fixtures `dates`, `calendars`, `calendar-changes` with random changes, `time-zone-names`, `time-zone-rules`, `simple-time-zones` and `format-dates`.
 
 ### Collections
 
@@ -915,9 +927,9 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date`.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
 
-The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop`, `field-updater` and `timer-date`.
+The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop` and `field-updater`.
 
 ### Strings
 
@@ -1149,7 +1161,7 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 These things differ from Java:
 
-- A scanner begins with [`Locale.ROOT`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
+- A scanner begins with [`Locale.US`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
 - After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
 - Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
 
@@ -1171,14 +1183,14 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 
 #### Formats
 
-`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion but those for dates. So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
+`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion, with those for [dates and times](#dates-and-times). So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
 
 Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java. A [`BigInteger` or `BigDecimal`](#big-numbers) has all its digits; `%x` and `%o` show a negative `BigInteger` with a sign.
 
-- `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
-- A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- A program has the code for `%t` and `%T` only if a text in its classes has such a conversion, or a `%` that ends the text or is followed by an inserted value. Otherwise a date in a format that the program makes or reads when it runs stops it with exit status 70 and a message on stderr, ``zjar: a format has %tY, but no text in the classes of the program has `%t` ``. This code has the zones and their names and adds 1.7 MB to the executable.
+- A format without a locale is made for [`Locale.US`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
 
-The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls.
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, `format-dates` for `%t`, `format-argument` for a format from the command line, and `formatter` for the calls.
 
 ### Exceptions
 

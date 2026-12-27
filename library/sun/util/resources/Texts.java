@@ -1,6 +1,8 @@
-package java.time.format;
+package sun.util.resources;
 
 import java.time.ZoneId;
+import java.time.format.FormatStyle;
+import java.time.format.TextStyle;
 import java.time.temporal.ChronoField;
 import java.time.temporal.IsoFields;
 import java.time.temporal.TemporalField;
@@ -11,9 +13,9 @@ import java.util.Map;
 import java.util.Set;
 
 /** The words of the locales that there are. */
-final class Texts {
+public final class Texts {
     /** Java takes the locale of the system, and this one when that has none. */
-    static final Locale LOCALE = Locale.ENGLISH;
+    public static final Locale LOCALE = Locale.US;
 
     private static final String[] DAYS = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
     private static final String[] DAYS_SHORT = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
@@ -45,7 +47,7 @@ final class Texts {
     }
 
     /** From the lowest value of the field, or null if the field has no words. */
-    static String[] of(TemporalField field, TextStyle style, Locale locale) {
+    public static String[] of(TemporalField field, TextStyle style, Locale locale) {
         boolean root = root(locale);
         boolean full = style.asNormal() == TextStyle.FULL;
         boolean narrow = style.asNormal() == TextStyle.NARROW;
@@ -64,7 +66,12 @@ final class Texts {
         return null;
     }
 
-    static String pattern(FormatStyle dateStyle, FormatStyle timeStyle, Locale locale) {
+    /** Calendars also have them alone, and shorter ones. */
+    public static String[] eras(TextStyle style, Locale locale) {
+        return root(locale) ? ERAS_ROOT : style == TextStyle.FULL ? ERAS : style == TextStyle.SHORT ? ERAS_SHORT : ERAS_NARROW;
+    }
+
+    public static String pattern(FormatStyle dateStyle, FormatStyle timeStyle, Locale locale) {
         String time = timeStyle == null ? "" : time(timeStyle, root(locale) || uk(locale));
         if (dateStyle == null) return time;
         String date = root(locale) ? dateRoot(dateStyle) : uk(locale) ? dateUk(dateStyle) : date(dateStyle);
@@ -106,14 +113,14 @@ final class Texts {
     }
 
     /** Of one language and country. */
-    static final class Zones {
+    public static final class Zones {
         private static final Zones ROOT = new Zones(ZoneNames.PLACES_ROOT, ZoneNames.NAMES_ROOT, ZoneNames.FULL_ROOT, ZoneNames.SHORT_ROOT);
         private static final Zones UK = new Zones(ZoneNames.PLACES_UK, ZoneNames.NAMES_UK, ZoneNames.FULL_UK, ZoneNames.SHORT_UK);
         private static final Zones ENGLISH = new Zones(ZoneNames.PLACES, ZoneNames.NAMES, ZoneNames.FULL, ZoneNames.SHORT);
 
         private final Map<String, String[]> names = new HashMap<>(1024);
-        final Names full;
-        final Names small;
+        public final Names full;
+        public final Names small;
 
         private Zones(String places, String names, String full, String small) {
             String[] sets = lines(names);
@@ -125,12 +132,12 @@ final class Texts {
             this.small = new Names(small);
         }
 
-        static Zones of(Locale locale) {
+        public static Zones of(Locale locale) {
             return root(locale) ? ROOT : uk(locale) ? UK : ENGLISH;
         }
 
         /** `kind` is 0 without a time, 1 in standard time and 2 in summer. Null without a name. */
-        String name(String id, TextStyle style, int kind) {
+        public String name(String id, TextStyle style, int kind) {
             String[] all = style == TextStyle.NARROW ? null : names.get(id);
             return all == null ? null : all[kind * 2 + (style.asNormal() == TextStyle.FULL ? 0 : 1)];
         }
@@ -154,8 +161,8 @@ final class Texts {
     }
 
     /** What the text of a zone may be, and the zone that it means. */
-    static final class Names {
-        static final Names IDS = new Names("");
+    public static final class Names {
+        public static final Names IDS = new Names("");
 
         private final HashMap<String, String> exact = new HashMap<>(1024);
         private final HashMap<String, String> folded = new HashMap<>(1024);
@@ -177,7 +184,7 @@ final class Texts {
         }
 
         /** With the names of some zones for these, where others have them too. */
-        Names preferring(Set<ZoneId> zones, Zones names, TextStyle style) {
+        public Names preferring(Set<ZoneId> zones, Zones names, TextStyle style) {
             if (zones == null || zones.isEmpty()) return this;
             Names result = new Names(this);
             for (ZoneId zone : zones) {
@@ -201,12 +208,12 @@ final class Texts {
             longest = Math.max(longest, name.length());
         }
 
-        static String fold(String text) {
+        public static String fold(String text) {
             return text.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
         }
 
         /** The longest that the text has at that place, or null. */
-        String find(CharSequence text, int position, boolean caseSensitive, int[] length) {
+        public String find(CharSequence text, int position, boolean caseSensitive, int[] length) {
             for (int size = Math.min(longest, text.length() - position); size > 0; size--) {
                 String part = text.subSequence(position, position + size).toString();
                 String id = caseSensitive ? exact.get(part) : folded.get(fold(part));

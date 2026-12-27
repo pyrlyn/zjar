@@ -69,7 +69,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     private final Text text = new Text();
     private final Matcher matcher;
     private Pattern delimiter = WHITESPACE;
-    private Locale locale = Locale.ROOT;
+    private Locale locale = Locale.US;
     private int radix = 10;
     private int at;
     /** The place to come back to after a look ahead, or -1. */
@@ -267,7 +267,7 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner reset() {
         delimiter = WHITESPACE;
-        locale = Locale.ROOT;
+        locale = Locale.US;
         radix = 10;
         forget();
         changes++;

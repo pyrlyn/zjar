@@ -121,7 +121,8 @@ streams whose hidden target is a pair of functions of `src/runtime.c`; every oth
 
 [src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
 wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
-format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. It depends on `classfile.zig`, `library.zig`,
+format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. The text of a date
+for `%t` comes from `library/sun/util/calendar/Times.java`, which only a program with a text that has `%t` gets. It depends on `classfile.zig`, `library.zig`,
 `arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### traces.zig
@@ -234,7 +235,7 @@ location and an error in the form both commands use.
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/ZoneTable.java](../scripts/ZoneTable.java) | Prints `library/java/time/zone/ZoneTable.java`: the rules of all time zones of the pinned Java. `library.sh` compares the two |
-| [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/java/time/format/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
+| [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/sun/util/resources/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
 

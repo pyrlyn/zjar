@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import sun.util.resources.Texts;
 
 /** What a formatter is made of. */
 final class Parts {

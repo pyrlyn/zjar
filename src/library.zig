@@ -876,7 +876,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
     .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
     .{ "java/time/Clock", "micros", "()J", "zjar_micros" },
-    .{ "java/time/ZoneId", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
+    .{ "java/util/TimeZone", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
     .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },
@@ -2259,7 +2259,7 @@ const Writer = struct {
 
     fn code(w: *Writer, ops: []const Op, m: Method, slots: u16) !classfile.Code {
         var out: std.ArrayList(u8) = .empty;
-        var targets: [8]usize = undefined;
+        var targets: [10]usize = undefined;
         var branches: std.ArrayList(struct { at: usize, to: u8 }) = .empty;
         var frames: std.ArrayList(u8) = .empty;
         var frame_count: u16 = 0;

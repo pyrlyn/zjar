@@ -4153,14 +4153,7 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     const int32_t *part = (const int32_t *)parts->elements + at;
     int32_t c = part[conversion];
     char kind = boxed(object);
-    if ((part[part_flags] & date) != 0) {
-        if (kind == 'L') {
-            fflush(stdout);
-            fprintf(stderr, "zjar: `format` with %%t%c is not supported\n", (char)c);
-            exit(70);
-        }
-        return wrong(like, illegal_conversion, c, part, 0);
-    }
+    if ((part[part_flags] & date) != 0) return wrong(like, illegal_conversion, c, part, 0);
     if (big_kind(object) != 0 && strchr(big_kind(object) == 'I' ? "dox" : "efg", c) != NULL) return NULL;
     const char *fits = c == 'c' ? "CBSI" : strchr("dox", c) != NULL ? "BSIL" : "FD";
     if (kind == 0 || strchr(fits, kind) == NULL) return wrong(like, illegal_conversion, c, part, 0);
@@ -4170,6 +4163,14 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     }
     int32_t flag = c == 'o' || c == 'x' ? first_flag(part, "( +") : 0;
     return flag != 0 ? wrong(like, mismatch, c, part, flag) : NULL;
+}
+
+// In place of the text of a date, if no text of the program is a format for one.
+struct array *zjar_no_date(int32_t conversion, const struct object *time, const struct object *locale) {
+    (void)time, (void)locale;
+    fflush(stdout);
+    fprintf(stderr, "zjar: a format has %%t%c, but no text in the classes of the program has `%%t`\n", (char)conversion);
+    exit(70);
 }
 
 static void put_many(struct text *text, char character, int64_t count) {

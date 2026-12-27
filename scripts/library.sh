@@ -26,8 +26,8 @@ cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     exit 1
 }
 java scripts/ZoneNames.java >"$work/ZoneNames.java"
-cmp "$work/ZoneNames.java" library/java/time/format/ZoneNames.java || {
-    echo "library: library/java/time/format/ZoneNames.java is not what scripts/ZoneNames.java prints" >&2
+cmp "$work/ZoneNames.java" library/sun/util/resources/ZoneNames.java || {
+    echo "library: library/sun/util/resources/ZoneNames.java is not what scripts/ZoneNames.java prints" >&2
     exit 1
 }
 mkdir "$work/nio"

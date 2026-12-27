@@ -1,6 +1,5 @@
 package java.util;
 
-/** The methods with a {@code Date} are missing. */
 public class Timer {
     private static int count;
 
@@ -106,6 +105,23 @@ public class Timer {
     public void schedule(TimerTask task, long delay) {
         if (delay < 0) throw new IllegalArgumentException("Negative delay.");
         add(task, System.currentTimeMillis() + delay, 0);
+    }
+
+    public void schedule(TimerTask task, Date time) {
+        add(task, time.getTime(), 0);
+    }
+
+    public void schedule(TimerTask task, Date firstTime, long period) {
+        repeat(task, firstTime, period, -1);
+    }
+
+    public void scheduleAtFixedRate(TimerTask task, Date firstTime, long period) {
+        repeat(task, firstTime, period, 1);
+    }
+
+    private void repeat(TimerTask task, Date firstTime, long period, int sign) {
+        if (period <= 0) throw new IllegalArgumentException("Non-positive period.");
+        add(task, firstTime.getTime(), sign * period);
     }
 
     public void schedule(TimerTask task, long delay, long period) {

@@ -18,6 +18,7 @@ const lower = @import("lower.zig");
 const library = @import("library.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
+const formatter = @import("formatter.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
@@ -327,6 +328,8 @@ pub const Classes = struct {
     acyclic_arrays: std.ArrayList([]const u8) = .empty,
     /// The modules of the program, if it has some.
     graph: ?*const modules.Graph = null,
+    /// A text of the program can be a format with a date.
+    has_dates: bool = false,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -978,6 +981,11 @@ fn loadInner(
     try classes.appendSlice(arena, try libraryClasses(gpa));
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
+    world.has_dates = for (loaded[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (constant == .utf8 and formatter.hasDate(constant.utf8)) break true;
+        } else false) break true;
+    } else false;
     for (loaded, 0..) |*c, i| {
         const name = c.cf.thisName();
         if (i >= in_path) {
@@ -1094,7 +1102,7 @@ fn loadInner(
             .insts = insts,
             .native = native,
             .constants = constants,
-            .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) else null,
+            .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) orelse native else null,
             // Java hides the classes that it makes itself. The lines of its
             // library are not those of library.zig.
             .trace = if (class.library or class.cf.host != null) null else .{
@@ -1813,7 +1821,9 @@ fn withCode(world: *const Classes, job: Job) ?Job {
 fn nativeOf(world: *const Classes, job: Job) ?library.Native {
     const class = &world.list[job.class_index];
     const method = &class.cf.methods[job.method_index];
-    return if (class.library) library.native(class.cf.thisName(), method.name, method.descriptor) else null;
+    if (!class.library) return null;
+    if (!world.has_dates) if (formatter.withoutDates(class.cf.thisName(), method.name)) |it| return it;
+    return library.native(class.cf.thisName(), method.name, method.descriptor);
 }
 
 /// The same for a method of a class.

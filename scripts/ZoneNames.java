@@ -17,8 +17,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Prints library/java/time/format/ZoneNames.java: what the formatters of the
- * pinned Java write for each time zone, and which zone they read in each name.
+ * Prints library/sun/util/resources/ZoneNames.java: what the formatters and
+ * TimeZone of the pinned Java write for each time zone, and which zone they read in each name.
  */
 class ZoneNames {
     static final Set<String> IDS = new TreeSet<>(ZoneId.getAvailableZoneIds());
@@ -39,6 +39,16 @@ class ZoneNames {
         return new DateTimeFormatterBuilder().appendZoneText(style).toFormatter(locale);
     }
 
+    static String old(String id, boolean daylight, TextStyle style, Locale locale) {
+        return TimeZone.getTimeZone(id).getDisplayName(daylight, style == TextStyle.FULL ? TimeZone.LONG : TimeZone.SHORT, locale);
+    }
+
+    static void place(String id, List<String> own, List<String> sets, List<String> places) {
+        String set = String.join("|", own);
+        if (!sets.contains(set)) sets.add(set);
+        places.add(id + " " + sets.indexOf(set));
+    }
+
     static void print(String name, List<String> lines) {
         System.out.println();
         System.out.println("    static final String " + name + " = \"\"");
@@ -46,7 +56,7 @@ class ZoneNames {
     }
 
     public static void main(String[] args) {
-        System.out.println("package java.time.format;");
+        System.out.println("package sun.util.resources;");
         System.out.println();
         System.out.println("/** Made by scripts/ZoneNames.java from what the pinned Java writes and reads. */");
         System.out.println("final class ZoneNames {");
@@ -62,16 +72,23 @@ class ZoneNames {
                 for (TextStyle style : STYLES) own.add(zone.getDisplayName(style, locale));
                 for (boolean daylight : new boolean[] {false, true}) {
                     Instant time = when(zone, daylight);
-                    for (TextStyle style : STYLES) own.add(time == null ? "" : formatter(style, locale).format(time.atZone(zone)));
+                    // TimeZone has a name also for a summer that the zone does not have.
+                    for (TextStyle style : STYLES) own.add(time == null ? old(id, daylight, style, locale) : formatter(style, locale).format(time.atZone(zone)));
                 }
                 names.addAll(own);
                 for (int style = 0; style < 2; style++) {
                     names.add(TimeZone.getTimeZone(id).getDisplayName(false, style, locale));
                     names.add(TimeZone.getTimeZone(id).getDisplayName(true, style, locale));
                 }
-                String set = String.join("|", own);
-                if (!sets.contains(set)) sets.add(set);
-                places.add(id + " " + sets.indexOf(set));
+                place(id, own, sets, places);
+            }
+            // The formatters do not have these zones, so they need no name without a time.
+            for (String id : new TreeSet<>(ZoneId.SHORT_IDS.keySet())) {
+                List<String> own = new ArrayList<>(List.of("", ""));
+                for (boolean daylight : new boolean[] {false, true}) {
+                    for (TextStyle style : STYLES) own.add(old(id, daylight, style, locale));
+                }
+                place(id, own, sets, places);
             }
             print("PLACES" + suffix, places);
             print("NAMES" + suffix, sets);
