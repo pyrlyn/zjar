@@ -258,6 +258,7 @@ pub const Ir = struct {
     thrown: program.Thrown = @splat(null),
     /// Functions return an exception next to their result.
     catches: bool = false,
+    report: ?usize = null,
 };
 
 /// What `lowerFunc` needs to know about the rest of the program.
@@ -364,6 +365,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .main_init = loaded.main_init,
         .thrown = loaded.thrown,
         .catches = loaded.catches,
+        .report = loaded.report,
     };
 }
 
@@ -719,7 +721,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                 .call => |c| {
                     const types = try paramsOf(arena, c.receiver(), c.descriptor);
                     const target = context.targetOf(c);
-                    const native = if (target == .func) context.methods[target.func].native else null;
+                    const native = if (target == .func) context.methods[target.func].direct else null;
                     const args = try arena.alloc(Value, types.len);
                     const popped = try arena.alloc(Slot, types.len);
                     var n = types.len;
@@ -1588,8 +1590,8 @@ test "a phi after a division names the block part that branches" {
 
 test "a native method is declared unless the IR defines it" {
     for ([_]struct { []const u8, []const u8, []const u8, usize }{
-        .{ "length", "()I", "define internal i32 @zjar_length(ptr ", 1 },
-        .{ "length", "()I", "declare i32 @zjar_length(", 0 },
+        .{ "-length", "(Ljava/lang/String;)I", "define internal i32 @zjar_length(ptr ", 1 },
+        .{ "-length", "(Ljava/lang/String;)I", "declare i32 @zjar_length(", 0 },
         .{ "concat", "(Ljava/lang/String;)Ljava/lang/String;", "declare ptr @zjar_string_concat(ptr, ptr) nounwind\n", 1 },
     }) |case| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -1601,7 +1603,7 @@ test "a native method is declared unless the IR defines it" {
             .class_name = library.string,
             .method_name = case[0],
             .descriptor = case[1],
-            .receiver = true,
+            .receiver = case[0][0] != '-',
             .insts = &.{},
             .native = library.native(library.string, case[0], case[1]).?,
         }, &out);

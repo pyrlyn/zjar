@@ -1,0 +1,3 @@
+zjar: leaked java/lang/-Suppressed, count 2
+zjar: leaked java/lang/Error, count 1
+zjar: leaked java/lang/RuntimeException, count 1

@@ -373,7 +373,7 @@ A wrong declaration shows when the program runs:
   zjar: com/example/Tree.parent:Lcom/example/Tree; is weak in the ownership file, but is read after its object was freed
   ```
 
-- Objects in a cycle that was declared not to exist are never freed. With `--opt none` they are reported at exit.
+- Objects in a cycle that was declared not to exist are never freed. With `--opt none` they are reported at exit. So are [exceptions that hold each other](#exceptions), for which zjar itself declares this.
 
 An object in a weak field gives its own references back when it is freed, but its memory stays until no weak field holds it. A program that uses a weak field needs 8 more bytes for each object, and other programs need none. Objects are freed one after the other, so a long list does not need a deep stack.
 
@@ -440,9 +440,20 @@ A program can use string constants and the arguments of `main` as values of type
 - A string holds the UTF-16 units of the class file. A half of a surrogate pair stays as it is.
 - `main` gets the arguments of the command line, without the name of the program. They are read as UTF-8, whatever the locale. Bytes that are not UTF-8 become U+FFFD, as many as in Java. The options of the `java` command, as `-D` or `-ea`, are arguments like others.
 
-These methods of `String` are there, with the results and exceptions of Java 17: `length`, `isEmpty`, `charAt`, `equals`, `hashCode`, `compareTo(String)`, `concat`, `toString` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`. A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+These methods of `String` are there, with the results and exceptions of Java 17:
 
-Every other method and every constructor of `String` is refused (`UnsupportedInvoke`). The interfaces of `String`, as `CharSequence`, are not there: a method that takes one is refused (`UnsupportedSignature`).
+- `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
+- `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains` and `regionMatches` without `ignoreCase`
+- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
+- `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
+
+Where Java 17 returns the string itself or the constant `""` instead of a new string, so does zjar, and `==` shows no difference. A character above U+FFFF is found as the pair of units that it is.
+
+A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
+
+`String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
+
+Every other method and every constructor of `String` is refused (`UnsupportedInvoke`), as `toUpperCase`, `equalsIgnoreCase`, `split` and `format`. The other interfaces of `String`, as `java/io/Serializable`, are not there: a method that takes one is refused (`UnsupportedSignature`).
 
 A constant is part of the program's data and is never freed. Its reference count is so high that no program can count it down. The arguments are on the heap and counted [like arrays](#arrays).
 
@@ -458,7 +469,7 @@ Lambdas, method references and each other `invokedynamic` are refused (`Unsuppor
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `flush` does nothing, because no text waits in a buffer. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `flush` does nothing, because no text waits in a buffer. After `close`, text for the stream is lost, also the report of an uncaught exception. The other methods, as `printf`, are refused (`UnsupportedInvoke`), and so are the constructors of `PrintStream`. The other fields and methods of `System`, as `in` and `exit`, are refused too.
 
 A call on a null stream throws a `NullPointerException` with Java's message.
 
@@ -477,27 +488,33 @@ A program can throw and catch its own subclasses and these classes of `java.base
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`
 
-They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, and `AssertionError(Object)`. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
+They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
+
+`addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the [streams](#printing). Apart from [`CharSequence` and `Comparable`](#strings), these two are the only interfaces of the JDK that a class can implement.
+
+With these methods, exceptions can hold each other in a circle without a field of the program: `a.addSuppressed(b); b.initCause(a)`. That is not refused, since each `try` with resources could do it, and hardly any does. Java prints such a circle and so does zjar, but its objects are never freed. With `--opt none` they are reported at exit, like [a wrong declaration](#ownership-file).
 
 The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
 
-An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar` without the stack traces, with the message and the causes:
+An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar` without the stack traces, with the message, the suppressed exceptions and the causes:
 
 ```text
 Exception in thread "main" java.lang.NoClassDefFoundError: Could not initialize class com.example.Bad
 Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.ArithmeticException: / by zero [in thread "main"]
 ```
 
+If a class that the program uses overrides one of the methods that the report calls, code of the program runs for it, as in Java. An exception that this code throws ends the report with the line `Exception: <class> thrown from the UncaughtExceptionHandler in thread "main"`, and a cause that was reported before gives `Caused by: [CIRCULAR REFERENCE: …]`. The exit status stays 1. Such a program, and one that calls `addSuppressed` or `initCause`, returns exceptions from its functions as one with a handler does (see below).
+
 These are refused:
 
-- Every other method and constructor of the exception classes, such as `printStackTrace()`, `initCause`, `addSuppressed` and `RuntimeException(String, Throwable, boolean, boolean)` (`UnsupportedInvoke`). So `try` with resources is refused too, because `javac` writes a call of `addSuppressed` for it.
-- A subclass that overrides a method that Java itself calls to make or report an exception: `fillInStackTrace`, `getCause`, `getLocalizedMessage`, `getMessage`, `printStackTrace(PrintStream)` and `toString` (`UnsupportedThrowableMethod`).
+- Every other method and constructor of the exception classes, such as `printStackTrace()` and `getStackTrace()` (`UnsupportedInvoke`).
+- A subclass that overrides `printStackTrace(PrintStream)`, which Java calls to report an exception (`UnsupportedThrowableMethod`).
 - A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
 
-There are no landing pads. If no reachable method has a handler, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
 
-The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `assertion-message`, `catch-*`, `cause-cycle`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
+The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `catch-*`, `cause-cycle`, `suppressed-cycle`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
 
 ## Division
 

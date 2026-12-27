@@ -346,8 +346,8 @@ check_fixture() {
             fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
         fi
         if [ -n "$exception" ]; then
-            # zjar prints no stack trace. Its lines start with a tab.
-            grep -v '^	' "$work/oracle.stderr" | cmp -s - "$native.stderr" \
+            # zjar prints no stack trace. Suppressed exceptions start with a tab too.
+            grep -vE '^	+(at |\.\.\. [0-9]+ more$)' "$work/oracle.stderr" | cmp -s - "$native.stderr" \
                 || fail "$suite/$name: native stderr (--opt $opt) is not the JVM's without the stack trace: $(cat "$native.stderr")"
         else
             cmp -s "$work/oracle.stderr" "$native.stderr" \
