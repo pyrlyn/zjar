@@ -691,7 +691,9 @@ The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`
 
 `java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
 
-`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable views of all collections and maps. `java/util/Enumeration` is there too.
+`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable, synchronized and checked views of all collections and maps. `java/util/Enumeration` is there too.
+
+A synchronized view locks itself, and the views that it gives, as `subList` and `keySet`, lock the one that they came from. An iterator or a stream of it locks nothing, as in Java: the program does that.
 
 `java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
 
@@ -723,7 +725,7 @@ These things differ from Java:
 - The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more, and an `EnumSet` of more than 64 constants the class of those with fewer.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
-These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
+These are refused: the methods named above, and all other collections and maps.
 
 The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself`, `map-clone` and `properties-store` in [fixtures/negative](../fixtures/negative/).
 
