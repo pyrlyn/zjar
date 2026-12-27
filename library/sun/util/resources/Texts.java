@@ -118,15 +118,19 @@ public final class Texts {
         private static final Zones UK = new Zones(ZoneNames.PLACES_UK, ZoneNames.NAMES_UK, ZoneNames.FULL_UK, ZoneNames.SHORT_UK);
         private static final Zones ENGLISH = new Zones(ZoneNames.PLACES, ZoneNames.NAMES, ZoneNames.FULL, ZoneNames.SHORT);
 
+        private final String[] ids;
         private final Map<String, String[]> names = new HashMap<>(1024);
         public final Names full;
         public final Names small;
 
         private Zones(String places, String names, String full, String small) {
             String[] sets = lines(names);
-            for (String line : lines(places)) {
-                int space = line.indexOf(' ');
-                this.names.put(line.substring(0, space), cut(sets[Integer.parseInt(line.substring(space + 1))], '|'));
+            ids = lines(places);
+            for (int i = 0; i < ids.length; i++) {
+                int space = ids[i].indexOf(' ');
+                String id = ids[i].substring(0, space);
+                this.names.put(id, cut(sets[Integer.parseInt(ids[i].substring(space + 1))], '|'));
+                ids[i] = id;
             }
             this.full = new Names(full);
             this.small = new Names(small);
@@ -141,6 +145,17 @@ public final class Texts {
             String[] all = style == TextStyle.NARROW ? null : names.get(id);
             return all == null ? null : all[kind * 2 + (style.asNormal() == TextStyle.FULL ? 0 : 1)];
         }
+    }
+
+    /** For each zone its id and its names in standard time, in summer and without a time, each a long and a short one. */
+    public static String[][] zones(Locale locale) {
+        Zones zones = Zones.of(locale);
+        String[][] rows = new String[root(locale) ? ZoneNames.ROWS_ROOT : uk(locale) ? ZoneNames.ROWS_UK : ZoneNames.ROWS][];
+        for (int i = 0; i < rows.length; i++) {
+            String[] all = zones.names.get(zones.ids[i]);
+            rows[i] = new String[] {zones.ids[i], all[2], all[3], all[4], all[5], all[0], all[1]};
+        }
+        return rows;
     }
 
     private static String[] lines(String text) {

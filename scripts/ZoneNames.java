@@ -1,3 +1,4 @@
+import java.text.DateFormatSymbols;
 import java.text.ParsePosition;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -8,6 +9,8 @@ import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
 import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,7 +69,18 @@ class ZoneNames {
             List<String> sets = new ArrayList<>();
             List<String> places = new ArrayList<>();
             Set<String> names = new TreeSet<>();
-            for (String id : IDS) {
+            // The zones of DateFormatSymbols come first, in its order.
+            Map<String, String[]> table = new LinkedHashMap<>();
+            for (String[] row : DateFormatSymbols.getInstance(locale).getZoneStrings()) table.put(row[0], row);
+            Set<String> ids = new LinkedHashSet<>(table.keySet());
+            ids.addAll(IDS);
+            for (String id : ids) {
+                if (!IDS.contains(id)) {
+                    // The formatters do not have this one.
+                    String[] row = table.get(id);
+                    place(id, List.of(row[5], row[6], row[1], row[2], row[3], row[4]), sets, places);
+                    continue;
+                }
                 ZoneId zone = ZoneId.of(id);
                 List<String> own = new ArrayList<>();
                 for (TextStyle style : STYLES) own.add(zone.getDisplayName(style, locale));
@@ -84,12 +98,15 @@ class ZoneNames {
             }
             // The formatters do not have these zones, so they need no name without a time.
             for (String id : new TreeSet<>(ZoneId.SHORT_IDS.keySet())) {
+                if (ids.contains(id)) continue;
                 List<String> own = new ArrayList<>(List.of("", ""));
                 for (boolean daylight : new boolean[] {false, true}) {
                     for (TextStyle style : STYLES) own.add(old(id, daylight, style, locale));
                 }
                 place(id, own, sets, places);
             }
+            System.out.println();
+            System.out.println("    static final int ROWS" + suffix + " = " + table.size() + ";");
             print("PLACES" + suffix, places);
             print("NAMES" + suffix, sets);
             for (TextStyle style : STYLES) {

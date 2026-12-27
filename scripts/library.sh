@@ -30,6 +30,11 @@ cmp "$work/ZoneNames.java" library/sun/util/resources/ZoneNames.java || {
     echo "library: library/sun/util/resources/ZoneNames.java is not what scripts/ZoneNames.java prints" >&2
     exit 1
 }
+java scripts/Currencies.java >"$work/Currencies.java"
+cmp "$work/Currencies.java" library/sun/util/resources/Currencies.java || {
+    echo "library: library/sun/util/resources/Currencies.java is not what scripts/Currencies.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do

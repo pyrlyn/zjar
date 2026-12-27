@@ -20,7 +20,13 @@ public class Arrays {
 
     public static native boolean equals(long[] a, long[] a2);
 
+    public static native boolean equals(double[] a, double[] a2);
+
     public static native boolean equals(Object[] a, Object[] a2);
+
+    public static native boolean deepEquals(Object[] a1, Object[] a2);
+
+    public static native int deepHashCode(Object[] a);
 
     public static native int binarySearch(long[] a, long key);
 

@@ -3,6 +3,9 @@ package java.time.format;
 import static java.time.temporal.ChronoField.*;
 
 import java.io.IOException;
+import java.text.FieldPosition;
+import java.text.Format;
+import java.text.ParseException;
 import java.text.ParsePosition;
 import java.time.DateTimeException;
 import java.time.Period;
@@ -252,6 +255,61 @@ public final class DateTimeFormatter {
             throw e;
         } catch (RuntimeException e) {
             throw failed(text, e);
+        }
+    }
+
+    public Format toFormat() {
+        return new TextFormat(this, null);
+    }
+
+    public Format toFormat(TemporalQuery<?> parseQuery) {
+        return new TextFormat(this, Objects.requireNonNull(parseQuery, "parseQuery"));
+    }
+
+    private static final class TextFormat extends Format {
+        private static final long serialVersionUID = 1L;
+
+        private final transient DateTimeFormatter formatter;
+        private final transient TemporalQuery<?> query;
+
+        TextFormat(DateTimeFormatter formatter, TemporalQuery<?> query) {
+            this.formatter = formatter;
+            this.query = query;
+        }
+
+        public StringBuffer format(Object obj, StringBuffer toAppendTo, FieldPosition pos) {
+            Objects.requireNonNull(obj, "obj");
+            Objects.requireNonNull(toAppendTo, "toAppendTo");
+            Objects.requireNonNull(pos, "pos");
+            if (!(obj instanceof TemporalAccessor)) throw new IllegalArgumentException("Format target must implement TemporalAccessor");
+            pos.setBeginIndex(0);
+            pos.setEndIndex(0);
+            try {
+                formatter.formatTo((TemporalAccessor) obj, toAppendTo);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+            return toAppendTo;
+        }
+
+        public Object parseObject(String text) throws ParseException {
+            Objects.requireNonNull(text, "text");
+            try {
+                return query == null ? formatter.parse(text) : formatter.parse(text, query);
+            } catch (DateTimeParseException e) {
+                throw new ParseException(e.getMessage(), e.getErrorIndex());
+            }
+        }
+
+        public Object parseObject(String text, ParsePosition pos) {
+            Objects.requireNonNull(text, "text");
+            try {
+                TemporalAccessor parsed = formatter.parse(text, pos);
+                return query == null ? parsed : parsed.query(query);
+            } catch (RuntimeException e) {
+                if (pos.getErrorIndex() < 0) pos.setErrorIndex(0);
+                return null;
+            }
         }
     }
 
