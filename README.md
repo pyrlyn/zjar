@@ -144,6 +144,7 @@ A zero divisor in [integer division or remainder](docs/support.md#division) thro
 | `src/main.zig` | Command-line entry point |
 | `fixtures/<suite>/<name>/` | Java sources of a fixture, the expected JVM stdout and, for an uncaught exception, the first stderr line |
 | `scripts/fixtures.sh` | Builds fixtures and records the JVM oracle |
+| `benchmarks/`, `scripts/bench.sh` | Programs that measure the compiled code, and what runs them ([docs/Benchmarks.md](docs/Benchmarks.md)) |
 | `docs/support.md` | Supported input and instructions, refusals, error kinds |
 | `docs/matrix.md` | Level of every instruction, attribute, feature and target |
 | `docs/arc-weak-policy.md` | Adopted policy, implemented for the classes of the application: how fields become weak under ARC and what happens to cycles |
