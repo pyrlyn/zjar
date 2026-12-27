@@ -27,7 +27,22 @@ public class Main {
     }
 
     static final Locale[] L = {Locale.ROOT, Locale.US, Locale.UK, Locale.ENGLISH};
+    /** The names of a field do not need the date, so they come also when it is wrong. */
+    static void wrongDate() {
+        Calendar c = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.ROOT);
+        c.setLenient(false);
+        c.clear();
+        c.set(Calendar.MILLISECOND, 5000);
+        System.out.println(new TreeMap<>(c.getDisplayNames(Calendar.MONTH, Calendar.LONG, Locale.US)));
+        try {
+            System.out.println(c.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale.US));
+        } catch (IllegalArgumentException e) {
+            System.out.println(e);
+        }
+    }
+
     public static void main(String[] args) {
+        wrongDate();
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         t("ctor", () -> new GregorianCalendar(2020, 1, 30));
         t("ctor5", () -> new GregorianCalendar(2020, 1, 30, 13, 5));

@@ -119,7 +119,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `java.time` with `chrono`, `format`, `temporal` and `zone` | tested | [[support#Dates and times]]. Only the ISO calendar, and texts in English |
 | `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
-| `java.text` | unsupported | plan.md section 3.5 |
+| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Texts in English |
+| `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |

@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java.text` |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -699,9 +699,8 @@ These things differ from Java:
 These are refused:
 
 - The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception for an unknown calendar for their names, too.
-- `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
 
-JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusals `time-calendar` and `time-format`.
+JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusal `time-calendar`.
 
 #### Date and Calendar
 
@@ -715,6 +714,27 @@ These things differ from Java:
 - The message of a `NullPointerException` for a `null` zone, locale or name can be another one.
 
 The tests are the library fixtures `dates`, `calendars`, `calendar-changes` with random changes, `time-zone-names`, `time-zone-rules`, `simple-time-zones` and `format-dates`.
+
+### Formats of java.text
+
+These classes have their methods of Java 17, with the same texts, the same results of `parse` with its positions, and the same parts in a `FieldPosition` and in `formatToCharacterIterator`:
+
+- `NumberFormat`, `DecimalFormat`, `DecimalFormatSymbols` and `ChoiceFormat`, with all patterns, also the localized ones, and `java/util/Currency` with the currencies of the pinned Java (`scripts/Currencies.java`).
+- `DateFormat`, `SimpleDateFormat` and `DateFormatSymbols`, on the [calendars and zones](#date-and-calendar) that there are.
+- `MessageFormat`, with formats in it.
+- `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
+
+`DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
+
+These things differ from Java:
+
+- A format without a locale is in American English, and `getAvailableLocales` has only the locales of zjar.
+- `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
+- The message of a `NullPointerException` for a `null` locale can be another one.
+
+`NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer` and `Bidi` are refused.
+
+The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
 
 ### Collections
 
