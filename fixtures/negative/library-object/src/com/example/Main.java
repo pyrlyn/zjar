@@ -3,7 +3,7 @@ package com.example;
 /** The class is in the JDK, and not in the JAR. */
 public final class Main {
     public static void main(String[] args) {
-        StringBuilder b = new StringBuilder();
+        StringBuffer b = new StringBuffer();
         System.out.println(b == null ? 1 : 0);
     }
 }

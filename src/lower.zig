@@ -297,7 +297,7 @@ const Context = struct {
                 .lconst => |v| v != 0,
                 else => false,
             }),
-            .new_array, .get_field, .put_field, .array_load, .array_store, .array_length, .check_cast, .throw => true,
+            .new_array, .get_field, .put_field, .array_load, .array_store, .array_length, .check_cast, .throw, .monitor => true,
             .new_object => |new| c.initThrows(new.init),
             .get_static, .put_static => |field| c.initThrows(field.init),
             .call => |call| call.throws() or c.initThrows(call.init) or c.callThrows(c.targetOf(call)),
@@ -719,7 +719,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     try stack.append(arena, .{ .v = dst, .count = .own });
                 },
                 .call => |c| {
-                    const types = try paramsOf(arena, c.receiver(), c.descriptor);
+                    const types = try paramsOf(arena, c.receiver() and c.made == null, c.descriptor);
                     const target = context.targetOf(c);
                     const native = if (target == .func) context.methods[target.func].direct else null;
                     const args = try arena.alloc(Value, types.len);
@@ -736,8 +736,9 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                             popped[n] = .{};
                         }
                     }
+                    if (c.made != null) _ = try popSlot(&stack); // null
                     if (context.needs(c.init)) |init| try ways.init(context, init, popped);
-                    const result = bytecode.resultOf(c.descriptor);
+                    const result = if (c.made != null) .ref else bytecode.resultOf(c.descriptor);
                     const dst: ?Value = if (result != null) try addVal(&vals, arena, .inst) else null;
                     if (c.throws()) {
                         try effects[bi].append(arena, .{ .check_null = .{ .object = args[0], .message = messages.items.len } });
@@ -752,7 +753,15 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args } });
                         if (context.catches and context.callThrows(target)) try ways.exit(&.{});
                     }
-                    if (result) |ty| {
+                    if (c.made) |made| {
+                        var string: Slot = .{ .v = dst, .count = .own };
+                        for ([_][]Slot{ locals, stack.items }, [_][]const usize{ made.locals, made.stack }) |all, slots| for (slots) |slot| {
+                            all[slot] = .{ .v = try counts.own(&string), .count = .own };
+                            // The next one needs a count of its own.
+                            string.count = .borrowed;
+                        };
+                        try counts.drop(string);
+                    } else if (result) |ty| {
                         if (ty == .ref) try stack.append(arena, .{ .v = dst, .count = .own }) else try pushPrim(&stack, arena, ty, dst.?);
                     }
                 },
@@ -796,6 +805,16 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         .blocks = succ_of[bi][1..],
                     } };
                     stopped = true;
+                },
+                .monitor => |monitor| {
+                    const object = try popSlot(&stack);
+                    try effects[bi].append(arena, .{ .check_null = .{ .object = object.v.?, .message = messages.items.len } });
+                    try ways.exit(&.{});
+                    try messages.append(arena, monitor.message);
+                    const native = if (monitor.enter) library.lock else library.unlock;
+                    try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = native, .result = null, .types = &.{.ref}, .args = try arena.dupe(Value, &.{object.v.?}) } });
+                    if (native.fails != null) try ways.exit(&.{object});
+                    try counts.drop(object);
                 },
                 .throw => |throw| {
                     var object = try popSlot(&stack);

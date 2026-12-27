@@ -49,9 +49,13 @@ static void put_text(struct text *text, const char *string) {
 }
 
 static void put_long(struct text *text, int64_t v) {
-    char digits[24];
-    snprintf(digits, sizeof digits, "%lld", (long long)v);
-    put_text(text, digits);
+    uint16_t units[20];
+    size_t at = 20;
+    uint64_t rest = v < 0 ? -(uint64_t)v : (uint64_t)v;
+    do units[--at] = (uint16_t)('0' + rest % 10);
+    while ((rest /= 10) != 0);
+    if (v < 0) units[--at] = '-';
+    put(text, units + at, 20 - at);
 }
 
 // Text of a double and a float is what Double.toString and Float.toString of
@@ -685,6 +689,7 @@ enum thrown {
     array_store,
     class_cast,
     negative_size,
+    monitor_state,
     initializer,
     no_class,
 };
@@ -700,6 +705,16 @@ struct throwable {
     bool unsuppressing;
     struct suppressed *first, *last;
 };
+
+// A `StringBuilder`. The string is no other object's, and longer than `count`
+// if there is room for more.
+struct builder {
+    struct object object;
+    struct array *units;
+    int32_t count;
+};
+_Static_assert(offsetof(struct builder, units) == 16, "llvm_emit.zig");
+_Static_assert(offsetof(struct builder, count) == 24, "llvm_emit.zig");
 
 struct suppressed {
     struct object object;
@@ -758,6 +773,29 @@ struct array *zjar_object_text(const struct object *object, int32_t hash) {
     return string_of(&text);
 }
 
+static void retain(struct object *object) {
+    if (object != NULL) object->count++;
+}
+
+struct array *zjar_clone_array(const struct array *array) {
+    struct array *copy = zjar_new_array(array->object.type, array->length);
+    memcpy(copy->elements, array->elements, (size_t)array->length * array->object.type->size);
+    each_reference(&copy->object, retain);
+    return copy;
+}
+
+static const struct type *enum_of(const struct object *constant) {
+    const struct type *type = constant->type;
+    // A constant with a body has a class of its own. The class of all constants
+    // is right below java.lang.Enum.
+    while (type->super->super->super != NULL) type = type->super;
+    return type;
+}
+
+int32_t zjar_same_enum(const struct object *constant, const struct object *other) {
+    return enum_of(constant) == enum_of(other);
+}
+
 struct array *zjar_string_of_chars(const struct array *chars) {
     struct array *string = new_string((size_t)chars->length);
     memcpy(string->elements, chars->elements, (size_t)chars->length * sizeof(uint16_t));
@@ -803,6 +841,48 @@ struct throwable *zjar_throw_size(int32_t size) {
     struct text text = {0};
     put_long(&text, size);
     return made(negative_size, &text);
+}
+
+// The objects that the only thread has locked, each once for each time. They
+// have a count, so that no other object gets the address of one.
+static struct {
+    struct object **objects;
+    size_t count, size;
+} locked;
+
+void zjar_lock(struct object *object) {
+    if (locked.count == locked.size) {
+        locked.size = locked.size == 0 ? 16 : 2 * locked.size;
+        locked.objects = realloc(locked.objects, locked.size * sizeof(struct object *));
+        if (locked.objects == NULL) out_of_memory();
+    }
+    object->count++;
+    locked.objects[locked.count++] = object;
+}
+
+// The place of the last lock of this object, or `locked.count`.
+static size_t lock_of(const struct object *object) {
+    for (size_t i = locked.count; i > 0; i--) {
+        if (locked.objects[i - 1] == object) return i - 1;
+    }
+    return locked.count;
+}
+
+bool zjar_is_not_locked(const struct object *object) {
+    return lock_of(object) == locked.count;
+}
+
+// The caller has a count of its own.
+void zjar_unlock(struct object *object) {
+    size_t at = lock_of(object);
+    locked.count--;
+    memmove(locked.objects + at, locked.objects + at + 1, (locked.count - at) * sizeof(struct object *));
+    object->count--;
+}
+
+struct throwable *zjar_throw_not_locked(const struct object *object) {
+    (void)object;
+    return (struct throwable *)zjar_new_object(zjar_thrown_types[monitor_state]);
 }
 
 struct throwable *zjar_throw_store(const struct object *object) {
@@ -874,6 +954,39 @@ struct throwable *zjar_throw_range(int32_t begin, int32_t end, int32_t length) {
     return made(string_index, &text);
 }
 
+static void put_start(struct text *text, int32_t start, int32_t end, int32_t length) {
+    put_text(text, "start ");
+    put_long(text, start);
+    put_text(text, ", end ");
+    put_long(text, end);
+    put_text(text, ", length ");
+    put_long(text, length);
+}
+
+struct throwable *zjar_throw_start(int32_t start, int32_t end, int32_t length) {
+    struct text text = {0};
+    put_start(&text, start, end, length);
+    return made(string_index, &text);
+}
+
+struct throwable *zjar_throw_place(int32_t offset, int32_t length) {
+    struct text text = {0};
+    put_text(&text, "offset ");
+    put_long(&text, offset);
+    put_text(&text, ", length ");
+    put_long(&text, length);
+    return made(string_index, &text);
+}
+
+struct throwable *zjar_throw_index(const struct builder *builder, int32_t index) {
+    struct text text = {0};
+    put_text(&text, "index ");
+    put_long(&text, index);
+    put_text(&text, ", length ");
+    put_long(&text, builder->count);
+    return made(string_index, &text);
+}
+
 struct throwable *zjar_throw_part(int32_t offset, int32_t count, int32_t length) {
     struct text text = {0};
     put_text(&text, "offset ");
@@ -939,13 +1052,15 @@ int32_t zjar_string_hash(const struct array *string) {
     return (int32_t)hash;
 }
 
-int32_t zjar_string_compare(const struct array *string, const struct array *other) {
-    int32_t shorter = string->length < other->length ? string->length : other->length;
-    for (int32_t i = 0; i < shorter; i++) {
-        int32_t difference = units_of(string)[i] - units_of(other)[i];
-        if (difference != 0) return difference;
+static int32_t compared(const uint16_t *a, int32_t a_length, const uint16_t *b, int32_t b_length) {
+    for (int32_t i = 0; i < a_length && i < b_length; i++) {
+        if (a[i] != b[i]) return a[i] - b[i];
     }
-    return string->length - other->length;
+    return a_length - b_length;
+}
+
+int32_t zjar_string_compare(const struct array *string, const struct array *other) {
+    return compared(units_of(string), string->length, units_of(other), other->length);
 }
 
 struct array *zjar_string_concat(struct array *string, const struct array *other) {
@@ -1053,17 +1168,25 @@ int32_t zjar_string_find_last(const struct array *string, int32_t character, int
     return count == 0 ? -1 : last_of(units_of(string), from < most ? from : most, units, count);
 }
 
-int32_t zjar_string_index(const struct array *string, const struct array *other, int32_t from) {
+static int32_t index_in(const uint16_t *units, int32_t length, const struct array *other, int32_t from) {
     if (from < 0) from = 0;
-    if (from > string->length) from = string->length;
-    return other->length == 0 ? from : first_of(units_of(string), from, string->length, units_of(other), other->length);
+    if (from > length) from = length;
+    return other->length == 0 ? from : first_of(units, from, length, units_of(other), other->length);
+}
+
+int32_t zjar_string_index(const struct array *string, const struct array *other, int32_t from) {
+    return index_in(units_of(string), string->length, other, from);
+}
+
+static int32_t last_index_in(const uint16_t *units, int32_t length, const struct array *other, int32_t from) {
+    int32_t most = length - other->length;
+    if (from > most) from = most;
+    if (from < 0) return -1;
+    return other->length == 0 ? from : last_of(units, from, units_of(other), other->length);
 }
 
 int32_t zjar_string_last_index(const struct array *string, const struct array *other, int32_t from) {
-    int32_t most = string->length - other->length;
-    if (from > most) from = most;
-    if (from < 0) return -1;
-    return other->length == 0 ? from : last_of(units_of(string), from, units_of(other), other->length);
+    return last_index_in(units_of(string), string->length, other, from);
 }
 
 struct array *zjar_string_replace_char(struct array *string, int32_t old, int32_t new) {
@@ -1130,6 +1253,23 @@ struct array *zjar_string_of_part(const struct array *chars, int32_t offset, int
     return string_from((const uint16_t *)chars->elements + offset, (size_t)count);
 }
 
+// The first of these numbers that is no character, or -1.
+int32_t zjar_no_character_at(const struct array *characters, int32_t offset, int32_t count) {
+    for (int32_t i = offset; i < offset + count; i++) {
+        if ((uint32_t)((const int32_t *)characters->elements)[i] > 0x10FFFF) return i;
+    }
+    return -1;
+}
+
+struct array *zjar_string_of_characters(const struct array *characters, int32_t offset, int32_t count) {
+    struct text text = {0};
+    for (int32_t i = offset; i < offset + count; i++) {
+        uint16_t units[2];
+        put(&text, units, (size_t)units_for(((const int32_t *)characters->elements)[i], units));
+    }
+    return string_of(&text);
+}
+
 bool zjar_joins_null(const struct array *delimiter, const struct array *strings) {
     for (int32_t i = 0; i < strings->length; i++) {
         if (((struct array **)strings->elements)[i] == NULL) return true;
@@ -1181,6 +1321,199 @@ struct array *zjar_string_of_char(int32_t v) {
 struct array *zjar_string_of_boolean(int32_t v) {
     zjar_text_boolean(v);
     return zjar_text_end();
+}
+
+int32_t zjar_is_range(int32_t start, int32_t end, int32_t length) {
+    return start >= 0 && start <= end && end <= length;
+}
+
+struct array *zjar_range_text(int32_t start, int32_t end, int32_t length) {
+    struct text text = {0};
+    put_start(&text, start, end, length);
+    return string_of(&text);
+}
+
+static uint16_t *units_in(const struct builder *builder) {
+    return (uint16_t *)builder->units->elements;
+}
+
+static struct builder *same(struct builder *builder) {
+    builder->object.count++;
+    return builder;
+}
+
+// Units of another length, and what is in both.
+static void move_units(struct builder *builder, int64_t length) {
+    struct array *old = builder->units;
+    builder->units = new_string((size_t)length);
+    int32_t shorter = old->length < length ? old->length : (int32_t)length;
+    memcpy(builder->units->elements, old->elements, (size_t)shorter * sizeof(uint16_t));
+    zjar_free(&old->object);
+}
+
+// Grows as in Java, where `capacity` shows it.
+static void make_room(struct builder *builder, int64_t least) {
+    int64_t old = builder->units->length;
+    if (least <= old) return;
+    int64_t more = 2 * old + 2;
+    move_units(builder, more < least || more > INT32_MAX ? least : more);
+}
+
+void zjar_builder_open(struct builder *builder, int32_t length, int32_t more) {
+    builder->units = new_string((size_t)length + (size_t)more);
+}
+
+void zjar_builder_ensure(struct builder *builder, int32_t least) {
+    make_room(builder, least);
+}
+
+void zjar_builder_trim(struct builder *builder) {
+    if (builder->count < builder->units->length) move_units(builder, builder->count);
+}
+
+void zjar_builder_resize(struct builder *builder, int32_t length) {
+    make_room(builder, length);
+    if (length > builder->count) memset(units_in(builder) + builder->count, 0, (size_t)(length - builder->count) * sizeof(uint16_t));
+    builder->count = length;
+}
+
+// Leaves `length` units, whatever they are, where those from `start` to `end`
+// were.
+static uint16_t *open_gap(struct builder *builder, int32_t start, int32_t end, int32_t length) {
+    int64_t count = (int64_t)builder->count - (end - start) + length;
+    make_room(builder, count);
+    uint16_t *units = units_in(builder);
+    memmove(units + start + length, units + end, (size_t)(builder->count - end) * sizeof *units);
+    builder->count = (int32_t)count;
+    return units + start;
+}
+
+static struct builder *splice(struct builder *builder, int32_t start, int32_t end, const uint16_t *units, int32_t length) {
+    uint16_t *gap = open_gap(builder, start, end, length);
+    memcpy(gap, units, (size_t)length * sizeof *units);
+    return same(builder);
+}
+
+struct builder *zjar_builder_splice(struct builder *builder, int32_t start, int32_t end, const struct array *string) {
+    static const uint16_t null[] = {'n', 'u', 'l', 'l'};
+    return string == NULL ? splice(builder, start, end, null, 4) : splice(builder, start, end, units_of(string), string->length);
+}
+
+// Of a string or an array of char.
+struct builder *zjar_builder_insert(struct builder *builder, int32_t at, const struct array *from, int32_t start, int32_t end) {
+    return splice(builder, at, at, units_of(from) + start, end - start);
+}
+
+struct builder *zjar_builder_insert_builder(struct builder *builder, int32_t at, const struct builder *from, int32_t start, int32_t end) {
+    uint16_t *gap = open_gap(builder, at, at, end - start);
+    // One at a time, because it can be the same builder. Java reads it after
+    // the gap is there too.
+    for (int32_t i = start; i < end; i++) gap[i - start] = units_in(from)[i];
+    return same(builder);
+}
+
+static struct builder *append(struct builder *builder, const uint16_t *units, size_t length) {
+    if (length > INT32_MAX) out_of_memory();
+    return splice(builder, builder->count, builder->count, units, (int32_t)length);
+}
+
+struct builder *zjar_builder_append_string(struct builder *builder, const struct array *string) {
+    return zjar_builder_splice(builder, builder->count, builder->count, string);
+}
+
+struct builder *zjar_builder_append_char(struct builder *builder, int32_t v) {
+    make_room(builder, (int64_t)builder->count + 1);
+    units_in(builder)[builder->count++] = (uint16_t)v;
+    return same(builder);
+}
+
+struct builder *zjar_builder_append_character(struct builder *builder, int32_t character) {
+    uint16_t units[2];
+    return append(builder, units, (size_t)units_for(character, units));
+}
+
+int32_t zjar_is_character(int32_t character) {
+    return character >= 0 && character <= 0x10FFFF;
+}
+
+struct array *zjar_no_character(int32_t character) {
+    char digits[64];
+    snprintf(digits, sizeof digits, "Not a valid Unicode code point: 0x%X", (unsigned)character);
+    struct text text = {0};
+    put_text(&text, digits);
+    return string_of(&text);
+}
+
+static struct builder *append_written(struct builder *builder) {
+    size_t length = written.length;
+    written.length = 0;
+    return append(builder, written.units, length);
+}
+
+struct builder *zjar_builder_append_boolean(struct builder *builder, int32_t v) {
+    zjar_text_boolean(v);
+    return append_written(builder);
+}
+
+struct builder *zjar_builder_append_int(struct builder *builder, int32_t v) {
+    zjar_text_int(v);
+    return append_written(builder);
+}
+
+struct builder *zjar_builder_append_long(struct builder *builder, int64_t v) {
+    zjar_text_long(v);
+    return append_written(builder);
+}
+
+struct builder *zjar_builder_append_float(struct builder *builder, float v) {
+    zjar_text_float(v);
+    return append_written(builder);
+}
+
+struct builder *zjar_builder_append_double(struct builder *builder, double v) {
+    zjar_text_double(v);
+    return append_written(builder);
+}
+
+struct array *zjar_string_of_builder(const struct builder *builder) {
+    return string_from(units_in(builder), (size_t)builder->count);
+}
+
+struct array *zjar_builder_cut(const struct builder *builder, int32_t start, int32_t end, struct array *empty) {
+    return start == end ? kept(empty) : string_from(units_in(builder) + start, (size_t)(end - start));
+}
+
+void zjar_builder_copy(const struct builder *builder, int32_t start, int32_t end, struct array *chars, int32_t at) {
+    zjar_string_copy(builder->units, start, end, chars, at);
+}
+
+int32_t zjar_builder_compare(const struct builder *builder, const struct builder *other) {
+    return compared(units_in(builder), builder->count, units_in(other), other->count);
+}
+
+int32_t zjar_builder_index(const struct builder *builder, const struct array *string, int32_t from) {
+    return index_in(units_in(builder), builder->count, string, from);
+}
+
+int32_t zjar_builder_last_index(const struct builder *builder, const struct array *string, int32_t from) {
+    return last_index_in(units_in(builder), builder->count, string, from);
+}
+
+// A pair of surrogates stays in its order.
+struct builder *zjar_builder_reverse(struct builder *builder) {
+    uint16_t *units = units_in(builder);
+    for (int32_t i = 0, j = builder->count - 1; i < j; i++, j--) {
+        uint16_t unit = units[i];
+        units[i] = units[j];
+        units[j] = unit;
+    }
+    for (int32_t i = 0; i + 1 < builder->count; i++) {
+        if ((units[i] & 0xFC00) != 0xDC00 || (units[i + 1] & 0xFC00) != 0xD800) continue;
+        uint16_t low = units[i];
+        units[i] = units[i + 1];
+        units[++i] = low;
+    }
+    return same(builder);
 }
 
 // As `Throwable.toString`, for the result of `getLocalizedMessage`.
