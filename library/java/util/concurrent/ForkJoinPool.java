@@ -32,7 +32,7 @@ public class ForkJoinPool extends AbstractExecutorService {
 
     public static final ForkJoinWorkerThreadFactory defaultForkJoinWorkerThreadFactory = new DefaultForkJoinWorkerThreadFactory();
     private static int count;
-    private static final ForkJoinPool common = new ForkJoinPool();
+    private static final ForkJoinPool common = new ForkJoinPool(System.getProperty("java.util.concurrent.ForkJoinPool.common.parallelism"));
 
     private int state;
     private final int parallelism;
@@ -53,13 +53,8 @@ public class ForkJoinPool extends AbstractExecutorService {
     private final Line<Want<Void>> quiet = new Line<>();
     private final Line<Want<Void>> terminations = new Line<>();
 
-    /** The common one. */
-    private ForkJoinPool() {
-        String asked = null;
-        try {
-            asked = System.getProperty("java.util.concurrent.ForkJoinPool.common.parallelism");
-        } catch (Exception ignored) {
-        }
+    /** The common one, with the number of threads that the system property asks for. */
+    private ForkJoinPool(String asked) {
         int wanted = -1;
         try {
             if (asked != null) wanted = Integer.parseInt(asked);
@@ -71,6 +66,10 @@ public class ForkJoinPool extends AbstractExecutorService {
         handler = null;
         asyncMode = false;
         prefix = "ForkJoinPool.commonPool-worker-";
+    }
+
+    public ForkJoinPool() {
+        this(Math.min(Runtime.getRuntime().availableProcessors(), 0x7fff));
     }
 
     public ForkJoinPool(int parallelism) {

@@ -57,7 +57,7 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
         return it;
     }
 
-    private void wakeFirst() {
+    final void wake() {
         Waiter first = queue == null ? null : queue.first();
         if (first != null) LockSupport.unpark(first.thread);
     }
@@ -72,7 +72,7 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
                     queue.take();
                     done = true;
                     // The next one can perhaps go on too.
-                    if (it.shared && queue.first() != null && queue.first().shared) wakeFirst();
+                    if (it.shared && queue.first() != null && queue.first().shared) wake();
                     return true;
                 }
                 if (nanos < 0) {
@@ -90,7 +90,7 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
         } finally {
             if (!done) {
                 queue.remove(it);
-                wakeFirst();
+                wake();
             }
             if (interrupted) Thread.currentThread().interrupt();
         }
@@ -120,7 +120,7 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
 
     public final boolean release(int arg) {
         if (!tryRelease(arg)) return false;
-        wakeFirst();
+        wake();
         return true;
     }
 
@@ -140,7 +140,7 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
 
     public final boolean releaseShared(int arg) {
         if (!tryReleaseShared(arg)) return false;
-        wakeFirst();
+        wake();
         return true;
     }
 
