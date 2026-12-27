@@ -2456,6 +2456,7 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
         for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
         return false;
     }
+    if (std.mem.eql(u8, class_name, "java/util/Timer$Tasks")) return std.mem.eql(u8, name, "heap");
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{
         .{ "ExecutorCompletionService$QueueingFuture", "completionQueue" },
@@ -2510,7 +2511,7 @@ const concurrent = "java/util/concurrent/";
 /// far. It never loses the turn, not even in a loop.
 pub fn isAtomic(class_name: []const u8) bool {
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
-    for ([_][]const u8{ "Blocking", "ConcurrentHashMap", "CountDownLatch", "FutureTask", "Line", "Semaphore", "ThreadPoolExecutor", "Want", "atomic/", "locks/" }) |other| {
+    for ([_][]const u8{ "Blocking", "ConcurrentHashMap", "CountDownLatch", "Exchanger", "FutureTask", "Line", "Phaser", "Semaphore", "ThreadPoolExecutor", "Want", "atomic/", "locks/" }) |other| {
         if (std.mem.startsWith(u8, class_name[concurrent.len..], other)) return true;
     }
     return false;
