@@ -2458,6 +2458,7 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
         return std.mem.eql(u8, name, "thread") and
             (std.mem.eql(u8, inner, "Waiter") or std.mem.eql(u8, inner, "ReentrantReadWriteLock$Hold"));
     }
+    if (std.mem.eql(u8, class_name, concurrent ++ "Want")) return std.mem.eql(u8, name, "thread");
     if (!std.mem.eql(u8, class_name, thread)) return false;
     for ([_][]const u8{ "target", "handler", "locals", "inherited", "blocker" }) |other| if (std.mem.eql(u8, name, other)) return true;
     return false;
@@ -2499,7 +2500,7 @@ const concurrent = "java/util/concurrent/";
 /// far. It never loses the turn, not even in a loop.
 pub fn isAtomic(class_name: []const u8) bool {
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
-    for ([_][]const u8{ "ConcurrentHashMap", "CountDownLatch", "Semaphore", "atomic/", "locks/" }) |other| {
+    for ([_][]const u8{ "Blocking", "ConcurrentHashMap", "CountDownLatch", "Line", "Semaphore", "Want", "atomic/", "locks/" }) |other| {
         if (std.mem.startsWith(u8, class_name[concurrent.len..], other)) return true;
     }
     return false;

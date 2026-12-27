@@ -58,6 +58,12 @@ public class Arrays {
 
     public static native <T> T[] copyOf(T[] original, int newLength);
 
+    public static native <T> T[] copyOfRange(T[] original, int from, int to);
+
+    public static native String toString(Object[] a);
+
+    public static native int hashCode(Object[] a);
+
     public static native void fill(Object[] a, int fromIndex, int toIndex, Object val);
 
     public static native <T> void sort(T[] a, Comparator<? super T> c);
