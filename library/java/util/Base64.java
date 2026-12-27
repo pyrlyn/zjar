@@ -80,7 +80,7 @@ public class Base64 {
 
         private int lengthOrFail(int count) {
             int length = length(count);
-            if (length < 0) throw new OutOfMemoryError("Encoded size is too large");
+            if (length < 0) throw new NegativeArraySizeException("Encoded size is too large");
             return length;
         }
 

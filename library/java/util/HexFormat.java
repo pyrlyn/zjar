@@ -72,7 +72,7 @@ public final class HexFormat {
         Objects.checkFromToIndex(fromIndex, toIndex, bytes.length);
         if (fromIndex == toIndex) return "";
         long length = (toIndex - fromIndex) * (2L + prefix.length() + suffix.length() + delimiter.length()) - delimiter.length();
-        if (length > Integer.MAX_VALUE) throw new OutOfMemoryError("String size is too large: " + length);
+        if (length > Integer.MAX_VALUE) throw new NegativeArraySizeException("String size is too large: " + length);
         return formatHex(new StringBuilder((int) length), bytes, fromIndex, toIndex).toString();
     }
 

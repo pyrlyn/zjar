@@ -753,6 +753,7 @@ These things differ from Java:
 
 - There is no MD2. `MessageDigest` has no providers, and its `toString` always names `SUN`, as Java's does.
 - A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
+- Base64 or hexadecimal text that is longer than an array can be ends in a `NegativeArraySizeException`, where Java throws an `OutOfMemoryError`.
 - A damaged archive whose long numbers are negative can give another exception.
 - `ZipFile` and `ZipInputStream` do not know `java/util/jar`, which is refused, with the signatures of JARs.
 
