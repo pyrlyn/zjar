@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="zjar logo" width="96" height="96">
+  </picture>
+</p>
+
 # Zjar
 
 Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM bytecode of an application JAR into a native executable through LLVM. The first target is macOS on Apple Silicon (arm64 Mach-O). The produced executable must not start, embed or link a JVM.
@@ -147,11 +154,11 @@ A zero divisor in [integer division or remainder](docs/support.md#division) thro
 | `docs/support.md` | Supported input and instructions, refusals, error kinds |
 | `docs/matrix.md` | Level of every instruction, attribute, feature and target |
 | `docs/arc-weak-policy.md` | Adopted policy, implemented for the classes of the application: how fields become weak under ARC and what happens to cycles |
-| `ci/ci.cue` | Source of `.github/workflows/ci.yml` and `ci-command.yml`; regenerate with `mise run ci:gen` |
+| `ci/cue/` | Source of `.github/workflows/ci.yml` and `ci-command.yml`; regenerate with `mise run ci:gen` |
 
 ## CI
 
-Minimal CI started with the first implementation step and expanded as milestone 1 progressed. CI runs once when a pull request is opened or marked ready for review, on a `/ci` comment and on manual dispatch. It checks on Linux that the workflow YAML matches `ci/ci.cue`, then runs, on a GitHub-hosted macOS arm64 runner, the unit tests, the fixture tests and a bounded fuzz smoke run, and writes the commit, host, toolchain versions and skipped coverage to the job summary.
+Minimal CI started with the first implementation step and expanded as milestone 1 progressed. CI runs once when a pull request is opened or marked ready for review, on a `/ci` comment and on manual dispatch. It checks on Linux that the workflow YAML matches `ci/cue`, then runs, on a GitHub-hosted macOS arm64 runner, the unit tests, the fixture tests and a bounded fuzz smoke run, and writes the commit, host, toolchain versions and skipped coverage to the job summary.
 
 ## License
 
