@@ -25,7 +25,8 @@ fi
 zjar="$root/zig-out/bin/zjar"
 # A line of a stack trace for a method that zjar leaves out.
 java_frame='^		*at java\.base/'
-timeout_s=30
+# Java interprets every instruction, so its longest programs need most of a minute.
+timeout_s=120
 # Fixed timestamp so repeated JAR builds are byte-identical.
 jar_date=2026-01-01T00:00:00Z
 
@@ -273,6 +274,7 @@ check_fixture() {
     status=0
     bounded env LC_ALL=en_US.UTF-8 java -Xint -Duser.language=en -Duser.country=US -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
+    [ "$status" != 142 ] || fail "$suite/$name: Java reached the limit of $timeout_s seconds"
     for stream in stdout stderr; do
         LC_ALL=C grep -aq "$java_frame" "$work/oracle.$stream" || continue
         mv "$work/oracle.$stream" "$work/oracle.whole"
