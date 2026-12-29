@@ -8,7 +8,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.util.Date;
 import sun.net.www.URLConnection;
-import sun.net.www.protocol.Handlers;
+import sun.net.www.Handlers;
 
 public class FileURLConnection extends URLConnection {
     private final File file;

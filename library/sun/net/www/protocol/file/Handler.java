@@ -5,8 +5,8 @@ import java.io.IOException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
-import sun.net.www.protocol.Handlers;
-import sun.net.www.protocol.PathBytes;
+import sun.net.www.Handlers;
+import sun.net.www.PathBytes;
 
 public class Handler extends URLStreamHandler {
     private static boolean isHere(String host) {

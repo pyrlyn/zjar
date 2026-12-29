@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
-import sun.net.www.protocol.Handlers;
+import sun.net.www.Handlers;
 
 /** To a resource that was in a JAR. */
 final class ResourceConnection extends JarURLConnection {

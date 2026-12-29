@@ -6,7 +6,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import jdk.internal.loader.ResourceHandler;
-import sun.net.www.protocol.PathBytes;
+import sun.net.www.PathBytes;
 
 public abstract class JarURLConnection extends URLConnection {
     private final URL jarFileURL;

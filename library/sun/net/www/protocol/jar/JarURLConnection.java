@@ -14,8 +14,8 @@ import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.zip.ZipFile;
-import sun.net.www.protocol.Handlers;
-import sun.net.www.protocol.PathBytes;
+import sun.net.www.Handlers;
+import sun.net.www.PathBytes;
 import sun.net.www.protocol.file.FileURLConnection;
 
 public class JarURLConnection extends java.net.JarURLConnection {

@@ -7,7 +7,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.util.function.LongFunction;
-import sun.net.www.protocol.Handlers;
+import sun.net.www.Handlers;
 
 /** Of the address of one resource. It says nothing of the JAR that the resource was in when the program was built. */
 public final class ResourceHandler extends URLStreamHandler {

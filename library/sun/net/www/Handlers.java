@@ -1,4 +1,4 @@
-package sun.net.www.protocol;
+package sun.net.www;
 
 import java.net.URLStreamHandler;
 

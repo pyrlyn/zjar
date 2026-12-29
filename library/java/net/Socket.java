@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Set;
-import sun.net.www.protocol.Handlers;
+import sun.net.www.Handlers;
 
 public class Socket implements Closeable {
     private static final class SocketInputStream extends InputStream {

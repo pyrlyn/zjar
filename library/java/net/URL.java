@@ -8,7 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import jdk.internal.loader.ResourceHandler;
-import sun.net.www.protocol.Handlers;
+import sun.net.www.Handlers;
 
 public final class URL implements Serializable {
     private static final long serialVersionUID = -7627629688361524110L;
