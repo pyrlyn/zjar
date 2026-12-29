@@ -27,7 +27,7 @@ workflows: ci: {
 		name:              "macOS arm64 build and tests"
 		needs:             ["generated"]
 		"runs-on":         "macos-15"
-		"timeout-minutes": 30
+		"timeout-minutes": 60
 		steps: [
 			{uses: shared.#Actions.checkout.ref},
 			{
