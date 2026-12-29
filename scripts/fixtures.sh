@@ -1056,6 +1056,10 @@ stop_resource 'unusual name' directory-speed /top/ 'top/'
 stop_resource 'unusual name' stored-none /😀 '😀'
 # The address of a resource does not say where the file was.
 for binary in deflated-none directory-speed; do
+    case $binary in
+    deflated*) hidden=$(printf '%s the JAR of a resource\n' jar date) ;;
+    *) hidden='date the file of a resource' ;;
+    esac
     while read -r use message; do
         code=0
         sandboxed "$PWD/$binary" address "$use" >stop.stdout 2>stop.stderr || code=$?
@@ -1065,7 +1069,7 @@ for binary in deflated-none directory-speed; do
 text the address of a resource
 path the address of a resource
 beside an address beside a resource
-$(case $binary in deflated*) echo 'jar the JAR of a resource' ;; *) echo 'date the file of a resource' ;; esac)
+$hidden
 END
 done
 cd "$root"

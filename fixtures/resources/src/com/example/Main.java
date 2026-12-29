@@ -135,7 +135,7 @@ public class Main {
         connection.setUseCaches(false);
         connection.setRequestProperty("a", "b");
         System.out.println("  " + (connection.getURL() == url) + " " + connection.getUseCaches() + " " + connection.getRequestProperty("a") + " " + connection.getRequestProperties());
-        System.out.println("  " + connection.getContentLength() + " " + connection.getContentLengthLong() + " " + connection.getContentType() + " " + connection.getContentEncoding());
+        System.out.println("  " + connection.getContentLength() + " " + connection.getContentLengthLong() + " " + connection.getContentType() + " " + connection.getContentEncoding() + " " + connection.getExpiration() + " " + connection.getDate() + " " + connection.getHeaderField("server"));
         try (InputStream in = connection.getInputStream()) {
             byte[] all = in.readAllBytes();
             System.out.println("  " + sum(all, all.length));

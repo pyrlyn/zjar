@@ -66,8 +66,9 @@ final class ResourceConnection extends JarURLConnection {
         return sun.net.www.protocol.jar.JarURLConnection.typeOf(handler.open(), handler.name);
     }
 
+    /** Java has these three of the JAR, and no others. */
     public String getHeaderField(String name) {
-        stop();
+        if ("content-length".equalsIgnoreCase(name) || "content-type".equalsIgnoreCase(name) || "last-modified".equalsIgnoreCase(name)) stop();
         return null;
     }
 
