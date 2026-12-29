@@ -128,7 +128,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
 | `ServiceLoader` | tested | [[support#Services]]. No module layers |
 | `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
-| `URI`, `URLEncoder`, `URLDecoder` | tested | [[support#Addresses]] |
+| `URI`, `URLEncoder`, `URLDecoder`, `URL`, `InetAddress` | tested | [[support#Addresses]] |
+| `URLConnection`, `JarURLConnection` | tested | [[support#Addresses]]. Files and JARs only, others stop the program |
 | `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
 | `java.util.jar` | tested | [[support#JAR files]]. No signatures |
 | The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
@@ -168,7 +169,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
 | `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
-| Resources: `getResourceAsStream` of `Class` and `ClassLoader` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource` |
+| Resources: `getResource`, `getResources` and `getResourceAsStream` of `Class` and `ClassLoader` | tested | [[support#Resources]]. Names of class files and directories stop the program, and so does the text of an address |
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |

@@ -237,24 +237,29 @@ const class_methods = methods: {
         } ++ new("java/lang/ClassCastException", "(Ljava/lang/String;)V", &.{
             .{ .string = "Cannot cast " }, aload_1, get_class, get_name, concat, .{ .string = " to " }, concat, aload_0, get_name, concat,
         }) ++ [_]Op{ athrow, target(0), aload_1, areturn } } },
-        .{ .name = "getResourceAsStream", .descriptor = "(Ljava/lang/String;)Ljava/io/InputStream;", .body = .{ .code = &.{
-            aload_1,            .{ .string = "Cannot invoke \"String.startsWith(String)\" because \"name\" is null" }, staticOf("java/util/Arrays", "-need", "(Ljava/lang/Object;Ljava/lang/String;)V"), aload_1,
-            .{ .string = "/" }, virtualOf(string, "startsWith", "(Ljava/lang/String;)Z"),                              branch(ifeq, 0),                                                                  aload_1,
-            iconst_1,           virtualOf(string, "substring", "(I)Ljava/lang/String;"),                               astore_1,                                                                         branch(goto, 1),
-            target(0),          aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   virtualOf(string, "isEmpty", "()Z"),
-            branch(ifne, 1),    aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   bipush,
-            .{ .byte = '.' },   bipush,                                                                                .{ .byte = '/' },                                                                 virtualOf(string, "replace", "(CC)Ljava/lang/String;"),
-            .{ .string = "/" }, concat,                                                                                aload_1,                                                                          concat,
-            astore_1,           branch(goto, 1),                                                                       target(1),                                                                        aload_1,
-            aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = module_shift },
-            iushr,              streams.open_resource,                                                                 areturn,
-        } } },
+        .{ .name = "getResourceAsStream", .descriptor = "(Ljava/lang/String;)Ljava/io/InputStream;", .body = .{ .code = name_from_root ++ [_]Op{ streams.open_resource, areturn } } },
+        .{ .name = "getResource", .descriptor = "(Ljava/lang/String;)Ljava/net/URL;", .body = .{ .code = name_from_root ++ [_]Op{ staticOf("java/lang/ClassLoader", "address", "(Ljava/lang/String;I)Ljava/net/URL;"), areturn } } },
         .{ .name = "getClassLoader", .descriptor = "()Ljava/lang/ClassLoader;", .body = .{ .code = &.{
             aload_0, field(0xb4, hidden("flags", "I")), bipush, .{ .byte = module_shift }, iushr, staticOf("java/lang/ClassLoader", "of", "(I)Ljava/lang/ClassLoader;"), areturn,
         } } },
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
+};
+
+/// What a method of `Class` with the name of a resource gives to one that finds
+/// it: the name from the root, and the number of the module.
+const name_from_root = &[_]Op{
+    aload_1,            .{ .string = "Cannot invoke \"String.startsWith(String)\" because \"name\" is null" }, staticOf("java/util/Arrays", "-need", "(Ljava/lang/Object;Ljava/lang/String;)V"), aload_1,
+    .{ .string = "/" }, virtualOf(string, "startsWith", "(Ljava/lang/String;)Z"),                              branch(ifeq, 0),                                                                  aload_1,
+    iconst_1,           virtualOf(string, "substring", "(I)Ljava/lang/String;"),                               astore_1,                                                                         branch(goto, 1),
+    target(0),          aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   virtualOf(string, "isEmpty", "()Z"),
+    branch(ifne, 1),    aload_0,                                                                               call("getPackageName", "()Ljava/lang/String;"),                                   bipush,
+    .{ .byte = '.' },   bipush,                                                                                .{ .byte = '/' },                                                                 virtualOf(string, "replace", "(CC)Ljava/lang/String;"),
+    .{ .string = "/" }, concat,                                                                                aload_1,                                                                          concat,
+    astore_1,           branch(goto, 1),                                                                       target(1),                                                                        aload_1,
+    aload_0,            field(0xb4, hidden("flags", "I")),                                                     bipush,                                                                           .{ .byte = module_shift },
+    iushr,
 };
 
 pub const class_links = "java/lang/ClassLinks";
@@ -877,6 +882,8 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
 
 const file_calls = "java/io/FileCalls";
 const path_calls = "java/nio/file/PathCalls";
+const inet_calls = "java/net/InetCalls";
+const socket_calls = "java/net/SocketCalls";
 const open_file = "sun/nio/ch/OpenFile";
 
 /// The `native` methods of the classes in library/java.
@@ -957,6 +964,27 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ path_calls, "marks", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
     .{ "java/net/UriText", "composed", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
     .{ path_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
+    .{ "sun/net/www/protocol/Handlers", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ inet_calls, "find", "(Ljava/lang/String;[B)I", "zjar_net_find" },
+    .{ inet_calls, "problem", "(I)Ljava/lang/String;", "zjar_net_problem" },
+    .{ inet_calls, "name", "([BI)Ljava/lang/String;", "zjar_net_name" },
+    .{ inet_calls, "ownName", "()Ljava/lang/String;", "zjar_net_own_name" },
+    .{ inet_calls, "scope", "(Ljava/lang/String;)I", "zjar_net_scope" },
+    .{ socket_calls, "open", "(Z)I", "zjar_socket_open" },
+    .{ socket_calls, "bind", "(I[BII)I", "zjar_socket_bind" },
+    .{ socket_calls, "listen", "(II)I", "zjar_socket_listen" },
+    .{ socket_calls, "connect", "(I[BIII)I", "zjar_socket_connect" },
+    .{ socket_calls, "accept", "(II)I", "zjar_socket_accept" },
+    .{ socket_calls, "read", "(I[BIII)I", "zjar_socket_read" },
+    .{ socket_calls, "write", "(I[BII)I", "zjar_socket_write" },
+    .{ socket_calls, "urgent", "(II)I", "zjar_socket_urgent" },
+    .{ socket_calls, "available", "(I)I", "zjar_socket_available" },
+    .{ socket_calls, "shutdown", "(IZ)I", "zjar_socket_shutdown" },
+    .{ socket_calls, "close", "(I)V", "zjar_socket_close" },
+    .{ socket_calls, "address", "(I[B)I", "zjar_socket_address" },
+    .{ socket_calls, "option", "(II)I", "zjar_socket_option" },
+    .{ socket_calls, "setOption", "(III)I", "zjar_socket_set_option" },
+    .{ socket_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
 };
 
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };

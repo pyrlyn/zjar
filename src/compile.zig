@@ -54,7 +54,7 @@ pub fn compile(
     defer text.deinit();
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
     // Only a program that can ask for a resource has them.
-    const resources = if (std.mem.indexOf(u8, text.written(), "@zjar_find_resource") == null) null else try program.resources(gpa, path, &diag.program);
+    const resources = if (std.mem.indexOf(u8, text.written(), "@zjar_find_resource") == null) null else try program.resources(gpa, path, std.mem.indexOf(u8, text.written(), "@zjar_next_resource") != null, &diag.program);
     const references = for (ir.classes) |class| {
         if (std.mem.eql(u8, class.name, library.reference)) break true;
     } else false;
