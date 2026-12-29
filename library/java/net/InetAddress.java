@@ -73,7 +73,7 @@ public class InetAddress implements Serializable {
 
     /** What the system says, if that name leads back to this address. */
     private String findName() {
-        String found = InetCalls.name(getAddress(), scope());
+        String found = InetCalls.name(getAddress());
         if (found != null) {
             try {
                 for (InetAddress address : find(found)) if (address.equals(this)) return found;

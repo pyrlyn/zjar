@@ -88,6 +88,11 @@ public class JarURLConnection extends java.net.JarURLConnection {
                 throw problem;
             }
         }
+        if (getUseCaches()) {
+            // Like Java, which goes on with another connection, so what the program set is gone.
+            jarFileURLConnection = connection(getJarFileURL());
+            jarFileURLConnection.setUseCaches(true);
+        }
         connected = true;
     }
 

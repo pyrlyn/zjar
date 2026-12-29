@@ -13,7 +13,7 @@ final class InetCalls {
     static native String problem(int error);
 
     /** The name of the address, or null. */
-    static native String name(byte[] address, int scope);
+    static native String name(byte[] address);
 
     static native String ownName();
 

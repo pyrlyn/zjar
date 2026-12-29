@@ -46,7 +46,7 @@ public class Main {
         InetAddress six = InetAddress.getByName("::1");
         InetSocketAddress[] all = {
             new InetSocketAddress(0), new InetSocketAddress(80), new InetSocketAddress(four, 80), new InetSocketAddress(named, 80), new InetSocketAddress(six, 65535), new InetSocketAddress((InetAddress) null, 80),
-            new InetSocketAddress("10.1.2.3", 80), new InetSocketAddress("::1", 65535), new InetSocketAddress("fe80::1%5", 7), InetSocketAddress.createUnresolved("Named", 80), InetSocketAddress.createUnresolved("named", 80), InetSocketAddress.createUnresolved("named", 81),
+            new InetSocketAddress("10.1.2.3", 80), new InetSocketAddress("::1", 65535), new InetSocketAddress("2001:db8::1%5", 7), InetSocketAddress.createUnresolved("Named", 80), InetSocketAddress.createUnresolved("named", 80), InetSocketAddress.createUnresolved("named", 81),
             InetSocketAddress.createUnresolved("", 0), InetSocketAddress.createUnresolved("10.1.2.3", 80), InetSocketAddress.createUnresolved("::1", 80), new InetSocketAddress("no.such.host.invalid", 9),
         };
         for (InetSocketAddress address : all) {

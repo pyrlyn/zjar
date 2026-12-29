@@ -967,7 +967,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "sun/net/www/protocol/Handlers", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ inet_calls, "find", "(Ljava/lang/String;[B)I", "zjar_net_find" },
     .{ inet_calls, "problem", "(I)Ljava/lang/String;", "zjar_net_problem" },
-    .{ inet_calls, "name", "([BI)Ljava/lang/String;", "zjar_net_name" },
+    .{ inet_calls, "name", "([B)Ljava/lang/String;", "zjar_net_name" },
     .{ inet_calls, "ownName", "()Ljava/lang/String;", "zjar_net_own_name" },
     .{ inet_calls, "scope", "(Ljava/lang/String;)I", "zjar_net_scope" },
     .{ socket_calls, "open", "(Z)I", "zjar_socket_open" },

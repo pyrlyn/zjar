@@ -22,10 +22,9 @@ final class RequestFields {
     }
 
     void set(String name, String value) {
-        int first = -1;
-        for (int i = names.size() - 1; i >= 0; i--) if (names.get(i).equalsIgnoreCase(name)) first = i;
-        if (first < 0) add(name, value);
-        else values.set(first, value);
+        int at = last(name);
+        if (at < 0) add(name, value);
+        else values.set(at, value);
     }
 
     void add(String name, String value) {
@@ -35,7 +34,11 @@ final class RequestFields {
 
     Map<String, List<String>> all() {
         Map<String, List<String>> all = new HashMap<>();
-        for (int i = names.size() - 1; i >= 0; i--) all.computeIfAbsent(names.get(i), name -> new ArrayList<>()).add(values.get(i));
+        for (int i = names.size() - 1; i >= 0; i--) {
+            // `computeIfAbsent` would give another order.
+            if (!all.containsKey(names.get(i))) all.put(names.get(i), new ArrayList<>());
+            all.get(names.get(i)).add(values.get(i));
+        }
         all.replaceAll((name, list) -> Collections.unmodifiableList(list));
         return Collections.unmodifiableMap(all);
     }

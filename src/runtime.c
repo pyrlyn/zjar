@@ -4002,13 +4002,13 @@ struct array *zjar_net_problem(int32_t error) {
     return text_of(gai_strerror(error));
 }
 
-struct array *zjar_net_name(const struct array *address, int32_t scope) {
+struct array *zjar_net_name(const struct array *address) {
     union { struct sockaddr any; struct sockaddr_in four; struct sockaddr_in6 six; } place = { 0 };
     if (address->length == 4) {
         place.four = (struct sockaddr_in){ .sin_len = sizeof place.four, .sin_family = AF_INET };
         memcpy(&place.four.sin_addr, address->elements, 4);
     } else {
-        place.six = (struct sockaddr_in6){ .sin6_len = sizeof place.six, .sin6_family = AF_INET6, .sin6_scope_id = (uint32_t)scope };
+        place.six = (struct sockaddr_in6){ .sin6_len = sizeof place.six, .sin6_family = AF_INET6 };
         memcpy(&place.six.sin6_addr, address->elements, 16);
     }
     char name[NI_MAXHOST];

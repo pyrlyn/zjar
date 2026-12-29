@@ -41,7 +41,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) and [sockets](#sockets) | Channels of sockets, HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -818,9 +818,29 @@ Two things differ: the bytes of an escape in the address of a file that are no U
 
 `InetAddress`, `Inet4Address` and `Inet6Address` read and write addresses, and find hosts by name and names by address with the functions of the system. A result is not kept, where Java keeps it for 30 seconds.
 
-The rest of `java.net` is refused, such as sockets, `HttpURLConnection` and `NetworkInterface`.
+The rest of `java.net` is refused, such as `HttpURLConnection`, `DatagramSocket` and `NetworkInterface`. [Sockets](#sockets) have their own section.
 
 The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-addresses`, with random texts, `file-uris`, `url-connections`, `content-types` and `address-stops`.
+
+### Sockets
+
+`Socket`, `ServerSocket`, `InetSocketAddress`, `SocketOption`, `StandardSocketOptions`, `Proxy` and the exceptions of a connection have their methods of Java 17 and are written in Java ([[Build#Library JAR]]), over the functions of the system. A connection takes IPv4 and IPv6, as in Java.
+
+- Time limits of `connect`, `accept` and `read` work, and the messages of the exceptions are those of Java.
+- Other threads go on while one waits. If another thread closes the connection, the one that waits gets `SocketException: Socket closed`.
+- Two threads that write to one connection do not mix their bytes.
+- A socket that the program does not close stays open until the program ends. Java can close it when nothing refers to it any more.
+
+These are refused when zjar builds:
+
+- `DatagramSocket`, `MulticastSocket`, `NetworkInterface`, `ProxySelector` and `HttpURLConnection`
+- Channels of sockets, so `getChannel` too, and `StandardSocketOptions.IP_MULTICAST_IF`
+- `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
+- TLS (`javax.net.ssl`) and `java.net.http`
+
+Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
+
+The tests are the library fixtures `sockets`, with every method in each state of a connection, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
 
 ### Checksums, digests and compressed files
 

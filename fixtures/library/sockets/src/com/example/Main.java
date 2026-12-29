@@ -228,8 +228,13 @@ public class Main {
         try (ServerSocket any = new ServerSocket(0, 5, InetAddress.getByName("::"))) {
             state("any", any);
             TreeSet<String> names = new TreeSet<>();
-            for (SocketOption<?> option : any.supportedOptions()) names.add(option.name());
+            for (SocketOption<?> option : any.supportedOptions()) if (!option.name().startsWith("TCP_")) names.add(option.name());
             System.out.println(names);
+            show("class", () -> any.getOption(StandardSocketOptions.IP_TOS));
+            show("set class", () -> any.setOption(StandardSocketOptions.IP_TOS, 8) == any);
+            show("class", () -> any.getOption(StandardSocketOptions.IP_TOS));
+            show("reuse", () -> any.getOption(StandardSocketOptions.SO_REUSEPORT));
+            show("alive", () -> any.getOption(StandardSocketOptions.SO_KEEPALIVE));
         }
         try (Socket any = new Socket()) {
             any.bind(new InetSocketAddress(InetAddress.getByName("::"), 0));
@@ -262,6 +267,8 @@ public class Main {
             show("available", () -> in.available());
             out.write(new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
             out.write(255);
+            // The last byte can come later than the others.
+            while (in.available() < 13) Thread.sleep(1);
             show("read", () -> in.read());
             show("available", () -> in.available());
             byte[] bytes = new byte[6];
