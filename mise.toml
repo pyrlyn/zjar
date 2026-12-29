@@ -31,9 +31,9 @@ description = "All tests"
 depends = ["test:unit", "test:fixtures"]
 
 [tasks."ci:gen"]
-description = "Regenerate .github/workflows/ci.yml and ci-command.yml from ci/ci.cue"
-run = "scripts/ci-gen.sh"
+description = "Regenerate .github/workflows/ci.yml and ci-command.yml from ci/cue"
+run = "bash ci/cue/gen.sh"
 
 [tasks."ci:check"]
-description = "Fail if .github/workflows/ci.yml or ci-command.yml is out of date with ci/ci.cue"
-run = "scripts/ci-gen.sh --check"
+description = "Fail if .github/workflows/ci.yml or ci-command.yml is out of date with ci/cue"
+run = "bash ci/cue/gen.sh check"
