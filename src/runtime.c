@@ -480,6 +480,15 @@ static bool is_constant(const struct object *object) {
     return object->count > constant_count / 2;
 }
 
+// Why a class cannot be used, for each that failed, and the stack trace of the
+// exception that its initialization ended with.
+struct failure {
+    struct text text;
+    struct array *trace, *elements;
+    struct failure *next;
+};
+static struct failure *failures;
+
 #ifdef ZJAR_REPORT_LEAKS
 extern struct object **const zjar_roots[];
 extern const int64_t zjar_root_count;
@@ -502,6 +511,10 @@ static void reach(struct object *object) {
 // cycle. This frees nothing.
 static void report_leaks(void) {
     for (int64_t i = 0; i < zjar_root_count; i++) reach(*zjar_roots[i]);
+    for (const struct failure *failure = failures; failure != NULL; failure = failure->next) {
+        reach((struct object *)failure->trace);
+        reach((struct object *)failure->elements);
+    }
     while (reached != NULL) {
         struct object *object = (struct object *)(reached + 1);
         reached = reached->next;
@@ -843,7 +856,16 @@ struct throwable {
     // A cause was given, which can be null.
     bool has_cause;
     bool unsuppressing;
+    // It never gets a trace.
+    bool untraced;
+    // Java makes the message only for those who ask.
+    bool computed;
     struct suppressed *first, *last;
+    // Where `fillInStackTrace` ran last: for each method the index into
+    // `zjar_frames` above the 32 bits of the line, which is -1 if unknown.
+    struct array *trace;
+    // The same as objects, or what `setStackTrace` got.
+    struct array *elements;
 };
 
 // A `StringBuilder` or `StringBuffer`. The string is no other object's, and longer than `count`
@@ -892,6 +914,228 @@ static struct array *string_of(struct text *text) {
     if (text->length != 0) memcpy(string->elements, text->units, text->length * sizeof *text->units);
     free(text->units);
     return string;
+}
+
+// Of a method, in modified UTF-8. `file` is null if the class does not name it.
+struct frame {
+    const char *class_name, *method, *file;
+};
+extern const struct frame zjar_frames[];
+
+// What LLVM knows of each call with an operand bundle (its stack map format,
+// version 3): where it returns to, and the methods that run there, with those
+// that it inlined.
+struct records {
+    uint8_t version, reserved[3];
+    uint32_t function_count, large_count, record_count;
+    struct function {
+        uint64_t address, stack_size, record_count;
+    } functions[];
+};
+struct record {
+    uint64_t id;
+    uint32_t offset;
+    uint16_t flags, count;
+    struct place {
+        uint8_t kind, reserved;
+        uint16_t size, reg, reserved_too;
+        // Of kind 4 the value, of kind 5 the index of one in 64 bits.
+        int32_t value;
+    } places[];
+};
+_Static_assert(sizeof(struct place) == 12, "stack map format");
+extern const struct records *const zjar_maps;
+
+// By the address that they return to, from `slot_of` on.
+static struct {
+    struct found {
+        uint64_t address;
+        const struct record *record;
+    } *all;
+    size_t size;
+} calls;
+
+static size_t slot_of(uint64_t address) {
+    // No two instructions are at the same place in 4 bytes.
+    size_t at = (size_t)((address >> 2) * UINT64_C(0x9E3779B97F4A7C15) >> 32) & (calls.size - 1);
+    while (calls.all[at].record != NULL && calls.all[at].address != address) at = (at + 1) & (calls.size - 1);
+    return at;
+}
+
+static const char *aligned(const char *at) {
+    return at + (-(uintptr_t)at & 7);
+}
+
+static void read_records(void) {
+    calls.size = 16;
+    while (calls.size < 2 * (size_t)zjar_maps->record_count) calls.size *= 2;
+    calls.all = calloc(calls.size, sizeof *calls.all);
+    if (calls.all == NULL) out_of_memory();
+    const struct function *function = zjar_maps->functions;
+    const struct function *end = function + zjar_maps->function_count;
+    const char *at = (const char *)end + zjar_maps->large_count * sizeof(uint64_t);
+    for (; function < end; function++) {
+        for (uint64_t i = 0; i < function->record_count; i++) {
+            const struct record *record = (const struct record *)at;
+            size_t slot = slot_of(function->address + record->offset);
+            calls.all[slot] = (struct found){function->address + record->offset, record};
+            // Two bytes, and the number of registers in use, of 4 bytes each.
+            const uint16_t *after = (const uint16_t *)aligned((const char *)(record->places + record->count));
+            at = aligned((const char *)(after + 2) + 4 * (size_t)after[1]);
+        }
+    }
+}
+
+static int32_t value_of(const struct place *place) {
+    if (place->kind == 4) return place->value;
+    const uint64_t *values = (const uint64_t *)(zjar_maps->functions + zjar_maps->function_count);
+    return (int32_t)values[place->value];
+}
+
+// As many as Java keeps.
+enum { most_frames = 1024 };
+static const struct type trace_type = {.name = "long[]", .size = sizeof(int64_t)};
+
+// Where the program is now, without the methods that make the exception. If an
+// initializer failed and nothing can catch that, `outside` leaves it out too.
+static struct array *trace_for(const struct throwable *exception, bool outside) {
+    static int64_t frames[most_frames];
+    int32_t count = 0;
+    enum { filling, constructing, running } skipped = filling;
+    if (calls.all == NULL) read_records();
+    // On arm64 each frame starts with the address of the one before, and then
+    // the address to return to.
+    for (void *const *frame = __builtin_frame_address(0); frame != NULL; frame = *frame) {
+        const struct record *record = calls.all[slot_of((uint64_t)frame[1])].record;
+        if (record == NULL) continue;
+        // The first three places are LLVM's own. The method of the call is last.
+        for (uint16_t at = record->count; at > 3 && count < most_frames; at -= 2) {
+            int32_t method = value_of(&record->places[at - 2]), line = value_of(&record->places[at - 1]);
+            const struct frame *of = &zjar_frames[method];
+            if (outside) {
+                outside = strcmp(of->method, "<clinit>") != 0;
+                continue;
+            }
+            if (skipped == filling && !(strcmp(of->method, "fillInStackTrace") == 0 && is_a(&exception->object, of->class_name))) skipped = constructing;
+            if (skipped == constructing && !(strcmp(of->method, "<init>") == 0 && is_a(&exception->object, of->class_name))) skipped = running;
+            if (skipped == running) frames[count++] = (int64_t)((uint64_t)method << 32 | (uint32_t)line);
+        }
+    }
+    struct array *trace = zjar_new_array(&trace_type, count);
+    memcpy(trace->elements, frames, (size_t)count * sizeof *frames);
+    return trace;
+}
+
+static void drop(struct object *object) {
+    if (object != NULL && --object->count == 0) zjar_free(object);
+}
+
+void zjar_fill_in(struct throwable *exception) {
+    if (exception->untraced) return;
+    drop((struct object *)exception->trace);
+    drop((struct object *)exception->elements);
+    exception->elements = NULL;
+    exception->trace = trace_for(exception, false);
+}
+
+int32_t zjar_trace_depth(const struct throwable *exception) {
+    return exception->trace == NULL ? 0 : exception->trace->length;
+}
+
+static int64_t frame_at(const struct array *trace, int32_t index) {
+    return ((const int64_t *)trace->elements)[index];
+}
+
+int32_t zjar_trace_line(const struct throwable *exception, int32_t index) {
+    return (int32_t)frame_at(exception->trace, index);
+}
+
+struct array *zjar_string_intern(struct array *string);
+
+extern const int64_t zjar_package_count;
+struct package {
+    const char *name, *module;
+};
+extern const struct package zjar_packages[];
+
+// The module of the class, or of what an array holds. Null is the unnamed one.
+static const char *module_of(const char *name) {
+    if (name[0] == '[') {
+        while (*name == '[') name++;
+        if (*name++ != 'L') return "java.base";
+    }
+    if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
+    const char *end = strrchr(name, '/');
+    size_t size = end == NULL ? 0 : (size_t)(end - name);
+    for (int64_t i = 0; i < zjar_package_count; i++) {
+        const char *package = zjar_packages[i].name;
+        if (strncmp(package, name, size) == 0 && package[size] == 0) return zjar_packages[i].module;
+    }
+    return NULL;
+}
+
+// The name of the class, the method or the file, or the name or the version of
+// the module. As in Java, equal ones are one string.
+struct array *zjar_trace_name(const struct throwable *exception, int32_t index, int32_t which) {
+    const struct frame *frame = &zjar_frames[frame_at(exception->trace, index) >> 32];
+    struct text text = {0};
+    if (which == 0) put_name(&text, frame->class_name);
+    else if (which == 1) put_text(&text, frame->method);
+    else if (which == 2) {
+        if (frame->file == NULL) return NULL;
+        put_text(&text, frame->file);
+    } else {
+        // No name has an `@`.
+        const char *module = module_of(frame->class_name), *version = module == NULL ? NULL : strchr(module, '@');
+        if (which == 4 ? version == NULL : module == NULL) return NULL;
+        put_text(&text, which == 4 ? version + 1 : module);
+        for (size_t i = 0; which == 3 && i < text.length; i++) {
+            if (text.units[i] == '@') text.length = i;
+        }
+    }
+    struct array *name = string_of(&text), *known = zjar_string_intern(name);
+    drop(&name->object);
+    return known;
+}
+
+// Two methods with one name can share a line. A class has one file.
+static bool same_frame(int64_t a, int64_t b) {
+    const struct frame *one = &zjar_frames[a >> 32], *other = &zjar_frames[b >> 32];
+    if ((int32_t)a != (int32_t)b) return false;
+    return strcmp(one->class_name, other->class_name) == 0 && strcmp(one->method, other->method) == 0;
+}
+
+// The lines of a trace, each after a line break. The last ones that are also in
+// the trace of what the exception is the cause of are only counted.
+static void put_trace(struct text *text, const struct array *trace, const struct array *above) {
+    int32_t count = trace == NULL ? 0 : trace->length, common = 0;
+    if (above != NULL) {
+        while (common < count && common < above->length && same_frame(frame_at(trace, count - 1 - common), frame_at(above, above->length - 1 - common))) common++;
+    }
+    for (int32_t i = 0; i < count - common; i++) {
+        const struct frame *frame = &zjar_frames[frame_at(trace, i) >> 32];
+        int32_t line = (int32_t)frame_at(trace, i);
+        put_text(text, "\n\tat ");
+        const char *module = module_of(frame->class_name);
+        if (module != NULL) {
+            put_text(text, module);
+            put_text(text, "/");
+        }
+        put_name(text, frame->class_name);
+        put_text(text, ".");
+        put_text(text, frame->method);
+        put_text(text, "(");
+        put_text(text, frame->file == NULL ? "Unknown Source" : frame->file);
+        if (frame->file != NULL && line >= 0) {
+            put_text(text, ":");
+            put_long(text, line);
+        }
+        put_text(text, ")");
+    }
+    if (common == 0) return;
+    put_text(text, "\n\t... ");
+    put_long(text, common);
+    put_text(text, " more");
 }
 
 struct array *zjar_error_text(void) {
@@ -957,6 +1201,7 @@ static struct throwable *made(enum thrown which, struct text *message) {
     struct throwable *exception = (struct throwable *)zjar_new_object(zjar_thrown_types[which]);
     if (message != NULL) exception->message = string_of(message);
     exception->has_cause = which == initializer;
+    exception->trace = trace_for(exception, false);
     return exception;
 }
 
@@ -970,7 +1215,9 @@ struct throwable *zjar_throw_null(const char *message) {
     struct text text = {0};
     put_text(&text, message);
     // The generated code of a lambda has no message to give.
-    return made(null_pointer, *message == '\0' ? NULL : &text);
+    struct throwable *exception = made(null_pointer, *message == '\0' ? NULL : &text);
+    exception->computed = true;
+    return exception;
 }
 
 struct throwable *zjar_throw_element(const struct array *array, int32_t index, const char *message) {
@@ -1028,7 +1275,7 @@ void zjar_unlock(struct object *object) {
 
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;
-    return (struct throwable *)zjar_new_object(zjar_thrown_types[monitor_state]);
+    return made(monitor_state, NULL);
 }
 
 struct throwable *zjar_throw_store(const struct object *object) {
@@ -1037,19 +1284,15 @@ struct throwable *zjar_throw_store(const struct object *object) {
     return made(array_store, &text);
 }
 
-// Whether the class comes with Java and not from the JAR.
-static bool is_builtin(const char *name) {
-    if (name[0] == '[') {
-        while (*name == '[') name++;
-        if (*name++ != 'L') return true;
-    }
-    return strncmp(name, "java/", strlen("java/")) == 0;
+static void put_module(struct text *text, const char *module) {
+    put_text(text, module == NULL ? "unnamed module" : "module ");
+    if (module != NULL) put_text(text, module);
+    put_text(text, module != NULL && strcmp(module, "java.base") == 0 ? " of loader 'bootstrap'" : " of loader 'app'");
 }
 
 struct throwable *zjar_throw_cast(const struct object *object, const char *target) {
-    static const char builtin[] = "module java.base of loader 'bootstrap'";
-    static const char from_jar[] = "unnamed module of loader 'app'";
     const char *name = object->type->name;
+    const char *from = module_of(name), *to = module_of(target);
     struct text text = {0};
     put_text(&text, "class ");
     put_name(&text, name);
@@ -1057,18 +1300,18 @@ struct throwable *zjar_throw_cast(const struct object *object, const char *targe
     put_name(&text, target);
     put_text(&text, " (");
     put_name(&text, name);
-    if (is_builtin(name) == is_builtin(target)) {
+    if (from == to || (from != NULL && to != NULL && strcmp(from, to) == 0)) {
         put_text(&text, " and ");
         put_name(&text, target);
         put_text(&text, " are in ");
-        put_text(&text, is_builtin(name) ? builtin : from_jar);
+        put_module(&text, from);
     } else {
         put_text(&text, " is in ");
-        put_text(&text, is_builtin(name) ? builtin : from_jar);
+        put_module(&text, from);
         put_text(&text, "; ");
         put_name(&text, target);
         put_text(&text, " is in ");
-        put_text(&text, is_builtin(target) ? builtin : from_jar);
+        put_module(&text, to);
     }
     put_text(&text, ")");
     return made(class_cast, &text);
@@ -1157,7 +1400,9 @@ struct throwable *zjar_throw_missing(const struct object *argument, const struct
     (void)argument;
     struct text text = {0};
     put_string(&text, message);
-    return made(null_pointer, &text);
+    struct throwable *exception = made(null_pointer, &text);
+    exception->computed = true;
+    return exception;
 }
 
 struct throwable *zjar_throw_join(const struct array *delimiter, const struct array *strings) {
@@ -2257,73 +2502,58 @@ struct array *zjar_string_index_message(int32_t index) {
 // exception becomes the cause of an ExceptionInInitializerError, but a
 // java.lang.Error goes on as it is (JVMS 5.5). What a superclass has failed
 // with is always one.
-struct throwable *zjar_failed(struct throwable *exception, struct text **failure) {
-    struct text *text = calloc(1, sizeof *text);
-    if (text == NULL) abort();
-    put_text(text, "Exception ");
-    put_exception(text, exception);
-    put_text(text, " [in thread \"main\"]");
-    *failure = text;
+struct throwable *zjar_failed(struct throwable *exception, struct failure **known) {
+    struct failure *failure = calloc(1, sizeof *failure);
+    if (failure == NULL) out_of_memory();
+    put_text(&failure->text, "Exception ");
+    if (exception->computed) put_name(&failure->text, exception->object.type->name);
+    else put_exception(&failure->text, exception);
+    put_text(&failure->text, " [in thread \"main\"]");
+    retain((struct object *)(failure->trace = exception->trace));
+    retain((struct object *)(failure->elements = exception->elements));
+    failure->next = failures;
+    *known = failures = failure;
     if (is_a(&exception->object, "java/lang/Error")) return exception;
-    struct throwable *wrapper = (struct throwable *)zjar_new_object(zjar_thrown_types[initializer]);
+    struct throwable *wrapper = made(initializer, NULL);
     wrapper->cause = exception;
-    wrapper->has_cause = true;
     return wrapper;
 }
 
-struct throwable *zjar_throw_no_class(const char *name, const struct text *failure) {
+struct throwable *zjar_throw_no_class(const char *name, const struct failure *failure) {
     struct text text = {0}, why = {0};
     put_text(&text, "Could not initialize class ");
     put_name(&text, name);
-    put(&why, failure->units, failure->length);
-    struct throwable *exception = made(no_class, &text);
-    exception->cause = made(initializer, &why);
+    put(&why, failure->text.units, failure->text.length);
+    struct throwable *exception = made(no_class, &text), *cause = made(initializer, &why);
+    drop(&cause->trace->object);
+    retain((struct object *)(cause->trace = failure->trace));
+    retain((struct object *)(cause->elements = failure->elements));
+    exception->cause = cause;
     exception->has_cause = true;
     return exception;
 }
 
-// Prints what `java -jar` does, without the stack traces.
+// Prints what `java -jar` does, but of the methods only those of the program.
 __attribute__((noreturn)) void zjar_uncaught(const struct throwable *exception) {
     struct text text = {0};
+    const struct array *above = NULL;
     put_text(&text, "Exception in thread \"main\" ");
     if (zjar_initializing != 0 && !is_a(&exception->object, "java/lang/Error")) {
-        put_text(&text, "java.lang.ExceptionInInitializerError\nCaused by: ");
+        put_text(&text, "java.lang.ExceptionInInitializerError");
+        above = trace_for(exception, true);
+        put_trace(&text, above, NULL);
+        put_text(&text, "\nCaused by: ");
     }
     put_exception(&text, exception);
-    while ((exception = exception->cause) != NULL) {
+    put_trace(&text, exception->trace, above);
+    for (; exception->cause != NULL; exception = exception->cause) {
         put_text(&text, "\nCaused by: ");
-        put_exception(&text, exception);
+        put_exception(&text, exception->cause);
+        put_trace(&text, exception->cause->trace, exception->trace);
     }
     put_text(&text, "\n");
     print(true, text.units, text.length);
     exit(1);
-}
-
-// For the report of an exception that has methods of its own. It keeps what it
-// has seen: `getCause` can make an exception that nothing else holds, and one
-// made after that would get its address. The program ends with the report.
-int32_t zjar_seen(struct throwable *exception) {
-    static struct throwable **seen;
-    static size_t count;
-    for (size_t i = 0; i < count; i++) {
-        if (seen[i] == exception) return 1;
-    }
-    struct throwable **more = realloc(seen, (count + 1) * sizeof *seen);
-    if (more == NULL) abort();
-    seen = more;
-    exception->object.count++;
-    seen[count++] = exception;
-    return 0;
-}
-
-struct array *zjar_report_line(const struct array *prefix, const struct array *caption, const struct array *string, int32_t circular) {
-    struct text text = {0};
-    put_string(&text, prefix);
-    put_string(&text, caption);
-    if (circular) put_text(&text, "[CIRCULAR REFERENCE: ");
-    if (string == NULL) put_text(&text, "null"); else put_string(&text, string);
-    if (circular) put_text(&text, "]");
-    return string_of(&text);
 }
 
 // After that report, which ended with this exception if it is not null.
@@ -2996,9 +3226,12 @@ int main(int argc, char **argv) {
 // What classpath.zig wrote: the number of names, the names in order, and the
 // bytes. All places count from the start.
 __asm__(".const\n.p2align 3\n_zjar_resources:\n.incbin \"resources\"\n");
-struct resource { int64_t name, name_size, bytes, size, kind; };
+struct resource { int64_t module, name, name_size, bytes, size, kind, callers; };
 extern const struct { int64_t count; struct resource all[]; } resources __asm__("_zjar_resources");
-enum { stored, deflated, in_directory, directory };
+enum { stored, deflated, in_directory, directory, in_module_directory };
+enum { no_module = 1 };
+// The module that calls `Class.getResourceAsStream`.
+extern int32_t zjar_caller;
 
 struct resource_stream {
     struct object object;
@@ -3015,36 +3248,48 @@ __attribute__((noreturn)) static void no_resource(const struct array *name, cons
     exit(70);
 }
 
+static const struct resource *resource_of(int32_t module, const unsigned char *text, size_t size) {
+    int64_t from = 0, to = resources.count;
+    while (from < to) {
+        int64_t middle = (from + to) / 2;
+        const struct resource *it = &resources.all[middle];
+        size_t its_size = (size_t)it->name_size;
+        int64_t order = it->module - module;
+        if (order == 0) order = memcmp((const char *)&resources + it->name, text, its_size < size ? its_size : size);
+        if (order == 0) order = it->name_size - (int64_t)size;
+        if (order == 0) return it;
+        if (order < 0) from = middle + 1;
+        else to = middle;
+    }
+    return NULL;
+}
+
 // Null if there is none. Stops the program where Java finds something that is
 // not here: a class file, which can be one of its own library, the list of the
 // files in a directory, and names that only the file system understands.
-const struct resource *zjar_find_resource(const struct array *name, int32_t of_program) {
+const struct resource *zjar_find_resource(const struct array *name, int32_t module) {
     const uint16_t *units = units_of(name);
     unsigned char *text = malloc((size_t)name->length * 3 + 1);
     if (text == NULL) out_of_memory();
     size_t size = 0;
     for (int32_t i = 0; i < name->length; i++) {
         // Java throws an exception for these, but only for a file in a JAR.
-        if (units[i] >= 0xD800 && units[i] < 0xE000 && of_program) no_resource(name, "unusual name");
+        if (units[i] >= 0xD800 && units[i] < 0xE000 && module != 0) no_resource(name, "unusual name");
         size += (size_t)put_utf_8(text + size, units[i]);
     }
     if (size >= 6 && memcmp(text + size - 6, ".class", 6) == 0) no_resource(name, "class file");
-    const char *start = (const char *)&resources;
-    const struct resource *found = NULL;
-    int64_t from = 0, to = of_program ? resources.count : 0;
-    while (found == NULL && from < to) {
-        int64_t middle = (from + to) / 2;
-        const struct resource *it = &resources.all[middle];
-        size_t its_size = (size_t)it->name_size;
-        int order = memcmp(start + it->name, text, its_size < size ? its_size : size);
-        if (order == 0 && its_size == size) found = it;
-        else if (order < 0 || (order == 0 && its_size < size)) from = middle + 1;
-        else to = middle;
+    // From here Java looks into the modules too.
+    if (module == no_module && zjar_package_count > 0) no_resource(name, "file outside of the modules");
+    const struct resource *found = resource_of(module, text, size);
+    if (found != NULL && found->callers != 0 && ((const char *)&resources)[found->callers + zjar_caller] == 0) {
+        free(text);
+        return NULL;
     }
     if (found != NULL && found->kind == directory) no_resource(name, "directory");
+    if (found != NULL && found->kind == in_module_directory) no_resource(name, "file of a module in a directory");
     // A program with files from a directory has the empty name of the directory
-    // itself, which is the first.
-    if (found == NULL && of_program && resources.count > 0 && resources.all[0].name_size == 0) {
+    // itself.
+    if (found == NULL && resource_of(module, text, 0) != NULL) {
         size_t begin = 0;
         for (size_t end = 0; end <= size; end++) {
             if (end < size && text[end] != '/') continue;
@@ -3061,8 +3306,11 @@ int64_t zjar_resource_size(const struct resource *resource) {
     return resource->size;
 }
 
-int32_t zjar_is_in_directory(const struct resource *resource) {
-    return resource->kind == in_directory;
+// 0 for a file of a JAR on the class path, and in a module 1 if it is stored
+// and 2 if not. Others are in a directory.
+int32_t zjar_resource_kind(const struct resource *resource) {
+    if (resource->kind == in_directory) return 3;
+    return resource->module == no_module ? 0 : resource->kind == stored ? 1 : 2;
 }
 
 static void take_resource(struct resource_stream *stream, int64_t count) {

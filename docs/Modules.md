@@ -41,7 +41,14 @@ are refused. `Manifest.sealed` also looks at the sections after it. The entry po
 the program, follows `Class-Path` and adds the files of `--class-path`; `ClassPath.read` gives the first class file
 with a name, and `ClassPath.location` says where it was. `ClassPath.resources` writes the table of all other files for
 the runtime ([[support#Resources]]). `ofJar` opens a JAR alone. It depends on `zip.zig`,
-`manifest.zig` and `diagnostic.zig`.
+`manifest.zig`, `modules.zig`, `classfile.zig` and `diagnostic.zig`.
+
+### modules.zig
+
+[src/modules.zig](../src/modules.zig) knows the modules of a module path ([[support#Modules]]). `read` checks a
+descriptor, `automatic` names a JAR without one, `resolve` finds the modules that the program has, and `Graph` says
+which packages of them a module can use. `classpath.zig` finds the files. What the modules of the JDK require, export
+and use is in [src/platform_modules.txt](../src/platform_modules.txt). It depends on `classfile.zig`.
 
 ### classfile.zig
 
@@ -111,6 +118,12 @@ wrong format, and the methods `format`, `printf` and `formatted` of other classe
 format into numbers, six for each part, and makes the text of a number. It depends on `classfile.zig`, `library.zig`,
 `arrays.zig`, `streams.zig` and `writers.zig`.
 
+### traces.zig
+
+[src/traces.zig](../src/traces.zig) has the entries of `library.zig` for `java/lang/StackTraceElement`, and the methods of
+`Throwable` that print, give and change a stack trace ([[support#Stack traces]]). `src/runtime.c` finds the methods that run. It
+depends on `classfile.zig`, `library.zig`, `arrays.zig`, `streams.zig` and `writers.zig`.
+
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
@@ -142,13 +155,13 @@ has are in [src/platform_packages.txt](../src/platform_packages.txt).
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
 explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a load borrows the
-reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]). Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]), and a line for the [[support#Stack traces|stack trace]]. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
 
 [src/llvm_emit.zig](../src/llvm_emit.zig) writes the IR as textual LLVM IR. `emit` is the entry
-point. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
+point. Each call that can throw has an operand bundle with the method and the line, so LLVM writes a stack map. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
 depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
 ### link.zig
@@ -158,7 +171,7 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 [src/fdlibm.c](../src/fdlibm.c) and
 [src/characters.c](../src/characters.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
-optimization level (`none` is `-O0`, `speed` is `-O2`). With `none` the runtime also reports
+optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.
 
 ### compile.zig
@@ -203,6 +216,7 @@ location and an error in the form both commands use.
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
+| [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
 
 ## Fixtures
 
@@ -227,6 +241,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
+| `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |
 | `fixtures/negative/` | Programs `build` must refuse, each with its `expected.stderr` |
 | `fixtures/Generate.java` | Generator of the seeded `int` and `long` programs |
 | `fixtures/boundaries.txt` | Independent list of boundary inputs for the generated programs |

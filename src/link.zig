@@ -73,7 +73,11 @@ pub fn link(
     try cwd.writeFile(io, .{ .sub_path = cc, .data = runtime });
 
     try runTool(gpa, io, scratch, detail, &.{
-        zig_exe, "clang", "-target", llvm_emit.triple, opt, "-c", "-x", "ir", "program.ll", "-o", "program.o",
+        zig_exe,  "clang",            "-target",    llvm_emit.triple,     opt,
+        // At -O0 LLVM would take the selectors that write no records for stack
+        // traces.
+        "-mllvm", "-fast-isel=false", "-mllvm",     "-global-isel=false", "-c",
+        "-x",     "ir",               "program.ll", "-o",                 "program.o",
     });
     // Rule 5 of docs/arc-weak-policy.md: only debug builds report leaks.
     const leaks: []const u8 = if (level == .speed) "-UZJAR_REPORT_LEAKS" else "-DZJAR_REPORT_LEAKS";
@@ -92,7 +96,7 @@ pub fn link(
     }
     const with_resources: []const u8 = if (resources != null) "-DZJAR_RESOURCES" else "-UZJAR_RESOURCES";
     const compile = [_][]const u8{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", leaks, weak, classes, with_resources, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "-fno-omit-frame-pointer", leaks, weak, classes, with_resources, "runtime.c", "program.o", "-o", "linked",
     };
     // Only a program that uses one of its functions gets fdlibm.
     if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {

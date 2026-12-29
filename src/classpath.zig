@@ -1,13 +1,16 @@
 //! Where the classes of a program come from: the JAR, the files that its
 //! `Class-Path` names, and `--class-path`. The order is that of
 //! `java -cp app.jar:<class path>`: what a manifest names comes right after
-//! its JAR, and the first file that has a class wins.
+//! its JAR, and the first file that has a class wins. With a module path they
+//! come from the modules of `modules.zig` first.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
+const modules = @import("modules.zig");
+const classfile = @import("classfile.zig");
 const diagnostic = @import("diagnostic.zig");
 
 pub const Error = error{
@@ -15,7 +18,8 @@ pub const Error = error{
     ClassPathTooLong,
     UnsupportedHeader,
     SignedArchive,
-};
+    DuplicateModule,
+} || modules.Error;
 
 pub const Diag = struct {
     /// Slices live as long as the arena given to `open`.
@@ -60,6 +64,10 @@ pub const ClassPath = struct {
     elements: []const Element,
     /// Files that a manifest names and that are not there. Java ignores them.
     missing: []const []const u8 = &.{},
+    /// Those that the program has, if it has a module path.
+    graph: ?modules.Graph = null,
+    /// Where the class path begins in `elements`. Modules are before that.
+    first: usize = 0,
 
     pub const Found = struct {
         element: usize,
@@ -70,7 +78,28 @@ pub const ClassPath = struct {
 
     /// The bytes of the first file `name`, as `com/example/Main.class`.
     pub fn read(p: *const ClassPath, name: []const u8, diag: *Diag) !?Found {
-        for (p.elements, 0..) |*element, i| {
+        // Java looks for a class in the module that has its package only.
+        if (p.graph) |*g| if (g.homes.get(modules.packageOf(name))) |home| {
+            const at = g.modules[home].element;
+            return p.readFrom(at, at + 1, name, diag);
+        };
+        return p.readFrom(p.first, p.elements.len, name, diag);
+    }
+
+    /// Whether the JAR of the program is the place for a file.
+    pub fn isInJar(p: *const ClassPath, name: []const u8) bool {
+        const g = if (p.graph) |*graph| graph else return true;
+        return g.homes.get(modules.packageOf(name)) == 0;
+    }
+
+    /// The name of the main class, as `com.example.Main`.
+    pub fn mainClass(p: *const ClassPath) ?[]const u8 {
+        if (p.graph) |*g| return g.modules[0].main_class;
+        return if (p.elements[0].manifest) |mf| mf.mainClass() else null;
+    }
+
+    fn readFrom(p: *const ClassPath, from: usize, to: usize, name: []const u8, diag: *Diag) !?Found {
+        for (p.elements[from..to], from..) |*element, i| {
             if (element.archive) |*archive| {
                 const entry = element.files.get(name) orelse continue;
                 errdefer diag.at = p.location(i, entry.name);
@@ -93,9 +122,12 @@ pub const ClassPath = struct {
     /// reads: `resource` there says what the numbers are.
     pub fn resources(p: *const ClassPath, diag: *Diag) ![]const u8 {
         var all: Resources = .{ .path = p, .diag = diag };
-        for (p.elements, 0..) |*element, i| {
-            if (element.archive == null) try all.addDirectory(i, "", 0) else try all.addArchive(i);
-        }
+        if (p.graph) |*g| {
+            for (g.modules, 0..) |*m, number| {
+                all.module = number;
+                try all.addElement(m.element);
+            }
+        } else for (0..p.elements.len) |i| try all.addElement(i);
         diag.at = .{};
         return all.write();
     }
@@ -109,51 +141,91 @@ pub const ClassPath = struct {
     /// Only the JAR, whatever its manifest names.
     pub fn ofJar(arena: Allocator, bytes: []const u8, diag: *Diag) !ClassPath {
         var b: Builder = .{ .arena = arena, .io = undefined, .diag = diag };
-        try b.addJar(null, bytes, null);
+        try b.addJar(null, bytes, null, .path);
         return .{ .arena = arena, .elements = b.elements.items };
     }
 };
 
 /// Opens the JAR `path` with the contents `bytes`, what it names and `extra`,
-/// a list with `:` between the files.
-pub fn open(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, extra: ?[]const u8, diag: *Diag) !ClassPath {
+/// a list with `:` between the files. With a module path it is a module.
+pub fn open(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, extra: ?[]const u8, module_path: ?[]const u8, diag: *Diag) !ClassPath {
+    if (module_path) |list| return openModules(arena, io, path, bytes, list, extra, diag);
     var b: Builder = .{ .arena = arena, .io = io, .diag = diag };
     const real = try Io.Dir.cwd().realPathFileAlloc(io, path, arena);
     try b.seen.put(arena, real, {});
-    try b.addJar(null, bytes, std.fs.path.dirname(real).?);
-    if (extra) |list| {
-        var it = std.mem.splitScalar(u8, list, ':');
-        while (it.next()) |file| {
-            // Java takes an empty name for the current directory.
-            if (file.len == 0) {
-                diag.at = .{ .detail = "(an empty name)" };
-                return error.ClassPathUnsupported;
-            }
-            try b.addFile(file);
-        }
-    }
+    try b.addJar(null, bytes, std.fs.path.dirname(real).?, .path);
+    if (extra) |list| try b.addFiles(list, Builder.addFile);
     return .{ .arena = arena, .io = io, .elements = b.elements.items, .missing = b.missing.items };
+}
+
+fn openModules(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, others: []const u8, extra: ?[]const u8, diag: *Diag) !ClassPath {
+    var b: Builder = .{ .arena = arena, .io = io, .diag = diag };
+    if (!std.mem.endsWith(u8, path, ".jar")) return error.UnsupportedModule;
+    try b.addJar(null, bytes, null, .module);
+    var all: std.ArrayList(modules.Module) = .empty;
+    try all.append(arena, try b.moduleOf(0, std.fs.path.basename(path)));
+    b.found = &all;
+    try b.addFiles(others, Builder.addModules);
+    const first = b.elements.items.len;
+    diag.at = .{};
+    const graph = try modules.resolve(arena, all.items, &diag.at.detail);
+    for (graph.modules) |*m| {
+        const element = &b.elements.items[m.element];
+        if (element.archive) |*archive| try b.checkSignature(archive, if (m.element == 0) null else element.label);
+    }
+    if (extra) |list| try b.addFiles(list, Builder.addFile);
+    return .{ .arena = arena, .io = io, .elements = b.elements.items, .missing = b.missing.items, .graph = graph, .first = first };
 }
 
 const Resource = struct {
     /// As in runtime.c.
-    kind: enum(i64) { stored, deflated, in_directory, directory },
+    kind: enum(i64) { stored, deflated, in_directory, directory, in_module_directory },
     data: []const u8,
+    /// A byte for each number of a module that asks (`Classes.moduleNumber`):
+    /// whether it finds the file. Empty if all do.
+    callers: []const u8 = "",
 };
 
 const Resources = struct {
     path: *const ClassPath,
     diag: *Diag,
+    /// The module that has the files, if the program has modules.
+    module: ?usize = null,
+    /// By the number of the module and the name, in the order of the table.
     found: std.StringArrayHashMapUnmanaged(Resource) = .empty,
     bytes: usize = 0,
 
+    const number_size = 4;
+
+    fn keyOf(r: *const Resources, name: []const u8) error{OutOfMemory}![]const u8 {
+        var number: [number_size]u8 = undefined;
+        std.mem.writeInt(u32, &number, if (r.module) |i| @intCast(i + 2) else 1, .big);
+        return std.mem.concat(r.path.arena, u8, &.{ &number, name });
+    }
+
+    fn addElement(r: *Resources, at: usize) !void {
+        if (r.path.elements[at].archive == null) try r.addDirectory(at, "", 0) else try r.addArchive(at);
+    }
+
     /// The first file on the class path that has a name wins.
     fn add(r: *Resources, name: []const u8, resource: Resource) !void {
-        const known = try r.found.getOrPut(r.path.arena, name);
+        const known = try r.found.getOrPut(r.path.arena, try r.keyOf(name));
         if (known.found_existing) return;
         known.value_ptr.* = resource;
-        r.bytes += name.len + resource.data.len;
+        known.value_ptr.callers = try r.callersOf(name);
+        r.bytes += name.len + resource.data.len + known.value_ptr.callers.len;
         if (r.bytes > max_bytes) return error.ClassPathTooLong;
+    }
+
+    /// Other modules find a file in a package only if that is open to them.
+    fn callersOf(r: *const Resources, name: []const u8) error{OutOfMemory}![]const u8 {
+        const module = r.module orelse return "";
+        const g = &r.path.graph.?;
+        const package = modules.packageOf(name);
+        if (std.mem.endsWith(u8, name, "/") or !g.modules[module].packages.contains(package)) return "";
+        const callers = try r.path.arena.alloc(u8, g.modules.len + 2);
+        for (callers, 0..) |*finds, number| finds.* = @intFromBool(g.opened(if (number < 2) null else number - 2, module, package));
+        return callers;
     }
 
     fn addArchive(r: *Resources, at: usize) !void {
@@ -173,7 +245,7 @@ const Resources = struct {
             if (name.len == 0 or std.mem.endsWith(u8, name, ".class")) continue;
             if (n == 0 and entry.name.ptr != name.ptr and std.mem.startsWith(u8, name, "META-INF/")) continue;
             const key = if (without_slash) name[0 .. name.len - 1] else name;
-            if (key.len == 0 or r.found.contains(key)) continue;
+            if (key.len == 0 or r.found.contains(try r.keyOf(key))) continue;
             r.diag.at = r.path.location(at, entry.name);
             try r.add(key, .{ .kind = if (entry.method == .stored) .stored else .deflated, .data = try element.archive.?.read(r.path.arena, entry) });
         }
@@ -202,14 +274,14 @@ const Resources = struct {
             };
             if (stat.kind == .directory) {
                 try r.addDirectory(at, full, depth + 1);
-            } else if (stat.kind == .file and !std.mem.endsWith(u8, full, ".class") and !r.found.contains(full)) {
+            } else if (stat.kind == .file and !std.mem.endsWith(u8, full, ".class") and !r.found.contains(try r.keyOf(full))) {
                 r.diag.at = r.path.location(at, full);
                 const limits: zip.Limits = .{};
                 const data = dir.readFileAlloc(io, file.name, arena, .limited(limits.max_entry_bytes)) catch |err| switch (err) {
                     error.StreamTooLong => return error.EntryTooLarge,
                     else => return err,
                 };
-                try r.add(full, .{ .kind = .in_directory, .data = data });
+                try r.add(full, .{ .kind = if (r.module == null) .in_directory else .in_module_directory, .data = data });
             }
         }
     }
@@ -223,16 +295,17 @@ const Resources = struct {
             }
         };
         r.found.sort(Names{ .keys = r.found.keys() });
-        const table = 8 + 5 * 8 * r.found.count();
+        const table = 8 + 7 * 8 * r.found.count();
         var numbers: std.ArrayList(u8) = .empty;
         var bytes: std.ArrayList(u8) = .empty;
         try numbers.appendSlice(arena, &std.mem.toBytes(@as(i64, @intCast(r.found.count()))));
-        for (r.found.keys(), r.found.values()) |name, resource| {
+        for (r.found.keys(), r.found.values()) |key, resource| {
+            const name = key[number_size..];
             const at = table + bytes.items.len;
-            for ([_]usize{ at, name.len, at + name.len, resource.data.len, @intCast(@backingInt(resource.kind)) }) |number|
+            const callers = if (resource.callers.len == 0) 0 else at + name.len + resource.data.len;
+            for ([_]usize{ std.mem.readInt(u32, key[0..number_size], .big), at, name.len, at + name.len, resource.data.len, @intCast(@backingInt(resource.kind)), callers }) |number|
                 try numbers.appendSlice(arena, &std.mem.toBytes(@as(i64, @intCast(number))));
-            try bytes.appendSlice(arena, name);
-            try bytes.appendSlice(arena, resource.data);
+            for ([_][]const u8{ name, resource.data, resource.callers }) |part| try bytes.appendSlice(arena, part);
         }
         return std.mem.concat(arena, u8, &.{ numbers.items, bytes.items });
     }
@@ -246,15 +319,145 @@ const Builder = struct {
     missing: std.ArrayList([]const u8) = .empty,
     seen: std.StringHashMapUnmanaged(void) = .empty,
     bytes: usize = 0,
+    /// The modules so far, those of the module path in its order.
+    found: *std.ArrayList(modules.Module) = undefined,
+
+    fn addFiles(b: *Builder, list: []const u8, comptime addOne: fn (*Builder, []const u8) anyerror!void) !void {
+        var it = std.mem.splitScalar(u8, list, ':');
+        while (it.next()) |file| {
+            // Java takes an empty name for the current directory.
+            if (file.len == 0) {
+                b.diag.at = .{ .detail = "(an empty name)" };
+                return error.ClassPathUnsupported;
+            }
+            try addOne(b, file);
+        }
+    }
+
+    /// An element of the module path: a JAR, the directory of a module, or a
+    /// directory that has those.
+    fn addModules(b: *Builder, file: []const u8) anyerror!void {
+        b.diag.at = .{ .container = file };
+        const path = if (std.mem.eql(u8, file, "/")) file else std.mem.trimEnd(u8, file, "/");
+        if (try b.addModule(path)) |m| return b.keep(m);
+        var dir = Io.Dir.cwd().openDir(b.io, path, .{ .iterate = true }) catch |err| switch (err) {
+            error.NotDir => return error.UnsupportedModule,
+            else => return err,
+        };
+        defer dir.close(b.io);
+        const before = b.found.items.len;
+        var here: std.StringHashMapUnmanaged(void) = .empty;
+        var it = dir.iterate();
+        while (try it.next(b.io)) |one| {
+            const label = try std.fmt.allocPrint(b.arena, "{s}/{s}", .{ path, one.name });
+            const m = (try b.addModule(label)) orelse continue;
+            if ((try here.getOrPut(b.arena, m.name)).found_existing) {
+                b.diag.at = .{ .container = path, .detail = m.name };
+                return error.DuplicateModule;
+            }
+            try b.keep(m);
+        }
+        // The file system has the files in any order.
+        std.mem.sort(modules.Module, b.found.items[before..], {}, struct {
+            fn lessThan(_: void, one: modules.Module, other: modules.Module) bool {
+                return std.mem.lessThan(u8, one.name, other.name);
+            }
+        }.lessThan);
+    }
+
+    /// The first module with a name is the one that counts.
+    fn keep(b: *Builder, m: modules.Module) !void {
+        for (b.found.items) |*before| if (std.mem.eql(u8, before.name, m.name)) return;
+        try b.found.append(b.arena, m);
+    }
+
+    /// The module that is at `path`, if there is one.
+    fn addModule(b: *Builder, path: []const u8) !?modules.Module {
+        const at = b.elements.items.len;
+        b.diag.at = .{ .container = path };
+        switch ((try Io.Dir.cwd().statFile(b.io, path, .{})).kind) {
+            .directory => {
+                if (!b.isKind(try std.fmt.allocPrint(b.arena, "{s}/module-info.class", .{path}), .file)) return null;
+                try b.add(.{ .label = path, .archive = null });
+            },
+            .file => {
+                if (!std.mem.endsWith(u8, path, ".jar")) return null;
+                try b.addJar(path, try b.readJar(path), null, .module);
+            },
+            else => return null,
+        }
+        return try b.moduleOf(at, std.fs.path.basename(path));
+    }
+
+    fn moduleOf(b: *Builder, at: usize, file: []const u8) !modules.Module {
+        const element = &b.elements.items[at];
+        const p: ClassPath = .{ .arena = b.arena, .io = b.io, .elements = b.elements.items };
+        var contents: modules.Contents = .{};
+        b.diag.at = p.location(at, "module-info.class");
+        const archive = if (element.archive) |*archive| archive else {
+            var dir = try Io.Dir.cwd().openDir(b.io, element.label, .{ .iterate = true });
+            defer dir.close(b.io);
+            var walker = try dir.walk(b.arena);
+            while (try walker.next(b.io)) |entry| {
+                if (entry.kind == .file and entry.basename[0] != '.') try contents.add(b.arena, try b.arena.dupe(u8, entry.path));
+            }
+            return b.described(at, (try p.readFrom(at, at + 1, "module-info.class", b.diag)).?.data, &contents);
+        };
+        var names = element.files.keyIterator();
+        const described_by = element.files.get("module-info.class");
+        while (names.next()) |name| {
+            // Of a JAR that has no descriptor, Java looks at the classes.
+            const counts = if (described_by == null) std.mem.endsWith(u8, name.*, ".class") else !std.mem.endsWith(u8, name.*, "/");
+            if (counts) try contents.add(b.arena, name.*);
+        }
+        if (described_by) |entry| return b.described(at, try archive.read(b.arena, entry), &contents);
+        b.diag.at = .{ .container = if (at == 0) null else element.label };
+        const mf = element.manifest;
+        var m = try modules.automatic(b.arena, file, if (mf) |of| of.get("Automatic-Module-Name") else null, if (mf) |of| of.mainClass() else null, &contents);
+        m.element = at;
+        // The services that `META-INF/services` says it has.
+        var provides: std.ArrayList([]const u8) = .empty;
+        const services = "META-INF/services/";
+        var files = element.files.iterator();
+        while (files.next()) |file_of| {
+            const name = file_of.key_ptr.*;
+            if (!std.mem.startsWith(u8, name, services)) continue;
+            const service = try b.arena.dupe(u8, name[services.len..]);
+            if (!modules.isName(service, '.')) continue;
+            std.mem.replaceScalar(u8, service, '.', '/');
+            b.diag.at = p.location(at, name);
+            if (try modules.provides(b.arena, &m, try archive.read(b.arena, file_of.value_ptr.*))) try provides.append(b.arena, service);
+        }
+        m.provides = provides.items;
+        return m;
+    }
+
+    fn described(b: *Builder, at: usize, data: []const u8, contents: *const modules.Contents) !modules.Module {
+        var cdiag: classfile.Diagnostic = .{};
+        const cf = classfile.parse(b.arena, data, &cdiag) catch |err| {
+            b.diag.at.class_file_offset = cdiag.offset;
+            return err;
+        };
+        var m = try modules.read(b.arena, &cf, contents);
+        m.element = at;
+        return m;
+    }
+
+    fn checkSignature(b: *Builder, archive: *const zip.Archive, label: ?[]const u8) !void {
+        for (archive.entries) |entry| if (isSignature(entry.name)) {
+            b.diag.at = .{ .entry = entry.name, .container = label };
+            return error.SignedArchive;
+        };
+    }
 
     /// A file of `--class-path`. Unlike Java, zjar wants it to be there.
-    fn addFile(b: *Builder, file: []const u8) !void {
+    fn addFile(b: *Builder, file: []const u8) anyerror!void {
         b.diag.at = .{ .container = file };
         const cwd = Io.Dir.cwd();
         const real = try cwd.realPathFileAlloc(b.io, file, b.arena);
         if ((try cwd.statFile(b.io, real, .{})).kind == .directory) return b.addDirectory(file, real);
         if (try b.known(real)) return;
-        try b.addJar(file, try b.readJar(real), std.fs.path.dirname(real).?);
+        try b.addJar(file, try b.readJar(real), std.fs.path.dirname(real).?, .path);
     }
 
     fn addDirectory(b: *Builder, label: []const u8, real: []const u8) !void {
@@ -296,18 +499,16 @@ const Builder = struct {
     }
 
     /// Adds a JAR and then the files that its manifest names, which are
-    /// relative to `dir`. `label` is null for the JAR of the program.
-    fn addJar(b: *Builder, label: ?[]const u8, bytes: []const u8, directory: ?[]const u8) anyerror!void {
+    /// relative to `dir`. `label` is null for the JAR of the program. For a
+    /// module, what its manifest names does not count.
+    fn addJar(b: *Builder, label: ?[]const u8, bytes: []const u8, directory: ?[]const u8, of: enum { path, module }) anyerror!void {
         const manifest_name = "META-INF/MANIFEST.MF";
         var failed: ?[]const u8 = null;
         const archive = zip.open(b.arena, bytes, .{}, &failed) catch |err| {
             b.diag.at = .{ .entry = failed, .container = label };
             return err;
         };
-        if (directory != null) for (archive.entries) |entry| if (isSignature(entry.name)) {
-            b.diag.at = .{ .entry = entry.name, .container = label };
-            return error.SignedArchive;
-        };
+        if (directory != null) try b.checkSignature(&archive, label);
         const at = b.elements.items.len;
         try b.add(.{ .label = label orelse "", .archive = archive });
         const entry = archive.find(manifest_name) orelse return b.indexFiles(at);
@@ -319,6 +520,8 @@ const Builder = struct {
             return err;
         };
         b.elements.items[at].manifest = mf;
+        // `openModules` looks for signatures when it knows which modules count.
+        std.debug.assert(of == .path or directory == null);
         if (mf.get("Multi-Release")) |v| b.elements.items[at].multi_release = std.ascii.eqlIgnoreCase(v, "true");
         try b.indexFiles(at);
         const dir = directory orelse return;
@@ -338,7 +541,7 @@ const Builder = struct {
                 try b.missing.append(b.arena, path);
             } else if (!try b.known(path)) {
                 b.diag.at = .{ .container = path };
-                try b.addJar(path, try b.readJar(path), std.fs.path.dirname(path).?);
+                try b.addJar(path, try b.readJar(path), std.fs.path.dirname(path).?, .path);
             }
         }
         b.diag.at = .{};
