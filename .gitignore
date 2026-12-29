@@ -3,3 +3,4 @@ zig-out/
 build/
 .obsidian/workspace*.json
 .obsidian/cache
+ci/cue/.deps/

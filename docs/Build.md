@@ -96,7 +96,8 @@ and the negative controls in detail. [[Modules#Test scripts]] lists the scripts.
 
 ## CI
 
-The workflow is described in [ci/ci.cue](../ci/ci.cue). `.github/workflows/ci.yml` and
+The workflow is described in [ci/cue](../ci/cue), on top of the shared rules of
+[pyrlyn/ci](https://github.com/pyrlyn/ci). `.github/workflows/ci.yml` and
 `ci-command.yml` are generated from it and must not be edited by hand.
 
 ```bash
@@ -107,7 +108,7 @@ mise run ci:gen
 mise run ci:check
 ```
 
-`ci:gen` regenerates the YAML and `ci:check` fails when the committed YAML differs from the CUE
+`ci:gen` regenerates the YAML, `bash ci/cue/gen.sh update` takes the newest pyrlyn/ci first, and `ci:check` fails when the committed YAML differs from the CUE
 source.
 
 CI starts by itself once, when a pull request is opened or marked ready for review; drafts and
