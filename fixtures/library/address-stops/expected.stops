@@ -4,6 +4,6 @@ ftp://localhost/x a connection with ftp
 file://elsewhere.invalid/x a connection with ftp
 mailto:a@b a connection with mailto
 jrt:/java.base/x a connection with jrt
-jar:http://localhost/x.jar!/y a JAR with the protocol http
+jar:http://localhost/x.jar!/y a connection with http
 file:/ the list of the files in a directory
 proxy a connection through a proxy
