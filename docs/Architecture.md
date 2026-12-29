@@ -34,8 +34,8 @@ flowchart TD
 
 1. Check the host. Anything other than macOS arm64 fails with `WrongHost` before any other work.
 2. `classpath.open` opens the archive, the files that `Class-Path` names and those of
-   `--class-path` ([[support#Class path]]). The main class is that of `--main-class` or the
-   manifest's `Main-Class`. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
+   `--class-path` ([[support#Class path]]), or finds the modules of `--module-path` ([[support#Modules]]). The main class is that of `--main-class`, the
+   manifest's `Main-Class` or that of the module. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
 3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
    through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 51 to 61.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
@@ -93,8 +93,8 @@ stdout when inspection fails.
 There is no runtime library beyond [src/runtime.c](../src/runtime.c), which `link.zig` compiles
 into every executable. It defines `main`, which calls the compiled entry point `zjar_entry`, the
 functions that write a value as text for `println` and `+`, with the digits of Java 17 for `float` and `double`, and the
-functions that make and free objects and arrays, that make the exceptions of failed checks, and
-that report an uncaught exception and exit with status 1.
+functions that make and free objects and arrays, that make the exceptions of failed checks, that
+find the methods of a [[support#Stack traces|stack trace]], and that report an uncaught exception and exit with status 1.
 [src/fdlibm.c](../src/fdlibm.c) has `sin`, `exp`, `pow` and the like, for the programs that use them
 ([[support#Math and Objects]]).
 [src/characters.c](../src/characters.c) has the classes and cases of characters, with the tables in

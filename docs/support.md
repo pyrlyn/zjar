@@ -40,14 +40,14 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats, `setErr` |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes) and [readers](#readers) | Files, sockets, `Scanner` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes, or keeps running if LLVM turned the recursion into a loop. An [uncaught exception](#exceptions) prints the JVM's report without the stack traces. The memory for objects has no limit of its own, such as `-Xmx`.
+Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ### Class-file versions
 
@@ -79,6 +79,44 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 
 `inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
 
+### Modules
+
+`zjar build app.jar --module-path <list>` compiles a module and those that it needs, as `java --module-path app.jar:<list> --module <the module of app.jar>` runs them. The list has JARs, directories with JARs or with a directory for each module, and directories that are a module, with `:` between them. The main class is that of `--main-class` or else the one that the module names. Without `--module-path`, zjar ignores `module-info.class`, as `java -jar` does.
+
+The modules of the program are found as in Java 17 (`java.lang.module`, JVMS 4.7.25):
+
+- `requires` brings a module, and `requires static` does not. The modules of the JDK are known by name with what they require, export and use (`src/platform_modules.txt`).
+- A module that provides a service which another one uses comes too, although `ServiceLoader` is refused.
+- A JAR without a descriptor is an automatic module. It gets its name from `Automatic-Module-Name` or the file, exports all its packages, reads all other modules and brings the other automatic ones.
+- In one directory no module may be there twice. Among the parts of the list the first one with a name wins.
+- `Multi-Release` holds for the descriptor too.
+
+A class can use the public classes of a package that its module reads and that is exported or opened to it (JVMS 5.4.4). Java throws an `IllegalAccessError` when it reaches any other use. zjar refuses the program (`IllegalAccess`).
+
+`--class-path` can be combined with `--module-path`. Its classes belong to no module, and only automatic modules can use them. `Class-Path` and `Sealed` in the manifest of a module have no meaning, as in Java.
+
+These are errors in the modules. Java does not start the program either, but for the one case that the table names:
+
+| Error | Meaning |
+| --- | --- |
+| `BadModule` | A descriptor that contradicts itself or the files: a package that is not there, a name twice, no `java.base`, a class outside of a package, no valid name for an automatic module. Java accepts one class twice for the same service |
+| `ModuleNotFound` | A module that another one requires, or one that exports a service to the module that uses it |
+| `DuplicateModule`, `ModuleCycle`, `SplitPackage` | Two modules with one name in a directory, modules that require each other, one package in two modules of the program |
+
+And these are refused, most of which Java can run:
+
+- a module with a package of any module of the JDK, also one that the program does not have (`PlatformPackage`)
+- the JAR of the program with the name of a module of the JDK, names that the Java language does not allow, descriptors with the attributes `ModuleHashes`, `ModuleTarget` or `ModuleResolution`, and a file on the module path that is no JAR (`UnsupportedModule`)
+- a file on the module path that is not there, and signed JARs that the program needs (`SignedArchive`)
+
+The message of a `ClassCastException` names the modules, as `class lib.Text is in module lib@2.0 of loader 'app'`, and a [stack trace](#stack-traces) does it for each method, as `at lib@2.0/lib.Text.run(Text.java:5)`. `inspect --module-path` lists the modules of the program in the order in which they were found.
+
+[Resources](#resources) in a module are found by the classes of this module only, and by others if the package is open to them or if the directory is no package. A class outside of the modules, in a program that has some, stops the program when it looks for a resource. So does a class that finds a file in a module that is a directory.
+
+Not supported: `Class.getModule`, `ModuleLayer`, `ServiceLoader`, and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
+
+The tests are in `fixtures/modules`: `cases.txt` has small modules for each of these rules, for which the output and the list of modules are the same as Java's, and there is a program with its own modules, an automatic one and a class path.
+
 ### Multi-release JARs
 
 With `Multi-Release: true` in the main section of its manifest, a JAR can have classes for certain versions of Java in `META-INF/versions/<N>/`. zjar takes those that Java 17 takes: for each class the one with the highest `N` from 8 to 17, or else the one outside these directories. As in Java, `N` is written without zeros in front, `true` in any case and without a space after it. This holds for the program's own JAR and for each JAR on the [class path](#class-path).
@@ -97,6 +135,7 @@ Where Java finds something that zjar does not have, the program stops with exit 
 
 - names that end in `.class`, since Java also finds the class files of its own library
 - a directory on the class path or in one, for which Java gives the list of its files
+- a file of a module that is a directory, and any file for a class outside of the [modules](#modules)
 - names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
 
 With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
@@ -346,7 +385,7 @@ A class is initialized when `new` first makes an object of it, when `getstatic`,
 
 The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
 
-An exception that leaves an initializer becomes the cause of an `ExceptionInInitializerError`. An `Error` leaves it as it is. A [handler](#exceptions) can catch either. The class can never be used after that: each later use throws a `NoClassDefFoundError` that names the class and the first exception, also in the methods of objects that the failed initializer has made. A class whose superclass failed gets the same treatment. Uncaught, the program prints what `java -jar` prints without the stack traces:
+An exception that leaves an initializer becomes the cause of an `ExceptionInInitializerError`. An `Error` leaves it as it is. A [handler](#exceptions) can catch either. The class can never be used after that: each later use throws a `NoClassDefFoundError` that names the class and the first exception, also in the methods of objects that the failed initializer has made. A class whose superclass failed gets the same treatment. Uncaught, the program prints what `java -jar` prints:
 
 ```text
 Exception in thread "main" java.lang.ExceptionInInitializerError
@@ -628,7 +667,7 @@ The tests are the fixtures [`library/arrays`](../fixtures/library/arrays/src/com
 `checkcast` and `instanceof` take a class or an interface in the JAR, `java/lang/Object`, `java/lang/String`, another class of the JDK that zjar has or an [array](#arrays) that zjar supports.
 
 - Null passes every cast, and `instanceof` gives 0 for it (JVMS 6.5). An array of objects has the types of all arrays that can hold what it holds.
-- An object that does not pass ends the program with the message of Java 17. It names both classes and their modules, which are always those of `java -jar`:
+- An object that does not pass ends the program with the message of Java 17. It names both classes and their [modules](#modules). Without a module path these are those of `java -jar`:
 
 ```text
 Exception in thread "main" java.lang.ClassCastException: class com.example.Base cannot be cast to class com.example.Derived (com.example.Base and com.example.Derived are in unnamed module of loader 'app')
@@ -749,7 +788,7 @@ Each other `invokedynamic`, except those of [records](#records) and [lambdas](#l
 
 #### Printing
 
-`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are [below](#formats). `System.setOut` puts [another stream](#writers-and-print-streams), or null, in place of `System.out`. `System.setErr` is refused, because Java writes the report of an uncaught exception to that stream.
+`System.out` and `System.err` are objects of `java/io/PrintStream`. A program can keep them in variables, fields and arrays, pass them, compare and cast them. Their `print` and `println` take a primitive type, a `String`, a `char[]` or any other object, and `println` also nothing. When the `toString` of an object returns null, `println` writes `null` and `print` throws a `NullPointerException`, as in Java. `append` writes text too. After `close`, text for the stream is lost, also the report of an uncaught exception. `printf` and `format` are [below](#formats). `System.setOut` and `System.setErr` put [another stream](#writers-and-print-streams), or null, in place of `System.out` and `System.err`. The report of an uncaught exception goes to the stream that is `System.err` then, as in Java.
 
 `write` writes bytes as they are, so the two are also [streams for bytes](#streams-of-bytes). As in Java, single bytes wait until there are 128 of them, or a line ends, or more text or an array of bytes comes, or `flush`. Those that still wait at the end of the program are never written.
 
@@ -837,7 +876,7 @@ A program can throw and catch its own subclasses and these classes of `java.base
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
 - `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
-They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. `fillInStackTrace()` does nothing and returns the exception. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
+They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
 `addSuppressed`, `getSuppressed` and `initCause` work as in Java, with its messages for an exception that gets itself, null or a second cause. So `try` with resources works, for classes that implement `java/lang/AutoCloseable` or `java/io/Closeable`, and for the streams [of text](#printing) and [of bytes](#streams-of-bytes).
 
@@ -845,23 +884,39 @@ With these methods, exceptions can hold each other in a circle without a field o
 
 The verifier checks the table as in JVMS 4.7.3 and 4.10.1.6: each handler must accept the locals before every instruction that it covers, with only the exception on the stack, and catch a `Throwable` (`BadExceptionHandler`).
 
-An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar` without the stack traces, with the message, the suppressed exceptions and the causes:
+An exception that nothing catches runs the `finally` blocks on its way and then ends the program with exit status 1. The report has the lines of `java -jar`, with the message, the [stack trace](#stack-traces), the suppressed exceptions and the causes:
 
 ```text
 Exception in thread "main" java.lang.NoClassDefFoundError: Could not initialize class com.example.Bad
+	at com.example.Main.main(Main.java:14)
 Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.ArithmeticException: / by zero [in thread "main"]
+	at com.example.Bad.<clinit>(Main.java:4)
+	at com.example.Main.main(Main.java:11)
 ```
 
-If a class that the program uses overrides one of the methods that the report calls, code of the program runs for it, as in Java. An exception that this code throws ends the report with the line `Exception: <class> thrown from the UncaughtExceptionHandler in thread "main"`, and a cause that was reported before gives `Caused by: [CIRCULAR REFERENCE: …]`. The exit status stays 1. Such a program, and one that calls `addSuppressed` or `initCause`, returns exceptions from its functions as one with a handler does (see below).
+If a class that the program uses overrides one of the methods that the report calls, code of the program runs for it, as in Java. An exception that this code throws ends the report with the line `Exception: <class> thrown from the UncaughtExceptionHandler in thread "main"`, and a cause that was reported before gives `Caused by: [CIRCULAR REFERENCE: …]`. The exit status stays 1. Such a program, and one that calls `addSuppressed`, `initCause`, `setStackTrace` or `System.setErr`, returns exceptions from its functions as one with a handler does (see below).
 
 These are refused:
 
-- Every other method and constructor of the exception classes, such as `printStackTrace()` and `getStackTrace()` (`UnsupportedInvoke`).
-- A subclass that overrides `printStackTrace(PrintStream)`, which Java calls to report an exception (`UnsupportedThrowableMethod`).
+- Every other method and constructor of the exception classes (`UnsupportedInvoke`).
 - A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
 
 There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+
+### Stack traces
+
+`printStackTrace` with nothing, a `PrintStream` or a `PrintWriter`, `getStackTrace`, `setStackTrace`, `fillInStackTrace` and `java/lang/StackTraceElement` work as in Java 17. A subclass can override them, and what Java calls to report or print an exception is called. `StackTraceElement` has its two constructors, the getters, `isNativeMethod`, `equals`, `hashCode` and `toString`.
+
+An exception gets its trace when it is made: up to 1024 methods, each with its class, the file of the `SourceFile` attribute and the line of the `LineNumberTable`, found as HotSpot does if entries are missing, repeated or in another order (JVMS 4.7.10, 4.7.12). A method of a [module](#modules) has its name and version too. The traces are the same at `--opt none` and `--opt speed`, also for methods that LLVM puts into their callers. As in Java, a trace does not show the constructors of the exception itself or the methods of the class that a lambda makes.
+
+One thing is different: **the methods of `java.base` are left out**, as `at java.base/java.lang.Integer.parseInt(Integer.java:668)`. zjar has its own code for them, with other methods and lines. So `getStackTrace` gives fewer elements where the Java library threw the exception or called the program, and `... n more` counts only the methods of the program.
+
+Each call that can throw has a record in the program, about 80 bytes, which LLVM writes as its stack map. Nothing reads them until the first exception is made. The code itself keeps the frame pointers that arm64 asks for, and got 2 to 4 % larger. No recursion becomes a loop any more, because its calls would be missing.
+
+The tests are the fixtures [traces](../fixtures/exceptions/traces/src/com/example/Main.java), [trace-elements](../fixtures/exceptions/trace-elements/src/com/example/Main.java) and [trace-attributes](../fixtures/exceptions/trace-attributes/Gen.java), and `trace-*` and `system-err` among the [failing programs](../fixtures/throws/). All fixtures compare whole traces with the JVM, without its lines for `java.base`.
+
+### Exception tests
 
 The tests are [the exception fixtures](../fixtures/exceptions/), the programs that end in an uncaught exception among the [failing ones](../fixtures/throws/), and the refusals `catch-*`, `cause-cycle`, `suppressed-cycle`, `exception-*`, `handler-*` and `throw-object` in [fixtures/negative](../fixtures/negative/).
 
@@ -873,13 +928,13 @@ The tests are [the exception fixtures](../fixtures/exceptions/), the programs th
 - `MIN_VALUE / -1` returns `MIN_VALUE` and `MIN_VALUE % -1` returns 0, without an exception.
 - A zero divisor throws `ArithmeticException`, for division and for remainder.
 
-If no [handler](#exceptions) catches it, the native program does what `java -jar` does for an uncaught exception in `main`, except for the stack trace. It flushes stdout, prints this line on stderr and exits with status 1:
+If no [handler](#exceptions) catches it, the native program does what `java -jar` does for an uncaught exception in `main`. It flushes stdout, prints this line and the [stack trace](#stack-traces) on stderr and exits with status 1:
 
 ```text
 Exception in thread "main" java.lang.ArithmeticException: / by zero
 ```
 
-`java -jar` prints the stack trace after that line; zjar does not. The tests remove the stack trace from what the JVM prints on stderr and require the rest and the exit status to be the same. An exception in a static initializer [prints another line](#static-fields-and-initialization). Nothing after the failing instruction runs, in any frame.
+An exception in a static initializer [prints another line](#static-fields-and-initialization). Nothing after the failing instruction runs, in any frame.
 
 The LLVM instructions `sdiv` and `srem` have undefined behavior for a zero divisor and for `MIN_VALUE / -1`, so zjar never gives them either case. It checks for zero first, then divides by 1 when the divisor is -1 and takes the wrapping negation of the dividend (for division) or 0 (for remainder). Both optimization modes run the same checks.
 

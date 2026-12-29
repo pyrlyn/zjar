@@ -82,6 +82,8 @@ pub const Effect = union(enum) {
     /// Throws if the object is null. `message` is an index into
     /// `Func.messages`.
     check_null: struct { object: Value, message: usize },
+    /// The number of the module that calls the next function.
+    caller: u32,
     call: struct { dst: ?Value, target: Target, result: ?Prim, types: []const Prim, args: []const Value },
     /// A function that is not in `Ir.funcs`. It takes no counts away. Throws
     /// if `native.fails` says so.
@@ -207,6 +209,9 @@ pub const Block = struct {
     preds: []usize,
     phis: []Phi,
     effects: []Effect,
+    /// The line of each effect, and of `term` after them, or -1. Empty if
+    /// stack traces leave the block out.
+    lines: []const i32 = &.{},
     term: Term,
     /// In the order of `effects`. One that has none cannot throw.
     exits: []const Exit = &.{},
@@ -214,6 +219,12 @@ pub const Block = struct {
     exception: ?struct { dst: Value, from: []const Source } = null,
     /// Runs only after something was thrown.
     cold: bool = false,
+
+    /// Of effect `i`, or of the terminator if there are not as many.
+    pub fn line(b: Block, i: usize) i32 {
+        if (b.lines.len == 0) return -1;
+        return b.lines[@min(i, b.lines.len - 1)];
+    }
 
     /// The checks before the end of the block.
     pub fn checks(b: Block) usize {
@@ -241,6 +252,7 @@ pub const Func = struct {
     messages: []const []const u8 = &.{},
     /// Released before the first block, whose frame drops them.
     unused_params: []const Value = &.{},
+    trace: ?program.VerifiedMethod.Trace = null,
 };
 
 pub const Ir = struct {
@@ -254,6 +266,7 @@ pub const Ir = struct {
     tests: []const program.Test = &.{},
     strings: []const []const u8 = &.{},
     class_objects: []const program.ClassObject = &.{},
+    packages: []const program.Package = &.{},
     args: ?program.Args = null,
     /// Names of weak fields.
     weak: []const []const u8 = &.{},
@@ -365,6 +378,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .tests = loaded.tests,
         .strings = loaded.strings,
         .class_objects = loaded.class_objects,
+        .packages = loaded.packages,
         .args = loaded.args,
         .weak = loaded.weak,
         .inits = loaded.inits,
@@ -452,6 +466,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
     var added: std.ArrayList(Block) = .empty;
     var moved: std.ArrayList(struct { block: usize, place: usize, pred: usize }) = .empty;
     const exits = try arena.alloc([]const Exit, blocks_n);
+    const lines = try arena.alloc([]const i32, blocks_n);
 
     for (starts.items, 0..) |start, bi| {
         const entry = insts[start];
@@ -493,7 +508,13 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
 
         ways.enter(bi, &effects[bi]);
         var stopped = false;
+        var line: i32 = -1;
+        var numbers: std.ArrayList(i32) = .empty;
         for (insts[start..end], start..) |in, at| {
+            if (method.trace) |trace| {
+                try numbers.appendNTimes(arena, line, effects[bi].items.len - numbers.items.len);
+                line = trace.code.line(in.at) orelse -1;
+            }
             ways.handlers = in.handlers;
             switch (in.op) {
                 .nop => {},
@@ -753,6 +774,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                         try ways.exit(popped);
                         try messages.append(arena, c.message);
                     }
+                    if (c.caller) |caller| try effects[bi].append(arena, .{ .caller = caller });
                     if (native) |it| {
                         try effects[bi].append(arena, .{ .native = .{ .dst = dst, .native = it, .result = result, .types = types, .args = args } });
                         if (it.fails != null) try ways.exit(popped);
@@ -858,6 +880,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             }
         }
         if (!stopped) terms[bi] = .{ .jump = bi + 1 };
+        if (method.trace != null) try numbers.appendNTimes(arena, line, effects[bi].items.len + 1 - numbers.items.len);
+        lines[bi] = numbers.items;
         exits[bi] = ways.exits.items;
         ways.exits = .empty;
         for (stack.items) |*slot| _ = try counts.own(slot);
@@ -954,6 +978,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             .preds = preds[bi].items,
             .phis = phis[bi].items,
             .effects = effects[bi].items,
+            .lines = lines[bi],
             .term = terms[bi],
             .exits = exits[bi],
         };
@@ -969,6 +994,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .blocks = out_blocks,
         .messages = messages.items,
         .unused_params = unused_params.items,
+        .trace = method.trace,
     };
 }
 
@@ -1554,6 +1580,9 @@ fn expectCounts(descriptor: []const u8, insts: []const bytecode.Inst, want: []co
 test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
     const long4 = [_]bytecode.Ty{ .long, .long2, .long, .long2 };
     const w = bytecode.Ty.long2;
+    const code: classfile.Code = .{ .max_stack = 4, .max_locals = 4, .code = "", .code_offset = 0, .exception_table = &.{}, .stack_map_table = null, .attributes = &.{
+        .{ .name = "LineNumberTable", .data = "\x00\x03\x00\x00\x00\x07\x00\x02\x00\x09\x00\x03\x00\x0a", .offset = 0 },
+    } };
     for ([_]bytecode.Bin{ .div, .rem }) |op| {
         const insts = [_]bytecode.Inst{
             .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .long } }, .locals = &long4, .stack = &.{}, .leader = true },
@@ -1571,6 +1600,7 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
             .method_name = "d",
             .descriptor = "(JJ)J",
             .insts = &insts,
+            .trace = .{ .code = &code, .file = "T.java" },
         }, &out);
         const name = if (op == .div) "sdiv" else "srem";
         const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v1, 0").?;
@@ -1579,8 +1609,8 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
         const instr = std.mem.indexOf(u8, text, name).?;
         try t.expect(zero < branch and branch < divisor and divisor < instr);
         try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v0, %v2.d", .{name})) != null);
-        try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero()\n  br label %b65536\nb0.k0:\n") != null);
-        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3)\n  unreachable\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero() [ \"deopt\"(i32 0, i32 9) ]\n  br label %b65536\nb0.k0:\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3) [ \"deopt\"(i32 0, i32 -1) ]\n  unreachable\n") != null);
         try t.expect(std.mem.indexOf(u8, text, "noreturn") != null);
     }
 }

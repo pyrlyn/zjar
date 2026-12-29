@@ -39,10 +39,14 @@ static void *field, *table, *empty, *kept;
 void **const zjar_roots[] = {&field, &table, &empty, &kept};
 const int64_t zjar_root_count = 4;
 const int64_t zjar_type_count = 0;
+const int64_t zjar_package_count = 0;
+const struct { const char *name, *module; } zjar_packages[1];
 const int64_t zjar_constant_strings = 0;
 struct array *const zjar_constants[1];
 
 // Nothing here throws.
+const void *const zjar_maps = NULL;
+const struct { const char *class_name, *method, *file; } zjar_frames[1];
 const struct type *const zjar_thrown_types[9] = {NULL};
 const struct type *const zjar_string_type = NULL;
 
