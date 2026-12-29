@@ -1,11 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="zjar logo" width="96" height="96">
-  </picture>
-</p>
-
-# Zjar
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" width="32" height="32" align="absmiddle" alt=""></picture> Zjar</h1>
 
 Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM bytecode of an application JAR into a native executable through LLVM. The first target is macOS on Apple Silicon (arm64 Mach-O). The produced executable must not start, embed or link a JVM.
 
