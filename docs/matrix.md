@@ -77,11 +77,12 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |
 | Uncaught exceptions | tested | The message, the stack trace, the causes and exit code 1. `ArithmeticException`, [[support#Arrays|the ones of arrays]], [[support#Objects|of null objects]] and [[support#Exceptions|of the program itself]] |
-| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 28 of `java.base`]] |
+| Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 30 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
 | Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
-| Catching `OutOfMemoryError` and `StackOverflowError` | unsupported | Both end the program |
+| `StackOverflowError` | tested | [[support#Stack overflow]] |
+| Catching `OutOfMemoryError` | unsupported | It ends the program |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
 | Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |

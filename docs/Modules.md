@@ -138,6 +138,13 @@ decodes the instruction as a static call. It depends on `bytecode.zig`, `classfi
 makes through that method and the methods it calls on it. `program.zig` needs no answer for a cycle of others. It depends on `bytecode.zig`, `library.zig`, `npe.zig` and
 `program.zig`.
 
+### flow.zig
+
+[src/flow.zig](../src/flow.zig) finds which objects can get into each field and array of the program
+([[support#What a field can hold]]). `follow` goes through the methods once for each object that they can run for, starting with
+`main`, and returns the objects that it tells apart with those that each can refer to. `program.zig` looks for cycles among
+them. It depends on `bytecode.zig`, `classfile.zig`, `construction.zig`, `library.zig`, `npe.zig` and `program.zig`.
+
 ### program.zig
 
 [src/program.zig](../src/program.zig) loads the classes of a class path that the program can name and verifies the methods reachable from

@@ -17,6 +17,7 @@ const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
 const construction = @import("construction.zig");
+const flow = @import("flow.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
@@ -97,6 +98,8 @@ pub const VerifiedMethod = struct {
     direct: ?library.Native = null,
     /// Is `library.constants_of`, which llvm_emit.zig writes.
     constants: bool = false,
+    /// Whether it can run again before it returns.
+    recursive: bool = false,
     /// Null if stack traces leave the method out.
     trace: ?Trace = null,
 
@@ -337,7 +340,7 @@ pub const Classes = struct {
         return std.mem.eql(u8, name, object_name) or c.find(name) != null;
     }
 
-    fn supersOf(c: *const Classes, index: usize) error{OutOfMemory}!*const Supers {
+    pub fn supersOf(c: *const Classes, index: usize) error{OutOfMemory}!*const Supers {
         const class = &c.list[index];
         if (class.supers) |known| return known;
         const out = try c.arena.create(Supers);
@@ -453,8 +456,6 @@ const Plan = struct {
     called_at: std.AutoHashMapUnmanaged(Called.Key, usize) = .empty,
     test_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     arrays: std.ArrayList(Array) = .empty,
-    /// The first instruction that makes each one, or an array around it.
-    array_users: std.ArrayList(Job) = .empty,
     /// Names of the weak fields, for `Program.weak`.
     weak: std.ArrayList([]const u8) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
@@ -631,14 +632,13 @@ const Plan = struct {
 
     /// Adds the type of an array, and those of the arrays in it that the same
     /// instruction makes.
-    fn addArray(p: *Plan, name: []const u8, sizes: usize, user: Job) !usize {
-        const component = if (sizes > 1) try p.addArray(name[1..], sizes - 1, user) else null;
+    fn addArray(p: *Plan, name: []const u8, sizes: usize) !usize {
+        const component = if (sizes > 1) try p.addArray(name[1..], sizes - 1) else null;
         const known = try p.array_at.getOrPut(p.arena, name);
         if (!known.found_existing) {
             known.value_ptr.* = p.arrays.items.len;
             const holds = if (bytecode.Elem.ofArray(name) == .ref) try p.addTest(bytecode.componentOf(name)) else null;
             try p.arrays.append(p.arena, .{ .name = name, .component = null, .holds = holds });
-            try p.array_users.append(p.arena, user);
         }
         const array = &p.arrays.items[known.value_ptr.*];
         if (component != null) array.component = component;
@@ -987,7 +987,7 @@ fn loadInner(
     const string = world.find(library.string).?;
     const args: Args = .{
         .string = try plan.addClass(&world, string),
-        .array = try plan.addArray("[L" ++ library.string ++ ";", 1, main),
+        .array = try plan.addArray("[L" ++ library.string ++ ";", 1),
     };
     try plan.addObjects(&world, string);
     // The launcher initializes the class it was given, also when that class
@@ -1100,11 +1100,12 @@ fn loadInner(
     for (plan.called.items) |called| for (called.versions.items) |version| {
         if (version.func == null) return refuseInst(gpa, diag, &world, called.from, called.at, error.MissingCode);
     };
-    if (try possibleCycle(&world, &plan, try construction.changing(arena, methods.items, plan.called.items))) |cycle| {
+    if (try possibleCycle(&world, &plan, methods.items)) |cycle| {
         try publish(gpa, diag, .{ .class = cycle.class });
         diag.fields = try gpa.dupe(u8, cycle.fields);
         return error.PossibleCycle;
     }
+    try markRecursive(arena, methods.items, plan.called.items);
     var array_table: []const ?usize = &.{};
     const selectors = try plan.selectors(&world, &array_table);
     for (plan.classes.items) |*class| class.object = plan.class_objects.getIndex(class.name);
@@ -1228,7 +1229,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
             return null;
         },
         .new_array => |*new| {
-            new.index = try plan.addArray(new.class_name, new.sizes, user);
+            new.index = try plan.addArray(new.class_name, new.sizes);
             return namedClass(world, user, new.class_name);
         },
         .new_object => |new| {
@@ -1439,96 +1440,38 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
     }
 }
 
-const Graph = struct {
-    world: *const Classes,
-    /// The nodes from 0 are the classes with objects, and those from
-    /// `world.list.len` the types of these classes. Those of the arrays with
-    /// objects follow, and then the types of arrays.
-    edges: std.ArrayList(std.ArrayList(usize)) = .empty,
-    types: std.AutoArrayHashMapUnmanaged(ArrayOf, usize) = .empty,
-
-    /// The type of an array.
-    const ArrayOf = struct { class: usize, dimensions: usize };
-
-    /// The classes and interfaces whose fields can hold any array.
-    const of_arrays = [_][]const u8{object_name} ++ library.of_arrays;
-
-    fn arrays(g: Graph) usize {
-        return 2 * g.world.list.len;
-    }
-
-    fn arrayOf(g: Graph, name: []const u8) ?ArrayOf {
-        const leaf = bytecode.leafClass(name) orelse return null;
-        const class = g.world.find(leaf) orelse return null;
-        return .{ .class = class, .dimensions = name.len - std.mem.trimStart(u8, name, "[").len };
-    }
-
-    /// The node of a type, for a class name. Null if no object of it leads to
-    /// others.
-    fn typeNode(g: *Graph, name: []const u8) !?usize {
-        const ty = g.arrayOf(name) orelse return null;
-        if (ty.dimensions == 0) return g.world.list.len + ty.class;
-        const known = try g.types.getOrPut(g.world.arena, ty);
-        if (!known.found_existing) {
-            known.value_ptr.* = g.edges.items.len;
-            try g.edges.append(g.world.arena, .empty);
-        }
-        return known.value_ptr.*;
-    }
-
-    /// The same for the type of a field.
-    fn heldNode(g: *Graph, class: *const Loaded, index: usize) !?usize {
-        const field = &class.cf.fields[index];
-        const desc = field.descriptor;
-        if (field.access_flags & classfile.acc.static != 0 or class.isWeak(index)) return null;
-        if (class.library and !library.holds(class.cf.thisName())) return null;
-        return switch (desc[0]) {
-            'L' => g.typeNode(desc[1 .. desc.len - 1]),
-            '[' => g.typeNode(desc),
-            else => null,
-        };
-    }
-
-    /// The cause that the runtime gives to an exception of this class. It
-    /// never wraps an `Error` that an initializer throws.
-    ///
-    /// A cause is there before the exception and never changes, so causes alone
-    /// make no cycle. Only a field of the JAR can close one, and that one is
-    /// named.
-    fn connectCause(g: *Graph, from: usize, name: []const u8) !void {
-        if (std.mem.eql(u8, name, library.Thrown.no_class.className())) {
-            return g.connect(from, g.world.find(library.Thrown.initializer.className()).?);
-        }
-        if (!std.mem.eql(u8, name, library.Thrown.initializer.className())) return;
-        const all = g.world.find(library.throwable).?;
-        const errors = g.world.find("java/lang/Error").?;
-        for (g.world.list, 0..) |*class, i| {
-            if (class.instantiated and isSubclass(g.world, i, all) and !isSubclass(g.world, i, errors)) try g.connect(from, i);
-        }
-    }
-
-    fn connect(g: *Graph, from: usize, to: usize) !void {
-        try g.edges.items[from].append(g.world.arena, to);
-    }
-};
-
 /// Objects that refer to each other in a circle keep their counts and are
 /// never freed. A program in which that could happen is refused, unless its
 /// ownership file answers it (docs/arc-weak-policy.md, rule 3).
 ///
-/// The graph has a node for each class and array that the program makes
-/// objects of, which leads to the types of its fields or elements, and a node
-/// for each type, which leads to the objects that a field of that type can
-/// hold. A strongly connected component is a possible cycle if something in it
-/// can change once others know the object: a field or an array in `changing`,
-/// or what `addSuppressed` and `initCause` write. The result names
-/// the fields in the first one.
-fn possibleCycle(world: *const Classes, plan: *const Plan, changing: construction.Changing) !?Cycle {
+/// The graph has a node for each object that flow.zig tells apart, which leads
+/// to those that its fields or elements can hold. A strongly connected component
+/// is a possible cycle if something in it can change once others know the
+/// object: a field or an array that is written late, or what `addSuppressed`
+/// and `initCause` write. The result names the fields in the first one.
+fn possibleCycle(world: *const Classes, plan: *const Plan, methods: []const VerifiedMethod) !?Cycle {
     const arena = world.arena;
-    const n = world.list.len;
-    var graph: Graph = .{ .world = world };
-    var changes: std.ArrayList(struct { from: usize, to: usize }) = .empty;
-    try graph.edges.appendNTimes(arena, .empty, graph.arrays() + plan.arrays.items.len);
+    const changing = try construction.changing(arena, methods, plan.called.items);
+    const owners = try arena.alloc(usize, plan.jobs.items.len);
+    for (owners, plan.jobs.items) |*owner, job| owner.* = job.class_index;
+    const objects = try flow.follow(arena, .{
+        .world = world,
+        .methods = methods,
+        .owners = owners,
+        .called = plan.called.items,
+        .arrays = plan.arrays.items,
+        .statics = plan.fields.items,
+        .report = plan.report,
+        .changing = &changing,
+    });
+    const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);
+    @memset(edges, .empty);
+    for (objects.held, edges, 0..) |all, *to, i| {
+        // What cannot be in a cycle needs no edge to anything.
+        if (try isAcyclic(world, objects.objects[i])) continue;
+        for (all) |held| if (counts(world, held)) try to.appendSlice(arena, held.objects);
+    }
+    // Exceptions, and which of these edges come late.
     const throwable = world.find(library.throwable).?;
     var links = false;
     // The cause that a constructor takes was known before the new object.
@@ -1538,99 +1481,122 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, changing: constructio
         if (library.links(method.name, method.descriptor)) links = true;
         if (library.linksLate(method.name)) links_late = true;
     }
-    for (world.list, 0..) |*class, i| {
-        if (!class.instantiated) continue;
-        var types = (try world.supersOf(i)).set.iterator(.{});
-        var acyclic = false;
-        while (types.next()) |ty| {
-            try graph.connect(n + ty, i);
-            if (world.list[ty].acyclic) acyclic = true;
-            if (world.list[ty].cf.access_flags & classfile.acc.interface != 0) continue;
-            if (world.list[ty].library) try graph.connectCause(i, world.list[ty].cf.thisName());
-            if (ty == throwable and links) {
-                try graph.connect(i, n + throwable);
-                if (links_late) try changes.append(arena, .{ .from = i, .to = n + throwable });
-            }
-            for (0..world.list[ty].cf.fields.len) |field| {
-                const held = try graph.heldNode(&world.list[ty], field) orelse continue;
-                try graph.connect(i, held);
-                if (changing.fields.contains(.{ .class_index = ty, .field_index = field })) try changes.append(arena, .{ .from = i, .to = held });
-            }
-        }
-        // What cannot be in a cycle needs no edge to anything.
-        if (acyclic) graph.edges.items[i] = .empty;
-    }
-    for (plan.arrays.items, graph.arrays()..) |array, node| {
-        if (graph.arrayOf(array.name) == null) continue;
-        for (world.acyclic_arrays.items) |wide| {
-            if (try bytecode.fits(world, .{ .object = array.name }, .{ .object = wide }) == .yes) break;
-        } else {
-            const held = (try graph.typeNode(bytecode.componentOf(array.name))).?;
-            try graph.connect(node, held);
-            var late = changing.arrays.keyIterator();
-            while (late.next()) |wide| {
-                if (try bytecode.fits(world, .{ .object = bytecode.componentOf(array.name) }, .{ .object = wide.* }) == .no) continue;
-                try changes.append(arena, .{ .from = node, .to = held });
-                break;
-            }
+    for (objects.objects, edges) |from, *to| {
+        if (!isThrown(world, from) or try isAcyclic(world, from)) continue;
+        for (objects.objects, 0..) |other, j| {
+            if (isThrown(world, other) and (links or wraps(world, from.class.?, other.class.?))) try to.append(arena, j);
         }
     }
-    // All types of arrays are known now.
-    for (plan.arrays.items, graph.arrays()..) |array, node| {
-        const is = graph.arrayOf(array.name) orelse continue;
-        for (Graph.of_arrays) |name| {
-            const wide = world.find(name).?;
-            try graph.connect(n + wide, node);
-            for (1..is.dimensions) |dimensions| {
-                if (graph.types.get(.{ .class = wide, .dimensions = dimensions })) |ty| try graph.connect(ty, node);
-            }
-        }
-        var supers = (try world.supersOf(is.class)).set.iterator(.{});
-        while (supers.next()) |super| {
-            if (graph.types.get(.{ .class = super, .dimensions = is.dimensions })) |ty| try graph.connect(ty, node);
-        }
-    }
-    const component = try components(arena, graph.edges.items);
+    const component = try components(arena, edges);
     const possible = try arena.alloc(bool, component.len);
     @memset(possible, false);
-    for (changes.items) |change| {
-        if (component[change.from] == component[change.to]) possible[component[change.to]] = true;
-    }
+    for (objects.held, 0..) |all, i| for (all) |held| {
+        if (!held.late or edges[i].items.len == 0 or !counts(world, held)) continue;
+        for (held.objects) |to| if (component[i] == component[to]) {
+            possible[component[i]] = true;
+        };
+    };
+    if (links_late) for (objects.objects, 0..) |from, i| {
+        // An edge leads to each exception, and so to itself.
+        if (isThrown(world, from) and edges[i].items.len != 0) possible[component[i]] = true;
+    };
+    return nameCycle(world, owners[0], objects, component, possible);
+}
+
+/// Names what can be a cycle.
+fn nameCycle(world: *const Classes, entry: usize, objects: flow.Flow, component: []const usize, possible: []const bool) !?Cycle {
     var found: ?usize = null;
     var first: ?*const Loaded = null;
     var named: usize = 0;
-    var text: std.Io.Writer.Allocating = .init(arena);
-    // A field is in a component when an object of a class that has it is.
-    for (world.list, 0..) |*class, declared| {
-        for (class.cf.fields, 0..) |*field, at_field| {
-            const held = try graph.heldNode(class, at_field) orelse continue;
-            // Of a class without objects.
-            if (held >= component.len or !possible[component[held]]) continue;
-            if (found) |at| if (component[held] != at) continue;
-            for (graph.edges.items[n + declared].items) |i| {
-                if (component[i] == component[held]) break;
-            } else continue;
-            found = component[held];
-            if (first == null) first = class;
-            named += 1;
-            if (named > max_named) continue;
-            text.writer.print("{s}{f}.{f}:{f}", .{
-                if (named == 1) "through " else ", ", safe(class.cf.thisName()), safe(field.name), safe(field.descriptor),
-            }) catch return error.OutOfMemory;
-        }
-    }
+    var text: std.Io.Writer.Allocating = .init(world.arena);
+    for (world.list, 0..) |*class, class_index| for (class.cf.fields, 0..) |*field, field_index| {
+        const at: FieldAt = .{ .class_index = class_index, .field_index = field_index };
+        const in = for (objects.held, 0..) |all, i| {
+            if (!possible[component[i]] or (found != null and component[i] != found.?)) continue;
+            const inside = for (all) |held| {
+                if (held.field == null or !std.meta.eql(held.field.?, at) or !counts(world, held)) continue;
+                break for (held.objects) |to| {
+                    if (component[to] == component[i]) break true;
+                } else false;
+            } else false;
+            if (inside) break component[i];
+        } else continue;
+        found = in;
+        if (first == null) first = class;
+        named += 1;
+        if (named > max_named) continue;
+        text.writer.print("{s}{f}.{f}:{f}", .{
+            if (named == 1) "through " else ", ", safe(class.cf.thisName()), safe(field.name), safe(field.descriptor),
+        }) catch return error.OutOfMemory;
+    };
     if (named > max_named) text.writer.print(" and {d} more", .{named - max_named}) catch return error.OutOfMemory;
     if (first) |class| return .{ .class = class, .fields = text.written() };
     // An array of `Object` can hold itself without any field.
-    for (plan.arrays.items, plan.array_users.items, graph.arrays()..) |array, user, node| {
-        if (!possible[component[node]]) continue;
-        for (graph.edges.items[node].items) |held| {
-            if (component[held] != component[node]) continue;
-            text.writer.print("through the elements of {f}", .{safe(array.name)}) catch return error.OutOfMemory;
-            return .{ .class = &world.list[user.class_index], .fields = text.written() };
-        }
+    for (objects.objects, component) |is, in| {
+        if (!is.array or !possible[in]) continue;
+        text.writer.print("through the elements of {f}", .{safe(is.name)}) catch return error.OutOfMemory;
+        return .{ .class = &world.list[is.class orelse entry], .fields = text.written() };
     }
     return null;
+}
+
+/// Whether what a field or an array holds has a count for it. Java has more in
+/// some fields of the library than the runtime, or the runtime sees to them.
+fn counts(world: *const Classes, held: flow.Flow.Held) bool {
+    const at = held.field orelse return true;
+    const class = &world.list[at.class_index];
+    return !class.isWeak(at.field_index) and (!class.library or library.holds(class.cf.thisName()));
+}
+
+/// Whether the ownership file or the library says that the object is in no
+/// cycle.
+fn isAcyclic(world: *const Classes, object: flow.Object) !bool {
+    if (object.array) {
+        for (world.acyclic_arrays.items) |wide| {
+            if (try bytecode.fits(world, .{ .object = object.name }, .{ .object = wide }) == .yes) return true;
+        }
+        return false;
+    }
+    var types = (try world.supersOf(object.class.?)).set.iterator(.{});
+    while (types.next()) |ty| if (world.list[ty].acyclic) return true;
+    return false;
+}
+
+fn isThrown(world: *const Classes, object: flow.Object) bool {
+    return !object.array and isSubclass(world, object.class.?, world.find(library.throwable).?);
+}
+
+/// Whether the runtime can make an exception of the first class with one of the
+/// second as its cause. It never wraps an `Error` that an initializer throws.
+///
+/// A cause is there before the exception and never changes, so causes alone
+/// make no cycle. Only a field of the JAR can close one, and that one is
+/// named.
+fn wraps(world: *const Classes, class: usize, cause: usize) bool {
+    const initializer = world.find(library.Thrown.initializer.className()) orelse return false;
+    if (world.find(library.Thrown.no_class.className())) |no_class| if (isSubclass(world, class, no_class)) return cause == initializer;
+    return isSubclass(world, class, initializer) and !isSubclass(world, cause, world.find("java/lang/Error").?);
+}
+
+/// Finds the methods that can call themselves, directly or not. A static
+/// initializer runs once, so what it calls repeats nothing.
+fn markRecursive(arena: Allocator, methods: []VerifiedMethod, called: []const Called) !void {
+    const edges = try arena.alloc(std.ArrayList(usize), methods.len);
+    @memset(edges, .empty);
+    for (methods, edges) |method, *to| for (method.insts) |in| switch (in.op) {
+        .call => |call| switch (call.target) {
+            .method => |target| try to.append(arena, target),
+            .selector => |selector| for (called[selector].versions.items) |version| try to.append(arena, version.func.?),
+        },
+        else => {},
+    };
+    const component = try components(arena, edges);
+    const sizes = try arena.alloc(usize, methods.len);
+    @memset(sizes, 0);
+    for (component) |in| sizes[in] += 1;
+    for (methods, component, edges, 0..) |*method, in, to, i| {
+        method.recursive = sizes[in] > 1 or std.mem.findScalar(usize, to.items, i) != null;
+    }
 }
 
 /// How many fields of a possible cycle the message lists.
@@ -2198,6 +2164,39 @@ test "only the library calls the helpers in the library" {
     const helper: bytecode.Call = .{ .class_name = stream, .method_name = "-standard", .descriptor = "(Z)L" ++ stream ++ ";", .how = .static, .interface = false };
     _ = try resolve(&world, world.find("java/lang/System").?, helper);
     try t.expectError(error.UnsupportedInvoke, resolve(&world, own, helper));
+}
+
+test "the methods that can call themselves" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Per method what it calls, and whether it can call itself.
+    const methods = [_]struct { []const bytecode.Call.Target, bool }{
+        .{ &.{ .{ .method = 1 }, .{ .method = 2 }, .{ .method = 4 }, .{ .selector = 1 } }, false },
+        .{ &.{ .{ .method = 6 }, .{ .method = 1 } }, true },
+        // Through each other.
+        .{ &.{.{ .method = 3 }}, true },
+        .{ &.{ .{ .method = 6 }, .{ .method = 2 } }, true },
+        // Through one of the methods that objects have.
+        .{ &.{.{ .selector = 0 }}, true },
+        .{ &.{.{ .method = 4 }}, true },
+        // Is called twice, by some that repeat.
+        .{ &.{}, false },
+        // Only an object has it.
+        .{ &.{.{ .selector = 1 }}, true },
+    };
+    var called: [2]Called = @splat(.{ .key = undefined, .from = undefined, .at = 0 });
+    try called[0].versions.appendSlice(a, &.{ .{ .class = 0, .func = 6 }, .{ .class = 1, .func = 5 } });
+    try called[1].versions.append(a, .{ .class = null, .func = 7 });
+    var verified: [methods.len]VerifiedMethod = undefined;
+    for (methods, &verified) |method, *out| {
+        const insts = try a.alloc(bytecode.Inst, method[0].len + 1);
+        for (method[0], insts[0..method[0].len], 0..) |target, *in, i| in.* = .{ .at = @intCast(i), .leader = i == 0, .op = .{ .call = .{ .class_name = "A", .method_name = "m", .descriptor = "()V", .how = .static, .target = target } } };
+        insts[method[0].len] = .{ .at = @intCast(method[0].len), .leader = method[0].len == 0, .op = .ret };
+        out.* = .{ .entry_name = "", .class_name = "A", .method_name = "m", .descriptor = "()V", .insts = insts };
+    }
+    try markRecursive(a, &verified, &called);
+    for (methods, verified) |method, out| try t.expectEqual(method[1], out.recursive);
 }
 
 test "an array that can hold itself is refused" {

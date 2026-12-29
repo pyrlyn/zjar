@@ -20,7 +20,9 @@ public final class Main {
 
     public static void main(String[] args) {
         Root root = new Root();
-        root.parent.child = new Child();
+        Child child = new Child();
+        child.owner = root.parent;
+        root.parent.child = child;
         System.out.println(root.parent.child == null ? 1 : 0);
     }
 }
