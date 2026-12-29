@@ -114,7 +114,7 @@ CI starts by itself once, when a pull request is opened or marked ready for revi
 later pushes start nothing. Comment `/ci` or `run ci` on the pull request to run it for the last
 commit, for example after merging `main` into the branch. It can also be started by manual dispatch.
 
-`mise run ci:check` runs first, on Linux. Then a GitHub-hosted `macos-15` runner, with a 30 minute
+`mise run ci:check` runs first, on Linux. Then a GitHub-hosted `macos-15` runner, with a 60 minute
 limit, installs the pinned tools through mise and runs `mise run library:check`, `mise run test:unit`,
 `mise run test:fixtures` and `mise run test:fuzz`. Its last step writes the commit, the host and the
 tool versions to the job summary. The required check `macOS arm64` passes when both jobs passed.
