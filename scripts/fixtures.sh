@@ -355,7 +355,8 @@ check_fixture() {
                 ' "$work/results")
                 context=${context:-method=run instruction=invokevirtual}
             fi
-            fail "$suite/$name: native stdout (--opt $opt) differs from the JVM"
+            # The first lines that differ, since a computer of CI keeps no files.
+            fail "$suite/$name: native stdout (--opt $opt) differs from the JVM (<): $(diff -a "$work/oracle.stdout" "$native.stdout" | head -c 1500)"
         fi
         cmp -s "$work/oracle.stderr" "$native.stderr" \
             || fail "$suite/$name: native stderr (--opt $opt) differs from the JVM: $(cat "$native.stderr")"
