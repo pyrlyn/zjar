@@ -226,8 +226,8 @@ location and an error in the form both commands use.
 | [build.zig](../build.zig) | Builds the `zjar` executable and the unit tests; embeds `docs/support.md` for the opcode test |
 | [build.zig.zon](../build.zig.zon) | Package manifest: no dependencies, minimum Zig 0.17.1 |
 | [mise.toml](../mise.toml) | Pinned tools and the tasks in [[Build]] |
-| [ci/ci.cue](../ci/ci.cue) | Source of the CI workflow |
-| [scripts/ci-gen.sh](../scripts/ci-gen.sh) | Generates `.github/workflows/ci.yml` and `ci-command.yml` from the CUE source, or checks it with `--check` |
+| [ci/cue/](../ci/cue) | Source of the CI workflows; the shared rules come from [pyrlyn/ci](https://github.com/pyrlyn/ci) |
+| [ci/cue/gen.sh](../ci/cue/gen.sh) | Generates `.github/workflows/*.yml` from the CUE source, or compares them with `check` |
 
 ## Test scripts
 
