@@ -1,0 +1,268 @@
+// TLS for clients, by the Security framework of macOS. runtime.c includes this
+// file if a program can use it. zjar has no headers of the system's frameworks,
+// so the functions are looked up when the first connection needs them.
+//
+// Nothing here waits for a connection. Tls.java moves the bytes between a
+// socket and the two buffers of `struct tls`. Each function needs the turn.
+
+typedef const void *cf;
+typedef int32_t status;
+
+enum {
+    tls_would_block = -9803,
+    tls_ended = -9805,
+    tls_checks_server = -9841,
+    tls_unavailable = -1,
+};
+
+static struct {
+    cf (*SSLCreateContext)(cf, int, int);
+    status (*SSLSetIOFuncs)(cf, status (*)(cf, void *, size_t *), status (*)(cf, const void *, size_t *));
+    status (*SSLSetConnection)(cf, cf);
+    status (*SSLSetPeerDomainName)(cf, const char *, size_t);
+    status (*SSLSetSessionOption)(cf, int, unsigned char);
+    status (*SSLSetProtocolVersionMin)(cf, int);
+    status (*SSLHandshake)(cf);
+    status (*SSLRead)(cf, void *, size_t, size_t *);
+    status (*SSLWrite)(cf, const void *, size_t, size_t *);
+    status (*SSLClose)(cf);
+    status (*SSLCopyPeerTrust)(cf, cf *);
+    status (*SSLGetNegotiatedCipher)(cf, uint16_t *);
+    cf (*SecPolicyCreateSSL)(unsigned char, cf);
+    cf (*SecCertificateCreateWithData)(cf, cf);
+    cf (*SecCertificateCopyData)(cf);
+    status (*SecTrustSetPolicies)(cf, cf);
+    status (*SecTrustSetAnchorCertificates)(cf, cf);
+    status (*SecTrustSetAnchorCertificatesOnly)(cf, unsigned char);
+    bool (*SecTrustEvaluateWithError)(cf, cf *);
+    cf (*SecTrustCopyCertificateChain)(cf);
+    cf (*CFDataCreate)(cf, const void *, long);
+    const unsigned char *(*CFDataGetBytePtr)(cf);
+    long (*CFDataGetLength)(cf);
+    cf (*CFArrayCreateMutable)(cf, long, cf);
+    void (*CFArrayAppendValue)(cf, cf);
+    long (*CFArrayGetCount)(cf);
+    cf (*CFArrayGetValueAtIndex)(cf, long);
+    cf (*CFStringCreateWithCString)(cf, const char *, uint32_t);
+    long (*CFErrorGetCode)(cf);
+    void (*CFRelease)(cf);
+    cf kCFTypeArrayCallBacks;
+} tls_calls;
+
+static bool find_tls(void) {
+    static int found;
+    if (found != 0) return found > 0;
+    found = -1;
+    // The first one brings the second one with it.
+    void *library = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY);
+    if (library == NULL) return false;
+#define FIND(name) if ((*(void **)&tls_calls.name = dlsym(library, #name)) == NULL) return false
+    FIND(SSLCreateContext);
+    FIND(SSLSetIOFuncs);
+    FIND(SSLSetConnection);
+    FIND(SSLSetPeerDomainName);
+    FIND(SSLSetSessionOption);
+    FIND(SSLSetProtocolVersionMin);
+    FIND(SSLHandshake);
+    FIND(SSLRead);
+    FIND(SSLWrite);
+    FIND(SSLClose);
+    FIND(SSLCopyPeerTrust);
+    FIND(SSLGetNegotiatedCipher);
+    FIND(SecPolicyCreateSSL);
+    FIND(SecCertificateCreateWithData);
+    FIND(SecCertificateCopyData);
+    FIND(SecTrustSetPolicies);
+    FIND(SecTrustSetAnchorCertificates);
+    FIND(SecTrustSetAnchorCertificatesOnly);
+    FIND(SecTrustEvaluateWithError);
+    FIND(SecTrustCopyCertificateChain);
+    FIND(CFDataCreate);
+    FIND(CFDataGetBytePtr);
+    FIND(CFDataGetLength);
+    FIND(CFArrayCreateMutable);
+    FIND(CFArrayAppendValue);
+    FIND(CFArrayGetCount);
+    FIND(CFArrayGetValueAtIndex);
+    FIND(CFStringCreateWithCString);
+    FIND(CFErrorGetCode);
+    FIND(CFRelease);
+    FIND(kCFTypeArrayCallBacks);
+#undef FIND
+    found = 1;
+    return true;
+}
+
+struct buffer {
+    char *bytes;
+    size_t start, end, room;
+};
+
+static void put_in(struct buffer *buffer, const void *bytes, size_t count) {
+    if (buffer->start == buffer->end) buffer->start = buffer->end = 0;
+    if (buffer->end + count > buffer->room) {
+        size_t room = 2 * (buffer->end + count);
+        buffer->bytes = realloc(buffer->bytes, room);
+        if (buffer->bytes == NULL) out_of_memory();
+        buffer->room = room;
+    }
+    memcpy(buffer->bytes + buffer->end, bytes, count);
+    buffer->end += count;
+}
+
+static size_t take_from(struct buffer *buffer, void *bytes, size_t count) {
+    size_t there = buffer->end - buffer->start;
+    if (count > there) count = there;
+    if (count > 0) memcpy(bytes, buffer->bytes + buffer->start, count);
+    buffer->start += count;
+    return count;
+}
+
+struct tls {
+    cf context;
+    struct buffer in, out;
+    // The other side sends nothing more.
+    bool ended;
+};
+
+static status tls_reads(cf connection, void *bytes, size_t *count) {
+    struct tls *tls = (struct tls *)connection;
+    size_t wanted = *count;
+    *count = take_from(&tls->in, bytes, wanted);
+    return *count == wanted ? 0 : tls->ended ? tls_ended : tls_would_block;
+}
+
+static status tls_writes(cf connection, const void *bytes, size_t *count) {
+    put_in(&((struct tls *)connection)->out, bytes, *count);
+    return 0;
+}
+
+void zjar_tls_free(int64_t handle) {
+    struct tls *tls = (struct tls *)handle;
+    if (tls->context != NULL) tls_calls.CFRelease(tls->context);
+    free(tls->in.bytes);
+    free(tls->out.bytes);
+    free(tls);
+}
+
+// With the name that the server is asked for, or null. Returns 0 if the system
+// has no TLS.
+int64_t zjar_tls_open(const struct array *name) {
+    if (!find_tls()) return 0;
+    struct tls *tls = calloc(1, sizeof *tls);
+    if (tls == NULL) out_of_memory();
+    // A client, with a stream. It stops when it has the certificates of the
+    // server. Like Java, it takes no version before TLS 1.2, which is 8.
+    tls->context = tls_calls.SSLCreateContext(NULL, 1, 0);
+    bool good = tls->context != NULL && tls_calls.SSLSetIOFuncs(tls->context, tls_reads, tls_writes) == 0 && tls_calls.SSLSetConnection(tls->context, tls) == 0
+        && tls_calls.SSLSetSessionOption(tls->context, 0, 1) == 0 && tls_calls.SSLSetProtocolVersionMin(tls->context, 8) == 0;
+    if (good && name != NULL) {
+        char *text = path_of(name);
+        good = tls_calls.SSLSetPeerDomainName(tls->context, text, strlen(text)) == 0;
+        free(text);
+    }
+    if (good) return (int64_t)tls;
+    zjar_tls_free((int64_t)tls);
+    return 0;
+}
+
+int32_t zjar_tls_handshake(int64_t handle) {
+    return tls_calls.SSLHandshake(((struct tls *)handle)->context);
+}
+
+// What came from the server, or its end with a count of -1.
+void zjar_tls_feed(int64_t handle, const struct array *bytes, int32_t count) {
+    struct tls *tls = (struct tls *)handle;
+    if (count < 0) tls->ended = true;
+    else put_in(&tls->in, bytes->elements, (size_t)count);
+}
+
+// What the server must get. Returns 0 if that is all.
+int32_t zjar_tls_take(int64_t handle, struct array *bytes) {
+    return (int32_t)take_from(&((struct tls *)handle)->out, bytes->elements, (size_t)bytes->length);
+}
+
+int32_t zjar_tls_read(int64_t handle, struct array *bytes, int32_t offset, int32_t count) {
+    size_t size = 0;
+    status result = tls_calls.SSLRead(((struct tls *)handle)->context, bytes->elements + offset, (size_t)count, &size);
+    return size > 0 ? (int32_t)size : result;
+}
+
+int32_t zjar_tls_write(int64_t handle, const struct array *bytes, int32_t offset, int32_t count) {
+    size_t size = 0;
+    return tls_calls.SSLWrite(((struct tls *)handle)->context, bytes->elements + offset, (size_t)count, &size);
+}
+
+// Tells the server that nothing more comes.
+void zjar_tls_end(int64_t handle) {
+    tls_calls.SSLClose(((struct tls *)handle)->context);
+}
+
+int32_t zjar_tls_suite(int64_t handle) {
+    uint16_t suite = 0;
+    return tls_calls.SSLGetNegotiatedCipher(((struct tls *)handle)->context, &suite) == 0 ? suite : 0;
+}
+
+// The first certificate of the server. Returns its size, or 0.
+int32_t zjar_tls_certificate(int64_t handle, struct array *bytes) {
+    cf trust = NULL, all = NULL, data = NULL;
+    long size = 0;
+    if (tls_calls.SSLCopyPeerTrust(((struct tls *)handle)->context, &trust) == 0 && trust != NULL) all = tls_calls.SecTrustCopyCertificateChain(trust);
+    if (all != NULL && tls_calls.CFArrayGetCount(all) > 0) data = tls_calls.SecCertificateCopyData(tls_calls.CFArrayGetValueAtIndex(all, 0));
+    if (data != NULL) {
+        size = tls_calls.CFDataGetLength(data);
+        if (size <= bytes->length) memcpy(bytes->elements, tls_calls.CFDataGetBytePtr(data), (size_t)size);
+        tls_calls.CFRelease(data);
+    }
+    if (all != NULL) tls_calls.CFRelease(all);
+    if (trust != NULL) tls_calls.CFRelease(trust);
+    return (int32_t)size;
+}
+
+// Whether the system trusts the certificates of the server, or `anchors` do if
+// they are not null. Each of those has its size in four bytes before it. With a
+// name, they must be for it too. Returns 0 or the number of the error.
+int32_t zjar_tls_check(int64_t handle, const struct array *anchors, const struct array *name) {
+    cf trust = NULL, text = NULL, all = NULL, error = NULL;
+    int32_t result = tls_unavailable;
+    if (tls_calls.SSLCopyPeerTrust(((struct tls *)handle)->context, &trust) != 0 || trust == NULL) return result;
+    bool ready = true;
+    if (name != NULL) {
+        char *of = path_of(name);
+        text = tls_calls.CFStringCreateWithCString(NULL, of, 0x08000100); // UTF-8
+        free(of);
+        ready = text != NULL;
+    }
+    cf policy = ready ? tls_calls.SecPolicyCreateSSL(1, text) : NULL;
+    ready = policy != NULL && tls_calls.SecTrustSetPolicies(trust, policy) == 0;
+    if (ready && anchors != NULL) {
+        all = tls_calls.CFArrayCreateMutable(NULL, 0, tls_calls.kCFTypeArrayCallBacks);
+        ready = all != NULL;
+        const unsigned char *at = (const unsigned char *)anchors->elements, *end = at + anchors->length;
+        while (ready && at < end) {
+            long size = (long)at[0] << 24 | at[1] << 16 | at[2] << 8 | at[3];
+            cf data = tls_calls.CFDataCreate(NULL, at + 4, size);
+            cf one = data == NULL ? NULL : tls_calls.SecCertificateCreateWithData(NULL, data);
+            // One that the system cannot read can sign nothing.
+            if (one != NULL) tls_calls.CFArrayAppendValue(all, one);
+            if (one != NULL) tls_calls.CFRelease(one);
+            if (data != NULL) tls_calls.CFRelease(data);
+            at += 4 + size;
+        }
+        ready = ready && tls_calls.SecTrustSetAnchorCertificates(trust, all) == 0 && tls_calls.SecTrustSetAnchorCertificatesOnly(trust, 1) == 0;
+    }
+    if (ready) {
+        // It can ask other servers.
+        struct thread *self = leave_turn();
+        bool trusted = tls_calls.SecTrustEvaluateWithError(trust, &error);
+        enter_turn(self);
+        long code = error == NULL ? 0 : tls_calls.CFErrorGetCode(error);
+        result = trusted ? 0 : code == 0 ? tls_unavailable : (int32_t)code;
+    }
+    if (error != NULL) tls_calls.CFRelease(error);
+    if (all != NULL) tls_calls.CFRelease(all);
+    if (policy != NULL) tls_calls.CFRelease(policy);
+    if (text != NULL) tls_calls.CFRelease(text);
+    tls_calls.CFRelease(trust);
+    return result;
+}

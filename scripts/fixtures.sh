@@ -1074,6 +1074,65 @@ compress='' nested_jar packed launch.JarLauncher "$start" first
 refuse_build 3 packed "$nested/packed.jar" 'BOOT-INF/lib/first.jar: unsupported input: UnsupportedLayout'
 echo "fixtures: ok: JARs in a JAR"
 
+# HTTPS and TLS: the same client in Java and as a binary, with a server that
+# runs in Java. Its certificates are new each time, since they end some day.
+https="$out/https"
+mkdir -p "$https"
+sh "$root/fixtures/https/stores.sh" "$https/stores" || fail "https: no certificates: $(cat "$https/stores/keytool.txt")"
+javac --release 17 -Xlint:-options -d "$https/server" --add-modules jdk.httpserver "$root/fixtures/https/Server.java"
+fixture_jar "$root/fixtures/https" "$https" client
+javac --release 17 -d "$https/one" "$root/fixtures/https/One.java"
+jar --create --file "$https/one.jar" --date "$jar_date" --main-class One -C "$https/one" .
+# It ends when this script does, since that closes its input.
+mkfifo "$https/end"
+java -cp "$https/server" Server "$https/stores" "$https/ports" <"$https/end" >"$https/server.txt" 2>&1 &
+exec 8>"$https/end"
+for _ in $(seq 300); do [ -f "$https/ports" ] || sleep 0.1; done
+[ -f "$https/ports" ] || fail "https: no server: $(cat "$https/server.txt")"
+trust="$https/stores/trust.jks"
+ports=$(cat "$https/ports")
+# shellcheck disable=SC2086
+bounded java -Xint -jar "$https/client.jar" "$trust" $ports >"$https/oracle.stdout" 2>"$https/oracle.stderr" || fail "https: Java failed: $(cat "$https/oracle.stderr")"
+grep -qx 'text: GET /a/b ' "$https/oracle.stdout" || fail "https: Java got no answer: $(cat "$https/oracle.stdout")"
+for level in none speed; do
+    bounded "$zjar" build "$https/client.jar" -o "$https/client-$level" --opt "$level" || fail "https: build failed"
+    check_binary "$https/client-$level" https
+    # shellcheck disable=SC2086
+    sandboxed "$https/client-$level" "$trust" $ports >"$https/stdout" 2>"$https/stderr" || fail "https: exit $?: $(cat "$https/stderr")"
+    diff "$https/oracle.stdout" "$https/stdout" && [ ! -s "$https/stderr" ] || fail "https: output differs from the JVM at --opt $level: $(cat "$https/stderr")"
+done
+bounded "$zjar" build "$https/one.jar" -o "$https/one-none" --opt none || fail "https: build failed"
+# one_https <expected line> <status> <argument>... The line is on stderr if the status is 70.
+one_https() {
+    wanted=$1
+    status=$2
+    shift 2
+    code=0
+    sandboxed "$https/one-none" "$@" >"$https/stdout" 2>"$https/stderr" || code=$?
+    [ "$code" = "$status" ] && cat "$https/stdout" "$https/stderr" | grep -qxF -- "$wanted" || fail "https: $*: exit $code: $(cat "$https/stdout" "$https/stderr")"
+}
+# shellcheck disable=SC2086
+set -- $ports
+good=$1
+newest=${11}
+echo damaged >"$https/other"
+nobody='javax.net.ssl.SSLHandshakeException: (certificate_unknown) PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target'
+one_https 200 0 get "$good" "$trust" password
+# macOS does not know the authority, and nothing else is trusted instead.
+one_https "$nobody" 0 get "$good"
+[ "$(bounded java -jar "$https/one.jar" get "$good")" = "$nobody" ] || fail "https: Java trusts the authority"
+one_https "$nobody" 0 get "$good" "$https/no-such-file"
+one_https "$nobody" 0 socket "${8}" "$https/no-such-file"
+one_https 120 0 socket "${8}" "$trust"
+one_https 'java.io.IOException: Keystore was tampered with, or password was incorrect' 0 get "$good" "$trust" other
+one_https 'zjar: not supported: a trust store that is not of the type JKS' 70 get "$good" "$https/other"
+one_https 'zjar: not supported: HTTPS through a proxy' 70 proxy "$good" "$trust"
+one_https 'zjar: not supported: a TrustManager' 70 manager "$good" "$trust"
+one_https 'javax.net.ssl.SSLHandshakeException: Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
+exec 8>&-
+wait
+echo "fixtures: ok: HTTPS"
+
 # Resources: the program reads the files that its arguments name, from JARs
 # with and without compression, from directories and in any order.
 files="$out/resources"

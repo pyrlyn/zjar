@@ -960,6 +960,7 @@ const inet_calls = "java/net/InetCalls";
 const socket_calls = "java/net/SocketCalls";
 const open_file = "sun/nio/ch/OpenFile";
 const process_calls = "java/lang/ProcessCalls";
+const tls_calls = "sun/security/ssl/TlsCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
@@ -1044,6 +1045,17 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "java/net/UriText", "composed", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
     .{ path_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ "sun/net/www/Handlers", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ tls_calls, "open", "(Ljava/lang/String;)J", "zjar_tls_open" },
+    .{ tls_calls, "free", "(J)V", "zjar_tls_free" },
+    .{ tls_calls, "handshake", "(J)I", "zjar_tls_handshake" },
+    .{ tls_calls, "read", "(J[BII)I", "zjar_tls_read" },
+    .{ tls_calls, "write", "(J[BII)I", "zjar_tls_write" },
+    .{ tls_calls, "end", "(J)V", "zjar_tls_end" },
+    .{ tls_calls, "feed", "(J[BI)V", "zjar_tls_feed" },
+    .{ tls_calls, "take", "(J[B)I", "zjar_tls_take" },
+    .{ tls_calls, "suite", "(J)I", "zjar_tls_suite" },
+    .{ tls_calls, "certificate", "(J[B)I", "zjar_tls_certificate" },
+    .{ tls_calls, "check", "(J[BLjava/lang/String;)I", "zjar_tls_check" },
     .{ process_calls, "open", "(Ljava/lang/String;I)I", "zjar_file_open" },
     .{ process_calls, "available", "(I)I", "zjar_file_available" },
     .{ process_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },

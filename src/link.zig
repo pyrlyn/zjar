@@ -104,8 +104,14 @@ pub fn link(
         defer gpa.free(path);
         try cwd.writeFile(io, .{ .sub_path = path, .data = @embedFile("threads.c") });
     }
+    const tls: []const u8 = if (std.mem.indexOf(u8, ir, "@zjar_tls_") != null) "-DZJAR_TLS" else "-UZJAR_TLS";
+    if (std.mem.eql(u8, tls, "-DZJAR_TLS")) {
+        const path = try std.fmt.allocPrint(gpa, "{s}/tls.c", .{scratch});
+        defer gpa.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = @embedFile("tls.c") });
+    }
     const compile = [_][]const u8{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "-fno-omit-frame-pointer", leaks, weak, refers, classes, with_resources, threads, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "-fno-omit-frame-pointer", leaks, weak, refers, classes, with_resources, threads, tls, "runtime.c", "program.o", "-o", "linked",
     };
     // Only a program that uses one of its functions gets fdlibm.
     if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {

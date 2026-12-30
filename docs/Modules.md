@@ -113,7 +113,7 @@ it read, as Java 17 does. It depends on `bytecode.zig` and `classfile.zig`.
 their fields and methods, and makes a class file for each: `Object`, `String` and its
 interfaces, `StringBuilder`, `StringBuffer`, `Enum`, `Number` and the wrapper classes, `Math`, `StrictMath`, `Objects`, `Locale`, `System`,
 `Record`, what `try` closes, and the exceptions ([[support#Exceptions]]). A method is bytecode or a function of
-`src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
+`src/runtime.c`, `src/characters.c`, `src/tls.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
 ### library.jar
@@ -212,7 +212,7 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
 [src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
 [src/fdlibm.c](../src/fdlibm.c),
-[src/characters.c](../src/characters.c) and [src/threads.c](../src/threads.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/characters.c](../src/characters.c), [src/tls.c](../src/tls.c) and [src/threads.c](../src/threads.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.
@@ -298,6 +298,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
 | `fixtures/nested-jars/` | A program for a JAR that has its libraries in it |
+| `fixtures/https/` | A client of TLS and HTTPS, its server and the certificates |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |
 | `fixtures/services/` | Modules that provide services to a program, and wrong providers. They run from the module path and from the class path |

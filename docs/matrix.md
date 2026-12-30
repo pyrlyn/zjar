@@ -131,13 +131,14 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ServiceLoader` | tested | [[support#Services]]. No module layers |
 | `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
 | `URI`, `URLEncoder`, `URLDecoder`, `URL`, `InetAddress` | tested | [[support#Addresses]] |
-| `URLConnection`, `JarURLConnection` | tested | [[support#Addresses]]. Files and JARs only, others stop the program |
+| `URLConnection`, `JarURLConnection` | tested | [[support#Addresses]]. Files, JARs, HTTP and HTTPS, others stop the program |
 | `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
 | `java.util.jar` | tested | [[support#JAR files]]. No signatures |
-| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No proxies, no TLS |
+| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No proxies |
 | `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]] |
 | `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
-| `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]]. No HTTPS |
+| `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]] |
+| `HttpsURLConnection`, `SSLSocketFactory`, `SSLSocket`, `SSLContext` | tested | [[support#HTTPS and TLS]]. Clients with TLS 1.2. No trust managers, no certificates as objects |
 | The rest of `java.net`, `java.net.http`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |

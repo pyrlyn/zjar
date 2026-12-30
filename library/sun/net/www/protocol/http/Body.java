@@ -106,6 +106,10 @@ final class Body extends InputStream {
         abandon();
     }
 
+    synchronized boolean isClosed() {
+        return closed;
+    }
+
     synchronized void abandon() {
         closed = true;
         if (link != null) end(false);

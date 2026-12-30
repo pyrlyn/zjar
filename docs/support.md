@@ -43,7 +43,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection` | HTTPS, `java.net.http` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection`, [HTTPS and TLS](#https-and-tls) for clients | TLS for servers, `java.net.http` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -879,7 +879,7 @@ Two things differ: the bytes of an escape in the address of a file that are no U
 
 `URL` takes addresses apart and puts them together as Java 17.0.21 does, with the handlers `file`, `jar`, `http`, `https`, `ftp`, `mailto`, `jrt` and `jmod`, and those that a program has itself (`URLStreamHandler`, `URLStreamHandlerFactory`). `equals` and `hashCode` look hosts up, as in Java.
 
-`openConnection` works for [HTTP](#http), for files and for JARs in files, with their header fields, dates and types, `JarURLConnection`, and `URLConnection` as a superclass for a program's own. The types by name and by first bytes are the ones of Java. A program that connects with something else ends with exit status 70 and a message on stderr, such as `zjar: not supported: a connection with https`. So does one that reads the list of a directory. A program that only has such an address goes on.
+`openConnection` works for [HTTP](#http), [HTTPS](#https-and-tls), for files and for JARs in files, with their header fields, dates and types, `JarURLConnection`, and `URLConnection` as a superclass for a program's own. The types by name and by first bytes are the ones of Java. A program that connects with something else ends with exit status 70 and a message on stderr, such as `zjar: not supported: a connection with ftp`. So does one that reads the list of a directory. A program that only has such an address goes on.
 
 `InetAddress`, `Inet4Address` and `Inet6Address` read and write addresses, and find hosts by name and names by address with the functions of the system. A result is not kept, where Java keeps it for 30 seconds.
 
@@ -901,7 +901,7 @@ The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-
 These are refused when zjar builds:
 
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
-- TLS (`javax.net.ssl`) and `java.net.http`
+- The server side of TLS and `java.net.http`. The client side is [there](#https-and-tls)
 
 Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
 
@@ -920,6 +920,24 @@ The tests are the library fixtures `sockets`, with every method in each state of
 Three things differ. `getPermission` is refused when zjar builds. A program that connects through a SOCKS proxy ends with exit status 70 and `zjar: not supported: a connection through a proxy`. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets.
 
 The tests are the library fixtures `http`, where a server in the program writes down every request, `proxy-properties` and `cookies`.
+
+#### HTTPS and TLS
+
+Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) inside of TLS. `SSLSocketFactory`, `SSLSocket`, `SSLContext`, `SSLSession`, `SSLParameters` and `HostnameVerifier` work for clients. The classes are zjar's own, and the TLS below them is that of macOS (Secure Transport), which the program looks up when the first connection needs it. zjar has no cryptography of its own.
+
+- A connection needs a certificate that is trusted, valid now, and for the name in the address. A failure is the exception of Java, with its message and causes. Nothing turns these checks off.
+- A `HostnameVerifier` is asked only if the certificate is for another name, as in Java. An `SSLSocket` alone checks no name, as in Java, unless its `SSLParameters` say `HTTPS`.
+- The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that file are trusted. It must have the type JKS. `javax.net.ssl.trustStorePassword` checks it.
+- Time limits, threads and other sockets below (`createSocket(socket, host, port, autoClose)`) work as for [sockets](#sockets).
+
+What differs:
+
+- The only version is TLS 1.2. The system has no newer one for programs in C, and zjar takes no older one. A server that only speaks TLS 1.3 gives `Received fatal alert: protocol_version`. `getEnabledProtocols` names both, as Java does.
+- macOS has more rules for certificates than Java, for example on their size and how long they are valid. If it refuses one for a reason that Java does not know, the message has the number of its error.
+- These end the program with exit status 70 and a message: a `TrustManager` or a `KeyManager`, a trust store of another type, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
+- These are refused when zjar builds: certificates as objects (`getServerCertificates`, `getPeerCertificates`, `X509Certificate`), `KeyStore`, `TrustManagerFactory` and `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
+
+The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign.
 
 ### Datagrams and network interfaces
 
