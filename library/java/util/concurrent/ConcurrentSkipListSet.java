@@ -1,5 +1,7 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.AbstractSet;
 import java.util.Collection;
@@ -8,17 +10,16 @@ import java.util.Iterator;
 import java.util.NavigableSet;
 import java.util.SortedSet;
 import java.util.Spliterator;
-import java.util.TreeMap;
 
 public class ConcurrentSkipListSet<E> extends AbstractSet<E> implements NavigableSet<E>, Cloneable, Serializable {
     private static final long serialVersionUID = 1;
 
-    private final SortedRange<E, Object> map;
-    private final SortedRange.Keys<E> keys;
+    private final ConcurrentNavigableMap<E, Object> m;
+    private transient NavigableSet<E> keys;
 
-    private ConcurrentSkipListSet(SortedRange<E, Object> map) {
-        this.map = map;
-        keys = new SortedRange.Keys<>(map);
+    private ConcurrentSkipListSet(ConcurrentNavigableMap<E, Object> m) {
+        this.m = m;
+        keys = m.navigableKeySet();
     }
 
     public ConcurrentSkipListSet() {
@@ -26,7 +27,7 @@ public class ConcurrentSkipListSet<E> extends AbstractSet<E> implements Navigabl
     }
 
     public ConcurrentSkipListSet(Comparator<? super E> comparator) {
-        this(new SortedRange<>(new TreeMap<>(comparator)));
+        this(new ConcurrentSkipListMap<>(comparator));
     }
 
     public ConcurrentSkipListSet(Collection<? extends E> c) {
@@ -46,7 +47,7 @@ public class ConcurrentSkipListSet<E> extends AbstractSet<E> implements Navigabl
     }
 
     public boolean add(E e) {
-        return map.putIfAbsent(e, Boolean.TRUE) == null;
+        return m.putIfAbsent(e, Boolean.TRUE) == null;
     }
 
     public boolean equals(Object o) {
@@ -124,34 +125,39 @@ public class ConcurrentSkipListSet<E> extends AbstractSet<E> implements Navigabl
     }
 
     public NavigableSet<E> subSet(E fromElement, boolean fromInclusive, E toElement, boolean toInclusive) {
-        return new ConcurrentSkipListSet<>(map.subMap(fromElement, fromInclusive, toElement, toInclusive));
+        return new ConcurrentSkipListSet<>(m.subMap(fromElement, fromInclusive, toElement, toInclusive));
     }
 
     public NavigableSet<E> headSet(E toElement, boolean inclusive) {
-        return new ConcurrentSkipListSet<>(map.headMap(toElement, inclusive));
+        return new ConcurrentSkipListSet<>(m.headMap(toElement, inclusive));
     }
 
     public NavigableSet<E> tailSet(E fromElement, boolean inclusive) {
-        return new ConcurrentSkipListSet<>(map.tailMap(fromElement, inclusive));
+        return new ConcurrentSkipListSet<>(m.tailMap(fromElement, inclusive));
     }
 
     public NavigableSet<E> subSet(E fromElement, E toElement) {
-        return new ConcurrentSkipListSet<>(map.subMap(fromElement, toElement));
+        return new ConcurrentSkipListSet<>(m.subMap(fromElement, toElement));
     }
 
     public NavigableSet<E> headSet(E toElement) {
-        return new ConcurrentSkipListSet<>(map.headMap(toElement));
+        return new ConcurrentSkipListSet<>(m.headMap(toElement));
     }
 
     public NavigableSet<E> tailSet(E fromElement) {
-        return new ConcurrentSkipListSet<>(map.tailMap(fromElement));
+        return new ConcurrentSkipListSet<>(m.tailMap(fromElement));
     }
 
     public NavigableSet<E> descendingSet() {
-        return new ConcurrentSkipListSet<>(map.descendingMap());
+        return new ConcurrentSkipListSet<>(m.descendingMap());
     }
 
     public Spliterator<E> spliterator() {
         return keys.spliterator();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        keys = m.navigableKeySet();
     }
 }

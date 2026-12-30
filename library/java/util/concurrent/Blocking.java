@@ -8,7 +8,7 @@ import java.util.Iterator;
  * nobody waits for an element while there is one, or for room while there is some.
  */
 class Blocking<E> extends Line<E> {
-    private final int capacity;
+    final int capacity;
     /** The last one that waits is the next one. */
     private final boolean lastFirst;
     private final Line<Want<E>> takers = new Line<>();

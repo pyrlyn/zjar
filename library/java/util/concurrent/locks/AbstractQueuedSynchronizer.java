@@ -1,5 +1,7 @@
 package java.util.concurrent.locks;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.Date;
@@ -218,9 +220,14 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
     public class ConditionObject implements Condition, Serializable {
         private static final long serialVersionUID = 1173984872572414699L;
 
-        private final transient Waiters waiters = new Waiters();
+        private transient Waiters waiters = new Waiters();
 
         public ConditionObject() {}
+
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
+            waiters = new Waiters();
+        }
 
         final boolean isOwnedBy(AbstractQueuedSynchronizer sync) {
             return sync == AbstractQueuedSynchronizer.this;

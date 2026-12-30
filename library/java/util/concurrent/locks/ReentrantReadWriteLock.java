@@ -1,5 +1,7 @@
 package java.util.concurrent.locks;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Collection;
@@ -18,44 +20,52 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
         int count;
     }
 
-    /** The state is how often the owner has the write lock. */
-    private static final class Sync extends AbstractQueuedSynchronizer {
+    /**
+     * The low half of the state is how often the owner has the write lock, and the high half how often all threads
+     * together have the read lock.
+     */
+    private abstract static class Sync extends AbstractQueuedSynchronizer {
         private static final long serialVersionUID = 1;
         private static final int MOST = 65535;
+        private static final int READ = MOST + 1;
 
-        final boolean fair;
-        /** How often all threads together have the read lock. */
-        private int reads;
         private transient Hold[] holds = new Hold[2];
-        private int threads;
+        private transient int threads;
 
-        Sync(boolean fair) {
-            this.fair = fair;
+        final boolean isFair() {
+            return this instanceof FairSync;
+        }
+
+        /** Nobody has the lock that comes from a stream. */
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
+            setState(0);
+            holds = new Hold[2];
         }
 
         boolean takeWrite(int arg, boolean first) {
             int held = getState();
             if (held == 0) {
-                if (reads != 0 || first && hasQueuedPredecessors()) return false;
+                if (first && hasQueuedPredecessors()) return false;
                 setExclusiveOwnerThread(Thread.currentThread());
-            } else if (!isHeldExclusively()) {
+            } else if (writes() == 0 || !isHeldExclusively()) {
                 return false;
             }
-            if (held + arg > MOST) throw new Error("Maximum lock count exceeded");
+            if (writes() + (arg & MOST) > MOST) throw new Error("Maximum lock count exceeded");
             setState(held + arg);
             return true;
         }
 
         protected boolean tryAcquire(int arg) {
-            return takeWrite(arg, fair);
+            return takeWrite(arg, isFair());
         }
 
         protected boolean tryRelease(int arg) {
             if (!isHeldExclusively()) throw new IllegalMonitorStateException();
-            int held = getState() - arg;
-            if (held == 0) setExclusiveOwnerThread(null);
-            setState(held);
-            return held == 0;
+            setState(getState() - arg);
+            if (writes() != 0) return false;
+            setExclusiveOwnerThread(null);
+            return true;
         }
 
         /** Where the hold of the current thread is, or could be. */
@@ -66,15 +76,15 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
         }
 
         boolean takeRead(boolean first) {
-            if (getState() != 0 && !isHeldExclusively()) return false;
+            if (writes() != 0 && !isHeldExclusively()) return false;
             int i = own();
             // One that has it already must not wait for those that wait for it.
-            if (first && i == threads && getState() == 0 && (fair ? hasQueuedPredecessors() : isFirstExclusive())) return false;
-            if (reads == MOST) throw new Error("Maximum lock count exceeded");
+            if (first && i == threads && writes() == 0 && (isFair() ? hasQueuedPredecessors() : isFirstExclusive())) return false;
+            if (reads() == MOST) throw new Error("Maximum lock count exceeded");
             if (i == holds.length) holds = Arrays.copyOf(holds, i * 2);
             if (i == threads) holds[threads++] = new Hold();
             holds[i].count++;
-            reads++;
+            setState(getState() + READ);
             return true;
         }
 
@@ -85,12 +95,12 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
         protected boolean tryReleaseShared(int arg) {
             int i = own();
             if (i == threads) throw new IllegalMonitorStateException("attempt to unlock read lock, not locked by current thread");
-            reads--;
+            setState(getState() - READ);
             if (--holds[i].count == 0) {
                 holds[i] = holds[--threads];
                 holds[threads] = null;
             }
-            return reads == 0 && getState() == 0;
+            return getState() == 0;
         }
 
         protected boolean isHeldExclusively() {
@@ -102,11 +112,11 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
         }
 
         int writes() {
-            return getState();
+            return getState() & MOST;
         }
 
         int reads() {
-            return reads;
+            return getState() >>> 16;
         }
 
         int ownReads() {
@@ -119,12 +129,20 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
         }
     }
 
+    private static final class NonfairSync extends Sync {
+        private static final long serialVersionUID = 1;
+    }
+
+    private static final class FairSync extends Sync {
+        private static final long serialVersionUID = 1;
+    }
+
     public ReentrantReadWriteLock() {
         this(false);
     }
 
     public ReentrantReadWriteLock(boolean fair) {
-        sync = new Sync(fair);
+        sync = fair ? new FairSync() : new NonfairSync();
         readerLock = new ReadLock(this);
         writerLock = new WriteLock(this);
     }
@@ -222,7 +240,7 @@ public class ReentrantReadWriteLock implements ReadWriteLock, Serializable {
     }
 
     public final boolean isFair() {
-        return sync.fair;
+        return sync.isFair();
     }
 
     protected Thread getOwner() {

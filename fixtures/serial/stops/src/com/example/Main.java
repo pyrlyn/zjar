@@ -2,16 +2,17 @@ package com.example;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.lang.reflect.Proxy;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 
 /** What zjar does not write or read, and circles of objects that a program makes of what it read. `expected.stops` has what it says for each argument. */
 public final class Main {
@@ -52,7 +53,8 @@ public final class Main {
         switch (args[0]) {
             case "lambda" -> write((Runnable & Serializable) () -> System.out.println(1));
             case "proxy" -> write(Proxy.newProxyInstance(Main.class.getClassLoader(), new Class<?>[] {Runnable.class}, (proxy, method, all) -> null));
-            case "file" -> write(new File("name"));
+            case "format" -> write(new SimpleDateFormat("y"));
+            case "queue" -> write(new ArrayBlockingQueue<>(2));
             case "stream" -> {
                 // The null in the array becomes the array itself.
                 byte[] bytes = write(new Object[] {null});

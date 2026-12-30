@@ -1,6 +1,9 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
 import java.util.AbstractSet;
 import java.util.Collection;
 import java.util.Iterator;
@@ -13,7 +16,7 @@ import java.util.function.Predicate;
 public class CopyOnWriteArraySet<E> extends AbstractSet<E> implements Serializable {
     private static final long serialVersionUID = 5457747651344034263L;
 
-    private final CopyOnWriteArrayList<E> al = new CopyOnWriteArrayList<>();
+    private CopyOnWriteArrayList<E> al = new CopyOnWriteArrayList<>();
 
     public CopyOnWriteArraySet() {}
 
@@ -90,5 +93,17 @@ public class CopyOnWriteArraySet<E> extends AbstractSet<E> implements Serializab
 
     public Spliterator<E> spliterator() {
         return Spliterators.spliterator(al.toArray(), Spliterator.IMMUTABLE | Spliterator.DISTINCT);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        CopyOnWriteArrayList<E> all = (CopyOnWriteArrayList<E>) s.readFields().get("al", null);
+        CopyOnWriteArrayList<E> once = new CopyOnWriteArrayList<>();
+        if (all == null || once.addAllAbsent(all) != all.size()) throw new StreamCorruptedException("Content is invalid");
+        al = once;
+    }
+
+    private void readObjectNoData() throws StreamCorruptedException {
+        throw new StreamCorruptedException("Deserialized CopyOnWriteArraySet requires data");
     }
 }

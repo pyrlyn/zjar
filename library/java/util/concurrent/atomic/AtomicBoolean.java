@@ -6,29 +6,30 @@ import java.io.Serializable;
 public class AtomicBoolean implements Serializable {
     private static final long serialVersionUID = 1;
 
-    private volatile boolean value;
+    /** 1 for true, as in a stream. */
+    private volatile int value;
 
     public AtomicBoolean(boolean initialValue) {
-        value = initialValue;
+        value = initialValue ? 1 : 0;
     }
 
     public AtomicBoolean() {}
 
     public final boolean get() {
-        return value;
+        return value != 0;
     }
 
     public final void set(boolean newValue) {
-        value = newValue;
+        value = newValue ? 1 : 0;
     }
 
     public final void lazySet(boolean newValue) {
-        value = newValue;
+        value = newValue ? 1 : 0;
     }
 
     public final boolean compareAndSet(boolean expectedValue, boolean newValue) {
-        if (value != expectedValue) return false;
-        value = newValue;
+        if (value != 0 != expectedValue) return false;
+        value = newValue ? 1 : 0;
         return true;
     }
 
@@ -42,54 +43,54 @@ public class AtomicBoolean implements Serializable {
     }
 
     public final boolean getAndSet(boolean newValue) {
-        boolean old = value;
-        value = newValue;
+        boolean old = value != 0;
+        value = newValue ? 1 : 0;
         return old;
     }
 
     public String toString() {
-        return String.valueOf(value);
+        return String.valueOf(value != 0);
     }
 
     public final boolean getPlain() {
-        return value;
+        return value != 0;
     }
 
     public final boolean getOpaque() {
-        return value;
+        return value != 0;
     }
 
     public final boolean getAcquire() {
-        return value;
+        return value != 0;
     }
 
     public final void setPlain(boolean newValue) {
-        value = newValue;
+        value = newValue ? 1 : 0;
     }
 
     public final void setOpaque(boolean newValue) {
-        value = newValue;
+        value = newValue ? 1 : 0;
     }
 
     public final void setRelease(boolean newValue) {
-        value = newValue;
+        value = newValue ? 1 : 0;
     }
 
     public final boolean compareAndExchange(boolean expectedValue, boolean newValue) {
-        boolean old = value;
-        if (old == expectedValue) value = newValue;
+        boolean old = value != 0;
+        if (old == expectedValue) value = newValue ? 1 : 0;
         return old;
     }
 
     public final boolean compareAndExchangeAcquire(boolean expectedValue, boolean newValue) {
-        boolean old = value;
-        if (old == expectedValue) value = newValue;
+        boolean old = value != 0;
+        if (old == expectedValue) value = newValue ? 1 : 0;
         return old;
     }
 
     public final boolean compareAndExchangeRelease(boolean expectedValue, boolean newValue) {
-        boolean old = value;
-        if (old == expectedValue) value = newValue;
+        boolean old = value != 0;
+        if (old == expectedValue) value = newValue ? 1 : 0;
         return old;
     }
 

@@ -5,6 +5,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.io.StreamCorruptedException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
@@ -160,6 +161,12 @@ public class Random implements RandomGenerator, Serializable {
     }
 
     private synchronized void writeObject(ObjectOutputStream s) throws IOException {
+        if (this instanceof ThreadLocalRandom) {
+            // That one has its seed elsewhere.
+            s.putFields();
+            s.writeFields();
+            return;
+        }
         s.defaultWriteObject();
     }
 

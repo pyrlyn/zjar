@@ -1,5 +1,8 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.AbstractList;
 import java.util.Arrays;
@@ -574,5 +577,22 @@ public class CopyOnWriteArrayList<E> implements List<E>, RandomAccess, Cloneable
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        Object[] all = array;
+        s.writeInt(all.length);
+        for (Object e : all) s.writeObject(e);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        lock = new Object();
+        int size = s.readInt();
+        if (size < 0) throw new NegativeArraySizeException();
+        Object[] all = new Object[size];
+        for (int i = 0; i < size; i++) all[i] = s.readObject();
+        array = all;
     }
 }

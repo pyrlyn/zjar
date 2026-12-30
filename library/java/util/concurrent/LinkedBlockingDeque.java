@@ -1,5 +1,9 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.io.Serializable;
 import java.util.AbstractQueue;
 import java.util.Collection;
@@ -7,13 +11,22 @@ import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 public class LinkedBlockingDeque<E> extends AbstractQueue<E> implements BlockingDeque<E>, Serializable {
     private static final long serialVersionUID = -387911632671998426L;
 
-    private final transient Blocking<E> line;
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("capacity", int.class),
+        new ObjectStreamField("lock", ReentrantLock.class),
+        new ObjectStreamField("notEmpty", Condition.class),
+        new ObjectStreamField("notFull", Condition.class),
+    };
+
+    private transient Blocking<E> line;
 
     public LinkedBlockingDeque() {
         this(Integer.MAX_VALUE);
@@ -244,5 +257,25 @@ public class LinkedBlockingDeque<E> extends AbstractQueue<E> implements Blocking
 
     public boolean retainAll(Collection<?> c) {
         return line.removeAll(c, false, false);
+    }
+
+    /** With the locks that Java has, while it holds them. */
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("capacity", line.capacity);
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        fields.put("lock", lock);
+        fields.put("notEmpty", lock.newCondition());
+        fields.put("notFull", lock.newCondition());
+        s.writeFields();
+        for (E e : this) s.writeObject(e);
+        s.writeObject(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        line = new Blocking<>(s.readFields().get("capacity", 0), false);
+        for (E e; (e = (E) s.readObject()) != null; ) add(e);
     }
 }

@@ -1,5 +1,8 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.AbstractMap;
 import java.util.Collection;
@@ -12,18 +15,21 @@ import java.util.TreeMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import sun.util.resources.Texts;
 
 /** A tree with a lock, as one thread at a time runs code of the program. */
 public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements ConcurrentNavigableMap<K, V>, Cloneable, Serializable {
     private static final long serialVersionUID = 1;
 
-    final SortedRange<K, V> all;
+    private final Comparator<? super K> comparator;
+    private transient SortedRange<K, V> all;
 
     public ConcurrentSkipListMap() {
         this((Comparator<? super K>) null);
     }
 
     public ConcurrentSkipListMap(Comparator<? super K> comparator) {
+        this.comparator = comparator;
         all = new SortedRange<>(new TreeMap<>(comparator));
     }
 
@@ -41,6 +47,10 @@ public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements Co
         ConcurrentSkipListMap<K, V> copy = new ConcurrentSkipListMap<>(comparator());
         copy.putAll(this);
         return copy;
+    }
+
+    private SubMap<K, V> whole() {
+        return new SubMap<>(this, null, false, null, false, false);
     }
 
     public boolean containsKey(Object key) {
@@ -112,7 +122,7 @@ public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements Co
     }
 
     public ConcurrentNavigableMap<K, V> descendingMap() {
-        return all.descendingMap();
+        return new SubMap<>(this, null, false, null, false, true);
     }
 
     public NavigableSet<K> descendingKeySet() {
@@ -140,7 +150,7 @@ public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements Co
     }
 
     public Comparator<? super K> comparator() {
-        return all.comparator();
+        return comparator;
     }
 
     public K firstKey() {
@@ -152,27 +162,27 @@ public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements Co
     }
 
     public ConcurrentNavigableMap<K, V> subMap(K fromKey, boolean fromInclusive, K toKey, boolean toInclusive) {
-        return all.subMap(fromKey, fromInclusive, toKey, toInclusive);
+        return whole().subMap(fromKey, fromInclusive, toKey, toInclusive);
     }
 
     public ConcurrentNavigableMap<K, V> headMap(K toKey, boolean inclusive) {
-        return all.headMap(toKey, inclusive);
+        return whole().headMap(toKey, inclusive);
     }
 
     public ConcurrentNavigableMap<K, V> tailMap(K fromKey, boolean inclusive) {
-        return all.tailMap(fromKey, inclusive);
+        return whole().tailMap(fromKey, inclusive);
     }
 
     public ConcurrentNavigableMap<K, V> subMap(K fromKey, K toKey) {
-        return all.subMap(fromKey, toKey);
+        return whole().subMap(fromKey, toKey);
     }
 
     public ConcurrentNavigableMap<K, V> headMap(K toKey) {
-        return all.headMap(toKey);
+        return whole().headMap(toKey);
     }
 
     public ConcurrentNavigableMap<K, V> tailMap(K fromKey) {
-        return all.tailMap(fromKey);
+        return whole().tailMap(fromKey);
     }
 
     public Map.Entry<K, V> lowerEntry(K key) {
@@ -229,5 +239,69 @@ public class ConcurrentSkipListMap<K, V> extends AbstractMap<K, V> implements Co
 
     public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
         all.replaceAll(function);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        for (Map.Entry<K, V> entry : all.entrySet()) {
+            s.writeObject(entry.getKey());
+            s.writeObject(entry.getValue());
+        }
+        s.writeObject(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        TreeMap<K, V> tree = new TreeMap<>(comparator);
+        K last = null;
+        for (K key; (key = (K) s.readObject()) != null; last = key) {
+            V value = (V) s.readObject();
+            if (value == null) throw new NullPointerException();
+            if (last != null) {
+                int order = comparator == null ? ((Comparable<Object>) last).compareTo(key) : comparator.compare(last, key);
+                if (order > 0) throw new IllegalStateException("out of order");
+                // Java has it twice then.
+                if (order == 0) Texts.stop("a ConcurrentSkipListMap with a key twice");
+            }
+            tree.put(key, value);
+        }
+        all = new SortedRange<>(tree);
+    }
+
+    /** The names of its own fields are those in a stream. */
+    static final class SubMap<K, V> extends SortedRange<K, V> implements Serializable {
+        private static final long serialVersionUID = 1;
+
+        final ConcurrentSkipListMap<K, V> m;
+        private final K lo;
+        private final K hi;
+        private final boolean loInclusive;
+        private final boolean hiInclusive;
+        private final boolean isDescending;
+
+        SubMap(ConcurrentSkipListMap<K, V> m, K low, boolean withLow, K high, boolean withHigh, boolean down) {
+            super(m.all.tree, low, withLow, high, withHigh, down);
+            this.m = m;
+            lo = low;
+            hi = high;
+            loInclusive = withLow;
+            hiInclusive = withHigh;
+            isDescending = down;
+        }
+
+        SortedRange<K, V> range(K low, boolean withLow, K high, boolean withHigh, boolean down) {
+            return new SubMap<>(m, low, withLow, high, withHigh, down);
+        }
+
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
+            tree = m.all.tree;
+            low = lo;
+            withLow = loInclusive;
+            high = hi;
+            withHigh = hiInclusive;
+            down = isDescending;
+        }
     }
 }
