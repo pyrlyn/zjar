@@ -1,5 +1,6 @@
 package java.lang.reflect;
 
+import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,8 +12,6 @@ import jdk.internal.loader.BuiltinClassLoader;
 final class Members {
     static final int SYNTHETIC = 0x1000;
     static final int ENUM = 0x4000;
-    /** Of a member that can only be looked at. */
-    static final int NO_ACCESS = -1;
 
     private Members() {
     }
@@ -48,6 +47,19 @@ final class Members {
 
     /** An object of the proxy class for the interfaces, of which {@code first} is the first, or null if there is none. */
     static native Object proxy(Class<?> first, Class<?>[] interfaces, InvocationHandler handler);
+
+    /**
+     * What the class file says with this number: about the class, a member or
+     * another part. Null if it says nothing.
+     */
+    static native Object annotations(Class<?> of, int number);
+
+    static native Object signature(Class<?> of, int number);
+
+    private static native Object nested(Class<?> of, int number);
+
+    /** Null if the program does not have the type. */
+    static native Object array(Class<?> of, int length);
 
     static native void end(String what);
 
@@ -398,5 +410,112 @@ final class Members {
             }
             all.add(one);
         }
+    }
+
+    // Annotations
+
+    static Annotation getAnnotation(Class<?> of, Class<?> type) {
+        return Annotations.inherited(of, type);
+    }
+
+    static boolean isAnnotationPresent(Class<?> of, Class<?> type) {
+        return Annotations.inherited(of, type) != null;
+    }
+
+    static Annotation[] getAnnotations(Class<?> of) {
+        return Annotations.all(of);
+    }
+
+    static Annotation[] getAnnotationsByType(Class<?> of, Class<?> type) {
+        return Annotations.byType(of, type);
+    }
+
+    static Annotation getDeclaredAnnotation(Class<?> of, Class<?> type) {
+        return Annotations.declared(of, Annotations.OF_CLASS, type);
+    }
+
+    static Annotation[] getDeclaredAnnotationsByType(Class<?> of, Class<?> type) {
+        return Annotations.byType(of, Annotations.OF_CLASS, type);
+    }
+
+    static Annotation[] getDeclaredAnnotations(Class<?> of) {
+        return Annotations.declared(of, Annotations.OF_CLASS);
+    }
+
+    // Generic types
+
+    static TypeVariable<?>[] getTypeParameters(Class<?> of) {
+        return GenericTypes.parameters(of);
+    }
+
+    static Type getGenericSuperclass(Class<?> of) {
+        return GenericTypes.superclass(of);
+    }
+
+    static Type[] getGenericInterfaces(Class<?> of) {
+        return GenericTypes.interfaces(of);
+    }
+
+    static String toGenericString(Class<?> of) {
+        if (of.isPrimitive()) return of.toString();
+        Class<?> element = of;
+        StringBuilder after = new StringBuilder();
+        for (; element.isArray(); element = element.getComponentType()) after.append("[]");
+        if (element != of) return (element.isPrimitive() ? element.getName() : element.getName() + GenericTypes.parametersOf(element)) + after;
+        String kind = element.isAnnotation() ? "@interface" : element.isInterface() ? "interface" : element.isEnum() ? "enum" : element.isRecord() ? "record" : "class";
+        return modifiers(element.getModifiers() & Modifier.classModifiers(), false) + kind + " " + element.getName() + GenericTypes.parametersOf(element);
+    }
+
+    static Class<?> arrayType(Class<?> of) {
+        return Array.newInstance(of, 0).getClass();
+    }
+
+    // Classes in classes. The numbers are those of src/reflection.zig.
+
+    private static Class<?>[] classes(Object[] all) {
+        Class<?>[] found = new Class<?>[all.length];
+        for (int i = 0; i < all.length; i++) {
+            if (!(all[i] instanceof Class<?> one)) throw new NoClassDefFoundError((String) all[i]);
+            found[i] = one;
+        }
+        return found;
+    }
+
+    static Class<?>[] getDeclaredClasses(Class<?> of) {
+        if (isEmpty(of) || (Object) of == Object.class || (Object) of == Record.class) return new Class<?>[0];
+        if (isLibrary(of)) throw stop("the classes in " + of.getName());
+        Object all = nested(of, 0);
+        return all == null ? new Class<?>[0] : classes((Object[]) all);
+    }
+
+    static Class<?>[] getClasses(Class<?> of) {
+        List<Class<?>> all = new ArrayList<>();
+        for (Class<?> from = of; from != null; from = from.getSuperclass()) for (Class<?> one : getDeclaredClasses(from)) if (Modifier.isPublic(one.getModifiers())) all.add(one);
+        return all.toArray(new Class<?>[0]);
+    }
+
+    /** The method or the constructor in which the class is, or null. */
+    static Object enclosing(Class<?> of) {
+        if (isEmpty(of)) return null;
+        if (isLibrary(of) && (of.isAnonymousClass() || of.isLocalClass())) throw stop("the method around " + of.getName());
+        Object found = nested(of, 1);
+        if (found instanceof String name) throw stop("the method " + name.replace('/', '.'));
+        return found;
+    }
+
+    static Method getEnclosingMethod(Class<?> of) {
+        return enclosing(of) instanceof Method method ? method : null;
+    }
+
+    static Constructor<?> getEnclosingConstructor(Class<?> of) {
+        return enclosing(of) instanceof Constructor<?> constructor ? constructor : null;
+    }
+
+    static boolean isSealed(Class<?> of) {
+        return !isEmpty(of) && nested(of, 2) != null;
+    }
+
+    static Class<?>[] getPermittedSubclasses(Class<?> of) {
+        return isSealed(of) ? classes((Object[]) nested(of, 2)) : null;
     }
 }

@@ -182,7 +182,18 @@ const Following = struct {
                 const taken = try npe.pops(arena, in.op);
                 try f.step(.{ .method = method, .inst = i }, &state, taken);
                 var pushed: Value = other;
-                switch (in.op) {
+                const makes = switch (in.op) {
+                    .new_object, .new_array => true,
+                    .call => |call| call.target == .method and f.methods[call.target.method].written == .array,
+                    else => false,
+                };
+                if (makes) {
+                    pushed = made(i);
+                    // The one that it made before is another object.
+                    for (state.slots.items) |*slot| {
+                        if (objectOf(slot.*.?) == pushed) slot.* = any;
+                    }
+                } else switch (in.op) {
                     .load => |v| if (v.ty == .ref) {
                         if (locals.get(v.slot)) |place| pushed = state.slots.items[place].?;
                     },
@@ -190,13 +201,6 @@ const Following = struct {
                         state.slots.items[locals.get(v.slot).?] = state.slots.getLast();
                     },
                     .null => pushed = nothing,
-                    .new_object, .new_array => {
-                        pushed = made(i);
-                        // The one that it made before is another object.
-                        for (state.slots.items) |*slot| {
-                            if (objectOf(slot.*.?) == pushed) slot.* = any;
-                        }
-                    },
                     // A method can return the object that it is called for. Text and
                     // the object of a class lead to nothing, so that is no loss.
                     .call => |call| if (call.receiver() and bytecode.resultOf(call.descriptor) == .ref and !std.mem.endsWith(u8, call.descriptor, ")Ljava/lang/String;") and

@@ -33,6 +33,7 @@ public class Proxy implements Serializable {
         boolean isOfJava = loader == null || loader == ClassLoader.getPlatformClassLoader();
         if (isOfJava && one.getClassLoader() != null) throw new IllegalArgumentException(one.getName() + " referenced from a method is not visible from class loader: " + (loader == null ? "null" : "'platform'"));
         if (!one.isInterface()) throw new IllegalArgumentException(one.getName() + " is not an interface");
+        if (Members.isSealed(one)) throw new IllegalArgumentException(one.getName() + " is a sealed interface");
         for (int i = 0; i < at; i++) if (all[i] == one) throw new IllegalArgumentException("repeated interface: " + one.getName());
     }
 

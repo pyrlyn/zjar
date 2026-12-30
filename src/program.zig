@@ -175,6 +175,9 @@ pub const ClassObject = struct {
     init: ?usize = null,
     /// The same for all classes of a nest.
     nest: usize = 0,
+    /// Of arrays of it, if the program can make one through the object: index
+    /// into `Program.arrays`.
+    array: ?usize = null,
 };
 
 /// Indices into `Program.methods`.
@@ -518,7 +521,7 @@ const Plan = struct {
     arrays: std.ArrayList(Array) = .empty,
     /// Names of the weak fields, for `Program.weak`.
     weak: std.ArrayList([]const u8) = .empty,
-    array_at: std.StringHashMapUnmanaged(usize) = .empty,
+    array_at: std.StringArrayHashMapUnmanaged(usize) = .empty,
     string_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     class_objects: std.StringArrayHashMapUnmanaged(ClassObject) = .empty,
     walks: usize = 0,
@@ -659,6 +662,25 @@ const Plan = struct {
             }
         }
         try p.finishMembers(gpa, diag, world);
+        if (p.reaches(world, library.members, @tagName(library.Written.array))) {
+            var i: usize = 0;
+            while (i < p.class_objects.count()) : (i += 1) {
+                const name = p.class_objects.keys()[i];
+                if (p.class_objects.values()[i].array != null) continue;
+                const array = if (name[0] == '.')
+                    library.arrayOfPrimitive(name) orelse continue
+                else if (name[0] == '[') of_array: {
+                    // There is one more of these for each, without end.
+                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys() }) |known| for (known) |deeper| {
+                        if (deeper.len > name.len and deeper[0] == '[' and std.mem.endsWith(u8, deeper, name)) break :of_array try std.mem.concat(p.arena, u8, &.{ "[", name });
+                    };
+                    continue;
+                } else try std.fmt.allocPrint(p.arena, "[L{s};", .{name});
+                const index = try p.addArray(array, 1);
+                p.class_objects.values()[i].array = index;
+                _ = try p.addClassObject(world, array);
+            }
+        }
         if (p.reaches(world, library.class, library.is_instance)) {
             for (p.class_objects.values()) |*object| {
                 if (object.instances == null and !library.isPrimitive(object.name)) object.instances = try p.addTest(object.name);
@@ -2543,7 +2565,7 @@ pub fn comesWithZjar(world: *const Classes, index: usize) bool {
 
 /// Whether the class can use all that it names: Java checks for itself what a
 /// program does with the members that a class of reflection.zig uses.
-fn isTrusted(world: *const Classes, index: usize) bool {
+pub fn isTrusted(world: *const Classes, index: usize) bool {
     return comesWithZjar(world, index) or world.list[index].cf.is_trusted;
 }
 

@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
 const library = @import("library.zig");
+const modules = @import("modules.zig");
 const acc = classfile.acc;
 const Op = library.Op;
 
@@ -38,9 +39,16 @@ const of_class = -1;
 const parameter_annotations = 1 << 20;
 const default_value = 2 << 20;
 const component_annotations = 3 << 20;
+/// For `signature`: its class is one of library.zig, which says nothing about
+/// the members.
+const built_in = 4 << 20;
 /// The numbers for `nested`.
 const declared_classes = 0;
 const enclosing_method = 1;
+const permitted_classes = 2;
+
+/// The generic signatures of the classes in library.zig.
+const signatures = @embedFile("signatures.txt");
 
 /// The method that makes an object of the proxy class for these interfaces, of
 /// which this class is the first one.
@@ -57,9 +65,9 @@ pub fn uses(constant: classfile.Constant) bool {
     if (constant != .utf8) return false;
     const text = constant.utf8;
     for ([_][]const u8{
-        "newInstance",                 "getRecordComponents",  "isAnnotationPresent",  "getAnnotation",                "getAnnotations",
-        "getAnnotationsByType",        "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "getClasses",
-        "getDeclaredClasses",          "toGenericString",
+        "newInstance",          "getRecordComponents",   "isAnnotationPresent",    "getAnnotation",                "getAnnotations",
+        "getAnnotationsByType", "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "getClasses",
+        "getDeclaredClasses",   "toGenericString",
     }) |name| if (std.mem.eql(u8, text, name)) return true;
     if (usesNames(constant)) return true;
     for ([_][]const u8{ package ++ "Modifier", package ++ "InvocationTargetException" }) |name| if (std.mem.eql(u8, text, name)) return false;
@@ -176,8 +184,6 @@ fn boxOf(descriptor: []const u8) ?Box {
 
 /// The number of a member for `Members.call`: a method has its index, and a
 /// field -2 minus its index.
-const no_access = -1;
-
 fn fieldNumber(index: usize) i16 {
     return -2 - @as(i16, @intCast(index));
 }
@@ -261,7 +267,10 @@ pub fn namedIn(cf: *const classfile.ClassFile, attributes: []const classfile.Att
             seeValue(&r, context) catch |err| if (err != error.BadAttribute) return err;
         } else if (std.mem.eql(u8, a.name, "Signature")) {
             const text = r.text() catch continue;
-            for (try Signature.classes(context.arena, text)) |name| try context.see(name);
+            for (try Signature.classes(context.arena, text)) |name| {
+                const element = std.mem.trimStart(u8, name, "[");
+                if (element.len == name.len) try context.see(name) else if (element[0] == 'L') try context.see(element[1 .. element.len - 1]);
+            }
         } else if (std.mem.eql(u8, a.name, "Record")) {
             for (0..r.int(u16) catch 0) |_| {
                 _ = r.int(u32) catch break;
@@ -327,8 +336,8 @@ fn declaredBy(r: *Reader) error{}!?[]const u8 {
 }
 
 /// Reads the classes that a signature names (JVMS 4.7.9.1), in the order of its
-/// text. `A<...>.B` names `A` and then `A$B`. GenericTypes.java has the same
-/// order.
+/// text. `A<...>.B` names `A` and then `A$B`. An array without type arguments
+/// is one name too. GenericTypes.java has the same order.
 const Signature = struct {
     arena: Allocator,
     rest: []const u8,
@@ -366,6 +375,16 @@ const Signature = struct {
         it.depth += 1;
         defer it.depth -= 1;
         const c = it.rest[0];
+        if (c == '[') {
+            const element = std.mem.trimStart(u8, it.rest, "[");
+            const start = it.rest.len - element.len;
+            const end = if (element.len == 0) return error.BadSignature else if (element[0] != 'L') 1 else (std.mem.indexOfAny(u8, element, "<;.") orelse return error.BadSignature) + 1;
+            if (element[0] != 'T' and element[0] != 'V' and (element[0] != 'L' or element[end - 1] == ';')) {
+                try it.names.append(it.arena, it.rest[0 .. start + end]);
+                it.rest = element[end..];
+                return;
+            }
+        }
         it.rest = it.rest[1..];
         switch (c) {
             'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z', 'V' => {},
@@ -459,7 +478,7 @@ pub const Proxies = struct {
             if (cf.access_flags & acc.interface == 0) return;
             for (names_of[0..i]) |other| if (std.mem.eql(u8, name, other)) return;
             if (cf.access_flags & acc.public != 0) continue;
-            const its = name[0 .. (std.mem.lastIndexOfScalar(u8, name, '/') orelse 0)];
+            const its = name[0..(std.mem.lastIndexOfScalar(u8, name, '/') orelse 0)];
             if (package_of) |other| if (!std.mem.eql(u8, its, other)) return;
             package_of = its;
         }
@@ -701,12 +720,12 @@ const Writer = struct {
             try w.add(&.{aload_0});
             try w.classes(descriptors);
             try w.add(&.{
-                call(proxy, "same", "([Ljava/lang/Class;[Ljava/lang/Class;)Z"),       branch(ifeq, 0),
-                .{ .class = .{ .opcode = new, .name = of.name } },                    dup,
-                aload_1,                                                              constructor(of.name, "(L" ++ handler ++ ";)V"),
-                areturn,                                                              .{ .target = 0 },
-                aload_0,                                                              aload_1,
-                call(w.name, next, makes_proxy_descriptor),                           areturn,
+                call(proxy, "same", "([Ljava/lang/Class;[Ljava/lang/Class;)Z"), branch(ifeq, 0),
+                .{ .class = .{ .opcode = new, .name = of.name } },              dup,
+                aload_1,                                                        constructor(of.name, "(L" ++ handler ++ ";)V"),
+                areturn,                                                        .{ .target = 0 },
+                aload_0,                                                        aload_1,
+                call(w.name, next, makes_proxy_descriptor),                     areturn,
             });
             try w.finish(name, makes_proxy_descriptor);
             name = next;
@@ -756,7 +775,8 @@ const Writer = struct {
         try w.number(@intCast(as.flags & 0x7fff));
         try w.classes(types.items);
         try w.classes(as.exceptions);
-        try w.number(if (has_access) @intCast(index) else no_access);
+        // Members.java still asks for what it declares.
+        try w.number(if (has_access) @intCast(index) else -1 - @as(i16, @intCast(index)));
         try w.parameterNames(m);
         if (!is_constructor) try w.class(result);
         try w.add(&.{ constructor(of, if (is_constructor)
@@ -800,7 +820,381 @@ const Writer = struct {
             try w.add(&.{ .{ .string = try std.fmt.allocPrint(w.arena, "{d} {s}", .{ flags, if (at == 0) "" else w.cf.utf8(at) }) }, aastore });
         }
     }
+
+    // Annotations, generic types and what is in a class. Members.java reads them.
+
+    /// A method for `answers` that returns what is on the stack.
+    fn answer(w: *Writer, kind: usize, number_of: i32, made: (error{ OutOfMemory, BadAttribute })!void) !void {
+        made catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            // Java too says so only if the program asks.
+            w.ops.clearRetainingCapacity();
+            try w.add(&.{ .{ .string = try std.fmt.allocPrint(w.arena, "{s} of {s} that the class file has wrong", .{ answers[kind], w.cf.thisName() }) }, call(members, "end", "(Ljava/lang/String;)V"), aconst_null });
+        };
+        try w.add(&.{areturn});
+        try w.finish(try std.fmt.allocPrint(w.arena, "{c}{d}", .{ answers[kind][0], number_of }), answer_descriptor);
+    }
+
+    fn int(w: *Writer, value: usize) !void {
+        try w.add(&.{.{ .number = .{ .integer = @intCast(value) } }});
+    }
+
+    fn array(w: *Writer, count: usize, of: []const u8) !void {
+        try w.int(count);
+        try w.add(&.{.{ .class = .{ .opcode = anewarray, .name = of } }});
+    }
+
+    fn place(w: *Writer, index: usize) !void {
+        try w.add(&.{dup});
+        try w.int(index);
+    }
+
+    fn declarations(w: *Writer, world: anytype, of_library: bool) !void {
+        const cf = w.cf;
+        // Members.java does not say what the others of Java have.
+        if (!of_library or cf.access_flags & acc.annotation != 0) {
+            try w.annotationsOf(world, cf.attributes, of_class);
+            for (cf.fields, 0..) |*f, i| try w.annotationsOf(world, f.attributes, fieldNumber(i));
+            for (cf.methods, 0..) |*m, i| {
+                const index: i32 = @intCast(i);
+                try w.annotationsOf(world, m.attributes, index);
+                if (dataOf(m.attributes, "RuntimeVisibleParameterAnnotations")) |data| try w.answer(0, parameter_annotations + index, w.parameterAnnotations(world, data));
+            }
+            if (cf.access_flags & acc.annotation != 0) try w.answer(0, default_value, w.defaults(world));
+            if (dataOf(cf.attributes, "Record")) |data| w.components(world, data) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        }
+        if (of_library and cf.attributes.len == 0) {
+            if (std.mem.eql(u8, cf.thisName(), library.object)) {
+                for (cf.methods, 0..) |*m, i| if (std.mem.eql(u8, m.name, "getClass")) try w.answer(1, @intCast(i), w.signature(world, "()Ljava/lang/Class<*>;"));
+            } else {
+                try w.array(0, library.object);
+                try w.answer(1, built_in, {});
+            }
+            const known = knownSignature(cf.thisName());
+            if (known == null) try w.array(0, library.object) else if (known.?.len > 1) try w.signature(world, known.?) else return;
+            return w.answer(1, of_class, {});
+        }
+        try w.signatureOf(world, cf.attributes, of_class);
+        for (cf.fields, 0..) |*f, i| try w.signatureOf(world, f.attributes, fieldNumber(i));
+        for (cf.methods, 0..) |*m, i| try w.signatureOf(world, m.attributes, @intCast(i));
+        if (dataOf(cf.attributes, "InnerClasses")) |data| try w.answer(2, declared_classes, w.declared(world, data));
+        if (dataOf(cf.attributes, "EnclosingMethod")) |data| if (!of_library) try w.answer(2, enclosing_method, w.enclosing(world, data));
+        if (dataOf(cf.attributes, "PermittedSubclasses")) |data| try w.answer(2, permitted_classes, w.permitted(world, data));
+    }
+
+    fn annotationsOf(w: *Writer, world: anytype, attributes: []const classfile.Attribute, number_of: i32) !void {
+        const data = dataOf(attributes, "RuntimeVisibleAnnotations") orelse return;
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        try w.answer(0, number_of, w.annotations(world, &r));
+    }
+
+    /// An array of them. It has the name of one that Java has and zjar has not,
+    /// and null for one that Java leaves out.
+    fn annotations(w: *Writer, world: anytype, r: *Reader) Failure!void {
+        const count = try r.int(u16);
+        try w.array(count, library.object);
+        for (0..count) |i| {
+            try w.place(i);
+            try w.annotation(world, r, true, 0);
+            try w.add(&.{aastore});
+        }
+    }
+
+    fn annotation(w: *Writer, world: anytype, r: *Reader, is_whole: bool, depth: usize) Failure!void {
+        // Each one in another takes a part of the stack.
+        if (depth == 32) return error.BadAttribute;
+        const name = try r.class();
+        const count = try r.int(u16);
+        const cf = if (world.find(name)) |index| &world.list[index].cf else null;
+        if (cf == null or cf.?.access_flags & acc.annotation == 0 or is_whole and !isAtRunTime(cf.?)) {
+            for (0..count) |_| {
+                _ = try r.text();
+                try r.skipValue();
+            }
+            return w.add(&.{if (cf == null and modules.isPlatformPackage(modules.packageOf(name))) .{ .string = name } else aconst_null});
+        }
+        try w.add(&.{.{ .class = .{ .opcode = ldc_w, .name = name } }});
+        try w.array(2 * @as(usize, count), library.object);
+        for (0..count) |i| {
+            const member = try r.text();
+            const descriptor = for (cf.?.methods) |*m| {
+                if (std.mem.eql(u8, m.name, member) and std.mem.startsWith(u8, m.descriptor, "()")) break m.descriptor[2..];
+            } else {
+                try r.skipValue();
+                continue;
+            };
+            try w.place(2 * i);
+            try w.add(&.{ .{ .string = member }, aastore });
+            try w.place(2 * i + 1);
+            try w.memberValue(world, r, descriptor, depth);
+            try w.add(&.{aastore});
+        }
+        try w.add(&.{call(support, "make", "(Ljava/lang/Class;[Ljava/lang/Object;)Ljava/lang/Object;")});
+    }
+
+    /// What the methods of an annotation type return if the program does not say
+    /// it: a name and a value for each.
+    fn defaults(w: *Writer, world: anytype) Failure!void {
+        var count: usize = 0;
+        for (w.cf.methods) |*m| count += @intFromBool(dataOf(m.attributes, "AnnotationDefault") != null);
+        try w.array(2 * count, library.object);
+        var i: usize = 0;
+        for (w.cf.methods) |*m| {
+            var r: Reader = .{ .cf = w.cf, .data = dataOf(m.attributes, "AnnotationDefault") orelse continue };
+            if (!std.mem.startsWith(u8, m.descriptor, "()")) return error.BadAttribute;
+            try w.place(i);
+            try w.add(&.{ .{ .string = m.name }, aastore });
+            try w.place(i + 1);
+            try w.memberValue(world, &r, m.descriptor[2..], 0);
+            try w.add(&.{aastore});
+            i += 2;
+        }
+    }
+
+    /// Of this type, or in its box.
+    fn memberValue(w: *Writer, world: anytype, r: *Reader, descriptor: []const u8, depth: usize) Failure!void {
+        if (try missingIn(world, r.*)) |it| {
+            try r.skipValue();
+            return w.add(&.{ if (it.constant == null) .{ .string = it.type } else .{ .class = .{ .opcode = ldc_w, .name = it.type } }, if (it.constant) |name| .{ .string = name } else aconst_null, call(support, "missing", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;") });
+        }
+        if (descriptor[0] != '[') {
+            try w.element(world, r, descriptor, depth);
+            return w.box_(descriptor);
+        }
+        if (try r.int(u8) != '[') return error.BadAttribute;
+        const count = try r.int(u16);
+        const of = descriptor[1..];
+        if (of[0] == '[') return error.BadAttribute;
+        const code: struct { u8, u8 } = switch (of[0]) {
+            'Z' => .{ 4, 0x54 },
+            'C' => .{ 5, 0x55 },
+            'F' => .{ 6, 0x51 },
+            'D' => .{ 7, 0x52 },
+            'B' => .{ 8, 0x54 },
+            'S' => .{ 9, 0x56 },
+            'I' => .{ 10, 0x4f },
+            'J' => .{ 11, 0x50 },
+            else => .{ 0, aastore.byte },
+        };
+        if (code[0] == 0) try w.array(count, classOf(of) orelse return error.BadAttribute) else {
+            try w.int(count);
+            try w.add(&.{ .{ .byte = 0xbc }, .{ .byte = code[0] } });
+        }
+        for (0..count) |i| {
+            try w.place(i);
+            try w.element(world, r, of, depth);
+            try w.add(&.{.{ .byte = code[1] }});
+        }
+    }
+
+    fn element(w: *Writer, world: anytype, r: *Reader, descriptor: []const u8, depth: usize) Failure!void {
+        const tag = try r.int(u8);
+        switch (tag) {
+            'B', 'C', 'I', 'S', 'Z', 'J', 'F', 'D' => {
+                const it = try r.constant();
+                const wanted: std.meta.Tag(classfile.Constant) = switch (tag) {
+                    'J' => .long,
+                    'F' => .float,
+                    'D' => .double,
+                    else => .integer,
+                };
+                if (it != wanted or descriptor[0] != tag) return error.BadAttribute;
+                try w.add(&.{.{ .number = it }});
+            },
+            's' => {
+                if (!std.mem.eql(u8, descriptor, "Ljava/lang/String;")) return error.BadAttribute;
+                try w.add(&.{.{ .string = try r.text() }});
+            },
+            'e' => {
+                const name = try r.class();
+                const constant = try r.text();
+                if (!std.mem.eql(u8, name, classOf(descriptor) orelse "")) return error.BadAttribute;
+                try w.add(&.{.{ .field = .{ .opcode = getstatic, .class = name, .name = constant, .descriptor = descriptor } }});
+            },
+            'c' => {
+                const name = try r.text();
+                if (!std.mem.eql(u8, descriptor, "Ljava/lang/Class;") or !std.mem.eql(u8, name, "V") and !classfile.isFieldDescriptor(name)) return error.BadAttribute;
+                try w.class(name);
+            },
+            '@' => {
+                var ahead = r.*;
+                if (!std.mem.eql(u8, try ahead.class(), classOf(descriptor) orelse "")) return error.BadAttribute;
+                try w.annotation(world, r, false, depth + 1);
+            },
+            else => return error.BadAttribute,
+        }
+    }
+
+    /// An array of the arrays that `annotations` makes.
+    fn parameterAnnotations(w: *Writer, world: anytype, data: []const u8) Failure!void {
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        const count = try r.int(u8);
+        try w.array(count, library.object);
+        for (0..count) |i| {
+            try w.place(i);
+            try w.annotations(world, &r);
+            try w.add(&.{aastore});
+        }
+    }
+
+    /// Each component of a record has the number of its field.
+    fn components(w: *Writer, world: anytype, data: []const u8) !void {
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        for (0..try r.int(u16)) |_| {
+            const name = try r.text();
+            _ = try r.text();
+            const attributes = try componentAttributes(w.arena, &r);
+            for (w.cf.fields, 0..) |*f, i| if (f.access_flags & acc.static == 0 and std.mem.eql(u8, f.name, name)) try w.annotationsOf(world, attributes, component_annotations + @as(i32, @intCast(i)));
+        }
+    }
+
+    fn signatureOf(w: *Writer, world: anytype, attributes: []const classfile.Attribute, number_of: i32) !void {
+        var r: Reader = .{ .cf = w.cf, .data = dataOf(attributes, "Signature") orelse return };
+        try w.answer(1, number_of, if (r.text()) |text| w.signature(world, text) else |err| err);
+    }
+
+    /// An array of the text and the classes that it names.
+    fn signature(w: *Writer, world: anytype, text: []const u8) Failure!void {
+        const all = try Signature.classes(w.arena, text);
+        try w.array(all.len + 1, library.object);
+        try w.place(0);
+        try w.add(&.{ .{ .string = text }, aastore });
+        for (all, 1..) |name, i| {
+            try w.place(i);
+            try w.classOrName(world, name);
+            try w.add(&.{aastore});
+        }
+    }
+
+    /// The name if the program does not have the class.
+    fn classOrName(w: *Writer, world: anytype, name: []const u8) !void {
+        const has = if (name[0] == '[') hasType(world, name) else world.has(name);
+        try w.add(&.{if (has) .{ .class = .{ .opcode = ldc_w, .name = name } } else .{ .string = name }});
+    }
+
+    /// The classes that the class declares.
+    fn declared(w: *Writer, world: anytype, data: []const u8) Failure!void {
+        var all: std.ArrayList([]const u8) = .empty;
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        for (0..try r.int(u16)) |_| if (try declaredBy(&r)) |name| try all.append(w.arena, name);
+        try w.classNames(world, all.items);
+    }
+
+    fn permitted(w: *Writer, world: anytype, data: []const u8) Failure!void {
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        const all = try w.arena.alloc([]const u8, try r.int(u16));
+        for (all) |*name| {
+            const it = try r.constant();
+            name.* = if (it == .class) w.cf.utf8(it.class) else return error.BadAttribute;
+        }
+        try w.classNames(world, all);
+    }
+
+    fn classNames(w: *Writer, world: anytype, all: []const []const u8) !void {
+        try w.array(all.len, library.object);
+        for (all, 0..) |name, i| {
+            try w.place(i);
+            try w.classOrName(world, name);
+            try w.add(&.{aastore});
+        }
+    }
+
+    /// The `Method` or `Constructor` in which the class is, its name if the
+    /// program does not have it, or null if it is in no method.
+    fn enclosing(w: *Writer, world: anytype, data: []const u8) Failure!void {
+        var r: Reader = .{ .cf = w.cf, .data = data };
+        const outer = try r.constant();
+        const index = try r.int(u16);
+        if (outer != .class or index >= w.cf.constants.len) return error.BadAttribute;
+        if (index == 0) return w.add(&.{aconst_null});
+        const it = w.cf.constants[index];
+        if (it != .name_and_type) return error.BadAttribute;
+        const name = w.cf.utf8(it.name_and_type.name);
+        const descriptor = w.cf.utf8(it.name_and_type.descriptor);
+        const holder = w.cf.utf8(outer.class);
+        if (world.find(holder)) |at| {
+            const cf = &world.list[at].cf;
+            for (cf.methods, 0..) |*m, i| {
+                if (!std.mem.eql(u8, m.name, name) or !std.mem.eql(u8, m.descriptor, descriptor) or !try isShown(w.arena, world, cf, m)) continue;
+                const is_constructor = std.mem.eql(u8, name, "<init>");
+                return w.add(&.{call(try className(w.arena, holder), try makerName(w.arena, if (is_constructor) "constructors" else "methods", i), if (is_constructor) "()L" ++ package ++ "Constructor;" else "()L" ++ package ++ "Method;")});
+            }
+        }
+        try w.add(&.{.{ .string = try std.fmt.allocPrint(w.arena, "{s}.{s}{s}", .{ holder, name, descriptor }) }});
+    }
 };
+
+const Failure = error{ OutOfMemory, BadAttribute };
+
+fn dataOf(attributes: []const classfile.Attribute, name: []const u8) ?[]const u8 {
+    return for (attributes) |a| {
+        if (std.mem.eql(u8, a.name, name)) break a.data;
+    } else null;
+}
+
+/// Whether the program can see annotations of this type.
+fn isAtRunTime(cf: *const classfile.ClassFile) bool {
+    var r: Reader = .{ .cf = cf, .data = dataOf(cf.attributes, "RuntimeVisibleAnnotations") orelse return false };
+    return retention(&r) catch false;
+}
+
+fn retention(r: *Reader) !bool {
+    for (0..try r.int(u16)) |_| {
+        const is_it = std.mem.eql(u8, try r.class(), "java/lang/annotation/Retention");
+        for (0..try r.int(u16)) |_| {
+            _ = try r.text();
+            if (!is_it) try r.skipValue() else {
+                if (try r.int(u8) != 'e') return error.BadAttribute;
+                _ = try r.class();
+                return std.mem.eql(u8, try r.text(), "RUNTIME");
+            }
+        }
+    }
+    return false;
+}
+
+const Missing = struct { type: []const u8, constant: ?[]const u8 = null };
+
+/// The class or the constant of an enum that a value names and the program does
+/// not have. An array with one is as good as that one.
+fn missingIn(world: anytype, start: Reader) error{BadAttribute}!?Missing {
+    var r = start;
+    switch (try r.int(u8)) {
+        'e' => {
+            const name = try r.class();
+            const constant = try r.text();
+            const cf = &world.list[world.find(name) orelse return .{ .type = name }].cf;
+            return for (cf.fields) |*f| {
+                if (f.access_flags & acc.@"enum" != 0 and std.mem.eql(u8, f.name, constant)) break null;
+            } else .{ .type = name, .constant = constant };
+        },
+        'c' => {
+            const element = std.mem.trimStart(u8, try r.text(), "[");
+            if (element.len > 2 and element[0] == 'L' and !world.has(element[1 .. element.len - 1])) return .{ .type = element[1 .. element.len - 1] };
+        },
+        '[' => for (0..try r.int(u16)) |_| {
+            if (try missingIn(world, r)) |it| return it;
+            try r.skipValue();
+        },
+        else => {},
+    }
+    return null;
+}
+
+/// `-` if the class has none, and null if signatures.txt does not say.
+fn knownSignature(name: []const u8) ?[]const u8 {
+    var lines = std.mem.tokenizeScalar(u8, signatures, '\n');
+    return while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, name) and line.len > name.len and line[name.len] == ' ') break line[name.len + 1 ..];
+    } else null;
+}
+
+/// Whether the class with the members of this one has a maker for the method.
+fn isShown(arena: Allocator, world: anytype, cf: *const classfile.ClassFile, m: *const classfile.Method) !bool {
+    const as = shown(arena, cf, m, false) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else false;
+    for (as.exceptions) |descriptor| if (!hasType(world, descriptor)) return false;
+    return hasTypes(world, m.descriptor);
+}
 
 fn makerName(arena: Allocator, list: []const u8, index: usize) ![]const u8 {
     return std.fmt.allocPrint(arena, "{s}{d}", .{ list, index });
@@ -897,6 +1291,7 @@ pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.Class
         if (is_listed) try numbers[kind].append(arena, i);
     }
     try w.proxies(proxies);
+    try w.declarations(world, of_library);
     // library.zig has no method for it, since it does nothing.
     if (of_library and std.mem.eql(u8, cf.thisName(), library.object)) {
         try w.method(&.{ .access_flags = acc.public, .name = "<init>", .descriptor = "()V", .arg_slots = 1, .attributes = &.{}, .code = null }, cf.methods.len, .{ .flags = acc.public, .exceptions = &.{} }, true);
@@ -948,9 +1343,9 @@ pub fn namesClass(arena: Allocator, found: []const Found, others: []const u8, mo
         var ops: std.ArrayList(Op) = .empty;
         const end = @min(found.len, at + each);
         for (found[at..end], 0..) |it, i| try ops.appendSlice(arena, &.{
-            aload_0,                                              .{ .string = it.name },
+            aload_0,                                                                                                                     .{ .string = it.name },
             .{ .call = .{ .opcode = invokevirtual, .class = library.string, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z" } }, branch(ifeq, @intCast(i)),
-            .{ .class = .{ .opcode = ldc_w, .name = it.class } }, areturn,
+            .{ .class = .{ .opcode = ldc_w, .name = it.class } },                                                                        areturn,
             .{ .target = @intCast(i) },
         });
         at = end;
@@ -1023,9 +1418,11 @@ test Signature {
     defer arena.deinit();
     const cases = .{
         .{ "Ljava/util/List<Ljava/lang/String;>;", &[_][]const u8{ "java/util/List", "java/lang/String" } },
-        .{ "<T:Ljava/lang/Object;L::La/I<TT;>;>Ljava/lang/Object;La/B<TT;[I*+La/C;>;", &[_][]const u8{ "java/lang/Object", "a/I", "java/lang/Object", "a/B", "a/C" } },
+        .{ "<T:Ljava/lang/Object;L::La/I<TT;>;>Ljava/lang/Object;La/B<TT;[I*+La/C;>;", &[_][]const u8{ "java/lang/Object", "a/I", "java/lang/Object", "a/B", "[I", "a/C" } },
         .{ "<E:La/X;>(TE;[[La/B<TE;>.C<La/D;>.F;I)V^La/G;^TE;", &[_][]const u8{ "a/X", "a/B", "a/B$C", "a/D", "a/B$C$F", "a/G" } },
-        .{ "<T:TU;U:[I>TT;", &[_][]const u8{} },
+        .{ "<T:TU;U:[[I>TT;[La/B;[TT;[La/B<[La/C;>;", &[_][]const u8{ "[[I", "[La/B;", "a/B", "[La/C;" } },
+        .{ "[", &[_][]const u8{} },
+        .{ "[La/B", &[_][]const u8{} },
         .{ "La/B", &[_][]const u8{} },
         .{ "La/B<La/C;>", &[_][]const u8{ "a/B", "a/C" } },
         .{ ">", &[_][]const u8{} },

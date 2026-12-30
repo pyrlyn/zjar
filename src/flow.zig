@@ -389,6 +389,14 @@ const Following = struct {
                     return f.use(args[2].?, .{ .store = between });
                 }
             };
+            if (m.written == .array) {
+                // A new one, and only its class says of what type.
+                for (f.in.arrays, 0..) |array, i| {
+                    const made: Object = .{ .name = array.name, .class = f.in.owners[callee], .array = true, .origin = .{ .index = i, .array = true, .inner = i } };
+                    try f.edge(try f.one(made, .{ callee, context }, 0), to.?, null);
+                }
+                return;
+            }
             if (to) |at| try f.edge(try f.anyOf(bytecode.resultDescriptor(m.descriptor)), at, null);
             return;
         }
@@ -563,6 +571,7 @@ const Following = struct {
         const is = f.objects.items[i];
         const own: Context = .{ .object = i };
         if (!f.precise or is.array or call.result == null or try f.refers(is.class.?)) return own;
+        if (!try f.carries(bytecode.resultDescriptor(f.in.methods[callee].descriptor))) return own;
         // What a method of the library makes stems from the site, and can come to
         // another one from there.
         if (!try f.passes(callee) and (!f.inLibrary(callee) or f.depthOf(f.parentOf(call.key[1]).site) >= max_depth)) return own;
@@ -617,8 +626,9 @@ const Following = struct {
         return true;
     }
 
+    /// Or it is what reflection.zig writes.
     fn inLibrary(f: *const Following, of: usize) bool {
-        return program.comesWithZjar(f.in.world, f.in.owners[of]);
+        return program.isTrusted(f.in.world, f.in.owners[of]);
     }
 
     fn parentOf(f: *const Following, context: Context) Parent {
@@ -670,6 +680,8 @@ const Following = struct {
             'L' => descriptor[1 .. descriptor.len - 1],
             else => return false,
         };
+        // Those are constants of the program, and lead only to others.
+        if (std.mem.eql(u8, name, library.class)) return false;
         const class = f.in.world.find(name) orelse return true;
         const cf = &f.in.world.list[class].cf;
         // An object of these types can be any.

@@ -1,5 +1,6 @@
 package java.lang.reflect;
 
+import java.lang.annotation.Annotation;
 import java.util.Arrays;
 
 public final class Constructor<T> extends Executable {
@@ -88,5 +89,42 @@ public final class Constructor<T> extends Executable {
         } catch (Throwable e) {
             throw new InvocationTargetException(e);
         }
+    }
+
+    @Override
+    public Annotation[] getDeclaredAnnotations() {
+        return super.getDeclaredAnnotations();
+    }
+
+    @Override
+    public <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        return super.getAnnotation(annotationClass);
+    }
+
+    @Override
+    public Annotation[][] getParameterAnnotations() {
+        return Annotations.ofParameters(this, null);
+    }
+
+    @Override
+    public Type[] getGenericParameterTypes() {
+        return super.getGenericParameterTypes();
+    }
+
+    @Override
+    public Type[] getGenericExceptionTypes() {
+        return super.getGenericExceptionTypes();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public TypeVariable<Constructor<T>>[] getTypeParameters() {
+        return (TypeVariable<Constructor<T>>[]) GenericTypes.parameters(this);
+    }
+
+    @Override
+    public String toGenericString() {
+        String of = GenericTypes.parametersOf(this);
+        return Members.modifiers(modifiers & Modifier.constructorModifiers(), false) + (of.isEmpty() ? "" : of + " ") + declaring.getTypeName() + GenericTypes.signatureOf(this);
     }
 }
