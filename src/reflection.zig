@@ -623,7 +623,7 @@ pub fn proxyClass(arena: Allocator, world: anytype, of: Proxies.Proxy) !?classfi
     return out;
 }
 
-const Writer = struct {
+pub const Writer = struct {
     arena: Allocator,
     cf: *const classfile.ClassFile,
     /// The name of the new class.
@@ -631,15 +631,15 @@ const Writer = struct {
     ops: std.ArrayList(Op) = .empty,
     methods: std.ArrayList(library.Method) = .empty,
 
-    fn add(w: *Writer, ops: []const Op) !void {
+    pub fn add(w: *Writer, ops: []const Op) !void {
         try w.ops.appendSlice(w.arena, ops);
     }
 
-    fn finish(w: *Writer, name: []const u8, descriptor: []const u8) !void {
+    pub fn finish(w: *Writer, name: []const u8, descriptor: []const u8) !void {
         try w.methods.append(w.arena, .{ .flags = acc.static | acc.synthetic, .name = name, .descriptor = descriptor, .body = .{ .code = try w.ops.toOwnedSlice(w.arena) } });
     }
 
-    fn number(w: *Writer, value: i16) !void {
+    pub fn number(w: *Writer, value: i16) !void {
         const bits: u16 = @bitCast(value);
         try w.add(&.{ .{ .byte = sipush }, .{ .byte = @intCast(bits >> 8) }, .{ .byte = @truncate(bits) } });
     }
@@ -656,7 +656,7 @@ const Writer = struct {
     }
 
     /// Of the types that the descriptors name.
-    fn classes(w: *Writer, descriptors: []const []const u8) !void {
+    pub fn classes(w: *Writer, descriptors: []const []const u8) !void {
         try w.number(@intCast(descriptors.len));
         try w.add(&.{.{ .class = .{ .opcode = anewarray, .name = library.class } }});
         for (descriptors, 0..) |descriptor, i| {
@@ -683,13 +683,13 @@ const Writer = struct {
     }
 
     /// Takes an object from the stack as one of this type.
-    fn unbox(w: *Writer, descriptor: []const u8) !void {
+    pub fn unbox(w: *Writer, descriptor: []const u8) !void {
         if (boxOf(descriptor)) |box| {
             try w.add(&.{ cast(box.name), .{ .call = .{ .opcode = invokevirtual, .class = box.name, .name = box.unbox, .descriptor = try std.mem.concat(w.arena, u8, &.{ "()", descriptor }) } } });
         } else if (!std.mem.eql(u8, classOf(descriptor).?, library.object)) try w.add(&.{cast(classOf(descriptor).?)});
     }
 
-    fn box_(w: *Writer, descriptor: []const u8) !void {
+    pub fn box_(w: *Writer, descriptor: []const u8) !void {
         const box = boxOf(descriptor) orelse return;
         if (box.type == 'V') return w.add(&.{aconst_null});
         try w.add(&.{call(box.name, "valueOf", try std.fmt.allocPrint(w.arena, "({s})L{s};", .{ descriptor, box.name }))});

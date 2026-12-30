@@ -22,6 +22,11 @@
 //! elements of an array. A node has the set of the objects that can be there,
 //! which flow along its edges to others. Which method a call runs follows from
 //! the objects that it can be called for.
+//!
+//! What an `ObjectInputStream` reads counts as one object for each class. The
+//! library fills them, and stops the program where that would close a circle:
+//! it gives no object to another one before all in it is there. So what it writes
+//! there is not late, and is kept apart from what the program writes later.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -29,6 +34,7 @@ const bytecode = @import("bytecode.zig");
 const library = @import("library.zig");
 const npe = @import("npe.zig");
 const program = @import("program.zig");
+const serial = @import("serial.zig");
 const construction = @import("construction.zig");
 const FieldAt = bytecode.FieldAt;
 
@@ -115,7 +121,18 @@ const Context = union(enum) {
     /// A method of an object that refers to nothing, like `x -> x`: where it is
     /// called too. There is one such object for all who use it.
     shared: struct { object: usize, site: usize },
+    /// Code of the library that fills an object from a stream: a static method, or
+    /// one of an object.
+    filler,
+    filling: usize,
+
+    fn fills(context: Context) bool {
+        return context == .filler or context == .filling;
+    }
 };
+
+/// The origin of what makes the objects from streams.
+const from_stream: Origin = .{ .index = std.math.maxInt(usize) };
 
 /// What tells apart the objects that one instruction makes.
 const Parent = struct {
@@ -165,6 +182,13 @@ const Following = struct {
     done: usize = 0,
     /// The arrays of the instructions that store late.
     late: std.ArrayList(Node) = .empty,
+    /// The objects from streams, and what is in a field of theirs or, without one,
+    /// in the elements: what the library filled in, and what others wrote.
+    streamed: std.AutoHashMapUnmanaged(usize, void) = .empty,
+    filled: std.AutoArrayHashMapUnmanaged(struct { usize, ?FieldAt }, Node) = .empty,
+    written: std.AutoArrayHashMapUnmanaged(struct { usize, ?FieldAt }, Node) = .empty,
+    /// The others that such code writes to.
+    late_there: std.AutoHashMapUnmanaged(struct { usize, ?FieldAt }, void) = .empty,
     /// The nodes with fresh objects.
     changed: std.ArrayList(Node) = .empty,
 
@@ -179,10 +203,10 @@ const Following = struct {
         /// They get there too, but only those of the node `only`.
         copy: struct { to: Node, only: ?Node },
         get: struct { field: FieldAt, of: Node, to: Node },
-        put: struct { field: FieldAt, of: Node, from: Node },
+        put: struct { field: FieldAt, of: Node, from: Node, fills: bool },
         /// The same for the elements of arrays.
         load: Node,
-        store: Node,
+        store: struct { from: Node, fills: bool },
         /// A method is called for them.
         call: *const Call,
     };
@@ -234,13 +258,27 @@ const Following = struct {
         @memset(held, .empty);
         for (f.fields.keys(), f.fields.values()) |key, at| {
             const field = key[1];
-            try held[key[0]].append(arena, .{ .field = field, .objects = try f.list(arena, at), .late = f.in.changing.fields.contains(field) });
+            const late = f.in.changing.fields.contains(field) or f.late_there.contains(.{ key[0], field });
+            if (!f.streamed.contains(key[0])) try held[key[0]].append(arena, .{ .field = field, .objects = try f.list(arena, at), .late = late });
         }
         var late: std.DynamicBitSetUnmanaged = try .initEmpty(f.arena, objects.len);
         for (f.late.items) |at| for (try f.list(f.arena, at)) |array| late.set(array);
+        for (f.written.keys(), f.written.values()) |key, at| {
+            const is_late = if (key[1]) |field| f.in.changing.fields.contains(field) else late.isSet(key[0]);
+            try held[key[0]].append(arena, .{ .field = key[1], .objects = try f.list(arena, at), .late = is_late });
+        }
+        for (f.filled.keys(), f.filled.values()) |key, at| {
+            var parts: [2]std.ArrayList(usize) = .{ .empty, .empty };
+            // An object that the program makes for one in the stream can know those that
+            // are not done.
+            for (try f.list(f.arena, at)) |i| try parts[@intFromBool(f.streamed.contains(i))].append(arena, i);
+            for (parts, [_]bool{ true, false }) |part, is_late| if (part.items.len != 0) {
+                try held[key[0]].append(arena, .{ .field = key[1], .objects = part.items, .late = is_late });
+            };
+        }
         const out = try arena.alloc([]const Flow.Held, objects.len);
         for (objects, held, out, 0..) |is, *list_, *to, i| {
-            if (is.array) try list_.append(arena, .{ .field = null, .objects = try f.list(arena, f.elements.items[i]), .late = late.isSet(i) });
+            if (is.array and !f.streamed.contains(i)) try list_.append(arena, .{ .field = null, .objects = try f.list(arena, f.elements.items[i]), .late = late.isSet(i) or f.late_there.contains(.{ i, null }) });
             to.* = list_.items;
         }
         return .{ .objects = objects, .held = out };
@@ -283,6 +321,7 @@ const Following = struct {
         try f.objects.append(f.arena, is);
         try f.stems.append(f.arena, parent.site);
         try f.elements.append(f.arena, try f.node());
+        if (parent.origin) |origin| if (origin.index == from_stream.index) try f.streamed.put(f.arena, i, {});
         for (f.types.keys(), f.types.values()) |name, at| {
             if (try f.fits(is, name)) try f.put(at, i);
         }
@@ -324,6 +363,22 @@ const Following = struct {
         return at;
     }
 
+    /// Where the code writes that gives something to the object: to the elements
+    /// without a field.
+    fn placeOf(f: *Following, i: usize, field: ?FieldAt, fills: bool) Error!Node {
+        const all = if (field) |at| try f.fieldOf(i, at) else f.elements.items[i];
+        if (!f.streamed.contains(i)) {
+            if (fills) try f.late_there.put(f.arena, .{ i, field }, {});
+            return all;
+        }
+        const known = try (if (fills) &f.filled else &f.written).getOrPut(f.arena, .{ i, field });
+        if (known.found_existing) return known.value_ptr.*;
+        const at = try f.node();
+        known.value_ptr.* = at;
+        try f.edge(at, all, null);
+        return at;
+    }
+
     fn edge(f: *Following, from: Node, to: Node, only: ?Node) Error!void {
         if (from == to) return;
         const known = try f.edges.getOrPut(f.arena, .{ from, to, only orelse std.math.maxInt(usize) });
@@ -361,9 +416,9 @@ const Following = struct {
         switch (what) {
             .copy => |copy| if (copy.only == null or f.has(copy.only.?, i)) try f.put(copy.to, i),
             .get => |get| if (f.has(get.of, i)) try f.edge(try f.fieldOf(i, get.field), get.to, null),
-            .put => |to| if (f.has(to.of, i)) try f.edge(to.from, try f.fieldOf(i, to.field), null),
+            .put => |to| if (f.has(to.of, i)) try f.edge(to.from, try f.placeOf(i, to.field, to.fills), null),
             .load => |to| if (of_refs) try f.edge(f.elements.items[i], to, null),
-            .store => |from| if (of_refs) try f.edge(from, f.elements.items[i], try f.any(bytecode.componentOf(is.name))),
+            .store => |to| if (of_refs) try f.edge(to.from, try f.placeOf(i, null, to.fills), try f.any(bytecode.componentOf(is.name))),
             .call => |call| switch (call.target) {
                 .method => |callee| if (f.has(call.of.?, i)) try f.enter(callee, try f.contextFor(call, i, callee), call.args, call.result),
                 .selector => |selector| {
@@ -390,7 +445,7 @@ const Following = struct {
                 if (std.mem.eql(u8, symbol, library.copy_symbol)) {
                     const between = try f.node();
                     try f.use(args[0].?, .{ .load = between });
-                    return f.use(args[2].?, .{ .store = between });
+                    return f.use(args[2].?, .{ .store = .{ .from = between, .fills = context.fills() } });
                 }
             };
             if (m.written == .array) {
@@ -421,9 +476,9 @@ const Following = struct {
         for (args, there.params, 0..) |arg, param, slot| {
             if (slot == 0 and m.receiver) {
                 try f.put(param.?, switch (context) {
-                    .object => |i| i,
+                    .object, .filling => |i| i,
                     .shared => |shared| shared.object,
-                    .none, .site => unreachable,
+                    .none, .site, .filler => unreachable,
                 });
             } else if (arg) |from| try f.edge(from, param.?, null);
         }
@@ -502,7 +557,8 @@ const Following = struct {
     /// Adds what an instruction does with references. Returns what it pushes.
     fn instruction(f: *Following, key: struct { usize, Context }, i: usize, used: []const ?Node) Error!?Node {
         const op = f.in.methods[key[0]].insts[i].op;
-        if (f.in.changing.stores.contains(.{ .method = key[0], .inst = i })) try f.late.append(f.arena, used[if (op == .call) 2 else 0].?);
+        const fills = key[1].fills();
+        if (!fills and f.in.changing.stores.contains(.{ .method = key[0], .inst = i })) try f.late.append(f.arena, used[if (op == .call) 2 else 0].?);
         switch (op) {
             .null => return try f.node(),
             .new_object => |new| {
@@ -514,7 +570,7 @@ const Following = struct {
                 for (0..new.sizes) |inner| {
                     const name = new.class_name[inner..];
                     const made = try f.one(.{ .name = name, .class = f.in.owners[key[0]], .array = true, .origin = .{ .index = f.array_at.get(name).?, .array = true, .inner = inner } }, key, i);
-                    if (outer) |at| try f.use(at, .{ .store = made });
+                    if (outer) |at| try f.use(at, .{ .store = .{ .from = made, .fills = fills } });
                     outer = made;
                     if (inner == 0 and new.sizes == 1) return made;
                 }
@@ -529,7 +585,7 @@ const Following = struct {
                 return to;
             },
             .put_field => |field| if (field.elem() == .ref) {
-                try f.use(used[0].?, .{ .put = .{ .field = field.declared, .of = try f.classOf(field.declared), .from = used[1].? } });
+                try f.use(used[0].?, .{ .put = .{ .field = field.declared, .of = try f.classOf(field.declared), .from = used[1].?, .fills = fills } });
             },
             .get_static => |field| if (field.prim() == .ref) return f.statics[field.index],
             .put_static => |field| if (field.prim() == .ref) try f.edge(used[0].?, f.statics[field.index], null),
@@ -538,7 +594,7 @@ const Following = struct {
                 try f.use(used[0].?, .{ .load = to });
                 return to;
             },
-            .array_store => |access| if (access.elem == .ref) try f.use(used[0].?, .{ .store = used[2].? }),
+            .array_store => |access| if (access.elem == .ref) try f.use(used[0].?, .{ .store = .{ .from = used[2].?, .fills = fills } }),
             .call => |call| {
                 const string = call.made != null;
                 const to = if (!string and bytecode.resultOf(call.descriptor) == .ref) try f.node() else null;
@@ -564,7 +620,10 @@ const Following = struct {
     /// told apart by their calls that can return an object with others. Of those
     /// that the library calls, only the ones that make none.
     fn contextOf(f: *Following, key: struct { usize, Context }, i: usize, call: bytecode.Call) Error!Context {
-        if (!f.precise or !f.inLibrary(call.target.method)) return key[1];
+        if (!f.precise) return key[1];
+        if (!f.inLibrary(call.target.method)) return if (key[1].fills()) .none else key[1];
+        if (key[1].fills()) return key[1];
+        if (std.mem.eql(u8, f.in.methods[call.target.method].class_name, serial.filler)) return .filler;
         const inner = f.inLibrary(key[0]);
         if (inner and !try f.passes(call.target.method)) return key[1];
         const returned = bytecode.resultDescriptor(call.descriptor);
@@ -580,6 +639,10 @@ const Following = struct {
     fn contextFor(f: *Following, call: *const Call, i: usize, callee: usize) Error!Context {
         const is = f.objects.items[i];
         const own: Context = .{ .object = i };
+        if (f.precise and call.key[1].fills() and f.inLibrary(callee)) {
+            if (f.streamed.contains(i) or !is.array and try f.isForm(is.class.?)) return .{ .filling = i };
+            return own;
+        }
         if (!f.precise or is.array or call.result == null or try f.refers(is.class.?)) return own;
         if (!try f.carries(bytecode.resultDescriptor(f.in.methods[callee].descriptor))) return own;
         // What a method of the library makes stems from the site, and can come to
@@ -587,6 +650,12 @@ const Following = struct {
         if (!try f.passes(callee) and (!f.inLibrary(callee) or f.depthOf(f.parentOf(call.key[1]).site) >= max_depth)) return own;
         const site = if (f.inLibrary(call.key[0])) try f.innerSiteOf(call.key, call.inst) else try f.siteOf(call.key, call.inst);
         return .{ .shared = .{ .object = i, .site = site } };
+    }
+
+    /// Whether these objects fill others from streams.
+    fn isForm(f: *Following, class: usize) !bool {
+        const form = f.in.world.find(serial.form) orelse return false;
+        return (try f.in.world.supersOf(class)).set.isSet(form);
     }
 
     /// How many sites led to this one.
@@ -647,6 +716,7 @@ const Following = struct {
             .object => |i| .{ .origin = f.objects.items[i].origin, .site = f.stems.items[i] },
             .site => |i| .{ .site = i },
             .shared => |shared| .{ .origin = f.objects.items[shared.object].origin, .site = shared.site },
+            .filler, .filling => .{ .origin = from_stream },
         };
     }
 
@@ -659,7 +729,9 @@ const Following = struct {
     fn one(f: *Following, is: Object, key: struct { usize, Context }, i: usize) Error!Node {
         var made = is;
         var parent: Parent = .{};
-        if (f.precise and try f.leads(is)) {
+        if (key[1].fills() and try f.leads(is)) {
+            parent = f.parentOf(key[1]);
+        } else if (f.precise and try f.leads(is)) {
             made.origin = .{ .index = key[0], .inst = i, .inner = is.origin.inner };
             parent = f.parentOf(key[1]);
             // What the library makes for this object stems from here.

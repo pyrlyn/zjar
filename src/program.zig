@@ -19,6 +19,7 @@ const library = @import("library.zig");
 const bundles = @import("bundles.zig");
 const services = @import("services.zig");
 const reflection = @import("reflection.zig");
+const serial = @import("serial.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
 const formatter = @import("formatter.zig");
@@ -178,6 +179,8 @@ pub const ClassObject = struct {
     /// Of arrays of it, if the program can make one through the object: index
     /// into `Program.arrays`.
     array: ?usize = null,
+    /// What makes its `serial.form`: index into `Program.methods`.
+    form: ?usize = null,
 };
 
 /// Indices into `Program.methods`.
@@ -349,7 +352,7 @@ const Loaded = struct {
     /// The program makes objects of exactly this class.
     instantiated: bool = false,
 
-    fn isWeak(l: *const Loaded, field: usize) bool {
+    pub fn isWeak(l: *const Loaded, field: usize) bool {
         return l.weak.len != 0 and l.weak[field] or l.isReferent(field);
     }
 
@@ -653,6 +656,7 @@ const Plan = struct {
             while (i < p.instantiated.items.len) : (i += 1) _ = try p.addClassObject(world, world.list[p.instantiated.items[i]].cf.thisName());
             for (p.arrays.items) |array| _ = try p.addClassObject(world, array.name);
         }
+        if (world.find(library.forms) != null) try p.finishForms(world);
         if (world.find(library.class_links) != null and (p.reaches(world, library.class_links, "link") or p.reaches(world, library.class_links, "modifiers"))) {
             // They add others.
             var i: usize = 0;
@@ -699,6 +703,31 @@ const Plan = struct {
             if (m.access_flags & wanted != wanted or m.code == null) continue;
             try initialize(gpa, diag, world, p, class);
             object.constants = .{ .init = world.list[class].init, .values = try p.addMethod(.{ .class_index = class, .method_index = method }) };
+        }
+    }
+
+    /// What writes and reads the objects of the classes in streams.
+    fn finishForms(p: *Plan, world: *const Classes) !void {
+        if (p.reaches(world, library.forms, "known")) {
+            // A stream can name any of these.
+            for (world.list, 0..) |*class, i| {
+                const name = class.cf.thisName();
+                if (class.library or class.cf.host != null or world.find(name) != i) continue;
+                if (world.find(try serial.className(p.arena, name)) != null) _ = try p.addClassObject(world, name);
+            }
+        }
+        if (!p.reaches(world, library.forms, "form")) return;
+        p.catches = true;
+        for (p.class_objects.values()) |*object| {
+            if (object.form != null or object.name[0] == '[' or object.name[0] == '.') continue;
+            const own = world.find(library.forms).?;
+            const at: Job = if (methodIndex(&world.list[own].cf, try serial.ownName(p.arena, object.name), serial.make_descriptor)) |method|
+                .{ .class_index = own, .method_index = method }
+            else if (world.find(try serial.className(p.arena, object.name))) |class|
+                .{ .class_index = class, .method_index = methodIndex(&world.list[class].cf, serial.make, serial.make_descriptor).? }
+            else
+                continue;
+            object.form = try p.addMethod(at);
         }
     }
 
@@ -1533,7 +1562,8 @@ fn loadInner(
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
     const has_reflection = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
-            if (reflection.uses(constant)) break true;
+            // A stream has names of classes.
+            if (reflection.uses(constant) or serial.uses(constant)) break true;
         } else false) break true;
     } else false;
     // The lines are checked in a program without reflection too.
@@ -1557,7 +1587,7 @@ fn loadInner(
         for (world.list) |*class| class.supers = null;
         for (world.list[known..], known..) |*class, i| try world.by_name.put(arena, class.cf.thisName(), i);
     }
-    const loaded = classes.items;
+    var loaded = classes.items;
 
     if (policy.check_versions) {
         // The classes of the other files count when the program uses them.
@@ -1572,6 +1602,27 @@ fn loadInner(
             diag.ownership_line = line;
             return err;
         };
+    }
+    // The fields that the file above calls weak are not like others here.
+    const has_streams = for (loaded[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (serial.uses(constant)) break true;
+        } else false) break true;
+    } else false;
+    if (has_streams) {
+        const known = classes.items.len;
+        const above = world.find(library.serializable).?;
+        for (0..known) |i| {
+            const class = &world.list[i];
+            if (world.find(class.cf.thisName()) != i or !(try world.supersOf(i)).set.isSet(above)) continue;
+            const cf = try serial.formClass(arena, &world, i, class.library, modifiersOf(class)) orelse continue;
+            // `world.list` is the list that these make longer.
+            try classes.append(arena, .{ .entry_name = "java.base", .cf = cf });
+            world.list = classes.items;
+        }
+        loaded = classes.items;
+        for (loaded) |*class| class.supers = null;
+        for (loaded[known..], known..) |*class, i| try world.by_name.put(arena, class.cf.thisName(), i);
     }
 
     const entry_index: usize = find: {

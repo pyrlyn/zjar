@@ -6,14 +6,21 @@ import java.util.Arrays;
 final class ModifiedUtf {
     private ModifiedUtf() {}
 
+    /** How many bytes it needs after those with the length. */
+    static long size(String text) {
+        int length = text.length();
+        long size = 0;
+        for (int i = 0; i < length; i++) {
+            char c = text.charAt(i);
+            size += c != 0 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        }
+        return size;
+    }
+
     /** In `buffer` if that is not null and long enough. */
     static byte[] encode(String str, byte[] buffer) throws UTFDataFormatException {
         int length = str.length();
-        long size = 0;
-        for (int i = 0; i < length; i++) {
-            char c = str.charAt(i);
-            size += c != 0 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
-        }
+        long size = size(str);
         if (size > 65535) {
             String head = str.substring(0, 8);
             String tail = str.substring(length - 8);

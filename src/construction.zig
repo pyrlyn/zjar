@@ -12,6 +12,7 @@ const bytecode = @import("bytecode.zig");
 const library = @import("library.zig");
 const npe = @import("npe.zig");
 const program = @import("program.zig");
+const serial = @import("serial.zig");
 const Inst = bytecode.Inst;
 
 pub const Changing = struct {
@@ -242,11 +243,13 @@ const Following = struct {
         const used = state.slots.items[state.slots.items.len - taken ..];
         const constructs = std.mem.eql(u8, method.method_name, "<init>");
         const moves = library.movesElements(method.class_name, method.method_name);
+        // flow.zig sees to what the library fills in from a stream.
+        const fills = serial.fills(method.class_name, method.method_name, method.descriptor);
         switch (op) {
             // These only look at the object or move it. The caller knows what a
             // method returns, but nothing that this method writes later.
             .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value, .store, .array_load, .array_length => return,
-            .put_field => |field| if (used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
+            .put_field => |field| if (!fills and used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
             .array_store => |access| if (access.elem == .ref) {
                 if (!moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateStore(at);
             },

@@ -301,14 +301,17 @@ const name_from_root = &[_]Op{
 
 pub const class_links = "java/lang/ClassLinks";
 pub const members = "java/lang/reflect/Members";
+/// Finds what serial.zig makes.
+pub const forms = "java/io/Forms";
 
 /// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
-/// all classes of the program: `constants_of`, and the others of
-/// Members.java.
-pub const Written = enum { constants, fields, methods, constructors, initialize, call, field, nest, caller, proxy, annotations, signature, nested, array };
+/// all classes of the program: `constants_of`, the last two of Forms.java, and the
+/// others of Members.java.
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, field, nest, caller, proxy, annotations, signature, nested, array, form, known };
 
 pub fn written(class_name: []const u8, name: []const u8) ?Written {
     if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;
+    if (std.mem.eql(u8, class_name, forms)) return if (std.mem.eql(u8, name, "form")) .form else if (std.mem.eql(u8, name, "known")) .known else null;
     if (!std.mem.eql(u8, class_name, members)) return null;
     // Others of the same name have bodies.
     return for (std.enums.values(Written)) |it| {
@@ -2673,6 +2676,8 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     // shorter name. A program that makes a circle with `setParent` keeps it.
     if (std.mem.eql(u8, class_name, "java/util/ResourceBundle")) return std.mem.eql(u8, name, "parent");
     if (std.mem.eql(u8, class_name, "java/util/logging/Logger")) return std.mem.eql(u8, name, "parent");
+    // The cause under another name, and a circle of causes is allowed.
+    if (std.mem.eql(u8, class_name, "java/io/WriteAbortedException")) return std.mem.eql(u8, name, "detail");
     // An annotation has texts, numbers, classes, constants and other annotations,
     // and all of those were there before it.
     if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Handler")) return std.mem.eql(u8, name, "values");

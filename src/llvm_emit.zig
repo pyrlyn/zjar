@@ -649,6 +649,20 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
                 try w.print("k{0d}:\n  %a{0d} = call ptr @zjar_new_array(ptr @zjar_t{1d}, i32 %length)\n  %r{0d} = insertvalue {{ ptr, ptr }} zeroinitializer, ptr %a{0d}, 0\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, array });
             try w.writeAll("}\n\n");
         },
+        .form => {
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class");
+            for (ir.class_objects, 0..) |object, i| if (object.form != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
+            for (ir.class_objects, 0..) |object, i| if (object.form) |func|
+                try w.print("k{0d}:\n  %r{0d} = call {{ ptr, ptr }} @zjar_f{1d}() [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, func });
+            try w.writeAll("}\n\n");
+        },
+        .known => {
+            try w.print("@zjar_known = private constant [{d} x ptr] [", .{ir.class_objects.len + 1});
+            for (0..ir.class_objects.len) |i| try w.print("ptr @zjar_k{d}, ", .{i});
+            try w.print("ptr null]\ndefine internal {{ ptr, ptr }} @zjar_f{d}(i32 %at) #0 {{\n", .{index});
+            try w.writeAll("  %place = getelementptr ptr, ptr @zjar_known, i32 %at\n  %class = load ptr, ptr %place\n  %both = insertvalue { ptr, ptr } zeroinitializer, ptr %class, 0\n  ret { ptr, ptr } %both\n}\n\n");
+        },
         .nest => {
             try w.print("@zjar_nests = private constant [{d} x i32] [", .{ir.class_objects.len});
             for (ir.class_objects, 0..) |object, i| try w.print("{s}i32 {d}", .{ if (i == 0) "" else ", ", object.nest });
