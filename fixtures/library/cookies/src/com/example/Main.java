@@ -205,8 +205,7 @@ public final class Main {
             HttpCookie none = new HttpCookie("a", "b");
             show(policy.getKey(), () -> policy.getValue().shouldAccept(place, other) + " " + policy.getValue().shouldAccept(place, own) + " " + policy.getValue().shouldAccept(place, none) + " " + policy.getValue().shouldAccept(null, own) + " " + policy.getValue().shouldAccept(place, null));
             CookieManager with = new CookieManager(null, policy.getValue());
-            with.put(place, fields("Set-Cookie", "a=b; Domain=y.example"));
-            with.put(place, fields("Set-Cookie", "c=d"));
+            put(with, place.toString(), "a=b; Domain=y.example", "c=d");
             show("kept", () -> sorted(with.getCookieStore().getCookies()));
             ask(with, "http://y.example/dir/", "http://www.x.example/dir/");
         }
