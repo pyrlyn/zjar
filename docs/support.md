@@ -825,6 +825,7 @@ These classes have their methods of Java 17, with the same texts, the same resul
 - `Normalizer` with its four forms, for the characters of Unicode 13 as in Java 17 (`scripts/NormalizerTable.java`).
 - `CompactNumberFormat`: the short and the long style in all locales (`scripts/CompactTable.java`), own patterns, plural rules, and `parse`. Java's surprises are kept: the plural of 10,000,000.0 is that of 0, and the first form of a power says for all of them by how much a number is divided. `hashCode` differs from Java's.
 - `Collator`, `RuleBasedCollator`, `CollationKey` and `CollationElementIterator`: the order of all 166 locales (`scripts/CollationTable.java`) and own rules, with the same orders, keys, positions and errors. Java's surprises are kept: characters above U+3FFFF get the order of another one, and `setOffset` and `previous` can stop at places that `next` does not.
+- `BreakIterator` for characters, words, lines and sentences (`scripts/BreakTable.java`), with the same breaks for each text. Java's surprises are kept: on the way back, and after a jump, it can find other sentences than when it goes on, and which ones depends on the call before. Iterators for Thai words and lines, for which Java has a dictionary, stop the program, and so does `following` for a place within a surrogate pair where the answer depends on how Java reads the halves.
 - `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
 
 `DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
@@ -835,7 +836,7 @@ These things differ from Java:
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
-`BreakIterator` and `Bidi` are refused.
+`Bidi` is refused.
 
 A collator ends the program at run time in three cases: own rules with a character above U+FFFF, `getRules` of the collator of a locale, whose rules are another text here, and a `CharacterIterator` that does not begin at 0, with which Java 17 throws a wrong exception.
 
