@@ -51,6 +51,10 @@ pub const Object = struct {
     origin: Origin = .{ .index = 0 },
     /// Whether it is from a stream, or made for one that is.
     streamed: bool = false,
+
+    fn holdsReferences(is: Object) bool {
+        return is.array and bytecode.Elem.ofArray(is.name) == .ref;
+    }
 };
 
 /// An instruction, or a class or type of arrays.
@@ -396,6 +400,12 @@ const Following = struct {
         var seen = try from.objects.clone(f.arena);
         defer seen.deinit(f.arena);
         for (from.fresh.items) |i| seen.unset(i);
+        // Most of them are often there already.
+        if (what == .copy) {
+            const there = &f.nodes.items[what.copy.to].objects;
+            const words = (@min(seen.bit_length, there.bit_length) + @bitSizeOf(usize) - 1) / @bitSizeOf(usize);
+            for (seen.masks[0..words], there.masks[0..words]) |*word, has_| word.* &= ~has_;
+        }
         var it = seen.iterator(.{});
         while (it.next()) |i| try f.reach(what, i);
     }
@@ -415,13 +425,12 @@ const Following = struct {
     /// An object gets to where it is used.
     fn reach(f: *Following, what: Use, i: usize) Error!void {
         const is = f.objects.items[i];
-        const of_refs = is.array and bytecode.Elem.ofArray(is.name) == .ref;
         switch (what) {
             .copy => |copy| if (copy.only == null or f.has(copy.only.?, i)) try f.put(copy.to, i),
             .get => |get| if (f.has(get.of, i)) try f.edge(try f.fieldOf(i, get.field), get.to, null),
             .put => |to| if (f.has(to.of, i)) try f.edge(to.from, try f.placeOf(i, to.field, to.fills), null),
-            .load => |to| if (of_refs) try f.edge(f.elements.items[i], to, null),
-            .store => |to| if (of_refs) try f.edge(to.from, try f.placeOf(i, null, to.fills), try f.any(bytecode.componentOf(is.name))),
+            .load => |to| if (is.holdsReferences()) try f.edge(f.elements.items[i], to, null),
+            .store => |to| if (is.holdsReferences()) try f.edge(to.from, try f.placeOf(i, null, to.fills), try f.any(bytecode.componentOf(is.name))),
             .call => |call| switch (call.target) {
                 .method => |callee| if (f.has(call.of.?, i)) try f.enter(callee, try f.contextFor(call, i, callee), call.args, call.result),
                 .selector => |selector| {
@@ -732,7 +741,7 @@ const Following = struct {
     fn one(f: *Following, is: Object, key: struct { usize, Context }, i: usize) Error!Node {
         var made = is;
         var parent: Parent = .{};
-        if (key[1].fills() and try f.leads(is)) {
+        if (key[1].fills() and (try f.leads(is) or try f.fits(is, library.throwable))) {
             parent = f.parentOf(key[1]);
         } else if (f.precise and try f.leads(is)) {
             made.origin = .{ .index = key[0], .inst = i, .inner = is.origin.inner };

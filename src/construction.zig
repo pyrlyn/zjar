@@ -136,6 +136,10 @@ const Following = struct {
     /// For one method at a time.
     scratch: std.heap.ArenaAllocator,
     max_work: usize,
+    /// Whether the method only moves elements, or fills in an object from a
+    /// stream, which flow.zig sees to.
+    moves: bool = false,
+    fills: bool = false,
 
     /// Goes through a method. Adds what it writes late to `found`. Returns whether
     /// anything else can know its object at the end or when it throws.
@@ -143,6 +147,8 @@ const Following = struct {
         const m = &f.methods[method];
         // A native method only looks at it, and so does `getClass`.
         if (m.insts.len == 0 or std.mem.eql(u8, m.class_name, "java/lang/Object") and std.mem.eql(u8, m.method_name, "getClass")) return false;
+        f.moves = library.movesElements(m.class_name, m.method_name);
+        f.fills = serial.fills(m.class_name, m.method_name, m.descriptor);
         _ = f.scratch.reset(.retain_capacity);
         const arena = f.scratch.allocator();
         // The locals that hold references, each with its place in the state.
@@ -242,16 +248,13 @@ const Following = struct {
         const op = method.insts[at.inst].op;
         const used = state.slots.items[state.slots.items.len - taken ..];
         const constructs = std.mem.eql(u8, method.method_name, "<init>");
-        const moves = library.movesElements(method.class_name, method.method_name);
-        // flow.zig sees to what the library fills in from a stream.
-        const fills = serial.fills(method.class_name, method.method_name, method.descriptor);
         switch (op) {
             // These only look at the object or move it. The caller knows what a
             // method returns, but nothing that this method writes later.
             .shuffle, .branch, .get_field, .instance_of, .monitor, .ret_value, .store, .array_load, .array_length => return,
-            .put_field => |field| if (!fills and used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
+            .put_field => |field| if (!f.fills and used[1].? != nothing and isLate(used[0].?, used[1..2], constructs)) try f.lateField(field),
             .array_store => |access| if (access.elem == .ref) {
-                if (!moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateStore(at);
+                if (!f.moves and used[2].? != nothing and isLate(used[0].?, used[2..], false)) try f.lateStore(at);
             },
             .call => |call| if (library.copiesArray(call.class_name, call.method_name)) {
                 // It keeps neither of them, and others know what is in the first. If
