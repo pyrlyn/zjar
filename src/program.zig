@@ -997,7 +997,7 @@ fn parseClass(gpa: Allocator, arena: Allocator, data: []const u8, of: Loaded, di
 /// a class added before names, or that a string or a line of `reflect` names, so
 /// the program can load no others.
 fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: *std.ArrayList(Loaded), main_path: []const u8, reflect: ?Declarations, diag: *Diag) !void {
-    if (path.elements.len == 1) return;
+    if (path.elements.len == 1 and path.start == null) return;
     var names: std.StringArrayHashMapUnmanaged(void) = .empty;
     try names.put(arena, main_path[0 .. main_path.len - ".class".len], {});
     var next_name: usize = 0;
@@ -1032,7 +1032,7 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             const name = names.keys()[next_name];
             if (isPlatform(name)) continue;
             const file = try std.mem.concat(arena, u8, &.{ name, ".class" });
-            if (path.isInJar(file) and path.elements[0].files.contains(file)) continue; // added already
+            if (path.start == null and path.isInJar(file) and path.elements[0].files.contains(file)) continue; // added already
             var pdiag: classpath.Diag = .{};
             const found = path.read(file, &pdiag) catch |err| {
                 try publishFile(gpa, diag, pdiag.at, file);
@@ -1492,7 +1492,8 @@ fn loadInner(
     const arena = arena_state.allocator();
     const archive = &path.elements[0].archive.?;
     var classes: std.ArrayList(Loaded) = .empty;
-    for (archive.entries) |*e| {
+    // With a launcher the JAR has only that and other JARs.
+    if (path.start == null) for (archive.entries) |*e| {
         if (e.isDirectory() or !std.mem.endsWith(u8, e.name, ".class")) continue;
         const file = path.elements[0].nameOf(e) orelse continue;
         if (!path.isInJar(file)) continue;
@@ -1502,7 +1503,7 @@ fn loadInner(
         };
         defer gpa.free(data);
         try classes.append(arena, try parseClass(gpa, arena, data, .{ .entry_name = try arena.dupe(u8, e.name), .file = try arena.dupe(u8, file), .cf = undefined }, diag));
-    }
+    };
     const main_path = classfile.entryForBinaryName(arena, main_binary_name) catch |err| return err;
     try addReferenced(gpa, arena, path, &classes, main_path, policy.reflect, diag);
     try checkSealed(gpa, arena, path, classes.items, diag);

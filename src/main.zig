@@ -171,7 +171,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
-    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
+    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, main_class, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
 
     for (path.elements[1..]) |*element| {
         if (element.archive != null and sameFile(io, element.label, out_path)) return reportReplaced(stderr, element.label);
@@ -255,7 +255,7 @@ fn inspectCmd(gpa: std.mem.Allocator, io: Io, jar_path: []const u8, options: ins
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
-    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| path: {
+    const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, opts.main_class, &pdiag) catch |err| path: {
         if (diagnostic.kindOf(err) != .unsupported) return reportError(stderr, jar_path, pdiag.at, err, null);
         var why: Io.Writer.Allocating = .init(arena.allocator());
         diagnostic.write(&why.writer, pdiag.at, err) catch return error.OutOfMemory;

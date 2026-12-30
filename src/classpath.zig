@@ -18,6 +18,7 @@ pub const Error = error{
     ClassPathUnsupported,
     ClassPathTooLong,
     UnsupportedHeader,
+    UnsupportedLayout,
     SignedArchive,
     DuplicateModule,
 } || modules.Error;
@@ -55,6 +56,9 @@ fn split(name: []const u8) ?struct { version: u8, name: []const u8 } {
     return null;
 }
 
+const launchers = "org.springframework.boot.loader.";
+const nested_classes = "BOOT-INF/classes/";
+
 const max_elements = 1000;
 const max_bytes = 1 << 30;
 
@@ -69,6 +73,9 @@ pub const ClassPath = struct {
     graph: ?modules.Graph = null,
     /// Where the class path begins in `elements`. Modules are before that.
     first: usize = 0,
+    /// The class that the launcher of a JAR with JARs in it starts, if the
+    /// program begins with that launcher. The classes are then in the JARs.
+    start: ?[]const u8 = null,
 
     pub const Found = struct {
         element: usize,
@@ -189,14 +196,16 @@ pub const ClassPath = struct {
 
 /// Opens the JAR `path` with the contents `bytes`, what it names and `extra`,
 /// a list with `:` between the files. With a module path it is a module.
-pub fn open(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, extra: ?[]const u8, module_path: ?[]const u8, diag: *Diag) !ClassPath {
+/// `main_class` is the one to start if not that of the manifest.
+pub fn open(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, extra: ?[]const u8, module_path: ?[]const u8, main_class: ?[]const u8, diag: *Diag) !ClassPath {
     if (module_path) |list| return openModules(arena, io, path, bytes, list, extra, diag);
     var b: Builder = .{ .arena = arena, .io = io, .diag = diag };
     const real = try Io.Dir.cwd().realPathFileAlloc(io, path, arena);
     try b.seen.put(arena, real, {});
     try b.addJar(null, bytes, std.fs.path.dirname(real).?, .path);
     if (extra) |list| try b.addFiles(list, Builder.addFile);
-    return .{ .arena = arena, .io = io, .elements = b.elements.items, .missing = b.missing.items };
+    const start = try b.addNested(main_class);
+    return .{ .arena = arena, .io = io, .elements = b.elements.items, .missing = b.missing.items, .start = start };
 }
 
 fn openModules(arena: Allocator, io: Io, path: []const u8, bytes: []const u8, others: []const u8, extra: ?[]const u8, diag: *Diag) !ClassPath {
@@ -604,6 +613,50 @@ const Builder = struct {
             }
         }
         b.diag.at = .{};
+    }
+
+    /// Adds what the launcher of Spring Boot takes from the JAR of the program,
+    /// if the program starts with it: the directory with its classes and the
+    /// JARs, in their order in the archive. Its class loader asks that of the
+    /// class path first and does not look at `Class-Path` in those JARs.
+    fn addNested(b: *Builder, main_class: ?[]const u8) !?[]const u8 {
+        const mf = b.elements.items[0].manifest orelse return null;
+        const launcher = main_class orelse mf.mainClass() orelse return null;
+        if (!std.mem.startsWith(u8, launcher, launchers)) return null;
+        b.diag.at = .{ .entry = "META-INF/MANIFEST.MF", .detail = launcher };
+        if (!std.mem.eql(u8, launcher, launchers ++ "JarLauncher") and !std.mem.eql(u8, launcher, launchers ++ "launch.JarLauncher")) return error.UnsupportedLayout;
+        const start = mf.get("Start-Class") orelse {
+            b.diag.at.detail = "(no Start-Class)";
+            return error.UnsupportedLayout;
+        };
+        if (mf.sealed or b.elements.items[0].multi_release) {
+            b.diag.at.detail = if (mf.sealed) "Sealed" else "Multi-Release";
+            return error.UnsupportedLayout;
+        }
+        const outer = b.elements.items[0].archive.?;
+        for (outer.entries) |*entry| {
+            b.diag.at = .{ .entry = entry.name };
+            if (std.mem.eql(u8, entry.name, nested_classes)) {
+                var inside: std.ArrayList(zip.Entry) = .empty;
+                for (outer.entries) |one| {
+                    if (one.name.len == nested_classes.len or !std.mem.startsWith(u8, one.name, nested_classes)) continue;
+                    try inside.append(b.arena, one);
+                    inside.items[inside.items.len - 1].name = one.name[nested_classes.len..];
+                }
+                try b.add(.{ .label = nested_classes[0 .. nested_classes.len - 1], .archive = .{ .bytes = outer.bytes, .entries = inside.items } });
+                try b.indexFiles(b.elements.items.len - 1);
+            } else if (std.mem.startsWith(u8, entry.name, "BOOT-INF/lib/") and !entry.isDirectory()) {
+                // The launcher reads them where they are.
+                if (entry.method != .stored) return error.UnsupportedLayout;
+                b.bytes += entry.uncompressed_size;
+                if (b.bytes > max_bytes) return error.ClassPathTooLong;
+                const at = b.elements.items.len;
+                try b.addJar(entry.name, try outer.read(b.arena, entry), null, .path);
+                try b.checkSignature(&b.elements.items[at].archive.?, entry.name);
+            }
+        }
+        b.diag.at = .{};
+        return start;
     }
 
     fn isKind(b: *Builder, path: []const u8, kind: Io.File.Kind) bool {
