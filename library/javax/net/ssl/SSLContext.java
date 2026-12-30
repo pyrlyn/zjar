@@ -60,4 +60,13 @@ public class SSLContext {
         if (trust == null) throw new IllegalStateException("SSLContext is not initialized");
         return new SSLSocketFactoryImpl(trust);
     }
+
+    /** What a new socket has. */
+    public final SSLParameters getDefaultSSLParameters() {
+        return new SSLParameters(getSocketFactory().getDefaultCipherSuites(), new String[] {"TLSv1.3", "TLSv1.2"});
+    }
+
+    public final SSLParameters getSupportedSSLParameters() {
+        return new SSLParameters(getSocketFactory().getSupportedCipherSuites(), new String[] {"TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3", "SSLv2Hello"});
+    }
 }

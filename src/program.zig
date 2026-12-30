@@ -2608,7 +2608,7 @@ fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
     const g = world.graph orelse return true;
     if (comesWithZjar(world, from)) return true;
     // Most of what Java has is in `java.base`, which every module reads.
-    if (comesWithZjar(world, to)) return !std.mem.startsWith(u8, cf.thisName(), logging) or g.hasLogging(world.moduleOf(from));
+    if (comesWithZjar(world, to)) return g.readsJava(world.moduleOf(from), cf.thisName());
     return g.exported(world.moduleOf(from), world.moduleOf(to), modules.packageOf(cf.thisName()));
 }
 

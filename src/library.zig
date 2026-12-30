@@ -2678,6 +2678,19 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Handler")) return std.mem.eql(u8, name, "values");
     if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Missing")) return std.mem.eql(u8, name, "type");
     if (std.mem.eql(u8, class_name, "java/lang/reflect/GenericTypes")) return std.mem.eql(u8, name, "named");
+    // Null when all of a body is there, or nobody wants it any more.
+    if (std.mem.startsWith(u8, class_name, http)) {
+        for ([_][2][]const u8{
+            .{ "Control", "upload" },
+            .{ "RequestPublishers$Chain", "from" },
+            .{ "RequestPublishers$Chain", "subscriber" },
+            .{ "RequestPublishers$Pull", "subscriber" },
+            .{ "ResponseSubscribers$Ask", "owner" },
+            .{ "ResponseSubscribers$Relay", "to" },
+            .{ "Upload", "subscription" },
+        }) |other| if (std.mem.eql(u8, class_name[http.len..], other[0]) and std.mem.eql(u8, name, other[1])) return true;
+        return false;
+    }
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{
         .{ "CompletableFuture", "stack" },
@@ -2741,6 +2754,7 @@ pub fn lockHolder(class_name: []const u8, method_name: []const u8) ?[]const u8 {
 }
 
 const concurrent = "java/util/concurrent/";
+const http = "jdk/internal/net/http/";
 
 /// Whether other threads must not see what a method of this class has done so
 /// far. It never loses the turn, not even in a loop.

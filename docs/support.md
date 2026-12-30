@@ -43,7 +43,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection`, [HTTPS and TLS](#https-and-tls) for clients | TLS for servers, `java.net.http` |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection`, [HTTPS and TLS](#https-and-tls) for clients, [`java.net.http`](#javanethttp) | TLS for servers, HTTP/2, `WebSocket` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -901,7 +901,7 @@ The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-
 These are refused when zjar builds:
 
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
-- The server side of TLS and `java.net.http`. The client side is [there](#https-and-tls)
+- The server side of TLS. The client side is [there](#https-and-tls)
 
 Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
 
@@ -938,6 +938,28 @@ What differs:
 - These are refused when zjar builds: certificates as objects (`getServerCertificates`, `getPeerCertificates`, `X509Certificate`), `KeyStore`, `TrustManagerFactory` and `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
 
 The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign.
+
+#### java.net.http
+
+`HttpClient`, `HttpRequest` and `HttpResponse` have their methods of Java 17, with `send` and `sendAsync`, all body publishers, handlers and subscribers, and those that a program has itself. They are written in Java ([[Build#Library JAR]]) over [sockets](#sockets) and [TLS](#https-and-tls), by zjar's own code. A server gets the same fields in the same order as from Java, with `User-Agent: Java-http-client/17…`.
+
+- Connections stay open for the next request, for 20 minutes, up to 50 of them. A `GET` or `HEAD` whose kept connection ends without an answer is sent once more.
+- Redirects are followed as `followRedirects` says, up to 5 requests. Another server does not get `Authorization` and `Cookie`.
+- An `Authenticator` is asked for `Basic`, for servers and proxies. An answer with another scheme is what the program gets. A password that was taken is sent to the same directory without a question.
+- `connectTimeout` and the `timeout` of a request work, also while a server says nothing in the middle of TLS. A `CompletableFuture` that is cancelled ends its request.
+- Code of the program, such as a `BodyHandler`, runs with the `executor` of the client if it has one. Without one, each exchange has a daemon thread, and it is used again.
+- HTTPS works through a proxy, with `CONNECT`.
+- `java.net.http` is a module of its own. A program with modules can use it if its module reads that one, as with [logs](#logs).
+
+What differs:
+
+- The only version is HTTP/1.1. A client with `HTTP_2`, which is what Java begins with, says so in `version()`, but does not ask the server for it. So the fields `Upgrade`, `Connection` and `HTTP2-Settings` are missing, and the `version()` of an answer is `HTTP_1_1`. A program must be ready for that in Java too, since a server can choose.
+- `newWebSocketBuilder` is refused when zjar builds. A `PushPromiseHandler` is never called.
+- What [HTTPS](#https-and-tls) does not support is not supported here either.
+
+A program that has a class for a `Flow.Subscription` and one for a `Flow.Subscriber`, which know each other, needs a line in its [ownership file](#ownership-file). One with only a subscriber does not.
+
+The tests are the library fixture `http-client`, where a server in the program writes down every request, and `fixtures/https`.
 
 ### Datagrams and network interfaces
 
