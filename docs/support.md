@@ -43,7 +43,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) and [sockets](#sockets) | Channels of sockets, HTTP |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets) and [datagrams](#datagrams-and-network-interfaces) | Channels of sockets, HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -829,7 +829,9 @@ Two things differ: the bytes of an escape in the address of a file that are no U
 
 `InetAddress`, `Inet4Address` and `Inet6Address` read and write addresses, and find hosts by name and names by address with the functions of the system. A result is not kept, where Java keeps it for 30 seconds.
 
-The rest of `java.net` is refused, such as `HttpURLConnection`, `DatagramSocket` and `NetworkInterface`. [Sockets](#sockets) have their own section.
+The rest of `java.net` is refused, such as `HttpURLConnection`. [Sockets](#sockets) and [datagrams](#datagrams-and-network-interfaces) have their own sections.
+
+`isReachable` does what Java does without the rights for ICMP: it tries the port of the echo service, and takes a refusal as an answer too.
 
 The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-addresses`, with random texts, `file-uris`, `url-connections`, `content-types` and `address-stops`.
 
@@ -844,14 +846,27 @@ The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-
 
 These are refused when zjar builds:
 
-- `DatagramSocket`, `MulticastSocket`, `NetworkInterface`, `ProxySelector` and `HttpURLConnection`
-- Channels of sockets, so `getChannel` too, and `StandardSocketOptions.IP_MULTICAST_IF`
+- `ProxySelector` and `HttpURLConnection`
+- Channels of sockets, so `getChannel` too
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
 - TLS (`javax.net.ssl`) and `java.net.http`
 
 Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
 
 The tests are the library fixtures `sockets`, with every method in each state of a connection, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
+
+#### Datagrams and network interfaces
+
+`DatagramSocket`, `DatagramPacket`, `MulticastSocket`, `NetworkInterface` and `InterfaceAddress` have their methods of Java 17, with the same results, exceptions and messages. So have `Inet6Address.getScopedInterface` and `getByAddress` with an interface.
+
+- One socket takes IPv4 and IPv6, and has the sizes and options that it has in Java. `StandardSocketOptions.IP_MULTICAST_IF` works too.
+- `disconnect` keeps the address, the options and the groups of a socket, though macOS forgets them.
+- `NetworkInterface` lists the interfaces that have addresses, in the order of Java. macOS has none inside of others, so `getSubInterfaces` is empty and `getParent` is null.
+- macOS hides the addresses of devices from programs that it does not trust. In a program that zjar builds, `getHardwareAddress` of a real device then returns `02:00:00:00:00:00`, where Java returns the real one.
+
+`DatagramSocketImpl`, its factory and `getChannel` are refused.
+
+The tests are the library fixtures `datagrams`, `multicasts` and `network-interfaces`. They only use the interface of the computer itself.
 
 ### Checksums, digests and compressed files
 

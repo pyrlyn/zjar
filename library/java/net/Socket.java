@@ -62,7 +62,7 @@ public class Socket implements Closeable {
     private OutputStream out;
 
     public Socket() {
-        connection = new Connection(false);
+        connection = new Connection(Connection.CLIENT);
     }
 
     public Socket(Proxy proxy) {

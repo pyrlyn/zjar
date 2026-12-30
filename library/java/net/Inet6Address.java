@@ -24,6 +24,26 @@ public final class Inet6Address extends InetAddress {
         return new Inet6Address(host, addr, scope_id, null);
     }
 
+    public static Inet6Address getByAddress(String host, byte[] addr, NetworkInterface nif) throws UnknownHostException {
+        Inet6Address plain = getByAddress(host, addr, -1);
+        if (nif == null) return plain;
+        for (InterfaceAddress one : nif.getInterfaceAddresses()) {
+            if (one.getAddress() instanceof Inet6Address own && own.isLinkLocalAddress() == plain.isLinkLocalAddress() && own.isSiteLocalAddress() == plain.isSiteLocalAddress()) {
+                return new Inet6Address(plain.knownName(), addr, nif.getIndex(), nif.getName());
+            }
+        }
+        throw new UnknownHostException("no scope_id found");
+    }
+
+    /** The one that the address came with. It is looked up, since an interface has its addresses. */
+    public NetworkInterface getScopedInterface() {
+        try {
+            return scopeName == null ? null : NetworkInterface.getByName(scopeName);
+        } catch (SocketException e) {
+            return null;
+        }
+    }
+
     public boolean isMulticastAddress() {
         return address[0] == -1;
     }
