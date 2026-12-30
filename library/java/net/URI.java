@@ -181,6 +181,11 @@ public final class URI implements Comparable<URI>, Serializable {
         return scheme;
     }
 
+    public URL toURL() throws MalformedURLException {
+        if (!isAbsolute()) throw new IllegalArgumentException("URI is not absolute");
+        return new URL(toString());
+    }
+
     public boolean isAbsolute() {
         return scheme != null;
     }

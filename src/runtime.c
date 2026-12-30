@@ -8,6 +8,11 @@
 #include <limits.h>
 #include <malloc/malloc.h>
 #include <math.h>
+#include <net/if.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
@@ -21,6 +26,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <time.h>
@@ -3960,6 +3966,289 @@ struct array *zjar_system_zone(int32_t offset) {
     return text_of(*zone == ':' ? zone + 1 : zone);
 }
 
+// The addresses with that name, first those of IPv4: for each its size, its bytes
+// and the four of its scope. Returns how many bytes that takes, which can be more
+// than there are, or the error with a minus.
+int32_t zjar_net_find(const struct array *name, struct array *found) {
+    char *text = path_of(name);
+    struct addrinfo wanted = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM }, *all = NULL;
+    struct thread *self = leave_turn();
+    int error = getaddrinfo(text, NULL, &wanted, &all);
+    enter_turn(self);
+    free(text);
+    if (error != 0) return -error;
+    int32_t size = 0;
+    for (int family = AF_INET, pass = 0; pass < 2; family = AF_INET6, pass++) {
+        for (const struct addrinfo *at = all; at != NULL; at = at->ai_next) {
+            if (at->ai_family != family) continue;
+            char one[21] = { family == AF_INET ? 4 : 16 };
+            if (family == AF_INET) memcpy(one + 1, &((const struct sockaddr_in *)at->ai_addr)->sin_addr, 4);
+            else {
+                const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)at->ai_addr;
+                memcpy(one + 1, &address->sin6_addr, 16);
+                uint32_t scope = htonl(address->sin6_scope_id);
+                memcpy(one + 17, &scope, 4);
+            }
+            int32_t one_size = one[0] + 5;
+            if (size + one_size <= found->length) memcpy(found->elements + size, one, (size_t)one_size);
+            size += one_size;
+        }
+    }
+    freeaddrinfo(all);
+    return size;
+}
+
+struct array *zjar_net_problem(int32_t error) {
+    return text_of(gai_strerror(error));
+}
+
+struct array *zjar_net_name(const struct array *address) {
+    union { struct sockaddr any; struct sockaddr_in four; struct sockaddr_in6 six; } place = { 0 };
+    if (address->length == 4) {
+        place.four = (struct sockaddr_in){ .sin_len = sizeof place.four, .sin_family = AF_INET };
+        memcpy(&place.four.sin_addr, address->elements, 4);
+    } else {
+        place.six = (struct sockaddr_in6){ .sin6_len = sizeof place.six, .sin6_family = AF_INET6 };
+        memcpy(&place.six.sin6_addr, address->elements, 16);
+    }
+    char name[NI_MAXHOST];
+    struct thread *self = leave_turn();
+    int error = getnameinfo(&place.any, place.any.sa_len, name, sizeof name, NULL, 0, NI_NAMEREQD);
+    enter_turn(self);
+    return error == 0 ? text_of(name) : NULL;
+}
+
+struct array *zjar_net_own_name(void) {
+    char name[NI_MAXHOST];
+    return text_of(gethostname(name, sizeof name) == 0 ? name : "localhost");
+}
+
+int32_t zjar_net_scope(const struct array *name) {
+    char *text = path_of(name);
+    unsigned number = if_nametoindex(text);
+    free(text);
+    return (int32_t)number;
+}
+
+// The connections of SocketCalls.java. No call to the system blocks, so a thread
+// waits in one place only, and there without the turn.
+enum { socket_late = -1000, socket_closed = -1001 };
+
+#ifdef ZJAR_THREADS
+// Who waits for which connection. Needs the turn.
+static struct waiter {
+    struct waiter *next;
+    int file, wake;
+    bool closed;
+} *waiters;
+#endif
+
+// The end of that many milliseconds, or 0 if they are.
+static uint64_t end_of(int32_t millis) {
+    return millis == 0 ? 0 : clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)millis * 1000000;
+}
+
+static int32_t wait_for(int32_t file, short events, uint64_t end) {
+    struct pollfd all[2] = { { .fd = file, .events = events } };
+    nfds_t count = 1;
+#ifdef ZJAR_THREADS
+    int ends[2];
+    if (pipe(ends) != 0) return -errno;
+    struct waiter self = { waiters, file, ends[1], false };
+    waiters = &self;
+    all[count++] = (struct pollfd){ .fd = ends[0], .events = POLLIN };
+#endif
+    struct thread *thread = leave_turn();
+    int found;
+    do {
+        int millis = -1;
+        if (end != 0) {
+            uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            millis = now >= end ? 0 : (int)((end - now + 999999) / 1000000);
+        }
+        found = poll(all, count, millis);
+    } while (found < 0 && errno == EINTR);
+    enter_turn(thread);
+    int32_t result = found > 0 ? 0 : found == 0 ? socket_late : -errno;
+#ifdef ZJAR_THREADS
+    struct waiter **at = &waiters;
+    while (*at != &self) at = &(*at)->next;
+    *at = self.next;
+    close(ends[0]);
+    close(ends[1]);
+    if (self.closed) return socket_closed;
+#endif
+    return result;
+}
+
+void zjar_socket_close(int32_t file) {
+#ifdef ZJAR_THREADS
+    for (struct waiter *at = waiters; at != NULL; at = at->next) {
+        if (at->file != file) continue;
+        at->closed = true;
+        write(at->wake, "", 1);
+    }
+#endif
+    close(file);
+}
+
+static bool must_wait(void) {
+    return errno == EAGAIN || errno == EINTR;
+}
+
+// IPv4 has addresses in IPv6, so one kind of connection does for both.
+static struct sockaddr_in6 socket_place(const struct array *address, int32_t scope, int32_t port) {
+    struct sockaddr_in6 place = { .sin6_len = sizeof place, .sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port) };
+    static const char any[4];
+    if (address->length == 16) {
+        memcpy(&place.sin6_addr, address->elements, 16);
+        place.sin6_scope_id = scope > 0 ? (uint32_t)scope : 0;
+    } else if (memcmp(address->elements, any, 4) != 0) {
+        place.sin6_addr.s6_addr[10] = place.sin6_addr.s6_addr[11] = 0xFF;
+        memcpy(&place.sin6_addr.s6_addr[12], address->elements, 4);
+    }
+    return place;
+}
+
+static int32_t ready_socket(int file) {
+    int on = 1;
+    if (fcntl(file, F_SETFD, FD_CLOEXEC) == 0 && ioctl(file, FIONBIO, &on) == 0) return file;
+    int error = errno;
+    close(file);
+    return -error;
+}
+
+int32_t zjar_socket_open(int32_t server) {
+    int file = socket(AF_INET6, SOCK_STREAM, 0), off = 0, on = 1;
+    if (file < 0) return -errno;
+    if (setsockopt(file, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off) != 0 || (server && setsockopt(file, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0)) {
+        int error = errno;
+        close(file);
+        return -error;
+    }
+    return ready_socket(file);
+}
+
+int32_t zjar_socket_bind(int32_t file, const struct array *address, int32_t scope, int32_t port) {
+    struct sockaddr_in6 place = socket_place(address, scope, port);
+    return bind(file, (struct sockaddr *)&place, sizeof place) == 0 ? 0 : -errno;
+}
+
+int32_t zjar_socket_listen(int32_t file, int32_t backlog) {
+    return listen(file, backlog) == 0 ? 0 : -errno;
+}
+
+int32_t zjar_socket_connect(int32_t file, const struct array *address, int32_t scope, int32_t port, int32_t millis) {
+    struct sockaddr_in6 place = socket_place(address, scope, port);
+    uint64_t end = end_of(millis);
+    if (connect(file, (struct sockaddr *)&place, sizeof place) == 0) return 0;
+    if (errno != EINPROGRESS && errno != EINTR) return -errno;
+    int32_t result = wait_for(file, POLLOUT, end);
+    if (result < 0) return result;
+    int error = 0;
+    socklen_t size = sizeof error;
+    if (getsockopt(file, SOL_SOCKET, SO_ERROR, &error, &size) != 0) return -errno;
+    return -error;
+}
+
+int32_t zjar_socket_accept(int32_t file, int32_t millis) {
+    uint64_t end = end_of(millis);
+    for (;;) {
+        int one = accept(file, NULL, NULL);
+        if (one >= 0) return ready_socket(one);
+        if (!must_wait() && errno != ECONNABORTED) return -errno;
+        int32_t result = wait_for(file, POLLIN, end);
+        if (result < 0) return result;
+    }
+}
+
+int32_t zjar_socket_read(int32_t file, struct array *bytes, int32_t offset, int32_t count, int32_t millis) {
+    uint64_t end = end_of(millis);
+    for (;;) {
+        ssize_t size = recv(file, bytes->elements + offset, (size_t)count, 0);
+        if (size >= 0) return (int32_t)size;
+        if (!must_wait()) return -errno;
+        int32_t result = wait_for(file, POLLIN, end);
+        if (result < 0) return result;
+    }
+}
+
+int32_t zjar_socket_write(int32_t file, const struct array *bytes, int32_t offset, int32_t count) {
+    while (count > 0) {
+        ssize_t size = send(file, bytes->elements + offset, (size_t)count, 0);
+        if (size >= 0) {
+            offset += (int32_t)size;
+            count -= (int32_t)size;
+            continue;
+        }
+        if (!must_wait()) return -errno;
+        int32_t result = wait_for(file, POLLOUT, 0);
+        if (result < 0) return result;
+    }
+    return 0;
+}
+
+int32_t zjar_socket_urgent(int32_t file, int32_t data) {
+    char one = (char)data;
+    while (send(file, &one, 1, MSG_OOB) < 0) {
+        if (!must_wait()) return -errno;
+        int32_t result = wait_for(file, POLLOUT, 0);
+        if (result < 0) return result;
+    }
+    return 0;
+}
+
+int32_t zjar_socket_available(int32_t file) {
+    int size = 0;
+    return ioctl(file, FIONREAD, &size) == 0 ? size : -errno;
+}
+
+int32_t zjar_socket_shutdown(int32_t file, int32_t output) {
+    return shutdown(file, output ? SHUT_WR : SHUT_RD) == 0 || errno == ENOTCONN ? 0 : -errno;
+}
+
+// The first byte says which side: 0 for this one.
+int32_t zjar_socket_address(int32_t file, struct array *found) {
+    struct sockaddr_in6 place;
+    socklen_t size = sizeof place;
+    char *to = found->elements;
+    if ((*to == 0 ? getsockname : getpeername)(file, (struct sockaddr *)&place, &size) != 0) return -errno;
+    bool four = IN6_IS_ADDR_V4MAPPED(&place.sin6_addr);
+    int length = four ? 4 : 16;
+    uint32_t scope = htonl(place.sin6_scope_id), port = htonl(ntohs(place.sin6_port));
+    *to++ = (char)length;
+    memcpy(to, place.sin6_addr.s6_addr + 16 - length, (size_t)length);
+    memcpy(to + length, &scope, 4);
+    memcpy(to + length + 4, &port, 4);
+    return 0;
+}
+
+// In the order of Connection.java.
+static const struct { int level, name; } socket_options[] = {
+    { SOL_SOCKET, SO_KEEPALIVE }, { SOL_SOCKET, SO_SNDBUF }, { SOL_SOCKET, SO_RCVBUF }, { SOL_SOCKET, SO_REUSEADDR }, { SOL_SOCKET, SO_REUSEPORT },
+    { SOL_SOCKET, SO_LINGER }, { IPPROTO_IPV6, IPV6_TCLASS }, { IPPROTO_TCP, TCP_NODELAY }, { SOL_SOCKET, SO_OOBINLINE },
+};
+
+// The time of SO_LINGER is one more than it is, and 0 if there is none.
+int32_t zjar_socket_option(int32_t file, int32_t option) {
+    int level = socket_options[option].level, name = socket_options[option].name, value = 0;
+    struct linger linger;
+    socklen_t size = name == SO_LINGER ? sizeof linger : sizeof value;
+    if (getsockopt(file, level, name, name == SO_LINGER ? (void *)&linger : &value, &size) != 0) return -errno;
+    // macOS 15 keeps 16 bits and gives 65535 back as -1.
+    if (name == SO_LINGER) return linger.l_onoff ? (linger.l_linger & 0xFFFF) + 1 : 0;
+    // The system has its own number for what is on.
+    return option == 1 || option == 2 || option == 6 ? value : value != 0;
+}
+
+int32_t zjar_socket_set_option(int32_t file, int32_t option, int32_t value) {
+    int level = socket_options[option].level, name = socket_options[option].name;
+    struct linger linger = { value != 0, value - 1 };
+    if (value == 0) linger.l_linger = 0;
+    const void *from = name == SO_LINGER ? (const void *)&linger : &value;
+    return setsockopt(file, level, name, from, name == SO_LINGER ? sizeof linger : sizeof value) == 0 ? 0 : -errno;
+}
+
 extern char **environ;
 struct array *zjar_variable(int32_t at) {
     return text_of(environ[at]);
@@ -4080,6 +4369,24 @@ int64_t zjar_resource_size(const struct resource *resource) {
 
 // 0 for a file of a JAR on the class path, and in a module 1 if it is stored
 // and 2 if not. Others are in a directory.
+// The others on the class path with the same name have a 0 and their number after
+// it. They are only there if the program asks for them, and those of Java never.
+const struct resource *zjar_next_resource(const struct array *name, int32_t module, int32_t before) {
+    if (module != no_module) return NULL;
+    char *path = path_of(name), *text = NULL;
+    int size = asprintf(&text, "%s%c%d", path, 0, before);
+    free(path);
+    if (size < 0) out_of_memory();
+    const struct resource *found = resource_of(module, (const unsigned char *)text, (size_t)size);
+    free(text);
+    if (found != NULL && found->kind == directory) no_resource(name, "directory");
+    return found;
+}
+
+int32_t zjar_resource_is_file(const struct resource *resource) {
+    return resource->kind == in_directory;
+}
+
 int32_t zjar_resource_kind(const struct resource *resource) {
     if (resource->kind == in_directory) return 3;
     return resource->module == no_module ? 0 : resource->kind == stored ? 1 : 2;

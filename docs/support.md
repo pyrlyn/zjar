@@ -41,7 +41,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) and [sockets](#sockets) | Channels of sockets, HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -140,7 +140,11 @@ Where Java finds something that zjar does not have, the program stops with exit 
 
 With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
 
-`ClassLoader.getResourceAsStream` and `getSystemResourceAsStream` find the same files. Their names count from the root and do not start with `/`. `getResource` and all that has a `URL` is refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+`ClassLoader.getResourceAsStream` and `getSystemResourceAsStream` find the same files. Their names count from the root and do not start with `/`.
+
+`getResource` of both, and `getResources`, `getSystemResource` and `getSystemResources` of `ClassLoader`, give an [address](#addresses) of the file. `getResources` has one for each place on the class path that has the name, in their order. `openStream` and `openConnection` of it read the file that is part of the executable, and the length and the type are those of Java. Where the file was when the program was built says nothing about where the program runs, so what would name that place stops the program with exit status 70: the text and the path of the address, an address beside it, `toURI`, the JAR and its entry, the date, and the list of the header fields. The protocol is `jar` or `file` as in Java. Two such addresses are equal if they are of the same file.
+
+The tests are in `fixtures/resources` and `scripts/fixtures.sh`.
 
 ### Class loaders
 
@@ -593,10 +597,10 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
 - `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no other than `Serializable`.
-- `getResourceAsStream` reads [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
+- `getResource` and `getResourceAsStream` find [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getPackage`, `getResource`, `newInstance`, `toGenericString` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getPackage`, `newInstance`, `toGenericString` and the ones that find methods, fields, constructors or annotations.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. No method checks that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
@@ -808,9 +812,35 @@ The tests are the library fixture `bundles` and `fixtures/bundles`, with a JAR a
 
 Two things differ: the bytes of an escape in the address of a file that are no UTF-8, as `%ff`, become U+FFFD in a path, and only addresses with the scheme `file` name a path. Java has a `jar` file system too.
 
-The rest of `java.net` is refused: `URL`, connections and sockets.
+`URL` takes addresses apart and puts them together as Java 17.0.21 does, with the handlers `file`, `jar`, `http`, `https`, `ftp`, `mailto`, `jrt` and `jmod`, and those that a program has itself (`URLStreamHandler`, `URLStreamHandlerFactory`). `equals` and `hashCode` look hosts up, as in Java.
 
-The tests are the library fixtures `uris` and `url-encoding`, with random texts, and `file-uris`.
+`openConnection` works for files and for JARs in files, with their header fields, dates and types, `JarURLConnection`, and `URLConnection` as a superclass for a program's own. The types by name and by first bytes are the ones of Java. A program that connects with something else ends with exit status 70 and a message on stderr, such as `zjar: not supported: a connection with http`. So does one that reads the list of a directory. A program that only has such an address goes on.
+
+`InetAddress`, `Inet4Address` and `Inet6Address` read and write addresses, and find hosts by name and names by address with the functions of the system. A result is not kept, where Java keeps it for 30 seconds.
+
+The rest of `java.net` is refused, such as `HttpURLConnection`, `DatagramSocket` and `NetworkInterface`. [Sockets](#sockets) have their own section.
+
+The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-addresses`, with random texts, `file-uris`, `url-connections`, `content-types` and `address-stops`.
+
+### Sockets
+
+`Socket`, `ServerSocket`, `InetSocketAddress`, `SocketOption`, `StandardSocketOptions`, `Proxy` and the exceptions of a connection have their methods of Java 17 and are written in Java ([[Build#Library JAR]]), over the functions of the system. A connection takes IPv4 and IPv6, as in Java.
+
+- Time limits of `connect`, `accept` and `read` work, and the messages of the exceptions are those of Java.
+- Other threads go on while one waits. If another thread closes the connection, the one that waits gets `SocketException: Socket closed`.
+- Two threads that write to one connection do not mix their bytes.
+- A socket that the program does not close stays open until the program ends. Java can close it when nothing refers to it any more.
+
+These are refused when zjar builds:
+
+- `DatagramSocket`, `MulticastSocket`, `NetworkInterface`, `ProxySelector` and `HttpURLConnection`
+- Channels of sockets, so `getChannel` too, and `StandardSocketOptions.IP_MULTICAST_IF`
+- `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
+- TLS (`javax.net.ssl`) and `java.net.http`
+
+Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
+
+The tests are the library fixtures `sockets`, with every method in each state of a connection, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
 
 ### Checksums, digests and compressed files
 

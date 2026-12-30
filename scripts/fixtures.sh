@@ -485,7 +485,7 @@ done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
 # What zjar does not know about a locale, a JAR or a policy. A program never gets a wrong answer.
-for name in locale-stops jar-stops security-stops; do
+for name in locale-stops jar-stops security-stops address-stops; do
     work="$out/library/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -497,7 +497,7 @@ for name in locale-stops jar-stops security-stops; do
         done
     done <"$root/fixtures/library/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR or a policy stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy or an address stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
@@ -1054,6 +1054,24 @@ stop_resource 'unusual name' directory-none sub/../text.txt 'com/example/sub/../
 stop_resource 'unusual name' directory-speed sub//text.txt 'com/example/sub//text.txt'
 stop_resource 'unusual name' directory-speed /top/ 'top/'
 stop_resource 'unusual name' stored-none /😀 '😀'
+# The address of a resource does not say where the file was.
+for binary in deflated-none directory-speed; do
+    case $binary in
+    deflated*) hidden=$(printf '%s the JAR of a resource\n' jar date) ;;
+    *) hidden='date the file of a resource' ;;
+    esac
+    while read -r use message; do
+        code=0
+        sandboxed "$PWD/$binary" address "$use" >stop.stdout 2>stop.stderr || code=$?
+        [ "$code" = 70 ] && [ ! -s stop.stdout ] || fail "resources: exit $code instead of 70 for $use of an address"
+        echo "zjar: not supported: $message" | cmp - stop.stderr || fail "resources: $use of an address stopped with $(cat stop.stderr)"
+    done <<END
+text the address of a resource
+path the address of a resource
+beside an address beside a resource
+$hidden
+END
+done
 cd "$root"
 # Only a program that asks for resources has them.
 if grep -q 'next to the class' "$paths/case-two/native-none"; then fail "a program without resources has them"; fi

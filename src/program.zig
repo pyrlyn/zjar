@@ -1517,7 +1517,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
             if (asksForBundle(world, user, call)) return error.UnsupportedInvoke;
             const found = try resolve(world, user.class_index, call.*);
             // What it finds depends on who asks.
-            if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.eql(u8, call.method_name, "getResourceAsStream"))
+            if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.startsWith(u8, call.method_name, "getResource"))
                 call.caller = world.moduleNumber(user.class_index);
             const flags = world.list[found.class_index].cf.methods[found.method_index].access_flags;
             const ran = switch (call.how) {
@@ -2306,9 +2306,9 @@ fn publishFile(gpa: Allocator, diag: *Diag, at: diagnostic.Location, name: []con
 }
 
 /// `ClassPath.resources` with the place of an error in `diag`.
-pub fn resources(gpa: Allocator, path: *const classpath.ClassPath, diag: *Diag) ![]const u8 {
+pub fn resources(gpa: Allocator, path: *const classpath.ClassPath, same_names: bool, diag: *Diag) ![]const u8 {
     var pdiag: classpath.Diag = .{};
-    return path.resources(&pdiag) catch |err| {
+    return path.resources(same_names, &pdiag) catch |err| {
         try publishFile(gpa, diag, pdiag.at, "");
         return err;
     };

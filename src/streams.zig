@@ -417,7 +417,13 @@ const to_bytes: Entry = .{
 const resources = [_]Entry{
     resourceOf(resource_name, filter_name, &.{}, &resource_helpers),
     // For library/java/lang/ClassLoader.java.
-    .{ .name = "java/lang/Resources", .flags = acc.super | acc.final, .methods = &.{.{ .flags = acc.static, .name = "open", .descriptor = "(" ++ S ++ "I)" ++ I, .body = .{ .code = &.{ a(0), i(1), open_resource, areturn } } }} },
+    .{ .name = "java/lang/Resources", .flags = acc.super | acc.final, .methods = &.{
+        .{ .flags = acc.static, .name = "open", .descriptor = "(" ++ S ++ "I)" ++ I, .body = .{ .code = &.{ a(0), i(1), open_resource, areturn } } },
+        .{ .flags = acc.static, .name = "of", .descriptor = "(J)" ++ I, .body = .{ .code = &.{ l(0), static(resource_name, "-of", "(J)" ++ I), areturn } } },
+        native("find", "(" ++ S ++ "I)J", "zjar_find_resource"),
+        native("next", "(" ++ S ++ "II)J", "zjar_next_resource"),
+        native("isFile", "(J)Z", "zjar_resource_is_file"),
+    } },
     resourceOf(inflater_name, filter_name, &.{}, &.{}),
     resourceOf(stored_name, input_name, &.{library.hidden("in", I)}, &.{}),
 };
@@ -462,13 +468,40 @@ fn resourceOf(comptime name: []const u8, comptime super: []const u8, comptime ab
 /// Only the first of `resources` has these.
 const resource_helpers = [_]Method{
     // Takes the name from the root and the number of the module of the class.
-    .{ .flags = acc.static, .name = "-open", .descriptor = "(" ++ S ++ "I)" ++ I, .locals = &.{ "J", "I" }, .body = .{ .code = flat(.{
-        iconst_0,                             istore(4),                            a(0),                                   i(1),                                                                       static(resource_name, "-find", "(" ++ S ++ "I)J"), lstore(2),
-        l(2),                                 lconst_0,                             lcmp,                                   branch(ifne, 0),                                                            aconst_null,                                       areturn,
-        target(0),                            l(2),                                 static(resource_name, "-kind", "(J)I"), istore(4),                                                                  i(4),                                              iconst_2,
-        branch(if_icmpne, 1),                 new(inflater_name, "(J)V", &.{l(2)}), areturn,                                target(1),                                                                  i(4),                                              iconst_1,
-        branch(if_icmpne, 2),                 new(stored_name, "(J)V", &.{l(2)}),   areturn,                                target(2),                                                                  i(4),                                              branch(ifne, 3),
-        new(resource_name, "(J)V", &.{l(2)}), areturn,                              target(3),                              new(buffered_name, "(" ++ I ++ ")V", new(resource_name, "(J)V", &.{l(2)})), areturn,
+    .{ .flags = acc.static, .name = "-open", .descriptor = "(" ++ S ++ "I)" ++ I, .body = .{ .code = &.{ a(0), i(1), static(resource_name, "-find", "(" ++ S ++ "I)J"), static(resource_name, "-of", "(J)" ++ I), areturn } } },
+    // Null for 0, which is no resource.
+    .{ .flags = acc.static, .name = "-of", .descriptor = "(J)" ++ I, .locals = &.{"I"}, .body = .{ .code = flat(.{
+        iconst_0,
+        istore(2),
+        l(0),
+        lconst_0,
+        lcmp,
+        branch(ifne, 0),
+        aconst_null,
+        areturn,
+        target(0),
+        l(0),
+        static(resource_name, "-kind", "(J)I"),
+        istore(2),
+        i(2),
+        iconst_2,
+        branch(if_icmpne, 1),
+        new(inflater_name, "(J)V", &.{l(0)}),
+        areturn,
+        target(1),
+        i(2),
+        iconst_1,
+        branch(if_icmpne, 2),
+        new(stored_name, "(J)V", &.{l(0)}),
+        areturn,
+        target(2),
+        i(2),
+        branch(ifne, 3),
+        new(resource_name, "(J)V", &.{l(0)}),
+        areturn,
+        target(3),
+        new(buffered_name, "(" ++ I ++ ")V", new(resource_name, "(J)V", &.{l(0)})),
+        areturn,
     }) } },
     native("-find", "(" ++ S ++ "I)J", "zjar_find_resource"),
     native("-size", "(J)J", "zjar_resource_size"),

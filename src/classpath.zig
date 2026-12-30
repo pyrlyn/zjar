@@ -159,9 +159,10 @@ pub const ClassPath = struct {
     }
 
     /// What `Class.getResourceAsStream` can find, in the form that runtime.c
-    /// reads: `resource` there says what the numbers are.
-    pub fn resources(p: *const ClassPath, diag: *Diag) ![]const u8 {
-        var all: Resources = .{ .path = p, .diag = diag };
+    /// reads: `resource` there says what the numbers are. With `same_names`,
+    /// also those that another one on the class path hides.
+    pub fn resources(p: *const ClassPath, same_names: bool, diag: *Diag) ![]const u8 {
+        var all: Resources = .{ .path = p, .diag = diag, .same_names = same_names };
         if (p.graph) |*g| {
             for (g.modules, 0..) |*m, number| {
                 all.module = number;
@@ -234,6 +235,9 @@ const Resources = struct {
     /// By the number of the module and the name, in the order of the table.
     found: std.StringArrayHashMapUnmanaged(Resource) = .empty,
     bytes: usize = 0,
+    same_names: bool,
+    /// What this element of the class path has, if that matters.
+    here: std.StringHashMapUnmanaged(void) = .empty,
 
     const number_size = 4;
 
@@ -244,13 +248,24 @@ const Resources = struct {
     }
 
     fn addElement(r: *Resources, at: usize) !void {
+        r.here.clearRetainingCapacity();
         if (r.path.elements[at].archive == null) try r.addDirectory(at, "", 0) else try r.addArchive(at);
+    }
+
+    /// Whether a file with this name would not be found.
+    fn has(r: *const Resources, name: []const u8) !bool {
+        return if (r.same_names) r.here.contains(name) else r.found.contains(try r.keyOf(name));
     }
 
     /// The first file on the class path that has a name wins.
     fn add(r: *Resources, name: []const u8, resource: Resource) !void {
-        const known = try r.found.getOrPut(r.path.arena, try r.keyOf(name));
-        if (known.found_existing) return;
+        var known = try r.found.getOrPut(r.path.arena, try r.keyOf(name));
+        if (r.same_names and (try r.here.getOrPut(r.path.arena, name)).found_existing) return;
+        var before: usize = 1;
+        while (known.found_existing) : (before += 1) {
+            if (!r.same_names) return;
+            known = try r.found.getOrPut(r.path.arena, try r.keyOf(try std.fmt.allocPrint(r.path.arena, "{s}\x00{d}", .{ name, before })));
+        }
         known.value_ptr.* = resource;
         known.value_ptr.callers = try r.callersOf(name);
         r.bytes += name.len + resource.data.len + known.value_ptr.callers.len;
@@ -285,7 +300,7 @@ const Resources = struct {
             if (name.len == 0 or std.mem.endsWith(u8, name, ".class")) continue;
             if (n == 0 and entry.name.ptr != name.ptr and std.mem.startsWith(u8, name, "META-INF/")) continue;
             const key = if (without_slash) name[0 .. name.len - 1] else name;
-            if (key.len == 0 or r.found.contains(try r.keyOf(key))) continue;
+            if (key.len == 0 or try r.has(key)) continue;
             r.diag.at = r.path.location(at, entry.name);
             try r.add(key, .{ .kind = if (entry.method == .stored) .stored else .deflated, .data = try element.archive.?.read(r.path.arena, entry) });
         }
@@ -314,7 +329,7 @@ const Resources = struct {
             };
             if (stat.kind == .directory) {
                 try r.addDirectory(at, full, depth + 1);
-            } else if (stat.kind == .file and !std.mem.endsWith(u8, full, ".class") and !r.found.contains(try r.keyOf(full))) {
+            } else if (stat.kind == .file and !std.mem.endsWith(u8, full, ".class") and !try r.has(full)) {
                 r.diag.at = r.path.location(at, full);
                 const limits: zip.Limits = .{};
                 const data = dir.readFileAlloc(io, file.name, arena, .limited(limits.max_entry_bytes)) catch |err| switch (err) {

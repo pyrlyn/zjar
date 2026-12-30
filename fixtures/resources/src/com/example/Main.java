@@ -2,6 +2,10 @@ package com.example;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.net.URLConnection;
+import java.util.Enumeration;
 
 /** Reads the resources that the arguments name. "null" stands for no name. */
 public class Main {
@@ -117,6 +121,39 @@ public class Main {
         }
     }
 
+    private static void address(URL url, URL same) throws IOException {
+        if (url == null) {
+            System.out.println("  no address");
+            return;
+        }
+        System.out.println("  " + url.getProtocol() + " [" + url.getHost() + "] " + url.getPort() + " " + url.getDefaultPort() + " " + url.getQuery() + " " + url.getRef() + " " + url.getUserInfo() + " " + url.equals(same) + " " + (url.hashCode() == same.hashCode()));
+        try (InputStream in = url.openStream()) {
+            byte[] all = in.readAllBytes();
+            System.out.println("  " + sum(all, all.length));
+        }
+        URLConnection connection = url.openConnection();
+        connection.setUseCaches(false);
+        connection.setRequestProperty("a", "b");
+        System.out.println("  " + (connection.getURL() == url) + " " + connection.getUseCaches() + " " + connection.getRequestProperty("a") + " " + connection.getRequestProperties());
+        System.out.println("  " + connection.getContentLength() + " " + connection.getContentLengthLong() + " " + connection.getContentType() + " " + connection.getContentEncoding() + " " + connection.getExpiration() + " " + connection.getDate() + " " + connection.getHeaderField("server"));
+        try (InputStream in = connection.getInputStream()) {
+            byte[] all = in.readAllBytes();
+            System.out.println("  " + sum(all, all.length));
+        }
+    }
+
+    /** Every place that has the name, in the order of the class path. */
+    private static void addresses(ClassLoader loader, String name) throws IOException {
+        address(loader.getResource(name), loader.getResource(name));
+        Enumeration<URL> all = loader.getResources(name);
+        Enumeration<URL> again = loader.getResources(name);
+        while (all.hasMoreElements()) {
+            URL one = all.nextElement();
+            address(one, again.nextElement());
+        }
+        System.out.println("  " + again.hasMoreElements());
+    }
+
     /** What loaders find. They take the name from the root. */
     private static void load(String[] names) throws IOException {
         ClassLoader app = Main.class.getClassLoader();
@@ -127,15 +164,32 @@ public class Main {
                     byte[] all = in == null ? null : in.readAllBytes();
                     System.out.println("[" + name + "] " + (in == null ? "is not there" : in.getClass().getName() + " " + sum(all, all.length)));
                 }
+                addresses(loader, name);
             }
         }
     }
 
+    /** What the address of a resource does not have, since the file is a part of the program. */
+    private static void use(URL url, String how) throws IOException {
+        System.out.println(switch (how) {
+            case "text" -> url.toString();
+            case "path" -> url.getPath();
+            case "beside" -> new URL(url, "other").getProtocol();
+            case "jar" -> ((JarURLConnection) url.openConnection()).getJarFile().getName();
+            default -> url.openConnection().getLastModified();
+        });
+    }
+
     public static void main(String[] args) throws IOException {
+        if (args.length == 2 && args[0].equals("address")) {
+            use(Main.class.getResource("text.txt"), args[1]);
+            return;
+        }
         if (args.length > 0 && args[0].equals("loaders")) load(args);
         for (String arg : args) {
             String name = arg.equals("null") ? null : arg;
             read(Main.class, name);
+            if (name != null && !name.endsWith("/")) address(Main.class.getResource(name), Main.class.getResource(name));
             open(Main[][].class, name);
             open(Inner.Deep.class, name);
             open(String.class, name);

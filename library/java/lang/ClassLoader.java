@@ -1,9 +1,16 @@
 package java.lang;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Objects;
 import jdk.internal.loader.BuiltinClassLoader;
 import jdk.internal.loader.ClassLoaders;
+import jdk.internal.loader.ResourceHandler;
 
 /** A program has all its classes from the start, so a loader only finds resources. */
 public abstract class ClassLoader {
@@ -49,9 +56,43 @@ public abstract class ClassLoader {
         return this instanceof BuiltinClassLoader;
     }
 
+    /** That of a resource which counts from the root. */
+    static URL address(String name, int module) {
+        return address(name, Resources.find(name, module));
+    }
+
+    private static URL address(String name, long resource) {
+        return resource == 0 ? null : ResourceHandler.address(name, resource, Resources.isFile(resource), Resources::of);
+    }
+
+    private int module() {
+        return ClassLoaders.findsProgram(this) ? 1 : 0;
+    }
+
+    public URL getResource(String name) {
+        Objects.requireNonNull(name);
+        return address(name, module());
+    }
+
+    public Enumeration<URL> getResources(String name) throws IOException {
+        Objects.requireNonNull(name);
+        List<URL> all = new ArrayList<>();
+        int module = module();
+        for (URL one = address(name, module); one != null; one = address(name, Resources.next(name, module, all.size()))) all.add(one);
+        return Collections.enumeration(all);
+    }
+
+    public static URL getSystemResource(String name) {
+        return getSystemClassLoader().getResource(name);
+    }
+
+    public static Enumeration<URL> getSystemResources(String name) throws IOException {
+        return getSystemClassLoader().getResources(name);
+    }
+
     public InputStream getResourceAsStream(String name) {
         Objects.requireNonNull(name);
-        return Resources.open(name, ClassLoaders.findsProgram(this) ? 1 : 0);
+        return Resources.open(name, module());
     }
 
     public static InputStream getSystemResourceAsStream(String name) {
