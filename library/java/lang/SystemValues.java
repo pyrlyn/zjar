@@ -171,10 +171,10 @@ final class SystemValues {
     }
 
     /** What the environment was when the program first asked. */
-    private static final class Environment extends AbstractMap<String, String> {
+    static class Environment extends AbstractMap<String, String> {
         static final Map<String, String> all = Collections.unmodifiableMap(new Environment());
 
-        private final HashMap<String, String> variables;
+        final HashMap<String, String> variables;
 
         private Environment() {
             int last = 0, count = 0;
@@ -191,7 +191,11 @@ final class SystemValues {
             }
         }
 
-        private static String text(Object o) {
+        Environment(HashMap<String, String> variables) {
+            this.variables = variables;
+        }
+
+        static String text(Object o) {
             if (o == null) throw new NullPointerException("Cannot invoke \"String.getBytes()\" because \"str\" is null");
             return (String) o;
         }

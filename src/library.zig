@@ -885,6 +885,7 @@ const path_calls = "java/nio/file/PathCalls";
 const inet_calls = "java/net/InetCalls";
 const socket_calls = "java/net/SocketCalls";
 const open_file = "sun/nio/ch/OpenFile";
+const process_calls = "java/lang/ProcessCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
@@ -967,6 +968,20 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "java/net/UriText", "composed", "(Ljava/lang/String;Z)Ljava/lang/String;", "zjar_path_marks" },
     .{ path_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ "sun/net/www/Handlers", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ process_calls, "open", "(Ljava/lang/String;I)I", "zjar_file_open" },
+    .{ process_calls, "available", "(I)I", "zjar_file_available" },
+    .{ process_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
+    .{ process_calls, "pipe", "([I)I", "zjar_process_pipe" },
+    .{ process_calls, "start", "([Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;III)I", "zjar_process_start" },
+    .{ process_calls, "result", "(I)I", "zjar_process_result" },
+    .{ process_calls, "await", "(IJ)V", "zjar_process_await" },
+    .{ process_calls, "signal", "(IZ)Z", "zjar_process_signal" },
+    .{ process_calls, "find", "(I[J)Z", "zjar_process_find" },
+    .{ process_calls, "everyone", "([J)I", "zjar_process_everyone" },
+    .{ process_calls, "command", "(I)Ljava/lang/String;", "zjar_process_command" },
+    .{ process_calls, "user", "(I)Ljava/lang/String;", "zjar_process_user" },
+    .{ process_calls, "own", "()I", "zjar_process_own" },
+    .{ process_calls, "used", "()J", "zjar_process_used" },
     .{ inet_calls, "find", "(Ljava/lang/String;[B)I", "zjar_net_find" },
     .{ inet_calls, "problem", "(I)Ljava/lang/String;", "zjar_net_problem" },
     .{ inet_calls, "name", "([B)Ljava/lang/String;", "zjar_net_name" },

@@ -56,13 +56,21 @@ no_java='(version 1)(allow default)
     (deny file-read* (subpath (param "JDK")) (regex #"/(bin/java|lib/modules|libjvm[.]dylib)$"))
     (deny process-exec*)
     (allow process-exec* (literal (param "BIN")))'
+# For a program that starts others: also those of the system and its own, in
+# the directory for temporary files, but still no `java`.
+programs="$no_java"'
+    (allow process-exec* (subpath "/bin") (subpath "/usr/bin") (regex #"^/private/var/folders/.*/zjar-[^/]*/[^/]*$"))
+    (deny process-exec* (regex #"/java$"))'
 # The allocator overwrites what the program frees, so a late use shows.
 sandboxed() {
-    bounded env -i MallocScribble=1 /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "$no_java" "$@"
+    bounded env -i MallocScribble=1 /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=$1" -p "${profile:-$no_java}" "$@"
 }
 sandboxed /usr/bin/true || fail "sandbox-exec does not work on this host"
 if sandboxed "$java_home/bin/java" -version >/dev/null 2>&1; then
     fail "the sandbox does not hide the JDK"
+fi
+if (profile=$programs && sandboxed /bin/sh -c '"$0" -version || /usr/bin/java -version' "$java_home/bin/java" >/dev/null 2>&1); then
+    fail "the sandbox for programs that start others does not hide the JDK"
 fi
 
 # $1 is an arm64 Mach-O that needs only the system library; $2 is its label.
@@ -257,6 +265,9 @@ check_fixture() {
     exception=
     input=/dev/null
     if [ -f "$dir/input" ]; then input="$dir/input"; fi
+    # It starts other programs.
+    profile=
+    if [ -f "$dir/programs" ]; then profile=$programs; fi
     # The answers to possible cycles, as options of zjar.
     set --
     if [ -f "$dir/ownership" ]; then set -- --ownership "$dir/ownership"; fi
