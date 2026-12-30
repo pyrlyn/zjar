@@ -925,7 +925,7 @@ The tests are the library fixtures `http`, where a server in the program writes 
 
 Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) inside of TLS. `SSLSocketFactory`, `SSLSocket`, `SSLContext`, `SSLSession`, `SSLParameters` and `HostnameVerifier` work for clients. The classes are zjar's own, and the TLS below them is that of macOS (Secure Transport), which the program looks up when the first connection needs it. zjar has no cryptography of its own.
 
-- A connection needs a certificate that is trusted, valid now, and for the name in the address. A failure is the exception of Java, with its message and causes. Nothing turns these checks off.
+- A connection needs a certificate that is trusted, valid now, and for the name in the address. A failure is the exception of Java, with its message and causes.
 - A `HostnameVerifier` is asked only if the certificate is for another name, as in Java. An `SSLSocket` alone checks no name, as in Java, unless its `SSLParameters` say `HTTPS`.
 - The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that file are trusted. It must have the type JKS. `javax.net.ssl.trustStorePassword` checks it.
 - Time limits, threads and other sockets below (`createSocket(socket, host, port, autoClose)`) work as for [sockets](#sockets).
