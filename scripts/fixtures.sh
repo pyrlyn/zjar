@@ -1072,6 +1072,7 @@ nested_jar signed launch.JarLauncher "$start" signed
 refuse_build 3 signed "$nested/signed.jar" 'BOOT-INF/lib/signed.jar!/META-INF/T.SF: unsupported input: SignedArchive'
 compress='' nested_jar packed launch.JarLauncher "$start" first
 refuse_build 3 packed "$nested/packed.jar" 'BOOT-INF/lib/first.jar: unsupported input: UnsupportedLayout'
+neg="$out/negative"
 echo "fixtures: ok: JARs in a JAR"
 
 # Resources: the program reads the files that its arguments name, from JARs
