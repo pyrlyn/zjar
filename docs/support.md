@@ -455,7 +455,7 @@ A field of type `Object` can hold any object, but mostly the program puts only a
 - a list of lists of numbers, if one `new` makes the outer list and another one the inner ones
 - two nodes from two `new` instructions, of which the first refers to the second
 
-The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
+The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. Those that a static method of the library makes, as `List.of`, are told apart by the place of the call, as if it were a `new`. All that the library makes for an object is told apart by the place where the program made that object, so the table of one `HashSet` is not the one of another. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
 
 ##### Fields that are set once
 
@@ -572,7 +572,7 @@ The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, 
 - A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
 - A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
 
-These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and `Collections.reverseOrder`. The JAR can have others.
+These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and [`Collections.reverseOrder`](#collections). The JAR can have others.
 
 A lambda in a field can hold the object that has the field, when it uses `this` or a variable that leads there. That is a possible cycle, refused as `PossibleCycle` unless the [fields are set once](#fields-that-are-set-once) or the [ownership file](#ownership-file) answers it. The classes of lambdas have no names there, so the answer is a `weak` field of the JAR or, when no object of that interface ever leads back to itself, a line as `acyclic java/lang/Runnable`.
 
@@ -661,11 +661,75 @@ The tests are the fixtures in [fixtures/library](../fixtures/library/) and the r
 
 These are refused:
 
-- `ints`, `longs` and `doubles`, because there are no streams.
+- `ints`, `longs` and `doubles`.
 - `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
 - `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
 
 The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
+
+### Collections
+
+`java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
+
+`List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
+
+`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
+
+`java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
+
+`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable views of all collections and maps. `java/util/Enumeration` is there too.
+
+`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
+
+`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
+
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
+
+`Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
+
+These classes are written in Java ([[Build#Library JAR]]) and compiled like those of the program. Some things follow from that:
+
+- A list that is part of a possible cycle needs an answer in the [ownership file](#ownership-file). `java/util/ArrayList.elements:[Ljava/lang/Object;` in a `PossibleCycle` message is the array with the elements. zjar tells apart the lists that different instructions make, so a list of lists needs no answer. A tree whose nodes have a list of children and a `parent` needs `parent` weak and `acyclic` for the nodes. A list to which the program adds the list itself needs `acyclic [Ljava/lang/Object;`.
+- The entries of a `HashMap` or a `TreeMap` do not refer to each other, so only the keys and values can lead back to the map: `java/util/HashMap$Node.key` and `value`, or `java/util/TreeMap$Node.key` and `value`, in the message.
+- Nor do the elements of a `LinkedList`, `ArrayDeque` or `PriorityQueue`. Their arrays are `java/util/LinkedList.items`, `java/util/ArrayDeque.elements` and `java/util/PriorityQueue.queue`.
+- A stack trace leaves out their methods, like all of `java.base`.
+
+These things differ from Java:
+
+- A list that grows past the largest array ends in a `NegativeArraySizeException` or without memory, where Java throws an `OutOfMemoryError`.
+- The order in a `HashMap` can be another one where Java makes a tree: when more than seven keys share one bucket of a table with 64 or more. It needs many keys with the same or nearly the same hash code.
+- `keySet`, `values`, `entrySet` and `descendingMap` of a map return a new object in each call, and Java mostly the same one. They are equal, but not `==`.
+- An iterator of an `ArrayDeque` that the program changes while it runs can return other elements than in Java. Neither promises a `ConcurrentModificationException`.
+- The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more, and an `EnumSet` of more than 64 constants the class of those with fewer.
+- The memory that a list keeps for later elements can have another size. A program cannot see it.
+
+These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
+
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself` and `map-clone` in [fixtures/negative](../fixtures/negative/).
+
+### Optional values and joined texts
+
+`java/util/Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` have all their methods of Java 17. `java/util/StringJoiner` and `java/util/StringTokenizer` are complete. Their exceptions have Java's messages. They are written in Java, like the [collections](#collections).
+
+The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
+
+### Streams
+
+`java/util/stream` has `Stream`, `IntStream`, `LongStream`, `DoubleStream` and `BaseStream` with all their methods of Java 17, `StreamSupport`, `Collector`, and `Collectors` without the methods whose names end in `Concurrent`. They come from collections, arrays, `Optional`, the methods `chars`, `codePoints` and `lines` of texts, `BufferedReader.lines`, and from `Spliterator`, `Spliterators` and `PrimitiveIterator`, which a class of the program can use and implement too. `IntSummaryStatistics` and those for `long` and `double` are complete. All are written in Java, like the [collections](#collections).
+
+An element goes through the operations at the same time as in Java, so what `peek` prints and how many elements a `limit` or a `findFirst` asks for is the same. So are the sums of `double` values, the characteristics and sizes that a `Spliterator` tells, and the exceptions with their messages.
+
+These things differ from Java:
+
+- A parallel stream works in one thread and in the order of its elements. Java promises no order there, only that the result is the same.
+- `trySplit` returns null for more spliterators: those of the maps and sets, and those of a stream with operations.
+- The classes behind the interfaces have other names.
+
+A `Collector` that many streams share, or a method of the program that passes every collector on, makes the search for [cycles](#ownership-file) less exact, as it does for any object.
+
+These are refused: `Collectors.groupingByConcurrent`, `toConcurrentMap` and the streams of `Random`, `Pattern` and `Matcher`.
+
+The tests are the fixtures in [fixtures/streams](../fixtures/streams/), and the refusal `collectors-concurrent` in [fixtures/negative](../fixtures/negative/).
 
 ### Methods for arrays
 
@@ -681,7 +745,9 @@ Sorting objects is stable. Up to 31 elements, it compares the same elements in t
 - the order in which the comparator is called, and so which of several exceptions comes first and where the elements are after it. None is lost.
 - a comparator that contradicts itself gives some order. Java can throw an `IllegalArgumentException` with the message "Comparison method violates its general contract!", but does not promise to.
 
-These are refused: `asList`, `stream`, `spliterator`, `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
+[`asList`](#collections), `stream` and `spliterator` are there too ([streams](#streams)).
+
+These are refused: `parallelPrefix`, `copyOf` and `copyOfRange` with a class, `mismatch` and `compare` for arrays of objects, and `equals` with a `Comparator`.
 
 `System.arraycopy` copies between any two arrays, also within one array. It throws what Java throws, with the same message, for null, for something that is no array, for types that do not fit and for places outside of the array. If an element does not fit the other array, those before it are copied (JLS 10.5 has the same check for one element). One message can differ: for arrays of two types where no object of the program has the one, zjar can say that an element does not fit where Java says that the types do not.
 
@@ -753,7 +819,7 @@ These methods of `String` are there, with the results and exceptions of Java 17:
 - `length`, `isEmpty`, `isBlank`, `charAt`, `equals`, `hashCode`, `compareTo` and `toString`
 - `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `contains`, `contentEquals` and `regionMatches`
 - `toUpperCase`, `toLowerCase`, `equalsIgnoreCase` and `compareToIgnoreCase` ([characters](#characters))
-- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...`
+- `substring`, `subSequence`, `trim`, `strip`, `stripLeading`, `stripTrailing`, `concat`, `repeat`, both forms of `replace` and `join` of a `CharSequence...` or of an `Iterable`, such as a list
 - `toCharArray`, `getChars`, `copyValueOf` and [`valueOf`](#text-of-values) of a primitive type, an object or a `char[]`
 
 Where Java 17 returns the string itself or the constant `""` instead of a new string, so does zjar, and `==` shows no difference. A character above U+FFFF is found as the pair of units that it is.
@@ -841,7 +907,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. `checkError` tells of it, and of text after `close`.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `builder-method`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
 
 #### Streams of bytes
 
@@ -876,7 +942,7 @@ The tests are the library fixtures `streams`, `stream-sequences`, `writers` and 
 
 These are refused:
 
-- `BufferedReader.lines` and everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
+- Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` is not there either.
 - `new InputStreamReader(in, "UTF-8")` and `getEncoding` (`UnsupportedInvoke`): nothing finds a charset by its name.
 - The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
 - `Reader.nullReader` and `Writer.nullWriter`.
@@ -917,7 +983,7 @@ The tests are the library fixtures `format` for each conversion and each kind of
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
-- `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
+- `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

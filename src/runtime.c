@@ -1377,6 +1377,10 @@ int32_t zjar_has_no_index(int32_t index, int32_t length) {
     return index < 0 || index >= length;
 }
 
+bool zjar_is_no_index(int32_t index, int32_t length) {
+    return zjar_has_no_index(index, length);
+}
+
 struct throwable *zjar_throw_at(int32_t index, int32_t length) {
     struct text text = {0};
     put_text(&text, "index ");

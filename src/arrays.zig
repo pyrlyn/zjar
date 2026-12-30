@@ -76,6 +76,8 @@ const methods = methods: {
     @setEvalBranchQuota(100_000);
     var all: []const Method = &(general ++ of_objects ++ sorting ++ deep);
     for ("ZBCSIJFD") |of| all = all ++ primitive(of);
+    all = all ++ streams(objects, "java/util/Spliterator", "java/util/stream/Stream");
+    for ("IJD", [_][]const u8{ "Int", "Long", "Double" }) |of, name| all = all ++ streams("[" ++ .{of}, "java/util/Spliterator$Of" ++ name, "java/util/stream/" ++ name ++ "Stream");
     break :methods all;
 };
 
@@ -117,6 +119,18 @@ fn illegal(comptime recipe: []const u8) [7]Op {
 /// Checks the range in these two parameters as Java does.
 fn slice(comptime load: Op, comptime from: u8, comptime message: []const u8) []const Op {
     return &([_]Op{ i(from), i(from + 1) } ++ need(load, message) ++ [_]Op{ arraylength, static("-slice", "(III)V") });
+}
+
+/// Written in Java, in library/java/util/ArrayStreams.java.
+fn streams(comptime of: []const u8, comptime spliterator: []const u8, comptime stream: []const u8) []const Method {
+    var out: []const Method = &.{};
+    for ([_][]const u8{ "spliterator", "stream" }, [_][]const u8{ spliterator, stream }) |name, result| {
+        for ([_][]const u8{ "", "II" }, [_][]const Op{ &.{a(0)}, &.{ a(0), i(1), i(2) } }) |range, load| {
+            const descriptor = "(" ++ of ++ range ++ ")L" ++ result ++ ";";
+            out = out ++ [_]Method{code(name, descriptor, load ++ [_]Op{ .{ .call = .{ .opcode = 0xb8, .class = "java/util/ArrayStreams", .name = name, .descriptor = descriptor } }, areturn })};
+        }
+    }
+    return out;
 }
 
 fn primitive(comptime of: u8) []const Method {
@@ -178,7 +192,7 @@ fn primitive(comptime of: u8) []const Method {
 }
 
 /// With these arguments, the call also tells whether the start is wrong.
-const copy_range: Native = .{ .symbol = "zjar_copy_range", .fails = .{ .check = "zjar_has_no_start", .throw = "copy_start" } };
+const copy_range: Native = .{ .symbol = library.range_symbol, .fails = .{ .check = "zjar_has_no_start", .throw = "copy_start" } };
 
 fn setAll(comptime A: []const u8, comptime of: []const u8, comptime name: []const u8, comptime descriptor: []const u8, comptime store: u8) [3]Method {
     const start = [_]Op{ a(1), required, pop } ++ need(a(0), "Cannot read the array length because \"array\" is null") ++ [_]Op{ a(1), iconst_0, static("-set", "(" ++ A ++ "L" ++ of ++ ";I)V"), @"return" };
@@ -235,6 +249,10 @@ const of_objects = [_]Method{
     }),
     code("fill", "(" ++ objects ++ O ++ ")V", &(need(a(0), no_array) ++ [_]Op{ iconst_0, a(0), arraylength, a(1), static("-fill", "(" ++ objects ++ "II" ++ O ++ ")V"), @"return" })),
     code("fill", "(" ++ objects ++ "II" ++ O ++ ")V", slice(a(0), 1, no_array) ++ [_]Op{ a(0), i(1), i(2), a(3), static("-fill", "(" ++ objects ++ "II" ++ O ++ ")V"), @"return" }),
+    // The list is written in Java, in library/java/util/Arrays.java.
+    .{ .flags = acc.public | acc.static | acc.varargs, .name = "asList", .descriptor = "(" ++ objects ++ ")Ljava/util/List;", .body = .{ .code = &.{
+        .{ .class = .{ .opcode = 0xbb, .name = class_name ++ "$ArrayList" } }, dup, a(0), .{ .call = .{ .opcode = 0xb7, .class = class_name ++ "$ArrayList", .name = "<init>", .descriptor = "(" ++ objects ++ ")V" } }, areturn,
+    } } },
     hidden("-fill", "(" ++ objects ++ "II" ++ O ++ ")V", &.{
         target(0), i(1), i(2), branch(if_icmplt, 1), @"return", target(1), a(0), i(1), a(3), aastore, iinc, slot(1), by_1, branch(goto, 0),
     }),

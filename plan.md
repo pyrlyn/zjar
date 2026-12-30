@@ -107,7 +107,7 @@ Progress (the boundary is in [docs/support.md](docs/support.md)):
 - [`Random` and `RandomGenerator`](docs/support.md#random-numbers) are done with the numbers of Java for each seed (`fixtures/library/random*`), except streams of numbers and what `RandomGenerator` calls Gaussian and exponential.
 - [Constant patterns](docs/support.md#patterns) for `split`, `matches`, `replaceAll` and `replaceFirst` are done for sequences of characters and sets (`fixtures/strings/patterns`). Groups, alternatives, patterns in variables and `java.util.regex` are open.
 - [`System.exit`, the two clocks and three small methods](docs/support.md#system) are done (`fixtures/library/system`, `fixtures/exceptions/exit*`).
-- [`Arrays` and `System.arraycopy`](docs/support.md#methods-for-arrays) are done (`fixtures/library/arrays` and `array-*`), except what needs collections, streams or a class that is known only when the program runs.
+- [`Arrays` and `System.arraycopy`](docs/support.md#methods-for-arrays) are done (`fixtures/library/arrays` and `array-*`), except what needs a class that is known only when the program runs.
 - [String constants](docs/support.md#strings) with interning, the arguments of `main` and `println(String)` are done (`fixtures/strings`), and so are the methods of `String` that compare, search, cut, replace and join, with `CharSequence` and `Comparable`. So are its constructors and `getBytes`, with the [six standard charsets](docs/support.md#bytes-and-charsets) (`fixtures/strings/bytes` and `charsets`), but without charsets by name. [`StringBuilder` and `StringBuffer`](docs/support.md#stringbuilder) and `intern` are done. `invokedynamic` for [`+`](docs/support.md#text-of-values) is done, and [`print` and `println`](docs/support.md#printing) take all of these. [Streams of bytes](docs/support.md#streams-of-bytes), `System.in`, [readers](docs/support.md#readers) and [writers and print streams](docs/support.md#writers-and-print-streams) are done (`fixtures/library/streams`, `readers` and `writers`), but no file. [`format` and `printf`](docs/support.md#formats) are done (`fixtures/library/format*`), but no dates. [`equals`, `hashCode` and `toString` of `Object`](docs/support.md#methods-of-object) are done for all objects and arrays.
 
 ### 3.3 Objects, initialization and runtime
@@ -128,12 +128,16 @@ Implement the Java memory model for monitors, wait/notify, interrupts, volatile 
 
 Define the library strategy before promising full support: independently implement a subset or reuse compatible OpenJDK code after reviewing licenses, dependencies and native hooks. Track packages and methods rather than saying “the JDK works.” Cover core `java.lang`, collections, I/O/NIO, networking, math, time, text, regex, security, XML, logging and concurrency. Track unsupported modules separately, especially desktop GUI, management, tooling, compiler APIs, incubation and platform-specific extensions. Support command-line arguments, environment, properties, stdio, shutdown, resource discovery and classpath behavior in executable mode. Test realistic apps and their dependencies, not only hand-written demos.
 
-Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) are Zjar's own Java sources, compiled to a JAR that is committed to the repository. Not implemented yet. The rules are:
+Decision (2026-12-26): the collections (`ArrayList`, `HashMap` and the others) are Zjar's own Java sources, compiled to a JAR that is committed to the repository ([docs/Build.md](docs/Build.md#library-jar)). The rules are:
 
 - The sources are written for Zjar. Nothing is copied from OpenJDK.
 - Rebuilding this JAR is the one use of the pinned JDK besides the fixtures and the oracle. `zig build` embeds the committed JAR, so neither building Zjar nor running a compiled program needs a JDK.
 - CI rebuilds the JAR from the sources with the pinned `javac` and requires the same bytes.
 - A library class that can form a reference cycle, such as a linked list, gets reviewed `weak` or `acyclic` declarations ([docs/arc-weak-policy.md](docs/arc-weak-policy.md)). The AOT path gets no garbage collector.
+
+[`ArrayList`](docs/support.md#collections) is done (`fixtures/collections`) with its iterators and sublists, and with `Iterable`, `Collection`, `List`, `AbstractCollection` and `AbstractList` for classes of the program. So are `List.of`, `List.copyOf` and `Arrays.asList`. `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Set.of` and `Map.of` are done too: their entries are linked by numbers and not by references. So are `ArrayDeque`, `LinkedList`, `PriorityQueue`, `TreeMap`, `TreeSet`, `EnumMap`, `EnumSet`, `Vector` and `Stack`, and `Collections` without its synchronized and checked views. None of them needs a declaration of its own. `Optional`, `StringJoiner` and `StringTokenizer` are written in the same way.
+
+[`java/util/stream`](docs/support.md#streams) is done (`fixtures/streams`) with the collectors and spliterators, in one thread and without the `Concurrent` collectors. The streams of `Random`, `Pattern` and `Matcher` are open.
 
 ### 3.6 Dynamic Java and native interoperability
 

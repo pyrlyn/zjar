@@ -104,7 +104,15 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
-| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `asList`, `stream` or `parallelPrefix` |
+| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
+| `ArrayList`, `List.of`, `Arrays.asList`, `Iterable`, `Iterator`, `Collection`, `List`, `AbstractList` | tested | [[support#Collections]]. A list that could hold itself needs an answer in an [[support#Ownership file]] |
+| `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Collections`, `Map`, `Set`, `Map.of`, `Set.of`, `AbstractMap`, `AbstractSet` | tested | [[support#Collections]]. In the order of Java. No synchronized or checked views |
+| `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
+| `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
+| `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
+| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. In one thread. No `Concurrent` collectors |
+| `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]]. No streams |
+| Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed. No streams of them |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
@@ -118,7 +126,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties or environment |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
-| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets, no `BufferedReader.lines` |
+| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
 | Any other JDK method | unsupported | |

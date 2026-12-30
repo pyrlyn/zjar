@@ -137,6 +137,7 @@ const four: []const Constructor = &.{ .nothing, .message, .message_and_cause, .c
 pub const clone_array = "-clone";
 /// Of the methods of the runtime that move references from one array to another.
 pub const clone_symbol = "zjar_clone_array";
+pub const range_symbol = "zjar_copy_range";
 pub const copy_symbol = "zjar_array_copy";
 
 const object_methods = [_]Method{
@@ -280,7 +281,7 @@ fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
     wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
     wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
@@ -485,6 +486,9 @@ const search_methods = [_]Method{
     helper("-size", "(Ljava/lang/String;I)I", .{ .symbol = "zjar_encoded_size" }),
     helper("-encode", "(Ljava/lang/String;[BI)[B", .{ .symbol = "zjar_encode" }),
 
+    .{ .flags = acc.public | acc.static, .name = "join", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, aload_1, .{ .call = .{ .opcode = 0xb8, .class = "java/util/StringJoiner", .name = "join", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;" } }, areturn,
+    } } },
     .{ .flags = acc.public | acc.static | acc.varargs, .name = "join", .descriptor = "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, "Cannot invoke \"java.lang.CharSequence.toString()\" because \"delimiter\"") ++ [_]Op{sequence_text} ++
         need(aload_1, "Cannot read the array length because \"elements\"") ++ [_]Op{
         arraylength, .{ .class = .{ .opcode = 0xbd, .name = string } },                                      aload_1,
@@ -507,8 +511,17 @@ const sequence = "java/lang/CharSequence";
 const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
 const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
 
-/// Without `chars` and `codePoints`, which make streams.
-const sequence_methods = [_]Method{
+/// The streams of a text. They are written in Java, in library/java/lang/TextStreams.java.
+fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime names: []const []const u8) [names.len]Method {
+    var out: [names.len]Method = undefined;
+    for (&out, names) |*to, name| {
+        const result = if (std.mem.eql(u8, name, "lines")) ")Ljava/util/stream/Stream;" else ")Ljava/util/stream/IntStream;";
+        to.* = .{ .name = name, .descriptor = "(" ++ result, .body = .{ .code = &.{ aload_0, staticOf("java/lang/TextStreams", name ++ suffix, "(L" ++ of ++ ";" ++ result), areturn } } };
+    }
+    return out;
+}
+
+const sequence_methods = textStreams(sequence, "Of", &.{ "chars", "codePoints" }) ++ [_]Method{
     .{ .name = "length", .descriptor = "()I", .body = .abstract },
     .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
     .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
@@ -664,7 +677,7 @@ const builder_methods = [_]Method{
         iinc,    slot_1,  by_1,                                                                             iinc,
         slot_4,  by_1,    branch(goto, 0),
     }) } },
-} ++ appendable(builder) ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
+} ++ appendable(builder) ++ textStreams(sequence, "Late", &.{ "chars", "codePoints" }) ++ pairs(&.{ aload_0, field(0xb4, units) }, &.{ aload_0, size }) ++ wrapped("length", "()I", "(Ljava/lang/StringBuilder;)I", &.{aload_0}, .{ .symbol = "zjar_builder_length", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/StringBuilder;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_builder_char_at", .in_ir = true, .fails = .{ .check = "zjar_builder_has_no", .throw = "index" } });
 
 /// `StringBuffer` has the methods of `StringBuilder`. Its locks change nothing
@@ -1445,7 +1458,7 @@ const pair_methods = [_]Method{
     helper("-move", "([CIIII)I", .{ .symbol = "zjar_move_characters" }),
     forPackage(helper("-move", "(Ljava/lang/String;IIII)I", .{ .symbol = "zjar_move_characters" })),
     forPackage(helper("-has-no", "(II)Z", .{ .symbol = "zjar_has_no_index" })),
-    forPackage(helper("-index", "(II)V", .{ .fails = .{ .check = "zjar_has_no_index", .throw = "at" } })),
+    forPackage(helper("-index", "(II)V", .{ .fails = .{ .check = "zjar_is_no_index", .throw = "at" } })),
     forPackage(hiddenMethod("-within", "(III)V", [_]Op{ iload_0, iload_1, iload_2, staticOf(builder, "-is-range", "(III)Z"), branch(ifne, 0) } ++ no_place ++ [_]Op{ target(0), @"return" })),
     forPackage(hiddenMethod("-found", "(I)I", [_]Op{ iload_0, branch(ifge, 0) } ++ no_place ++ [_]Op{ target(0), iload_0, ireturn })),
 
@@ -2416,8 +2429,6 @@ test "the classes that inherit methods of interfaces do so in Java" {
     const checked = [_]struct { []const u8, usize }{
         .{ "java/lang/String$CaseInsensitiveComparator", 7 },
         .{ "java/util/Arrays$NaturalOrder", 7 },
-        .{ "java/util/Collections$ReverseComparator", 6 },
-        .{ "java/util/Collections$ReverseComparator2", 6 },
         .{ "java/util/Comparators$NaturalOrderComparator", 6 },
         .{ "java/util/Comparators$NullComparator", 5 },
         .{ "java/util/Random", 7 },

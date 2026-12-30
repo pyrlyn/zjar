@@ -1,0 +1,160 @@
+package java.util;
+
+import java.io.Serializable;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import java.util.stream.DoubleStream;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
+
+/**
+ * Only the nested classes go into the JAR. Arrays itself is in src/arrays.zig, asList too: what is
+ * here of it is for the classes that call it.
+ */
+public class Arrays {
+    private Arrays() {}
+
+    public static native int[] copyOf(int[] original, int newLength);
+
+    public static native boolean[] copyOf(boolean[] original, int newLength);
+
+    public static native long[] copyOf(long[] original, int newLength);
+
+    public static native double[] copyOf(double[] original, int newLength);
+
+    public static native void sort(int[] a, int fromIndex, int toIndex);
+
+    public static native void sort(long[] a, int fromIndex, int toIndex);
+
+    public static native void sort(double[] a, int fromIndex, int toIndex);
+
+    @SafeVarargs
+    public static native <T> List<T> asList(T... a);
+
+    public static native <T> Stream<T> stream(T[] array);
+
+    public static native IntStream stream(int[] array);
+
+    public static native LongStream stream(long[] array);
+
+    public static native DoubleStream stream(double[] array);
+
+    public static native void fill(int[] a, int val);
+
+    public static native void fill(boolean[] a, boolean val);
+
+    public static native void fill(Object[] a, Object val);
+
+    public static native <T> T[] copyOf(T[] original, int newLength);
+
+    public static native void fill(Object[] a, int fromIndex, int toIndex, Object val);
+
+    public static native <T> void sort(T[] a, Comparator<? super T> c);
+
+    public static native <T> void sort(T[] a, int fromIndex, int toIndex, Comparator<? super T> c);
+
+    /** The list of asList, which writes through to the array. */
+    private static class ArrayList<E> extends AbstractList<E> implements RandomAccess, Serializable {
+        private static final long serialVersionUID = 1L;
+
+        private final transient E[] elements;
+
+        ArrayList(E[] elements) {
+            this.elements = Objects.requireNonNull(elements);
+        }
+
+        @Override
+        public int size() {
+            return elements.length;
+        }
+
+        @Override
+        public E get(int index) {
+            return elements[index];
+        }
+
+        @Override
+        public E set(int index, E element) {
+            E old = elements[index];
+            elements[index] = element;
+            return old;
+        }
+
+        @Override
+        public int indexOf(Object o) {
+            for (int i = 0; i < elements.length; i++) if (o == null ? elements[i] == null : o.equals(elements[i])) return i;
+            return -1;
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return indexOf(o) >= 0;
+        }
+
+        @Override
+        public Object[] toArray() {
+            Object[] copy = new Object[elements.length];
+            System.arraycopy(elements, 0, copy, 0, copy.length);
+            return copy;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T[] toArray(T[] a) {
+            int size = elements.length;
+            T[] array = a.length < size ? copyOf(a, size) : a;
+            System.arraycopy(elements, 0, array, 0, size);
+            if (array.length > size) array[size] = null;
+            return array;
+        }
+
+        @Override
+        public void forEach(Consumer<? super E> action) {
+            Objects.requireNonNull(action);
+            for (E element : elements) action.accept(element);
+        }
+
+        @Override
+        public void replaceAll(UnaryOperator<E> operator) {
+            Objects.requireNonNull(operator);
+            for (int i = 0; i < elements.length; i++) elements[i] = operator.apply(elements[i]);
+        }
+
+        @Override
+        public void sort(Comparator<? super E> c) {
+            Arrays.sort(elements, c);
+        }
+
+        @Override
+        public Iterator<E> iterator() {
+            return new ArrayItr<>(elements);
+        }
+
+        @Override
+        public Spliterator<E> spliterator() {
+            return Spliterators.spliterator(elements, Spliterator.ORDERED);
+        }
+    }
+
+    /** Sees each change of the array, and never throws a ConcurrentModificationException. */
+    private static class ArrayItr<E> implements Iterator<E> {
+        private final E[] elements;
+        private int next;
+
+        ArrayItr(E[] elements) {
+            this.elements = elements;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return next < elements.length;
+        }
+
+        @Override
+        public E next() {
+            if (next >= elements.length) throw new NoSuchElementException();
+            return elements[next++];
+        }
+    }
+}

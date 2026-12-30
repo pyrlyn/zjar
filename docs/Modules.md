@@ -87,10 +87,16 @@ interfaces, `StringBuilder`, `StringBuffer`, `Enum`, `Number` and the wrapper cl
 `src/runtime.c`, `src/characters.c` or `src/fdlibm.c`. `Thrown` names those that the
 machine throws by itself, in an order that `src/runtime.c` shares. It depends on `classfile.zig`.
 
+### library.jar
+
+`src/library.jar` has the classes of `java.base` that are written in Java, compiled from [library/](../library/)
+([[Build#Library JAR]]). `program.zig` reads them like classes of the program and treats them like those of
+`library.zig`: what they do not have is refused, and a stack trace leaves them out.
+
 ### functions.zig
 
 [src/functions.zig](../src/functions.zig) has the entries of `library.zig` for the interfaces that lambdas use: those of
-`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make. It depends on
+`java/util/function`, `Runnable`, `Callable` and `Comparator`, and the comparators that they make, without those of `Collections`, which are in the library JAR. It depends on
 `classfile.zig` and `library.zig`.
 
 ### arrays.zig
@@ -232,6 +238,8 @@ location and an error in the form both commands use.
 | [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+| [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
+| [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
@@ -253,6 +261,8 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/lambdas/` | Lambdas and method references, the interfaces of `java/util/function` and comparators |
+| `fixtures/streams/` | The operations of `java/util/stream`, collectors, spliterators, and sources that the program writes |
+| `fixtures/collections/` | `ArrayList`, classes of the program that extend `AbstractList` and the like, and lists in a tree |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |

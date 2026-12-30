@@ -9,7 +9,11 @@
 //! list that holds itself: two instructions make the lists, and each has an
 //! array of its own although one method makes them all. This is what Milanova,
 //! Rountev and Ryder call object sensitivity ("Parameterized object
-//! sensitivity for points-to analysis for Java", 2005).
+//! sensitivity for points-to analysis for Java", 2005). What a static method of
+//! the library makes counts as made by the instruction that calls it: a list
+//! from `List.of` is not the one from another `List.of`. All that the library makes
+//! for an object is told apart by where the program made that one: the table of
+//! one `HashSet` is not the one of another.
 //!
 //! Each place for a reference is a node: a local variable at the start of a
 //! block, the result of an instruction or a method, a field of an object, the
@@ -95,14 +99,43 @@ pub fn follow(arena: Allocator, in: Input) error{OutOfMemory}!Flow {
 const Node = usize;
 const Error = error{ OutOfMemory, TooLarge };
 
+/// What a method runs for.
+const Context = union(enum) {
+    /// Static code that no object calls.
+    none,
+    object: usize,
+    /// A static method of the library: where it is called.
+    site: usize,
+    /// A method of an object that refers to nothing, like `x -> x`: where it is
+    /// called too. There is one such object for all who use it.
+    shared: struct { object: usize, site: usize },
+};
+
+/// What tells apart the objects that one instruction makes.
+const Parent = struct {
+    /// Of the object that the code runs for.
+    origin: ?Origin = null,
+    /// The site that the code runs for, or that this object stems from.
+    site: ?usize = null,
+};
+
+/// How many sites may lead to one for an object of the library that refers to
+/// nothing. More would take the analysis far longer.
+const max_depth = 2;
+
 const Following = struct {
     arena: Allocator,
     in: Input,
     precise: bool,
     objects: std.ArrayList(Object) = .empty,
-    object_at: std.AutoHashMapUnmanaged(struct { Origin, ?Origin }, usize) = .empty,
+    object_at: std.AutoHashMapUnmanaged(struct { Origin, Parent }, usize) = .empty,
+    /// Where the program calls a static method of the library or makes an
+    /// object, each with what the program runs for there. And where the library
+    /// calls a method that only passes its arguments on.
+    sites: std.AutoArrayHashMapUnmanaged(struct { Origin, Parent }, void) = .empty,
     array_at: std.StringHashMapUnmanaged(usize) = .empty,
-    /// Of each object: the node of its elements.
+    /// Of each object: the site that it stems from, and the node of its elements.
+    stems: std.ArrayList(?usize) = .empty,
     elements: std.ArrayList(Node) = .empty,
     nodes: std.ArrayList(struct {
         objects: std.DynamicBitSetUnmanaged = .{},
@@ -116,7 +149,9 @@ const Following = struct {
     /// The nodes for all objects of a type.
     types: std.StringArrayHashMapUnmanaged(Node) = .empty,
     /// A method that runs for an object, or without one.
-    runs: std.AutoArrayHashMapUnmanaged(struct { usize, ?usize }, Run) = .empty,
+    runs: std.AutoArrayHashMapUnmanaged(struct { usize, Context }, Run) = .empty,
+    /// The methods that only pass their arguments on, or not.
+    passing: std.AutoHashMapUnmanaged(usize, bool) = .empty,
     /// How many of them were gone through.
     done: usize = 0,
     /// The arrays of the instructions that store late.
@@ -149,15 +184,18 @@ const Following = struct {
         of: ?Node,
         args: []const ?Node,
         result: ?Node,
+        /// The code that calls, and the instruction.
+        key: struct { usize, Context },
+        inst: usize,
     };
 
     fn run(f: *Following) Error!void {
         for (f.in.world.list, 0..) |*class, i| if (class.instantiated) {
-            _ = try f.object(.{ .name = class.cf.thisName(), .class = i, .origin = .{ .index = i } }, null);
+            _ = try f.object(.{ .name = class.cf.thisName(), .class = i, .origin = .{ .index = i } }, .{});
         };
         for (f.in.arrays, 0..) |array, i| {
             try f.array_at.put(f.arena, array.name, i);
-            const made = try f.object(.{ .name = array.name, .class = null, .array = true, .origin = .{ .index = i, .array = true } }, null);
+            const made = try f.object(.{ .name = array.name, .class = null, .array = true, .origin = .{ .index = i, .array = true } }, .{});
             if (bytecode.Elem.ofArray(array.name) == .ref) try f.edge(try f.any(bytecode.componentOf(array.name)), f.elements.items[made], null);
         }
         f.statics = try f.arena.alloc(Node, f.in.statics.len);
@@ -166,10 +204,10 @@ const Following = struct {
             if (static.string != null) try f.edge(try f.any(library.string), at.*, null);
         }
         // What the runtime calls: these two, and methods that take nothing.
-        try f.enter(0, null, &.{try f.any("[L" ++ library.string ++ ";")}, null);
-        if (f.in.report) |report| try f.enter(report, null, &.{try f.any(library.throwable)}, null);
+        try f.enter(0, .none, &.{try f.any("[L" ++ library.string ++ ";")}, null);
+        if (f.in.report) |report| try f.enter(report, .none, &.{try f.any(library.throwable)}, null);
         for (f.in.methods, 0..) |*m, i| {
-            if (!m.receiver and m.descriptor[1] == ')') try f.enter(i, null, &.{}, null);
+            if (!m.receiver and m.descriptor[1] == ')') try f.enter(i, .none, &.{}, null);
         }
         while (true) {
             if (f.changed.pop()) |at| {
@@ -227,13 +265,14 @@ const Following = struct {
         try to.fresh.append(f.arena, i);
     }
 
-    /// `parent` made the object for which the code runs that makes this one.
-    fn object(f: *Following, is: Object, parent: ?Origin) Error!usize {
+    /// `parent` is what the code runs for that makes the object.
+    fn object(f: *Following, is: Object, parent: Parent) Error!usize {
         const known = try f.object_at.getOrPut(f.arena, .{ is.origin, parent });
         if (known.found_existing) return known.value_ptr.*;
         const i = f.objects.items.len;
         known.value_ptr.* = i;
         try f.objects.append(f.arena, is);
+        try f.stems.append(f.arena, parent.site);
         try f.elements.append(f.arena, try f.node());
         for (f.types.keys(), f.types.values()) |name, at| {
             if (try f.fits(is, name)) try f.put(at, i);
@@ -317,11 +356,11 @@ const Following = struct {
             .load => |to| if (of_refs) try f.edge(f.elements.items[i], to, null),
             .store => |from| if (of_refs) try f.edge(from, f.elements.items[i], try f.any(bytecode.componentOf(is.name))),
             .call => |call| switch (call.target) {
-                .method => |callee| if (f.has(call.of.?, i)) try f.enter(callee, i, call.args, call.result),
+                .method => |callee| if (f.has(call.of.?, i)) try f.enter(callee, try f.contextFor(call, i, callee), call.args, call.result),
                 .selector => |selector| {
                     const class = if (is.array) null else is.class;
                     for (f.in.called[selector].versions.items) |version| {
-                        if (std.meta.eql(version.class, class)) break try f.enter(version.func.?, i, call.args, call.result);
+                        if (std.meta.eql(version.class, class)) break try f.enter(version.func.?, try f.contextFor(call, i, version.func.?), call.args, call.result);
                     }
                 },
             },
@@ -330,12 +369,15 @@ const Following = struct {
 
     /// Control goes to a method. The first argument is the object for which it
     /// runs, if there is one, and only `context` of all that can be there. A
-    /// static method runs for the object of its caller.
-    fn enter(f: *Following, callee: usize, context: ?usize, args: []const ?Node, to: ?Node) Error!void {
+    /// static method runs for what its caller runs for.
+    fn enter(f: *Following, callee: usize, context: Context, args: []const ?Node, to: ?Node) Error!void {
         const m = &f.in.methods[callee];
         if (m.insts.len == 0) {
             if (m.native) |native| if (native.symbol) |symbol| {
-                if (std.mem.eql(u8, symbol, library.clone_symbol)) return f.edge(args[0].?, to.?, null);
+                // The copy of an array counts as the array itself.
+                for ([_][]const u8{ library.clone_symbol, library.range_symbol }) |copies| {
+                    if (std.mem.eql(u8, symbol, copies)) return f.edge(args[0].?, to.?, null);
+                }
                 if (std.mem.eql(u8, symbol, library.copy_symbol)) {
                     const between = try f.node();
                     try f.use(args[0].?, .{ .load = between });
@@ -345,7 +387,7 @@ const Following = struct {
             if (to) |at| try f.edge(try f.anyOf(bytecode.resultDescriptor(m.descriptor)), at, null);
             return;
         }
-        const known = try f.runs.getOrPut(f.arena, .{ callee, if (f.precise) context else null });
+        const known = try f.runs.getOrPut(f.arena, .{ callee, if (f.precise) context else .none });
         if (!known.found_existing) {
             const params = try f.arena.alloc(?Node, args.len);
             for (params, args) |*param, arg| param.* = if (arg != null) try f.node() else null;
@@ -355,14 +397,18 @@ const Following = struct {
         const there = known.value_ptr.*;
         for (args, there.params, 0..) |arg, param, slot| {
             if (slot == 0 and m.receiver) {
-                try f.put(param.?, context.?);
+                try f.put(param.?, switch (context) {
+                    .object => |i| i,
+                    .shared => |shared| shared.object,
+                    .none, .site => unreachable,
+                });
             } else if (arg) |from| try f.edge(from, param.?, null);
         }
         if (to) |at| try f.edge(there.result.?, at, null);
     }
 
     /// Adds what the instructions of a method do.
-    fn method(f: *Following, key: struct { usize, ?usize }, there: Run) Error!void {
+    fn method(f: *Following, key: struct { usize, Context }, there: Run) Error!void {
         const index = key[0];
         const m = &f.in.methods[index];
         const depth = m.insts[0].locals.len;
@@ -431,8 +477,7 @@ const Following = struct {
     }
 
     /// Adds what an instruction does with references. Returns what it pushes.
-    fn instruction(f: *Following, key: struct { usize, ?usize }, i: usize, used: []const ?Node) Error!?Node {
-        const context = key[1];
+    fn instruction(f: *Following, key: struct { usize, Context }, i: usize, used: []const ?Node) Error!?Node {
         const op = f.in.methods[key[0]].insts[i].op;
         if (f.in.changing.stores.contains(.{ .method = key[0], .inst = i })) try f.late.append(f.arena, used[if (op == .call) 2 else 0].?);
         switch (op) {
@@ -476,14 +521,14 @@ const Following = struct {
                 const to = if (!string and bytecode.resultOf(call.descriptor) == .ref) try f.node() else null;
                 // A static method makes the string.
                 if (string or !call.receiver()) {
-                    try f.enter(call.target.method, context, used[@intFromBool(string)..], to);
+                    try f.enter(call.target.method, try f.contextOf(key, i, call), used[@intFromBool(string)..], to);
                     return to;
                 }
                 const made = try f.arena.create(Call);
                 made.* = .{ .target = call.target, .of = switch (call.target) {
                     .method => |callee| try f.any(f.in.methods[callee].class_name),
                     .selector => null,
-                }, .args = used, .result = to };
+                }, .args = used, .result = to, .key = key, .inst = i };
                 try f.use(used[0].?, .{ .call = made });
                 return to;
             },
@@ -492,22 +537,120 @@ const Following = struct {
         return null;
     }
 
+    /// What a static method runs for that the instruction calls. Only those are
+    /// told apart by their calls that can return an object with others. Of those
+    /// that the library calls, only the ones that make none.
+    fn contextOf(f: *Following, key: struct { usize, Context }, i: usize, call: bytecode.Call) Error!Context {
+        const world = f.in.world;
+        if (!f.precise or !f.inLibrary(call.target.method)) return key[1];
+        const inner = f.inLibrary(key[0]);
+        if (inner and !try f.passes(call.target.method)) return key[1];
+        const returned = bytecode.resultDescriptor(call.descriptor);
+        switch (returned[0]) {
+            '[' => if (bytecode.leafClass(returned) == null) return key[1],
+            'L' => {
+                const class = world.find(returned[1 .. returned.len - 1]) orelse return key[1];
+                const cf = &world.list[class].cf;
+                // An object of these types can be any.
+                const open = cf.super_class == 0 or cf.access_flags & @import("classfile.zig").acc.interface != 0;
+                if (!open and !try f.refers(class)) return key[1];
+            },
+            else => return key[1],
+        }
+        if (!inner) return .{ .site = try f.siteOf(key, i) };
+        return .{ .site = try f.innerSiteOf(key, i) };
+    }
+
+    /// What a method of an object runs for.
+    fn contextFor(f: *Following, call: *const Call, i: usize, callee: usize) Error!Context {
+        const is = f.objects.items[i];
+        const own: Context = .{ .object = i };
+        if (!f.precise or is.array or call.result == null or try f.refers(is.class.?)) return own;
+        // What a method of the library makes stems from the site, and can come to
+        // another one from there.
+        if (!try f.passes(callee) and (!f.inLibrary(callee) or f.depthOf(f.parentOf(call.key[1]).site) >= max_depth)) return own;
+        const site = if (f.inLibrary(call.key[0])) try f.innerSiteOf(call.key, call.inst) else try f.siteOf(call.key, call.inst);
+        return .{ .shared = .{ .object = i, .site = site } };
+    }
+
+    /// How many sites led to this one.
+    fn depthOf(f: *const Following, site: ?usize) usize {
+        var at = site;
+        var depth: usize = 0;
+        while (at) |i| : (depth += 1) at = f.sites.keys()[i][1].site;
+        return depth;
+    }
+
+    /// Where the library does something.
+    fn innerSiteOf(f: *Following, key: struct { usize, Context }, i: usize) Error!usize {
+        return (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, f.parentOf(key[1]) })).index;
+    }
+
+    /// Where the program does something. A site does not count for the next one,
+    /// or there would be no end of them.
+    fn siteOf(f: *Following, key: struct { usize, Context }, i: usize) Error!usize {
+        return (try f.sites.getOrPut(f.arena, .{ .{ .index = key[0], .inst = i }, .{ .origin = f.parentOf(key[1]).origin } })).index;
+    }
+
+    /// Whether a method makes nothing that is told apart, like
+    /// `Objects.requireNonNull`: it calls none but the constructors of exceptions
+    /// and others of its kind.
+    fn passes(f: *Following, of: usize) Error!bool {
+        const known = try f.passing.getOrPut(f.arena, of);
+        // A method that calls itself is none, and there is an answer meanwhile.
+        if (!known.found_existing) {
+            known.value_ptr.* = false;
+            const answer = try f.onlyPasses(of);
+            f.passing.getPtr(of).?.* = answer;
+            return answer;
+        }
+        return known.value_ptr.*;
+    }
+
+    fn onlyPasses(f: *Following, of: usize) Error!bool {
+        for (f.in.methods[of].insts) |*in| switch (in.op) {
+            .new_array => return false,
+            .new_object => |new| if (try f.leads(.{ .name = new.class_name, .class = f.in.world.find(new.class_name).? })) return false,
+            .call => |call| if (call.how != .constructor) switch (call.target) {
+                .method => |callee| if (!try f.passes(callee)) return false,
+                .selector => return false,
+            },
+            else => {},
+        };
+        return true;
+    }
+
+    fn inLibrary(f: *const Following, of: usize) bool {
+        return program.comesWithZjar(f.in.world, f.in.owners[of]);
+    }
+
+    fn parentOf(f: *const Following, context: Context) Parent {
+        return switch (context) {
+            .none => .{},
+            .object => |i| .{ .origin = f.objects.items[i].origin, .site = f.stems.items[i] },
+            .site => |i| .{ .site = i },
+            .shared => |shared| .{ .origin = f.objects.items[shared.object].origin, .site = shared.site },
+        };
+    }
+
     fn classOf(f: *Following, field: FieldAt) !Node {
         return f.any(f.in.world.list[field.class_index].cf.thisName());
     }
 
     /// A node for the object that an instruction makes. `is.origin` is for all
     /// objects of the class.
-    fn one(f: *Following, is: Object, key: struct { usize, ?usize }, i: usize) Error!Node {
+    fn one(f: *Following, is: Object, key: struct { usize, Context }, i: usize) Error!Node {
         var made = is;
-        var parent: ?Origin = null;
+        var parent: Parent = .{};
         if (f.precise and try f.leads(is)) {
             made.origin = .{ .index = key[0], .inst = i, .inner = is.origin.inner };
-            if (key[1]) |context| parent = f.objects.items[context].origin;
+            parent = f.parentOf(key[1]);
+            // What the library makes for this object stems from here.
+            if (!f.inLibrary(key[0])) parent.site = try f.siteOf(key, i);
         } else if (is.array) {
             // The class that makes them tells them apart.
             made.origin.inner = 0;
-            parent = .{ .index = is.class.? };
+            parent = .{ .origin = .{ .index = is.class.? } };
         }
         const at = try f.node();
         try f.put(at, try f.object(made, parent));
@@ -519,7 +662,12 @@ const Following = struct {
     fn leads(f: *Following, is: Object) !bool {
         if (is.array) return bytecode.leafClass(is.name) != null;
         if (try f.fits(is, library.throwable)) return false;
-        var supers = (try f.in.world.supersOf(is.class.?)).set.iterator(.{});
+        return f.refers(is.class.?);
+    }
+
+    /// Whether the class has a field for a reference.
+    fn refers(f: *Following, class: usize) !bool {
+        var supers = (try f.in.world.supersOf(class)).set.iterator(.{});
         while (supers.next()) |super| for (f.in.world.list[super].cf.fields) |*field| {
             if (field.access_flags & @import("classfile.zig").acc.static != 0) continue;
             if (bytecode.Elem.ofDescriptor(field.descriptor) == .ref) return true;
@@ -622,7 +770,7 @@ const TestCase = struct {
 
     /// What the objects that code makes hold, each named by its class, the
     /// method and the instruction. `B` and `C` extend `A`, which has a field `f`,
-    /// and `X` is an exception with one. The first method is `main`.
+    /// and `X` is an exception with one. `D` has none. The first method is `main`.
     fn expect(wanted: []const u8, codes: []const Code) !void {
         return expectWith(wanted, codes, 1 << 21, &.{});
     }
@@ -633,11 +781,11 @@ const TestCase = struct {
         const a = arena.allocator();
         var changing: construction.Changing = .{};
         for (late) |store| try changing.stores.put(a, store, {});
-        const names = [_][2][]const u8{ .{ library.object, "" }, .{ "A", library.object }, .{ "B", "A" }, .{ "C", "A" }, .{ library.string, library.object }, .{ library.throwable, library.object }, .{ "X", library.throwable }, .{ library.class, library.object } };
+        const names = [_][2][]const u8{ .{ library.object, "" }, .{ "A", library.object }, .{ "B", "A" }, .{ "C", "A" }, .{ library.string, library.object }, .{ library.throwable, library.object }, .{ "X", library.throwable }, .{ library.class, library.object }, .{ "D", library.object } };
         var world: program.Classes = .{ .arena = a, .list = try a.alloc(@typeInfo(@FieldType(program.Classes, "list")).pointer.child, names.len) };
         for (world.list, names, 0..) |*class, name, i| {
             const fields = try a.dupe(classfile.Field, &.{.{ .access_flags = 0, .name = "f", .descriptor = "LA;", .attributes = &.{} }});
-            class.* = .{ .entry_name = "", .instantiated = true, .cf = .{
+            class.* = .{ .entry_name = "", .instantiated = true, .library = std.mem.startsWith(u8, name[0], "java/"), .cf = .{
                 .minor = 0,
                 .major = 61,
                 .constants = try a.dupe(classfile.Constant, &.{ .unused, .{ .utf8 = name[0] }, .{ .class = 1 }, .{ .utf8 = name[1] }, .{ .class = 3 } }),
@@ -769,6 +917,64 @@ test "objects get through calls" {
     try expect("A0.0 B B0.1", &.{ .{ .ops = &.{ T.new("A"), T.new("B"), T.pop, T.call(.static, 1, "()LB;"), T.put, .ret } }, native });
 }
 
+test "objects of the library are told apart by the calls" {
+    const T = TestCase;
+    const expect = TestCase.expect;
+    // `make` gives an object with its argument, through another static method.
+    // What a method of such an object makes is another one for each call too.
+    const make: T.Code = .{ .class = 7, .descriptor = "(LA;)LA;", .ops = &.{ T.load(0), T.call(.static, 2, "(LA;)LA;"), .{ .ret_value = .ref } } };
+    const inner: T.Code = .{ .class = 7, .descriptor = "(LA;)LA;", .ops = &.{ T.new("A"), T.dup, T.load(0), T.put, .{ .ret_value = .ref } } };
+    const wrap: T.Code = .{ .descriptor = "()LA;", .receiver = true, .ops = &.{ T.new("A"), T.dup, T.load(0), T.put, .{ .ret_value = .ref } } };
+    const twice = [_]T.Op{ T.new("B"), T.call(.static, 1, make.descriptor), T.call(.special, 3, "()LA;"), T.call(.static, 1, make.descriptor), T.pop, .ret };
+    try expect("A2.0 B0.0, A2.0 A3.0, A3.0 A2.0", &.{ .{ .ops = &twice }, make, inner, wrap });
+    // The same in a method of the program: its calls are not told apart.
+    var own = make;
+    own.class = 1;
+    var own_inner = inner;
+    own_inner.class = 1;
+    try expect("A2.0 B0.0 A3.0, A3.0 A2.0", &.{ .{ .ops = &twice }, own, own_inner, wrap });
+    // Nor are those of a method whose result refers to nothing.
+    var text = inner;
+    text.descriptor = "(LA;)Ljava/lang/String;";
+    // An object that the library makes for one that the library made.
+    const outer: T.Code = .{ .class = 0, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.new("A"), T.load(1), T.call(.special, 2, "(LA;)V"), .ret } };
+    const held: T.Code = .{ .class = 0, .descriptor = "(LA;)V", .receiver = true, .ops = &.{ T.new("A"), T.load(1), T.put, .ret } };
+    const both = [_]T.Op{ T.new("A"), T.new("B"), T.call(.special, 1, outer.descriptor), T.new("A"), T.new("C"), T.call(.special, 1, outer.descriptor), .ret };
+    try expect("A2.0 C0.4, A2.0 B0.1", &.{ .{ .ops = &both }, outer, held });
+    // Two calls in the library, for one object, of a method that only passes on.
+    const pass: T.Code = .{ .class = 0, .descriptor = "(LA;)LA;", .ops = &.{ T.load(0), .{ .ret_value = .ref } } };
+    const twice_passed: T.Code = .{ .class = 0, .descriptor = "(LA;LA;)V", .receiver = true, .ops = &.{ T.load(0), T.load(1), T.call(.static, 2, pass.descriptor), T.put, T.load(2), T.call(.static, 2, pass.descriptor), T.pop, .ret } };
+    const passed = [_]T.Op{ T.new("A"), T.new("B"), T.new("C"), T.call(.special, 1, twice_passed.descriptor), .ret };
+    try expect("A0.0 B0.1", &.{ .{ .ops = &passed }, twice_passed, pass });
+    const texts = [_]T.Op{ T.new("B"), T.call(.static, 1, text.descriptor), T.pop, T.new("C"), T.call(.static, 1, text.descriptor), T.pop, .ret };
+    try expect("A1.0 B0.0 C0.3", &.{ .{ .ops = &texts }, text });
+}
+
+test "an object that refers to nothing is told apart by the calls" {
+    const T = TestCase;
+    // Like `x -> x`, through a method that has the code.
+    const same: T.Code = .{ .class = 0, .descriptor = "(LA;)LA;", .receiver = true, .ops = &.{ T.load(1), T.call(.static, 2, "(LA;)LA;"), .{ .ret_value = .ref } } };
+    const body: T.Code = .{ .class = 0, .descriptor = "(LA;)LA;", .ops = &.{ T.load(0), .{ .ret_value = .ref } } };
+    const uses = [_]T.Op{
+        T.new(library.object), T.set(0),   T.new("A"),                           T.load(0), T.new("B"), T.call(.special, 1, same.descriptor), T.put,
+        T.load(0),             T.new("C"), T.call(.special, 1, same.descriptor), T.pop,     .ret,
+    };
+    try T.expect("A0.2 B0.4", &.{ .{ .ops = &uses }, same, body });
+    // One that makes something: in the library each call makes another one, and
+    // in the program not.
+    const make: T.Code = .{ .class = 0, .descriptor = "(LA;)LA;", .receiver = true, .ops = &.{ T.new("A"), T.dup, T.load(1), T.put, .{ .ret_value = .ref } } };
+    const makes = [_]T.Op{
+        T.new(library.object), T.set(0),   T.load(0),                            T.new("B"), T.call(.special, 1, make.descriptor), T.pop,
+        T.load(0),             T.new("C"), T.call(.special, 1, make.descriptor), T.pop,      .ret,
+    };
+    try T.expect("A1.0 B0.3, A1.0 C0.7", &.{ .{ .ops = &makes }, make });
+    var own = makes;
+    own[0] = T.new("D");
+    var of_program = make;
+    of_program.class = 8;
+    try T.expect("A1.0 B0.3 C0.7", &.{ .{ .ops = &own }, of_program });
+}
+
 test "objects get into arrays" {
     const T = TestCase;
     const expect = TestCase.expect;
@@ -790,8 +996,10 @@ test "objects get into arrays" {
     const copy: T.Code = .{ .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .native = .{ .symbol = library.copy_symbol } };
     const copied = [_]T.Op{ zero, array, T.set(0), zero, array, T.set(1), T.load(0), zero, T.new("B"), T.into, T.load(0), zero, T.load(1), zero, zero, T.call(.static, 1, copy.descriptor), .ret };
     try expect("array0.1 B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy });
-    const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = library.clone_symbol } };
-    try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
+    for ([_][]const u8{ library.clone_symbol, library.range_symbol }) |symbol| {
+        const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = symbol } };
+        try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
+    }
     // Only the arrays that the late instructions store in.
     try T.expectWith("array0.1 late B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 9 }});
     try T.expectWith("array0.1 B0.8, array0.4 late B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 15 }});

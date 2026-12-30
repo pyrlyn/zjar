@@ -844,6 +844,45 @@ fn isPlatform(name: []const u8) bool {
     return modules.isPlatformPackage(modules.packageOf(name));
 }
 
+/// Adds the classes of the library that are written in Java. `scripts/library.sh`
+/// makes the JAR from the sources in `library`.
+fn addJava(gpa: Allocator, arena: Allocator, classes: *std.ArrayList(Loaded)) !void {
+    var archive = try zip.open(gpa, @embedFile("library.jar"), .{}, null);
+    defer archive.deinit(gpa);
+    for (archive.entries) |*e| {
+        var diag: classfile.Diagnostic = .{};
+        try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try classfile.parse(arena, try archive.read(arena, e), &diag) });
+    }
+}
+
+/// All classes of the library, with those that `dynamic.zig` makes for them.
+/// Nothing changes them, so they are read once, however many programs a test loads.
+fn libraryClasses(gpa: Allocator) ![]const Loaded {
+    const once = struct {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        var classes: []const Loaded = &.{};
+    };
+    if (once.classes.len != 0) return once.classes;
+    const arena = once.arena.allocator();
+    var classes: std.ArrayList(Loaded) = .empty;
+    for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
+    try addJava(gpa, arena, &classes);
+    try addDynamic(arena, &classes);
+    once.classes = classes.items;
+    return once.classes;
+}
+
+/// Adds the classes that `dynamic.zig` makes for those in the list.
+fn addDynamic(arena: Allocator, classes: *std.ArrayList(Loaded)) !void {
+    for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
+        var class = classes.items[i];
+        class.cf = cf;
+        // Its name does not say that it is in another class.
+        class.library = false;
+        try classes.append(arena, class);
+    };
+}
+
 /// A sealed package may have classes in one file only.
 fn checkSealed(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: []const Loaded, diag: *Diag) !void {
     for (path.elements) |*e| {
@@ -910,14 +949,8 @@ fn loadInner(
     try addReferenced(gpa, arena, path, &classes, main_path, diag);
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
-    for (try library.classes(arena)) |cf| try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = cf });
-    for (0..classes.items.len) |i| for (try dynamic.classes(arena, &classes.items[i].cf)) |cf| {
-        var class = classes.items[i];
-        class.cf = cf;
-        // Its name does not say that it is in another class.
-        class.library = false;
-        try classes.append(arena, class);
-    };
+    try addDynamic(arena, &classes);
+    try classes.appendSlice(arena, try libraryClasses(gpa));
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
     for (loaded, 0..) |*c, i| {
@@ -1877,7 +1910,8 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     return found;
 }
 
-fn comesWithZjar(world: *const Classes, index: usize) bool {
+/// Whether the class is of the library, or a lambda in one that is.
+pub fn comesWithZjar(world: *const Classes, index: usize) bool {
     const class = &world.list[index];
     return class.library or if (class.cf.host) |host| world.list[world.find(host).?].library else false;
 }
@@ -2148,6 +2182,23 @@ test "a failure in main names the method and the bytecode offset" {
     try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
+}
+
+test "the library has each class once" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var java: std.ArrayList(Loaded) = .empty;
+    try addJava(t.allocator, a, &java);
+    try t.expect(java.items.len > 0);
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    for (try library.classes(a)) |cf| try names.putNoClobber(a, cf.thisName(), {});
+    for (java.items) |class| {
+        const name = class.cf.thisName();
+        try t.expect(class.library);
+        try t.expect(isPlatform(name));
+        try t.expect(!(try names.getOrPut(a, name)).found_existing);
+    }
 }
 
 test "only the library calls the helpers in the library" {
