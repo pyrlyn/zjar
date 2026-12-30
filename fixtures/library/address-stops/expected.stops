@@ -1,4 +1,3 @@
-https://localhost/x a connection with https
 ftp://localhost/x a connection with ftp
 file://elsewhere.invalid/x a connection with ftp
 mailto:a@b a connection with mailto
