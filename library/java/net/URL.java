@@ -257,6 +257,11 @@ public final class URL implements Serializable {
         return handler.openConnection(this);
     }
 
+    public URLConnection openConnection(Proxy proxy) throws IOException {
+        if (proxy == null) throw new IllegalArgumentException("proxy can not be null");
+        return handler.openConnection(this, proxy);
+    }
+
     public final InputStream openStream() throws IOException {
         return openConnection().getInputStream();
     }
