@@ -47,7 +47,7 @@ The entry point is the `main` that `java -jar` runs: the public `main(String[])`
 
 Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
 
-Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale, and recursion that overflows the stack does not raise `StackOverflowError`. The native program crashes. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
+Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ### Class-file versions
 
@@ -414,7 +414,7 @@ Exception in thread "main" java.lang.NullPointerException: Cannot load from int 
 
 The array can be an element of another one, `"rows[1]"`. The name of a local variable is there when the class was compiled with `-g`, as in Java. zjar writes these messages when it compiles, so a method that needs more than 4 MiB of them, or one with array accesses nested 1000 deep, is refused (`MethodTooLarge`).
 
-An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can change one late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
+An array is freed when the last reference to it goes away, and the arrays in it that nothing else refers to go with it. Each local, stack slot, static field and element that holds a reference counts, and there is no garbage collector. An array of a primitive type can be in no cycle. An array of objects can, as an object can with its fields, and is checked [with them](#objects). An `Object[]` could hold itself, so a program that can put one in itself late is refused. The program cannot see when an array is freed. A program built with `--opt none` also checks the counts: when `main` returns it prints a line for each array that no static field leads to and that was not freed, `zjar: leaked [I, count 1`. Such a line is a defect in zjar. The tests compare stderr with the JVM's, so it fails them.
 
 Memory is a difference from the JVM. Java stops with `OutOfMemoryError` at the limit of its heap, and HotSpot never makes an array of more than `Integer.MAX_VALUE - 2` elements. The native program has neither limit. It prints `java.lang.OutOfMemoryError: Java heap space` and exits with status 1 when the system refuses the memory.
 
@@ -439,13 +439,23 @@ These are refused:
 
 An object has a header of 16 bytes, its type and its count. The fields of the superclass follow, then those of the class in the order of the class file, each aligned to its size.
 
-Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the classes that can form one when it compiles, from the types of their fields: a field can hold each class that the program makes and that is a subclass of its type. An array holds what its elements can. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
+Objects are counted and freed [like arrays](#arrays), and what an object holds goes with it. A cycle of objects would never be freed. zjar finds the objects that can form one when it compiles, from what the code [writes to their fields](#what-a-field-can-hold) and to the elements of arrays. If such a chain of fields and elements returns to its start, the program is refused, as the [adopted policy](arc-weak-policy.md) says:
 
 ```text
 unsupported input: PossibleCycle through com/example/Main$Node.next:Lcom/example/Main$Node;
 ```
 
-This concerns lists and trees whose links change later, whether or not they ever form a cycle, and many uses of an `Object[]` or an instance field of type `Object` that change later. The [ownership file](#ownership-file) answers it.
+This concerns lists and trees whose links change later, whether or not they ever form a cycle. The [ownership file](#ownership-file) answers it.
+
+##### What a field can hold
+
+A field of type `Object` can hold any object, but mostly the program puts only a few in it. zjar follows each object from the instruction that makes it through variables, arguments, results, fields and arrays, over the whole program. A field counts as holding only the objects that can get there. So these need no ownership file:
+
+- a list of strings that keeps them in an `Object[]`
+- a list of lists of numbers, if one `new` makes the outer list and another one the inner ones
+- two nodes from two `new` instructions, of which the first refers to the second
+
+The objects of one `new` instruction are not told apart, unless its method was called for different objects: the array of each list is another one. That is why the nodes of a list, made in a loop, can refer to each other. The order in which the program does things does not count either, nor do conditions, except that a cast lets only fitting objects pass. A copy that `clone` makes of an array counts as the array itself. Exceptions of one class are one object. In a program with very many objects and methods, all objects of a class count as one.
 
 ##### Fields that are set once
 
@@ -457,7 +467,7 @@ A chain does not count when every field and element in it is only set before any
 
 The objects are those that a method makes itself, and in a constructor also `this`. zjar follows them through the stack, the local variables and all paths of the method. `final` does not matter: zjar looks at all reachable code that writes the field.
 
-Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store counts for all arrays that can hold a value of that type, and one with `System.arraycopy` for all arrays, unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
+Others know an object when it is stored in a field, a static field or an array, passed as an argument, or thrown. Calling a method on it, or its constructor, does so if the method does, or any method that overrides it. After that, each field that is written counts as one that changes. So does a field whose value may be the object itself, a field of an object that may be another one on some path, and one that a method writes in `this`, even if only a constructor calls it. The same goes for the elements of an array. Writing the constant `null` never counts, so `node.next = null` and `items[--size] = null` need no answer. A late store, or one with `System.arraycopy`, counts for all arrays that can [get there](#what-a-field-can-hold), unless it is within one array that only the method knows. Sorting an array only moves what it has. In a method with a very large number of instructions and local variables, every write counts as late.
 
 #### Ownership file
 
@@ -873,7 +883,7 @@ The tests are the library fixtures `format` for each conversion and each kind of
 
 A program can throw and catch its own subclasses and these classes of `java.base`:
 
-- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`
+- `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
@@ -899,10 +909,18 @@ If a class that the program uses overrides one of the methods that the report ca
 These are refused:
 
 - Every other method and constructor of the exception classes (`UnsupportedInvoke`).
-- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`, `StackOverflowError` and their superclass `VirtualMachineError`: when no memory is left the native program prints the `OutOfMemoryError` and ends, and a stack overflow crashes it. A handler for `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`: when no memory is left the native program prints it and ends. A handler for `VirtualMachineError`, `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
 
 There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
+
+### Stack overflow
+
+Recursion that never ends throws a `StackOverflowError` that a program can catch, as in Java (JVMS 2.5.2). Each method that can call itself, directly or through others, compares the stack pointer with a limit before its first instruction. The stack has 16 MB, whatever `ulimit -s` says, and the last one is for the methods that do not compare and for the functions of the runtime. How deep a program gets depends on the size of its frames, so it differs from the JVM, as it does between two JVMs. The trace starts at the call that did not fit, as in Java code that HotSpot has compiled. In interpreted code HotSpot puts the method that was called first.
+
+On Apple silicon at `--opt speed`, `fib(43)`, which does nothing but call itself, took 4 to 14 % longer with the comparison, and adding up a tree of two million objects took as long as before.
+
+The tests are the fixtures [stack-overflow](../fixtures/exceptions/stack-overflow/src/com/example/Main.java) and its namesake among the [failing programs](../fixtures/throws/).
 
 ### Stack traces
 

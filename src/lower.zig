@@ -336,7 +336,7 @@ fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Contex
     if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods };
     const methods = try arena.alloc(bool, loaded.methods.len);
     const inits = try arena.alloc(bool, loaded.inits.len);
-    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.constants;
+    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.constants or m.recursive;
     @memset(inits, false);
     const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits };
     var changed = true;
@@ -507,6 +507,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         for (stack_phi[bi]) |phi| try stack.append(arena, phi);
 
         ways.enter(bi, &effects[bi]);
+        // No handler of the method covers this.
+        if (bi == 0 and method.recursive) {
+            try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.check_stack, .result = null, .types = &.{}, .args = &.{} } });
+            try ways.exit(&.{});
+        }
         var stopped = false;
         var line: i32 = -1;
         var numbers: std.ArrayList(i32) = .empty;

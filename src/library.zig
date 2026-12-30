@@ -112,7 +112,12 @@ pub const Native = struct {
     /// whether to throw what `zjar_throw_<throw>` makes. llvm_emit.zig defines
     /// the one and declares the other.
     fails: ?struct { check: []const u8, throw: []const u8 } = null,
+    /// The trace of what it throws starts at the caller of the method.
+    outside: bool = false,
 };
+
+/// Comes first in each method that can call itself, directly or not.
+pub const check_stack: Native = .{ .fails = .{ .check = "zjar_is_deep", .throw = "too_deep" }, .outside = true };
 
 /// `monitorenter` and `monitorexit`, for an object that is not null.
 pub const lock: Native = .{ .symbol = "zjar_lock", .in_ir = true };
@@ -128,6 +133,9 @@ const four: []const Constructor = &.{ .nothing, .message, .message_and_cause, .c
 
 /// Copies an array that is not null.
 pub const clone_array = "-clone";
+/// Of the methods of the runtime that move references from one array to another.
+pub const clone_symbol = "zjar_clone_array";
+pub const copy_symbol = "zjar_array_copy";
 
 const object_methods = [_]Method{
     .{ .name = "equals", .descriptor = "(Ljava/lang/Object;)Z", .body = .{ .code = &.{ aload_0, aload_1, static("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z"), ireturn } } },
@@ -139,7 +147,7 @@ const object_methods = [_]Method{
     } } },
     helper("-same", "(Ljava/lang/Object;Ljava/lang/Object;)Z", .{ .symbol = "zjar_same" }),
     helper("-hash", "(Ljava/lang/Object;)I", .{ .symbol = "zjar_identity_hash" }),
-    helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = "zjar_clone_array" }),
+    helper(clone_array, "(Ljava/lang/Object;)Ljava/lang/Object;", .{ .symbol = clone_symbol }),
     helper("-text", "(Ljava/lang/Object;I)Ljava/lang/String;", .{ .symbol = "zjar_object_text" }),
     .{ .flags = acc.public | acc.final, .name = "getClass", .descriptor = "()Ljava/lang/Class;", .body = .{ .code = &.{ aload_0, static(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;"), areturn } }, .direct = class_of_object },
     helper(class_of, "(Ljava/lang/Object;)Ljava/lang/Class;", class_of_object),
@@ -750,10 +758,10 @@ const system_methods = [_]Method{
     .{ .flags = acc.public | acc.static, .name = "setOut", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_out), @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "setErr", .descriptor = "(Ljava/io/PrintStream;)V", .body = .{ .code = &.{ aload_0, field(0xb3, system_err), @"return" } } },
     .{ .flags = acc.public | acc.static, .name = "setIn", .descriptor = "(Ljava/io/InputStream;)V", .body = .{ .code = &.{ aload_0, streams.put_in, @"return" } } },
-    .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
+    .{ .flags = acc.public | acc.static, .name = "arraycopy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = copy_symbol, .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
     // For the library, of bytes and characters: construction.zig sees that
     // these copy no references.
-    .{ .flags = acc.static, .name = "-copy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = "zjar_array_copy", .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
+    .{ .flags = acc.static, .name = "-copy", .descriptor = "(Ljava/lang/Object;ILjava/lang/Object;II)V", .body = .{ .native = .{ .symbol = copy_symbol, .fails = .{ .check = "zjar_cannot_copy", .throw = "copy" } } } },
     .{ .flags = acc.public | acc.static, .name = "exit", .descriptor = "(I)V", .body = .{ .native = .{ .symbol = "zjar_exit" } } },
     .{ .flags = acc.public | acc.static, .name = "nanoTime", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_nano_time" } } },
     .{ .flags = acc.public | acc.static, .name = "currentTimeMillis", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_time" } } },
@@ -1876,6 +1884,8 @@ const entries = [_]Entry{
     .{ .name = "java/util/NoSuchElementException", .super = "java/lang/RuntimeException", .constructors = four },
     .{ .name = "java/lang/Error", .super = "java/lang/Throwable", .constructors = five },
     .{ .name = "java/lang/AssertionError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message_and_cause }, .methods = &assertion_methods },
+    .{ .name = "java/lang/VirtualMachineError", .super = "java/lang/Error", .constructors = four, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = "java/lang/StackOverflowError", .super = "java/lang/VirtualMachineError", .constructors = two },
     .{ .name = "java/lang/LinkageError", .super = "java/lang/Error", .constructors = &.{ .nothing, .message, .message_and_cause } },
     .{ .name = "java/lang/IncompatibleClassChangeError", .super = "java/lang/LinkageError", .constructors = two },
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
@@ -1964,6 +1974,7 @@ pub const Thrown = enum {
     class_cast,
     negative_size,
     monitor_state,
+    stack_overflow,
     /// The last two only if the program can catch what an initializer throws.
     initializer,
     no_class,
@@ -1978,6 +1989,7 @@ pub const Thrown = enum {
             .class_cast => "java/lang/ClassCastException",
             .negative_size => "java/lang/NegativeArraySizeException",
             .monitor_state => "java/lang/IllegalMonitorStateException",
+            .stack_overflow => "java/lang/StackOverflowError",
             .initializer => "java/lang/ExceptionInInitializerError",
             .no_class => "java/lang/NoClassDefFoundError",
         };

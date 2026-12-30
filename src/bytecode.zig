@@ -521,9 +521,6 @@ pub const Access = struct {
     elem: Elem,
     /// Whether a store asks the array if it can hold the object.
     check: bool = false,
-    /// The type of the elements of the array in which a reference is stored, as
-    /// the verifier knows it.
-    holds: []const u8 = library.object,
     /// The message of that exception. Filled when the method is verified.
     message: []const u8 = "",
 };
@@ -1296,7 +1293,6 @@ fn exec(
             return .{ .array_store = .{
                 .elem = .ref,
                 .check = have != .null and (!exact or try fits(world, have, want) != .yes),
-                .holds = if (want == .object) want.object else library.object,
             } };
         },
         0xbe => {

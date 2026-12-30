@@ -336,7 +336,7 @@ const sorting = sorts("sort", objects, &.{aconst_null}) ++ sorts("parallelSort",
         i(1),      isub,     static("-move", "(" ++ objects ++ "I" ++ objects ++ "II)V"), a(0),
         i(1),      a(4),     aastore,                                                     @"return",
     })),
-    helper("-move", "(" ++ objects ++ "I" ++ objects ++ "II)V", .{ .symbol = "zjar_array_copy" }),
+    helper("-move", "(" ++ objects ++ "I" ++ objects ++ "II)V", .{ .symbol = library.copy_symbol }),
 
     code("binarySearch", "(" ++ objects ++ O ++ ")I", &(need(a(0), no_array) ++ [_]Op{ iconst_0, a(0), arraylength, a(1), aconst_null, iconst_0, search, ireturn })),
     code("binarySearch", "(" ++ objects ++ "II" ++ O ++ ")I", slice(a(0), 1, no_array) ++ [_]Op{ a(0), i(1), i(2), a(3), aconst_null, iconst_0, search, ireturn }),
