@@ -139,7 +139,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
 | `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No watching, owners, attribute views or other file systems |
 | `ByteBuffer`, `CharBuffer` and the other buffers, `ByteOrder`, `CharsetDecoder` and `CharsetEncoder` with buffers | tested | [[support#Buffers]]. No mapped files |
-| `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` or locks, no sockets |
+| `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map`, no sockets |
+| `java.util.logging` | tested | [[support#Logs]]. No classes of the program by name, no beans |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |

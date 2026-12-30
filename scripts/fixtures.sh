@@ -24,7 +24,7 @@ if [ "${1-}" = --integers ]; then
 fi
 zjar="$root/zig-out/bin/zjar"
 # A line of a stack trace for a method that zjar leaves out.
-java_frame='^		*at java\.base/'
+java_frame='^		*at java\.[a-z]*/'
 # Java interprets every instruction, so its longest programs need most of a minute.
 timeout_s=120
 # Fixed timestamp so repeated JAR builds are byte-identical.
@@ -488,7 +488,7 @@ done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
 # What zjar does not know about a locale, a JAR or a policy. A program never gets a wrong answer.
-for name in locale-stops jar-stops security-stops address-stops; do
+for name in locale-stops jar-stops security-stops address-stops logging-stops; do
     work="$out/library/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -500,7 +500,7 @@ for name in locale-stops jar-stops security-stops address-stops; do
         done
     done <"$root/fixtures/library/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy or an address stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address or a class for logs stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
@@ -1248,6 +1248,20 @@ echo 'module main { }' >module-info.java
 javac --release 17 -d main --patch-module main=main module-info.java
 jar --create --file module.jar --main-class main.Main --date "$jar_date" -C main .
 refuse_build 3 bundles-module module.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path module.jar
+# Logs, which are in a module of their own. javac gets the one that `silent` does not read as an option.
+sources="$root/fixtures/logging"
+mkdir -p "$mods/logging"
+cd "$mods/logging"
+for module in main silent named; do
+    reads=
+    if [ "$module" = silent ]; then reads='--add-modules java.logging --add-reads silent=java.logging'; fi
+    # shellcheck disable=SC2086
+    javac --release 17 $reads --module-source-path "$sources" -d open -m "$module"
+    jar --create --file "$module.jar" --main-class "$module.Main" --date "$jar_date" -C "open/$module" .
+done
+run_modules logging main.jar main main.jar ''
+refuse_build 2 logging-silent silent.jar 'malformed input: IllegalAccess invokestatic' --module-path silent.jar
+refuse_build 3 logging-named named.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path named.jar
 cd "$mods"
 set +f
 stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'

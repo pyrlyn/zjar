@@ -920,7 +920,7 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
         if (next_class == classes.items.len) {
-            if (!has_bundles and namesClass(classes.items, bundles.bundle)) {
+            if (!has_bundles and usesBundles(classes.items)) {
                 has_bundles = true;
                 var pdiag: classpath.Diag = .{};
                 const all = bundles.named(gpa, arena, path, &pdiag) catch |err| {
@@ -956,6 +956,26 @@ fn namesClass(classes: []const Loaded, name: []const u8) bool {
     for (classes) |*class| for (class.cf.constants) |constant| {
         if (constant == .class and std.mem.eql(u8, class.cf.utf8(constant.class), name)) return true;
     };
+    return false;
+}
+
+const logging = "java/util/logging/";
+const logger = logging ++ "Logger";
+/// How the parameters of `logrb` start if one is the name of a bundle.
+const logrb = "(L" ++ logging ++ "Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;";
+
+/// Whether the classes can ask for a bundle, also through a logger that has the
+/// name of one, or a level of their own.
+fn usesBundles(classes: []const Loaded) bool {
+    if (namesClass(classes, bundles.bundle)) return true;
+    for (classes) |*class| {
+        if (class.cf.superName()) |super| if (std.mem.eql(u8, super, logger) or std.mem.eql(u8, super, logging ++ "Level")) return true;
+        for (class.cf.constants) |constant| if (constant == .utf8) {
+            const text = constant.utf8;
+            if (std.mem.eql(u8, text, "getAnonymousLogger") or std.mem.startsWith(u8, text, logrb) or
+                std.mem.eql(u8, text, "(Ljava/lang/String;Ljava/lang/String;)L" ++ logger ++ ";")) return true;
+        };
+    }
     return false;
 }
 
@@ -1217,7 +1237,8 @@ fn loadInner(
     var world: Classes = .{ .arena = arena, .list = classes.items, .graph = if (path.graph) |*g| g else null };
     world.has_dates = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
-            if (constant == .utf8 and formatter.hasDate(constant.utf8)) break true;
+            // Each message of a log has a date.
+            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging))) break true;
         } else false) break true;
     } else false;
     for (classes.items, 0..) |*c, i| {
@@ -1230,7 +1251,7 @@ fn loadInner(
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
     const has_services = namesClass(classes.items[0..in_path], services.loader);
-    const has_bundles = world.graph == null and namesClass(classes.items[0..in_path], bundles.bundle);
+    const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
     if (has_services or has_bundles) {
         const known = classes.items.len;
         if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
@@ -1512,7 +1533,13 @@ fn asksForBundle(world: *const Classes, user: Job, call: *const bytecode.Call) b
     for ([_][2][]const u8{ .{ bundles.bundle, "getBundle" }, .{ bundles.control, "newBundle" } }) |it| {
         if (std.mem.eql(u8, call.class_name, it[0]) and std.mem.eql(u8, call.method_name, it[1])) return true;
     }
-    return false;
+    // These have the name of a bundle.
+    if (!std.mem.startsWith(u8, call.class_name, logging)) return false;
+    return std.mem.eql(u8, call.descriptor, "(Ljava/lang/String;Ljava/lang/String;)L" ++ logger ++ ";") or
+        std.mem.eql(u8, call.method_name, "getAnonymousLogger") and call.descriptor[1] != ')' or
+        std.mem.startsWith(u8, call.descriptor, logrb) or
+        std.mem.eql(u8, call.method_name, "<init>") and (std.mem.eql(u8, call.descriptor, "(Ljava/lang/String;Ljava/lang/String;)V") or
+            std.mem.eql(u8, call.descriptor, "(Ljava/lang/String;ILjava/lang/String;)V"));
 }
 
 /// Finds what an instruction names, and adds a method or a static field to the
@@ -2266,7 +2293,9 @@ fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
     if (world.list[from].cf.host) |host| if (std.mem.eql(u8, host, services.loader)) return true;
     if (cf.access_flags & classfile.acc.public == 0) return false;
     const g = world.graph orelse return true;
-    if (comesWithZjar(world, from) or comesWithZjar(world, to)) return true;
+    if (comesWithZjar(world, from)) return true;
+    // Most of what Java has is in `java.base`, which every module reads.
+    if (comesWithZjar(world, to)) return !std.mem.startsWith(u8, cf.thisName(), logging) or g.hasLogging(world.moduleOf(from));
     return g.exported(world.moduleOf(from), world.moduleOf(to), modules.packageOf(cf.thisName()));
 }
 
