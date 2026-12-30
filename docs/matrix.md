@@ -132,15 +132,16 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `URLConnection`, `JarURLConnection` | tested | [[support#Addresses]]. Files and JARs only, others stop the program |
 | `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
 | `java.util.jar` | tested | [[support#JAR files]]. No signatures |
-| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No channels, no proxies, no TLS |
-| `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]]. No channels |
+| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No proxies, no TLS |
+| `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]] |
+| `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
 | The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
 | `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No watching, owners, attribute views or other file systems |
 | `ByteBuffer`, `CharBuffer` and the other buffers, `ByteOrder`, `CharsetDecoder` and `CharsetEncoder` with buffers | tested | [[support#Buffers]]. No mapped files |
-| `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map`, no sockets |
+| `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` |
 | `java.util.logging` | tested | [[support#Logs]]. No classes of the program by name, no beans |
 | `ProcessBuilder`, `Process`, `ProcessHandle`, `Runtime.exec` | tested | [[support#Processes]] |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |

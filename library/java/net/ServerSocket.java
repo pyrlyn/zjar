@@ -2,13 +2,26 @@ package java.net;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.channels.ServerSocketChannel;
 import java.util.Set;
 
 public class ServerSocket implements Closeable {
-    private final Connection connection = new Connection(Connection.SERVER);
+    private final Connection connection;
     private InetSocketAddress own;
 
-    public ServerSocket() throws IOException {}
+    public ServerSocket() throws IOException {
+        this(new Connection(Connection.SERVER));
+    }
+
+    /** For one of a channel, which has it. */
+    ServerSocket(Connection connection) {
+        this.connection = connection;
+    }
+
+    /** Only one of a channel has it. */
+    public ServerSocketChannel getChannel() {
+        return null;
+    }
 
     public ServerSocket(int port) throws IOException {
         this(port, 50, null);
@@ -20,6 +33,7 @@ public class ServerSocket implements Closeable {
 
     public ServerSocket(int port, int backlog, InetAddress bindAddr) throws IOException {
         if (port < 0 || port > 0xFFFF) throw new IllegalArgumentException("Port value out of range: " + port);
+        connection = new Connection(Connection.SERVER);
         try {
             bind(new InetSocketAddress(bindAddr, port), backlog);
         } catch (IOException e) {

@@ -4,6 +4,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.SocketChannel;
 import java.util.Set;
 import sun.net.www.Handlers;
 
@@ -63,6 +64,16 @@ public class Socket implements Closeable {
 
     public Socket() {
         connection = new Connection(Connection.CLIENT);
+    }
+
+    /** For one of a channel, which has it. */
+    Socket(Connection connection) {
+        this.connection = connection;
+    }
+
+    /** Only one of a channel has it. */
+    public SocketChannel getChannel() {
+        return null;
     }
 
     public Socket(Proxy proxy) {
