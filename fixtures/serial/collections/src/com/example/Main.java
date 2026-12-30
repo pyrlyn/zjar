@@ -182,7 +182,9 @@ public class Main {
         show("singletonList", Collections.singletonList(null));
         show("singletonMap", Collections.singletonMap("k", 'v'));
         show("nCopies", Collections.nCopies(3, "x"));
-        show("newSetFromMap", Collections.newSetFromMap(new LinkedHashMap<>(Map.of("m", true))));
+        Set<String> fromMap = Collections.newSetFromMap(new LinkedHashMap<>());
+        fromMap.add("m");
+        show("newSetFromMap", fromMap);
         show("asLifoQueue", Collections.asLifoQueue(new ArrayDeque<>(List.of(1, 2))));
         List<Integer> list = new ArrayList<>(List.of(1, 2));
         TreeMap<Integer, Integer> tree = new TreeMap<>(Map.of(1, 2));

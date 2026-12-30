@@ -165,9 +165,9 @@ public class Arrays {
         @Override
         @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            int size = a.length;
+            int size = this.a.length;
             T[] array = a.length < size ? copyOf(a, size) : a;
-            System.arraycopy(a, 0, array, 0, size);
+            System.arraycopy(this.a, 0, array, 0, size);
             if (array.length > size) array[size] = null;
             return array;
         }
