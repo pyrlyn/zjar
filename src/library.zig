@@ -2847,8 +2847,8 @@ fn inheritedBy(class_name: []const u8) usize {
 }
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
-    // It is in library/java.
-    if (std.mem.eql(u8, interface, "java/lang/Readable")) return 0;
+    // They are in library/java, and the classes here have all their methods.
+    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }) |name| if (std.mem.eql(u8, interface, name)) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;
     for (from.methods) |m| {
