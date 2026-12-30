@@ -54,6 +54,10 @@ const entry: Entry = .{
         code("<init>", "(" ++ A ++ L ++ ")V", flat(.{ a(0), object_init, set(in_locale, a(2)), a(1), branch(ifnonnull, 0), set(to, new(builder, "()V", &.{})), @"return", target(0), set(to, a(1)), @"return" })),
         code("<init>", "(Ljava/io/PrintStream;)V", &.{ a(0), a(1), static("java/util/Objects", "requireNonNull", "(" ++ Object ++ ")" ++ Object), as("java/lang/Appendable"), root, first, @"return" }),
         code("<init>", "(" ++ O ++ ")V", &.{ a(0), a(1), utf_8, root, special(formatter, "<init>", "(" ++ O ++ C ++ L ++ ")V"), @"return" }),
+        code("<init>", "(" ++ O ++ S ++ ")V", &.{ a(0), a(1), a(2), root, special(formatter, "<init>", "(" ++ O ++ S ++ L ++ ")V"), @"return" }),
+        code("<init>", "(" ++ O ++ S ++ L ++ ")V", flat(.{
+            a(0), new("java/io/BufferedWriter", "(Ljava/io/Writer;)V", new("java/io/OutputStreamWriter", "(" ++ O ++ S ++ ")V", &.{ a(1), a(2) })), a(3), first, @"return",
+        })),
         code("<init>", "(" ++ O ++ C ++ L ++ ")V", flat(.{
             a(0), new("java/io/BufferedWriter", "(Ljava/io/Writer;)V", new("java/io/OutputStreamWriter", "(" ++ O ++ C ++ ")V", &.{ a(1), a(2) })), a(3), first, @"return",
         })),
@@ -112,23 +116,28 @@ const entry: Entry = .{
         // Writes a part with a conversion. The locals: the text, and what is wrong
         // with the argument.
         with(&.{ S, "[I" }, private("-part", "(" ++ L ++ "[II" ++ Object ++ ")V", flat(.{
-            aconst_null,                                                astore(5),                    aconst_null,                                                        astore(6),
-            of(2, 3, conversion),                                       bipush,                       slot('n'),                                                          branch(if_icmpne, 0),
-            load(to),                                                   @as(Op, .{ .string = "\n" }), append,                                                             @"return",
-            target(0),                                                  of(2, 3, conversion),         bipush,                                                             slot('s'),
-            branch(if_icmpne, 1),                                       a(0),                         a(1),                                                               a(2),
-            i(3),                                                       a(4),                         special(formatter, "-object", "(" ++ L ++ "[II" ++ Object ++ ")V"), @"return",
-            target(1),                                                  a(2),                         i(3),                                                               a(4),
-            static(formatter, "-simple", "([II" ++ Object ++ ")" ++ S), astore(5),                    a(5),                                                               branch(ifnonnull, 3),
-            a(2),                                                       i(3),                         a(4),                                                               iconst_0,
-            newarray,                                                   slot(10),                     static(formatter, "-check", "([II" ++ Object ++ "[I)[I"),           astore(6),
-            a(6),                                                       branch(ifnull, 2),            a(6),                                                               iconst_0,
-            a(4),                                                       wrong,                        athrow,                                                             target(2),
-            a(2),                                                       i(3),                         a(4),                                                               static(formatter, "-number", "([II" ++ Object ++ ")" ++ S),
-            astore(5),                                                  of(2, 3, conversion),         bipush,                                                             slot('c'),
-            branch(if_icmpeq, 3),                                       a(0),                         a(2),                                                               i(3),
-            new(builder, "(" ++ S ++ ")V", &.{a(5)}),                   justify,                      @"return",                                                          target(3),
-            a(0),                                                       a(2),                         i(3),                                                               a(5),
+            aconst_null,                                                astore(5),                                           aconst_null,                                                        astore(6),
+            of(2, 3, conversion),                                       bipush,                                              slot('n'),                                                          branch(if_icmpne, 0),
+            load(to),                                                   @as(Op, .{ .string = "\n" }),                        append,                                                             @"return",
+            target(0),                                                  of(2, 3, conversion),                                bipush,                                                             slot('s'),
+            branch(if_icmpne, 1),                                       a(0),                                                a(1),                                                               a(2),
+            i(3),                                                       a(4),                                                special(formatter, "-object", "(" ++ L ++ "[II" ++ Object ++ ")V"), @"return",
+            target(1),                                                  a(2),                                                i(3),                                                               a(4),
+            static(formatter, "-simple", "([II" ++ Object ++ ")" ++ S), astore(5),                                           a(5),                                                               branch(ifnonnull, 3),
+            a(2),                                                       i(3),                                                a(4),                                                               iconst_0,
+            newarray,                                                   slot(10),                                            static(formatter, "-check", "([II" ++ Object ++ "[I)[I"),           astore(6),
+            a(6),                                                       branch(ifnull, 2),                                   a(6),                                                               iconst_0,
+            a(4),                                                       wrong,                                               athrow,                                                             target(2),
+            // The text of a big number is what its own `toString` makes, so a
+            // program without one does not need its class.
+            a(4),                                                       static(formatter, "-is-big", "(" ++ Object ++ ")Z"), branch(ifeq, 4),                                                    a(2),
+            i(3),                                                       a(4),                                                virtual(library.object, "toString", "()" ++ S),                     static(formatter, "-big", "([II" ++ S ++ ")" ++ S),
+            astore(5),                                                  branch(goto, 5),                                     target(4),                                                          a(2),
+            i(3),                                                       a(4),                                                static(formatter, "-number", "([II" ++ Object ++ ")" ++ S),         astore(5),
+            target(5),                                                  of(2, 3, conversion),                                bipush,                                                             slot('c'),
+            branch(if_icmpeq, 3),                                       a(0),                                                a(2),                                                               i(3),
+            new(builder, "(" ++ S ++ ")V", &.{a(5)}),                   justify,                                             @"return",                                                          target(3),
+            a(0),                                                       a(2),                                                i(3),                                                               a(5),
             put_text,                                                   @"return",
         }))),
         // The text for `%%`, `%b` and `%h`, and for null, or null for others.
@@ -214,6 +223,8 @@ const entry: Entry = .{
         native("-text", "([II)" ++ S, "zjar_part_text"),
         native("-check", "([II" ++ Object ++ "[I)[I", "zjar_check_argument"),
         native("-number", "([II" ++ Object ++ ")" ++ S, "zjar_format_number"),
+        native("-is-big", "(" ++ Object ++ ")Z", "zjar_is_big"),
+        native("-big", "([II" ++ S ++ ")" ++ S, "zjar_format_big"),
     },
 };
 const to = library.hidden("-to", A);

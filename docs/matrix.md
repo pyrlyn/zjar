@@ -96,11 +96,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
-| `split`, `matches`, `replaceAll` and `replaceFirst` with a constant pattern | tested | [[support#Patterns]] lists the patterns. Others are refused |
-| Charsets by name, `java/util/regex` | unsupported | plan.md section 3.3 |
+| `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are refused when the program runs |
+| `Charset.forName`, `isSupported`, `aliases`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. Six charsets. The other 167 of Java are refused when the program runs |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
-| `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |
+| `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
 | `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
@@ -110,20 +110,24 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
 | `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
 | `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
-| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. In one thread. No `Concurrent` collectors |
-| `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]]. No streams |
+| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. In one thread. `Properties` cannot write a file |
+| `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference` | tested | [[support#Atomic values]]. In one thread |
+| `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. In one thread |
+| `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]] |
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
-| `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed. No streams of them |
+| `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
+| `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `Scanner` | tested | [[support#Scanner]]. No files, and no groups after a number |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
-| Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]]. Without the streams of `chars` and `codePoints` |
+| Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `clone` of other objects, `finalize`, `wait` and `notify` | unsupported | plan.md sections 3.4 to 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc` | tested | [[support#System]]. No properties or environment |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No hooks and no processes |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |

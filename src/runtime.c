@@ -3,8 +3,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -15,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1769,158 +1773,6 @@ struct array *zjar_string_replace(struct array *string, const struct array *targ
     return result;
 }
 
-// Regular expressions that regex.zig accepts: one element after the other, each
-// a character or a set of them, with `?`, `*`, `+` or nothing after it.
-struct search {
-    const uint16_t *units;
-    int32_t length;
-    // Where the pattern ends, and whether it has to match up to the end.
-    const uint16_t *end;
-    bool whole;
-};
-
-static const uint16_t *after_element(const uint16_t *at) {
-    if (*at == '\\') return at + 2;
-    if (*at != '[') return at + 1;
-    do at += *at == '\\' ? 2 : 1;
-    while (*at != ']');
-    return at + 1;
-}
-
-// Whether the character is the one at `*at`, or in its set as `\d`. Moves
-// `*at` behind it, and sets `*low` to the character, or to -1 for a set.
-static bool fits_one(const uint16_t **at, int32_t character, int32_t *low) {
-    int32_t first = *(*at)++;
-    if (first == '\\') {
-        first = *(*at)++;
-        bool in = false, set = true;
-        switch (first | 0x20) {
-        case 'd': in = character >= '0' && character <= '9'; break;
-        case 's': in = character == ' ' || (character >= 0x9 && character <= 0xD); break;
-        case 'w': in = character == '_' || (character >= '0' && character <= '9') || ((character | 0x20) >= 'a' && (character | 0x20) <= 'z'); break;
-        case 't': first = '\t'; set = false; break;
-        case 'n': first = '\n'; set = false; break;
-        case 'r': first = '\r'; set = false; break;
-        case 'f': first = '\f'; set = false; break;
-        default: set = false;
-        }
-        if (set) {
-            *low = -1;
-            // A capital letter is for all others.
-            return in == (first >= 'a');
-        }
-    }
-    *low = first;
-    return character == first;
-}
-
-static bool fits(const uint16_t *at, int32_t character) {
-    int32_t low, high;
-    if (*at == '.') return character != '\n' && character != '\r' && character != 0x85 && character != 0x2028 && character != 0x2029;
-    if (*at != '[') return fits_one(&at, character, &low);
-    bool others = *++at == '^', in = false;
-    if (others) at++;
-    while (*at != ']') {
-        if (fits_one(&at, character, &low)) in = true;
-        if (low < 0 || *at != '-' || at[1] == ']') continue;
-        at++;
-        fits_one(&at, character, &high);
-        if (character >= low && character <= high) in = true;
-    }
-    return in != others;
-}
-
-// Where the rest of the pattern stops to match from this index on, or -1.
-// Each element takes as many characters as it can, and gives them back one by
-// one, as in Java.
-static int32_t matched(const struct search *search, const uint16_t *at, int32_t from) {
-    if (at == search->end) return search->whole && from != search->length ? -1 : from;
-    const uint16_t *next = after_element(at);
-    uint16_t many = next != search->end && (*next == '?' || *next == '*' || *next == '+') ? *next : 0;
-    const uint16_t *after = many == 0 ? next : next + 1;
-    int32_t least = many == 0 || many == '+' ? 1 : 0, most = many == 0 || many == '?' ? 1 : INT32_MAX;
-    int32_t count = 0, to = from;
-    for (; count < most && to < search->length; count++) {
-        int32_t character = character_at(search->units, to, search->length);
-        if (!fits(at, character)) break;
-        to += size_of(character);
-    }
-    for (; count >= least; count--) {
-        int32_t end = matched(search, after, to);
-        if (end >= 0) return end;
-        if (count != 0) to -= size_of(character_before(search->units, to, from));
-    }
-    return -1;
-}
-
-static struct search search_in(const struct array *string, const struct array *pattern, bool whole) {
-    return (struct search){.units = units_of(string), .length = string->length, .end = units_of(pattern) + pattern->length, .whole = whole};
-}
-
-// The index of the first match from here on, or -1.
-static int32_t find_match(const struct search *search, const struct array *pattern, int32_t from, int32_t *end) {
-    for (; from <= search->length; from++) {
-        *end = matched(search, units_of(pattern), from);
-        if (*end >= 0) return from;
-    }
-    return -1;
-}
-
-// Java looks for the next match at the end of the last one, or one unit later
-// if that was empty.
-static int32_t find_next(const struct search *search, const struct array *pattern, int32_t last, int32_t *end) {
-    return find_match(search, pattern, *end == last ? last + 1 : *end, end);
-}
-
-int32_t zjar_pattern_matches(const struct array *string, const struct array *pattern) {
-    struct search search = search_in(string, pattern, true);
-    return matched(&search, units_of(pattern), 0) >= 0;
-}
-
-// The number of parts. Writes the begin and the end of each to `bounds`, if it
-// is not NULL.
-int32_t zjar_pattern_split(const struct array *string, const struct array *pattern, int32_t limit, struct array *bounds) {
-    struct search search = search_in(string, pattern, false);
-    int32_t *out = bounds == NULL ? NULL : (int32_t *)bounds->elements;
-    int32_t count = 0, filled = 0, done = 0, end;
-    for (int32_t at = find_match(&search, pattern, 0, &end); at >= 0 && (limit <= 0 || count < limit - 1); at = find_next(&search, pattern, at, &end)) {
-        // No empty part before the first character.
-        if (end == 0) continue;
-        if (out != NULL && 2 * count < bounds->length) out[2 * count] = done, out[2 * count + 1] = at;
-        count++;
-        if (at != done) filled = count;
-        done = end;
-    }
-    if (out != NULL && 2 * count < bounds->length) out[2 * count] = done, out[2 * count + 1] = string->length;
-    count++;
-    if (done != string->length) filled = count;
-    // Without a limit there are no empty parts at the end.
-    return limit != 0 || done == 0 ? count : filled;
-}
-
-struct array *zjar_pattern_replace(struct array *string, const struct array *pattern, const struct array *with, int32_t first, struct array *empty) {
-    struct search search = search_in(string, pattern, false);
-    int32_t end, start = find_match(&search, pattern, 0, &end);
-    if (start < 0) return kept(string);
-    size_t length = (size_t)string->length;
-    int32_t stop = end;
-    for (int32_t at = start; at >= 0; at = first ? -1 : find_next(&search, pattern, at, &stop)) length = length - (size_t)(stop - at) + (size_t)with->length;
-    if (length > INT32_MAX) out_of_memory();
-    if (length == 0) return kept(empty);
-    struct array *result = new_string(length);
-    uint16_t *out = (uint16_t *)result->elements;
-    int32_t done = 0;
-    for (int32_t at = start; at >= 0; at = first ? -1 : find_next(&search, pattern, at, &end)) {
-        memcpy(out, search.units + done, (size_t)(at - done) * sizeof *out);
-        out += at - done;
-        memcpy(out, with->elements, (size_t)with->length * sizeof *out);
-        out += with->length;
-        done = end;
-    }
-    memcpy(out, search.units + done, (size_t)(search.length - done) * sizeof *out);
-    return result;
-}
-
 // The count is not negative.
 struct array *zjar_string_repeat(struct array *string, int32_t count, struct array *empty) {
     if (count == 1) return kept(string);
@@ -3353,23 +3205,6 @@ SEARCH(zjar_search_long, int64_t, long_at, order)
 SEARCH(zjar_search_float, float, float_at, compare_doubles)
 SEARCH(zjar_search_double, double, double_at, compare_doubles)
 
-// The generator of `java.util.Random`, as its documentation says it.
-enum : int64_t { random_mask = (INT64_C(1) << 48) - 1 };
-
-int64_t zjar_random_first(int64_t seed) {
-    return (seed ^ INT64_C(0x5DEECE66D)) & random_mask;
-}
-
-int64_t zjar_random_step(int64_t seed) {
-    return (int64_t)((uint64_t)seed * UINT64_C(0x5DEECE66D) + 0xB) & random_mask;
-}
-
-int64_t zjar_random_seed(void) {
-    int64_t seed;
-    arc4random_buf(&seed, sizeof seed);
-    return seed;
-}
-
 // Objects that are left are no leaks: the program can still use them.
 void zjar_exit(int32_t status) {
     exit(status);
@@ -3381,6 +3216,41 @@ int64_t zjar_nano_time(void) {
 
 int64_t zjar_time(void) {
     return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000);
+}
+
+// The numbers in SystemValues.java say what is asked for.
+static struct array *text_of(const char *text) {
+    if (text == NULL) return NULL;
+    return decode((const unsigned char *)text, (const unsigned char *)text + strlen(text), utf_8);
+}
+
+struct array *zjar_system_text(int32_t which) {
+    char text[PATH_MAX];
+    size_t size = sizeof text;
+    // As in Java, not what HOME, USER and TMPDIR say.
+    const struct passwd *user = which == 1 || which == 2 ? getpwuid(getuid()) : NULL;
+    switch (which) {
+        case 0: return text_of(sysctlbyname("kern.osproductversion", text, &size, NULL, 0) == 0 ? text : NULL);
+        case 1: return text_of(user == NULL ? "?" : user->pw_name);
+        case 2: return text_of(user == NULL ? "?" : user->pw_dir);
+        case 3: return text_of(getcwd(text, sizeof text));
+        default:
+            size = confstr(_CS_DARWIN_USER_TEMP_DIR, text, sizeof text);
+            return text_of(size > 0 && size <= sizeof text ? text : P_tmpdir);
+    }
+}
+
+int64_t zjar_system_number(int32_t which) {
+    if (which == 0) return sysconf(_SC_NPROCESSORS_ONLN);
+    if (which == 1) return (int64_t)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE);
+    malloc_statistics_t all;
+    malloc_zone_statistics(NULL, &all);
+    return (int64_t)(which == 2 ? all.size_allocated : all.size_in_use);
+}
+
+extern char **environ;
+struct array *zjar_variable(int32_t at) {
+    return text_of(environ[at]);
 }
 
 extern void zjar_entry(void);
@@ -3803,6 +3673,19 @@ static int64_t whole_in(const struct object *box) {
     }
 }
 
+// Whether it is a BigInteger or a BigDecimal, or of a subclass: 'I' or 'D', or 0.
+static char big_kind(const struct object *object) {
+    for (const struct type *type = object->type; type != NULL; type = type->super) {
+        if (strcmp(type->name, "java/math/BigInteger") == 0) return 'I';
+        if (strcmp(type->name, "java/math/BigDecimal") == 0) return 'D';
+    }
+    return 0;
+}
+
+int32_t zjar_is_big(const struct object *object) {
+    return big_kind(object) != 0;
+}
+
 // What is wrong with the argument for a part, or null. It is not null, and the
 // part is not for all objects.
 struct array *zjar_check_argument(const struct array *parts, int32_t at, const struct object *object, const struct array *like) {
@@ -3817,6 +3700,7 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
         }
         return wrong(like, illegal_conversion, c, part, 0);
     }
+    if (big_kind(object) != 0 && strchr(big_kind(object) == 'I' ? "dox" : "efg", c) != NULL) return NULL;
     const char *fits = c == 'c' ? "CBSI" : strchr("dox", c) != NULL ? "BSIL" : "FD";
     if (kind == 0 || strchr(fits, kind) == NULL) return wrong(like, illegal_conversion, c, part, 0);
     if (c == 'c') {
@@ -3845,11 +3729,17 @@ static void put_digits(struct text *text, const char *digits, int64_t count, int
     }
 }
 
+// As `struct decimal`, for any number.
+struct digits {
+    char *digits;
+    int64_t count, exponent;
+};
+
 // Rounds to this many digits, a half upwards. It can be less than one.
-static void rounded(struct decimal *d, int64_t count) {
+static void rounded(struct digits *d, int64_t count) {
     if (count >= d->count) return;
     bool up = count >= 0 && d->digits[count] >= '5';
-    d->count = count > 0 ? (int)count : 0;
+    d->count = count > 0 ? count : 0;
     if (!up) {
         if (d->count == 0) {
             d->digits[d->count++] = '0';
@@ -3867,20 +3757,20 @@ static void rounded(struct decimal *d, int64_t count) {
 }
 
 // The magnitude with this many digits after the dot.
-static void put_fixed(struct text *text, const struct decimal *d, int64_t places, int32_t flags, int64_t width) {
+static void put_fixed(struct text *text, const struct digits *d, int64_t places, int32_t flags, int64_t width) {
     int64_t whole = d->exponent < 0 ? 1 : d->exponent + 1, count = whole + places;
     char *digits = malloc((size_t)count);
     if (digits == NULL) out_of_memory();
     memset(digits, '0', (size_t)count);
-    int64_t before = d->exponent < 0 ? -(int64_t)d->exponent : 0;
-    for (int i = 0; i < d->count && before + i < count; i++) digits[before + i] = d->digits[i];
+    int64_t before = d->exponent < 0 ? -d->exponent : 0;
+    for (int64_t i = 0; i < d->count && before + i < count; i++) digits[before + i] = d->digits[i];
     put_digits(text, digits, count, whole, flags, width);
     free(digits);
 }
 
-static void put_scientific(struct text *text, struct decimal *d, int64_t places, int32_t flags, int64_t width) {
-    char exponent[8];
-    snprintf(exponent, sizeof exponent, "e%c%02d", d->exponent < 0 ? '-' : '+', abs(d->exponent));
+static void put_scientific(struct text *text, struct digits *d, int64_t places, int32_t flags, int64_t width) {
+    char exponent[24];
+    snprintf(exponent, sizeof exponent, "e%c%02lld", d->exponent < 0 ? '-' : '+', llabs(d->exponent));
     int dot = places == 0 && (flags & alternate) != 0;
     d->exponent = 0;
     put_fixed(text, d, places, flags, width - (int64_t)strlen(exponent) - dot);
@@ -3925,10 +3815,35 @@ static void put_hex(struct text *text, double v, int32_t precision, int32_t flag
     put_text(text, after);
 }
 
+// For `%f`, `%e` and `%g`.
+static void put_decimal(struct text *text, struct digits d, const int32_t part[part_size], int64_t width) {
+    int32_t c = part[conversion], flags = part[part_flags];
+    int64_t places = part[part_precision] == -1 ? 6 : part[part_precision];
+    bool is_zero = d.digits[0] == '0';
+    if (c == 'g') {
+        // `places` is the count of all digits here.
+        if (places == 0) places = 1;
+        rounded(&d, places);
+        // A zero of a BigDecimal has an exponent too.
+        bool is_fixed = is_zero ? d.exponent == 0 : d.exponent >= -4 && d.exponent < places;
+        c = is_fixed ? 'f' : 'e';
+        places -= 1 + (is_fixed ? d.exponent : 0);
+    }
+    if (c == 'f') {
+        if (is_zero) d.exponent = 0;
+        rounded(&d, d.exponent + 1 + places);
+        int64_t dot = part[conversion] == 'f' && places == 0 && (flags & alternate) != 0;
+        put_fixed(text, &d, places, flags, width - dot);
+        if (dot != 0) put_text(text, ".");
+    } else {
+        rounded(&d, places + 1);
+        put_scientific(text, &d, places, flags, width);
+    }
+}
+
 static void put_floating(struct text *text, double v, const int32_t part[part_size], int64_t width) {
-    int32_t precision = part[part_precision], flags = part[part_flags];
     if (part[conversion] == 'a') {
-        put_hex(text, v, precision, flags, width);
+        put_hex(text, v, part[part_precision], part[part_flags], width);
         return;
     }
     uint64_t bits;
@@ -3937,22 +3852,101 @@ static void put_floating(struct text *text, double v, const int32_t part[part_si
     uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
     struct decimal d = {.digits = "0", .count = 1};
     if (v != 0) d = biased == 0 ? decimal_of(fraction, -1074, 53, true) : decimal_of(fraction | UINT64_C(1) << 52, biased - 1075, 53, true);
-    int64_t places = precision == -1 ? 6 : precision;
-    if (part[conversion] == 'f') {
-        rounded(&d, d.exponent + 1 + places);
-        int64_t dot = places == 0 && (flags & alternate) != 0;
-        put_fixed(text, &d, places, flags, width - dot);
-        if (dot != 0) put_text(text, ".");
-    } else if (part[conversion] == 'e') {
-        rounded(&d, places + 1);
-        put_scientific(text, &d, places, flags, width);
-    } else {
-        // `places` is the count of all digits here.
-        if (places == 0) places = 1;
-        rounded(&d, places);
-        if (d.exponent >= -4 && d.exponent < places) put_fixed(text, &d, places - 1 - d.exponent, flags, width);
-        else put_scientific(text, &d, places - 1, flags, width);
+    put_decimal(text, (struct digits){d.digits, d.count, d.exponent}, part, width);
+}
+
+// The sign, and true if a parenthesis must follow the number.
+static bool put_sign(struct text *text, bool negative, int32_t flags) {
+    bool enclosed = negative && (flags & parentheses) != 0;
+    if (enclosed) put_text(text, "(");
+    else if (negative) put_text(text, "-");
+    else put_text(text, (flags & plus) != 0 ? "+" : (flags & space) != 0 ? " " : "");
+    return enclosed;
+}
+
+static struct array *finished(struct text *text, int32_t flags) {
+    if ((flags & upper) != 0) {
+        for (size_t i = 0; i < text->length; i++) {
+            if (text->units[i] >= 'a' && text->units[i] <= 'z') text->units[i] -= 0x20;
+        }
     }
+    return string_of(text);
+}
+
+// Writes the digits of a whole number anew, `bits` bits for each: 3 or 4. There
+// is room for one more for each that there was.
+static int64_t in_bits(char *digits, int64_t count, int bits) {
+    uint32_t *words = calloc((size_t)count / 9 + 2, sizeof *words);
+    char *out = malloc((size_t)count * 2 + 32);
+    if (words == NULL || out == NULL) out_of_memory();
+    int64_t size = 0;
+    for (int64_t i = 0; i < count;) {
+        uint64_t scale = 1, carry = 0;
+        for (int k = 0; k < 9 && i < count; k++, i++) {
+            carry = 10 * carry + (uint64_t)(digits[i] - '0');
+            scale *= 10;
+        }
+        for (int64_t k = 0; k < size; k++) {
+            carry += words[k] * scale;
+            words[k] = (uint32_t)carry;
+            carry >>= 32;
+        }
+        if (carry != 0) words[size++] = (uint32_t)carry;
+    }
+    int64_t made = (32 * size + bits - 1) / bits, first = 0;
+    for (int64_t i = 0; i < made; i++) {
+        int64_t at = bits * (made - 1 - i), word = at / 32;
+        uint64_t two = words[word] | (word + 1 < size ? (uint64_t)words[word + 1] << 32 : 0);
+        out[i] = "0123456789abcdef"[two >> at % 32 & ((1u << bits) - 1)];
+    }
+    while (first < made - 1 && out[first] == '0') first++;
+    if (made == 0) out[made++] = '0';
+    memcpy(digits, out + first, (size_t)(made - first));
+    free(words);
+    free(out);
+    return made - first;
+}
+
+// The same as `zjar_format_number` for what `toString` of a BigInteger or a
+// BigDecimal returns.
+struct array *zjar_format_big(const struct array *parts, int32_t at, const struct array *string) {
+    const int32_t *part = (const int32_t *)parts->elements + at;
+    int32_t c = part[conversion], flags = part[part_flags];
+    int64_t width = part[part_width];
+    const uint16_t *units = units_of(string);
+    struct text text = {0};
+    struct digits d = {.digits = malloc(2 * (size_t)string->length + 2)};
+    if (d.digits == NULL) out_of_memory();
+    int64_t point = -1, exponent = 0;
+    for (int32_t i = 0; i < string->length; i++) {
+        if (units[i] == '.') {
+            point = d.count;
+        } else if (units[i] == 'E') {
+            bool below = units[++i] == '-';
+            while (++i < string->length) exponent = 10 * exponent + units[i] - '0';
+            if (below) exponent = -exponent;
+        } else if (is_ascii_digit(units[i])) {
+            d.digits[d.count++] = (char)units[i];
+        }
+    }
+    bool enclosed = put_sign(&text, string->length > 0 && units[0] == '-', flags);
+    width -= enclosed;
+    if (strchr("dox", c) != NULL) {
+        if (c != 'd') d.count = in_bits(d.digits, d.count, c == 'x' ? 4 : 3);
+        if ((flags & alternate) != 0 && c != 'd') put_text(&text, c == 'x' ? "0x" : "0");
+        put_digits(&text, d.digits, d.count, d.count, flags, width);
+    } else {
+        d.exponent = exponent + (point < 0 ? d.count : point) - 1;
+        int64_t first = 0;
+        while (first < d.count - 1 && d.digits[first] == '0') first++;
+        memmove(d.digits, d.digits + first, (size_t)(d.count - first));
+        d.count -= first;
+        d.exponent -= first;
+        put_decimal(&text, d, part, width);
+    }
+    if (enclosed) put_text(&text, ")");
+    free(d.digits);
+    return finished(&text, flags);
 }
 
 // The number or character for a part, without the spaces up to the width.
@@ -3977,10 +3971,7 @@ struct array *zjar_format_number(const struct array *parts, int32_t at, const st
     } else {
         double v = kind == 'F' ? *(const float *)(object + 1) : kind == 'D' ? *(const double *)(object + 1) : 0;
         bool negative = c == 'd' ? whole_in(object) < 0 : signbit(v) != 0 && !isnan(v);
-        bool enclosed = negative && (flags & parentheses) != 0;
-        if (enclosed) put_text(&text, "(");
-        else if (negative) put_text(&text, "-");
-        else if (!isnan(v)) put_text(&text, (flags & plus) != 0 ? "+" : (flags & space) != 0 ? " " : "");
+        bool enclosed = !isnan(v) && put_sign(&text, negative, flags);
         width -= enclosed;
         if (c == 'd') {
             int64_t whole = whole_in(object);
@@ -3993,10 +3984,5 @@ struct array *zjar_format_number(const struct array *parts, int32_t at, const st
         }
         if (enclosed) put_text(&text, ")");
     }
-    if ((flags & upper) != 0) {
-        for (size_t i = 0; i < text.length; i++) {
-            if (text.units[i] >= 'a' && text.units[i] <= 'z') text.units[i] -= 0x20;
-        }
-    }
-    return string_of(&text);
+    return finished(&text, flags);
 }

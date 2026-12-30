@@ -2,6 +2,6 @@ package com.example;
 
 public class Main {
     public static void main(String[] args) {
-        System.getenv("HOME");
+        System.load("b");
     }
 }

@@ -25,7 +25,8 @@ fi
 zjar="$root/zig-out/bin/zjar"
 # A line of a stack trace for a method that zjar leaves out.
 java_frame='^		*at java\.base/'
-timeout_s=30
+# Java interprets every instruction, so its longest programs need most of a minute.
+timeout_s=120
 # Fixed timestamp so repeated JAR builds are byte-identical.
 jar_date=2026-01-01T00:00:00Z
 
@@ -273,6 +274,7 @@ check_fixture() {
     status=0
     bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
+    [ "$status" != 142 ] || fail "$suite/$name: Java reached the limit of $timeout_s seconds"
     for stream in stdout stderr; do
         LC_ALL=C grep -aq "$java_frame" "$work/oracle.$stream" || continue
         mv "$work/oracle.$stream" "$work/oracle.whole"
@@ -479,6 +481,15 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in a format stops the program"
 
+# Patterns that Java takes and zjar refuses when the program runs.
+work="$out/library/regex-syntax"
+for opt in none speed; do
+    sandboxed "$work/native-$opt" 'a\X' '\N{SPACE}' '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
+    printf 'zjar does not support %s in a pattern\n' '\X' '\N{...}' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
+        || fail "library/regex-syntax: refused patterns gave $(cat "$work/refused.stdout")"
+done
+echo "fixtures: ok: patterns that zjar does not know are refused"
+
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
 for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do
@@ -519,6 +530,19 @@ for dir in "$root"/fixtures/ownership/*/; do
     done
 done
 echo "fixtures: ok: wrong answers in an ownership file show"
+
+# What zjar refuses only when the program runs. All of it works in Java.
+limits="$out/limits"
+fixture_jar "$root/fixtures/limits" "$limits" limits
+bounded java -jar "$limits/limits.jar" >"$limits/oracle.stdout" || fail "limits: Java exited $?"
+if grep -v ' works$' "$limits/oracle.stdout"; then fail "limits: Java refuses it too"; fi
+for opt in none speed; do
+    bounded "$zjar" build "$limits/limits.jar" -o "$limits/$opt" --opt "$opt" || fail "limits: zjar build --opt $opt failed"
+    sandboxed "$limits/$opt" >"$limits/$opt.stdout" 2>"$limits/$opt.stderr" || fail "limits: native exit $? (--opt $opt)"
+    cmp "$root/fixtures/limits/native.stdout" "$limits/$opt.stdout" || fail "limits: another answer (--opt $opt)"
+    [ ! -s "$limits/$opt.stderr" ] || fail "limits: $(cat "$limits/$opt.stderr")"
+done
+echo "fixtures: ok: what is refused at run time says so"
 
 # Check the exact process status. A crash or timeout must never count as a refusal.
 neg="$out/negative"
@@ -703,7 +727,7 @@ BadDeclaration|com/example/Main$Node.previous:Lcom/example/Main$Node;
 BadDeclaration|acyclic [Lcom/example/Main$Node
 NoSuchClass|com/example/Gone.previous:Lcom/example/Main$Node; weak
 NoSuchClass|acyclic java/lang/Object
-NoSuchClass|acyclic [Ljava/lang/Runtime;
+NoSuchClass|acyclic [Ljava/lang/Process;
 NoSuchField|com/example/Main$Node.previous:Lcom/example/Main$Tree; weak
 NoSuchField|com/example/Main$Root.parent:Lcom/example/Main$Tree; weak
 StaticField|com/example/Main.kept:Lcom/example/Main$Tree; weak

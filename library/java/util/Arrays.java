@@ -13,11 +13,17 @@ import java.util.stream.Stream;
  * here of it is for the classes that call it.
  */
 public class Arrays {
+    public static native int[] copyOfRange(int[] original, int from, int to);
+
+    public static native boolean equals(int[] a, int[] a2);
+
     private Arrays() {}
 
     public static native int[] copyOf(int[] original, int newLength);
 
     public static native boolean[] copyOf(boolean[] original, int newLength);
+
+    public static native char[] copyOf(char[] original, int newLength);
 
     public static native long[] copyOf(long[] original, int newLength);
 

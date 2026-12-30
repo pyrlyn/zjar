@@ -919,12 +919,25 @@ class RefStage<T> extends Stage<T, Stream<T>> implements Stream<T> {
         }
     }
 
-    static final class Generated<T> extends Spliterators.AbstractSpliterator<T> {
+    static final class Generated<T> implements Spliterator<T> {
         private final Supplier<? extends T> supplier;
+        private long estimate;
 
-        Generated(Supplier<? extends T> supplier) {
-            super(Long.MAX_VALUE, IMMUTABLE);
+        Generated(Supplier<? extends T> supplier, long estimate) {
             this.supplier = supplier;
+            this.estimate = estimate;
+        }
+
+        public long estimateSize() {
+            return estimate;
+        }
+
+        public int characteristics() {
+            return IMMUTABLE;
+        }
+
+        public Spliterator<T> trySplit() {
+            return estimate == 0 ? null : new Generated<>(supplier, estimate >>>= 1);
         }
 
         public boolean tryAdvance(Consumer<? super T> action) {

@@ -6,7 +6,7 @@ public final class Main {
     }
 
     static int size(int n) {
-        Runtime[][] a = new Runtime[n][2];
+        Process[][] a = new Process[n][2];
         return a.length;
     }
 

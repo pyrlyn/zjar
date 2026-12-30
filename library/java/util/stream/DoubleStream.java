@@ -127,7 +127,7 @@ public interface DoubleStream extends BaseStream<Double, DoubleStream> {
 
     static DoubleStream generate(DoubleSupplier s) {
         Objects.requireNonNull(s);
-        return StreamSupport.doubleStream(new DoubleStage.Generated(s), false);
+        return StreamSupport.doubleStream(new DoubleStage.Generated(s, Long.MAX_VALUE), false);
     }
 
     static DoubleStream concat(DoubleStream a, DoubleStream b) {

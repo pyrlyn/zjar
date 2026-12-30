@@ -13,7 +13,9 @@
 //! the library makes counts as made by the instruction that calls it: a list
 //! from `List.of` is not the one from another `List.of`. All that the library makes
 //! for an object is told apart by where the program made that one: the table of
-//! one `HashSet` is not the one of another.
+//! one `HashSet` is not the one of another. An object that can only hold plain
+//! ones, like a `BigInteger` with its `int[]`, is not worth it: a program makes
+//! them all over, and none of them can be part of a cycle.
 //!
 //! Each place for a reference is a node: a local variable at the start of a
 //! block, the result of an instruction or a method, a field of an object, the
@@ -150,6 +152,9 @@ const Following = struct {
     types: std.StringArrayHashMapUnmanaged(Node) = .empty,
     /// A method that runs for an object, or without one.
     runs: std.AutoArrayHashMapUnmanaged(struct { usize, Context }, Run) = .empty,
+    /// The classes whose objects, or those of a subclass, refer to some that are
+    /// worth telling apart, or not.
+    carrying: std.AutoHashMapUnmanaged(usize, bool) = .empty,
     /// The methods that only pass their arguments on, or not.
     passing: std.AutoHashMapUnmanaged(usize, bool) = .empty,
     /// How many of them were gone through.
@@ -541,20 +546,12 @@ const Following = struct {
     /// told apart by their calls that can return an object with others. Of those
     /// that the library calls, only the ones that make none.
     fn contextOf(f: *Following, key: struct { usize, Context }, i: usize, call: bytecode.Call) Error!Context {
-        const world = f.in.world;
         if (!f.precise or !f.inLibrary(call.target.method)) return key[1];
         const inner = f.inLibrary(key[0]);
         if (inner and !try f.passes(call.target.method)) return key[1];
         const returned = bytecode.resultDescriptor(call.descriptor);
         switch (returned[0]) {
-            '[' => if (bytecode.leafClass(returned) == null) return key[1],
-            'L' => {
-                const class = world.find(returned[1 .. returned.len - 1]) orelse return key[1];
-                const cf = &world.list[class].cf;
-                // An object of these types can be any.
-                const open = cf.super_class == 0 or cf.access_flags & @import("classfile.zig").acc.interface != 0;
-                if (!open and !try f.refers(class)) return key[1];
-            },
+            '[', 'L' => if (!try f.carries(returned)) return key[1],
             else => return key[1],
         }
         if (!inner) return .{ .site = try f.siteOf(key, i) };
@@ -657,12 +654,44 @@ const Following = struct {
         return at;
     }
 
-    /// Whether objects are worth telling apart: they refer to others. Of the
+    /// Whether objects are worth telling apart: they refer to others that are, or
+    /// to any. A number that holds its digits in an `int[]` is not. Of the
     /// exceptions the runtime makes some, and there they count as one.
     fn leads(f: *Following, is: Object) !bool {
-        if (is.array) return bytecode.leafClass(is.name) != null;
+        if (is.array) return f.carries(is.name);
         if (try f.fits(is, library.throwable)) return false;
-        return f.refers(is.class.?);
+        return f.fieldsCarry(is.class.?);
+    }
+
+    /// The same of what a place with this descriptor can have.
+    fn carries(f: *Following, descriptor: []const u8) error{OutOfMemory}!bool {
+        const name = switch (descriptor[0]) {
+            '[' => bytecode.leafClass(descriptor) orelse return false,
+            'L' => descriptor[1 .. descriptor.len - 1],
+            else => return false,
+        };
+        const class = f.in.world.find(name) orelse return true;
+        const cf = &f.in.world.list[class].cf;
+        // An object of these types can be any.
+        if (cf.super_class == 0 or cf.access_flags & @import("classfile.zig").acc.interface != 0) return true;
+        const known = try f.carrying.getOrPut(f.arena, class);
+        if (known.found_existing) return known.value_ptr.*;
+        // For one whose objects can refer to others of it.
+        known.value_ptr.* = true;
+        const answer = for (0..f.in.world.list.len) |i| {
+            const supers = try f.in.world.supersOf(i);
+            if ((supers.open or supers.set.isSet(class)) and try f.fieldsCarry(i)) break true;
+        } else false;
+        f.carrying.getPtr(class).?.* = answer;
+        return answer;
+    }
+
+    fn fieldsCarry(f: *Following, class: usize) error{OutOfMemory}!bool {
+        var supers = (try f.in.world.supersOf(class)).set.iterator(.{});
+        while (supers.next()) |super| for (f.in.world.list[super].cf.fields) |*field| {
+            if (field.access_flags & @import("classfile.zig").acc.static == 0 and try f.carries(field.descriptor)) return true;
+        };
+        return false;
     }
 
     /// Whether the class has a field for a reference.
@@ -770,7 +799,8 @@ const TestCase = struct {
 
     /// What the objects that code makes hold, each named by its class, the
     /// method and the instruction. `B` and `C` extend `A`, which has a field `f`,
-    /// and `X` is an exception with one. `D` has none. The first method is `main`.
+    /// and `X` is an exception with one. `D` has none, `P` one for a `D`, and `Q`
+    /// one for an `R`, which has none but `S` below it has. The first method is `main`.
     fn expect(wanted: []const u8, codes: []const Code) !void {
         return expectWith(wanted, codes, 1 << 21, &.{});
     }
@@ -781,10 +811,10 @@ const TestCase = struct {
         const a = arena.allocator();
         var changing: construction.Changing = .{};
         for (late) |store| try changing.stores.put(a, store, {});
-        const names = [_][2][]const u8{ .{ library.object, "" }, .{ "A", library.object }, .{ "B", "A" }, .{ "C", "A" }, .{ library.string, library.object }, .{ library.throwable, library.object }, .{ "X", library.throwable }, .{ library.class, library.object }, .{ "D", library.object } };
+        const names = [_][3][]const u8{ .{ library.object, "", "" }, .{ "A", library.object, "LA;" }, .{ "B", "A", "" }, .{ "C", "A", "" }, .{ library.string, library.object, "" }, .{ library.throwable, library.object, "" }, .{ "X", library.throwable, "LA;" }, .{ library.class, library.object, "" }, .{ "D", library.object, "" }, .{ "P", library.object, "LD;" }, .{ "Q", library.object, "LR;" }, .{ "R", library.object, "" }, .{ "S", "R", "LA;" } };
         var world: program.Classes = .{ .arena = a, .list = try a.alloc(@typeInfo(@FieldType(program.Classes, "list")).pointer.child, names.len) };
         for (world.list, names, 0..) |*class, name, i| {
-            const fields = try a.dupe(classfile.Field, &.{.{ .access_flags = 0, .name = "f", .descriptor = "LA;", .attributes = &.{} }});
+            const fields = try a.dupe(classfile.Field, &.{.{ .access_flags = 0, .name = "f", .descriptor = name[2], .attributes = &.{} }});
             class.* = .{ .entry_name = "", .instantiated = true, .library = std.mem.startsWith(u8, name[0], "java/"), .cf = .{
                 .minor = 0,
                 .major = 61,
@@ -793,7 +823,7 @@ const TestCase = struct {
                 .this_class = 2,
                 .super_class = if (i == 0) 0 else 4,
                 .interfaces = &.{},
-                .fields = if (i == 1 or i == 6) fields else &.{},
+                .fields = if (name[2].len != 0) fields else &.{},
                 .methods = &.{},
                 .attributes = &.{},
                 .bootstrap_methods = &.{},
@@ -973,6 +1003,21 @@ test "an object that refers to nothing is told apart by the calls" {
     var of_program = make;
     of_program.class = 8;
     try T.expect("A1.0 B0.3 C0.7", &.{ .{ .ops = &own }, of_program });
+}
+
+test "objects that hold only plain ones count as one" {
+    const T = TestCase;
+    for ([_][3][]const u8{
+        .{ "P", "D", "P D" },
+        // The class of the field has a subclass that can hold any `A`.
+        .{ "Q", "R", "Q1.0 R, Q1.0 R" },
+    }, [_]usize{ 9, 10 }) |case, class| {
+        const field: T.Op = .{ .put_field = .{ .class_name = case[0], .name = "f", .descriptor = "LA;", .declared = .{ .class_index = class, .field_index = 0 } } };
+        var name: [16]u8 = undefined;
+        const make: T.Code = .{ .class = 7, .descriptor = try std.fmt.bufPrint(&name, "(LA;)L{s};", .{case[0]}), .ops = &.{ T.new(case[0]), T.dup, T.load(0), field, .{ .ret_value = .ref } } };
+        const uses = [_]T.Op{ T.new(case[1]), T.call(.static, 1, make.descriptor), T.new(case[1]), T.call(.static, 1, make.descriptor), T.pop, T.pop, .ret };
+        try T.expect(case[2], &.{ .{ .ops = &uses }, make });
+    }
 }
 
 test "objects get into arrays" {

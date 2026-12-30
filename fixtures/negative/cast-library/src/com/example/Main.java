@@ -7,6 +7,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.out.println((Runtime) pick() == null ? 1 : 0);
+        System.out.println((Process) pick() == null ? 1 : 0);
     }
 }

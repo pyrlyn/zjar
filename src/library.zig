@@ -17,8 +17,6 @@ const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
-const random = @import("random.zig");
-const regex = @import("regex.zig");
 const traces = @import("traces.zig");
 const writers = @import("writers.zig");
 const formatter = @import("formatter.zig");
@@ -342,6 +340,20 @@ fn need(comptime load: Op, comptime text: []const u8) [4]Op {
 }
 
 /// Java also returns the string itself or the constant "" where it can.
+/// The methods that take a regular expression. library/java/util/regex/Strings.java
+/// has them.
+const pattern_methods = [_]Method{
+    .{ .name = "matches", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &.{ aload_0, aload_1, ofPatterns("matches", "(Ljava/lang/String;Ljava/lang/String;)Z"), ireturn } } },
+    .{ .name = "replaceFirst", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, aload_2, ofPatterns("replaceFirst", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn } } },
+    .{ .name = "replaceAll", .descriptor = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, aload_2, ofPatterns("replaceAll", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), areturn } } },
+    .{ .name = "split", .descriptor = "(Ljava/lang/String;)[Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, iconst_0, ofPatterns("split", "(Ljava/lang/String;Ljava/lang/String;I)[Ljava/lang/String;"), areturn } } },
+    .{ .name = "split", .descriptor = "(Ljava/lang/String;I)[Ljava/lang/String;", .body = .{ .code = &.{ aload_0, aload_1, iload_2, ofPatterns("split", "(Ljava/lang/String;Ljava/lang/String;I)[Ljava/lang/String;"), areturn } } },
+};
+
+fn ofPatterns(name: []const u8, descriptor: []const u8) Op {
+    return staticOf("java/util/regex/Strings", name, descriptor);
+}
+
 const search_methods = [_]Method{
     // Throws a NullPointerException with the text if the object is null.
     helper("-need", "(Ljava/lang/Object;Ljava/lang/String;)V", missing),
@@ -476,7 +488,13 @@ const search_methods = [_]Method{
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_3, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), iload_1, iload_2 } ++
         need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, aload_3, kind_of, decoded, areturn } } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
+        [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/lang/String;)Ljava/lang/String;"), areturn }) } },
+    .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &.{
+        aload_0, iload_1, iload_2, aload_3, charsetOf("ofText"), static(make_string, "([BIILjava/nio/charset/Charset;)Ljava/lang/String;"), areturn,
+    } } },
     .{ .name = "getBytes", .descriptor = "()[B", .body = .{ .code = &.{ aload_0, bipush, utf_8, encoded, areturn } } },
+    .{ .name = "getBytes", .descriptor = "(Ljava/lang/String;)[B", .body = .{ .code = &.{ aload_0, aload_1, charsetOf("ofText"), kind_of, encoded, areturn } } },
     .{ .name = "getBytes", .descriptor = "(Ljava/nio/charset/Charset;)[B", .body = .{ .code = [_]Op{ aload_1, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), aload_0, aload_1, kind_of, encoded, areturn } } },
     helper("-decoded", "([BIII)Ljava/lang/String;", .{ .symbol = "zjar_decode" }),
@@ -782,9 +800,36 @@ const system_methods = [_]Method{
     .{ .flags = acc.public | acc.static, .name = "currentTimeMillis", .descriptor = "()J", .body = .{ .native = .{ .symbol = "zjar_time" } } },
     .{ .flags = acc.public | acc.static, .name = "identityHashCode", .descriptor = "(Ljava/lang/Object;)I", .body = .{ .native = .{ .symbol = "zjar_identity_hash" } } },
     .{ .flags = acc.public | acc.static, .name = "lineSeparator", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ .{ .string = "\n" }, areturn } } },
+    valued("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
+    valued("getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &.{ aload_0, aload_1 }, areturn),
+    valued("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &.{ aload_0, aload_1 }, areturn),
+    valued("clearProperty", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
+    valued("getProperties", "()Ljava/util/Properties;", &.{}, areturn),
+    valued("setProperties", "(Ljava/util/Properties;)V", &.{aload_0}, @"return"),
+    valued("getenv", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
+    valued("getenv", "()Ljava/util/Map;", &.{}, areturn),
     // Objects are freed when nothing refers to them, so there is nothing to do.
     .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
 };
+const system_values = "java/lang/SystemValues";
+
+fn decodes(comptime of: []const u8) Method {
+    const descriptor = "(Ljava/lang/String;)Ljava/lang/" ++ of ++ ";";
+    return computed("decode", descriptor, &.{ aload_0, staticOf(system_values, "decode" ++ of, descriptor), areturn });
+}
+
+/// A method that SystemValues.java has.
+fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime args: []const Op, comptime ends: Op) Method {
+    return computed(name, descriptor, args ++ [_]Op{ staticOf(system_values, name, descriptor), ends });
+}
+
+/// The `native` methods of the classes in library/java.
+const java_natives = [_]struct { []const u8, []const u8, Native }{
+    .{ "text", "(I)Ljava/lang/String;", .{ .symbol = "zjar_system_text" } },
+    .{ "number", "(I)J", .{ .symbol = "zjar_system_number" } },
+    .{ "variable", "(I)Ljava/lang/String;", .{ .symbol = "zjar_variable" } },
+};
+
 const standard: Op = .{ .call = .{ .opcode = 0xb8, .class = print_stream, .name = "-standard", .descriptor = "(Z)Ljava/io/PrintStream;" } };
 const system_out = stream("out");
 const system_err = stream("err");
@@ -1309,6 +1354,10 @@ fn parses(comptime of: u8, comptime name: []const u8, comptime parse: []const u8
 const parse_int = staticOf(integer, "parseInt", "(Ljava/lang/String;I)I");
 
 const integer_methods = parses('I', integer, "parseInt") ++ bits('I') ++ [_]Method{
+    decodes("Integer"),
+    valued("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;", &.{ aload_0, aload_1 }, areturn),
+    computed("getInteger", "(Ljava/lang/String;)Ljava/lang/Integer;", &.{ aload_0, aconst_null, static("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;"), areturn }),
+    computed("getInteger", "(Ljava/lang/String;I)Ljava/lang/Integer;", &.{ aload_0, iload_1, static("valueOf", "(I)Ljava/lang/Integer;"), static("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;"), areturn }),
     computed("sum", "(II)I", &.{ iload_0, iload_1, iadd, ireturn }),
     computed("max", "(II)I", &.{ iload_0, iload_1, branch(if_icmplt, 0), iload_0, ireturn, target(0), iload_1, ireturn }),
     computed("min", "(II)I", &.{ iload_0, iload_1, branch(if_icmpgt, 0), iload_0, ireturn, target(0), iload_1, ireturn }),
@@ -1328,6 +1377,10 @@ const unsigned = static("toUnsignedLong", "(I)J");
 const unsigned_text = staticOf(long, "toUnsignedString", "(JI)Ljava/lang/String;");
 
 const long_methods = parses('J', long, "parseLong") ++ bits('J') ++ [_]Method{
+    decodes("Long"),
+    valued("getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;", &.{ aload_0, aload_1 }, areturn),
+    computed("getLong", "(Ljava/lang/String;)Ljava/lang/Long;", &.{ aload_0, aconst_null, static("getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;"), areturn }),
+    computed("getLong", "(Ljava/lang/String;J)Ljava/lang/Long;", &.{ aload_0, lload_1, static("valueOf", "(J)Ljava/lang/Long;"), static("getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;"), areturn }),
     computed("sum", "(JJ)J", &.{ lload_0, lload_2, .{ .byte = 0x61 }, lreturn }),
     computed("max", "(JJ)J", &.{ lload_0, lload_2, lcmp, branch(iflt, 0), lload_0, lreturn, target(0), lload_2, lreturn }),
     computed("min", "(JJ)J", &.{ lload_0, lload_2, lcmp, branch(ifgt, 0), lload_0, lreturn, target(0), lload_2, lreturn }),
@@ -1404,6 +1457,7 @@ const float_methods = floating('F', "java/lang/Float", "float", &.{
 });
 
 const boolean_methods = [_]Method{
+    valued("getBoolean", "(Ljava/lang/String;)Z", &.{aload_0}, ireturn),
     function("parseBoolean", "(Ljava/lang/String;)Z", "zjar_parse_boolean"),
     computed("valueOf", "(Ljava/lang/String;)Ljava/lang/Boolean;", &.{ aload_0, static("parseBoolean", "(Ljava/lang/String;)Z"), static("valueOf", "(Z)Ljava/lang/Boolean;"), areturn }),
     computed("logicalAnd", "(ZZ)Z", &.{ iload_0, iload_1, iand, ireturn }),
@@ -1605,12 +1659,23 @@ fn charsetNamed(name: []const u8) classfile.Field {
     return .{ .access_flags = acc.public | acc.static | acc.final, .name = name, .descriptor = "Ljava/nio/charset/Charset;", .attributes = &.{} };
 }
 
-/// Java knows many more charsets by name, so nothing here finds one by name.
+/// Finds a charset by its name, or fails.
+pub fn charsetOf(comptime method: []const u8) Op {
+    return staticOf(charset_names, method, "(Ljava/lang/String;)Ljava/nio/charset/Charset;");
+}
+/// The old name of a charset, which `getEncoding` gives.
+pub const old_name: Op = staticOf(charset_names, "oldName", "(I)Ljava/lang/String;");
+const charset_names = "java/nio/charset/CharsetNames";
+
 const charset_methods = [_]Method{
     .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, charset_name), aload_0, iload_2, field(0xb5, charset_kind), @"return" } } },
     .{ .name = "-kind", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), ireturn } } },
     // The strings of zjar programs are UTF-8 everywhere.
     .{ .flags = acc.public | acc.static, .name = "defaultCharset", .descriptor = "()Ljava/nio/charset/Charset;", .body = .{ .code = &.{ .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = "Ljava/nio/charset/Charset;" } }, areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "forName", .descriptor = "(Ljava/lang/String;)Ljava/nio/charset/Charset;", .body = .{ .code = &.{ aload_0, charsetOf("forName"), areturn } } },
+    .{ .flags = acc.public | acc.static, .name = "isSupported", .descriptor = "(Ljava/lang/String;)Z", .body = .{ .code = &.{ aload_0, staticOf(charset_names, "isSupported", "(Ljava/lang/String;)Z"), ireturn } } },
+    .{ .name = "contains", .descriptor = "(Ljava/nio/charset/Charset;)Z", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), aload_1, staticOf(charset_names, "contains", "(ILjava/nio/charset/Charset;)Z"), ireturn } } },
+    .{ .flags = acc.public | acc.final, .name = "aliases", .descriptor = "()Ljava/util/Set;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), staticOf(charset_names, "aliases", "(I)Ljava/util/Set;"), areturn } } },
     .{ .name = "name", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "displayName", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "toString", .descriptor = "()Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
@@ -1835,7 +1900,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ regex.methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
@@ -1853,8 +1918,8 @@ const entries = [_]Entry{
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
-    wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte")),
-    wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort")),
+    wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte") ++ [_]Method{decodes("Byte")}),
+    wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort") ++ [_]Method{decodes("Short")}),
     wrapper('I', integer, integer_methods),
     wrapper('J', long, long_methods),
     wrapper('F', "java/lang/Float", float_methods),
@@ -1906,7 +1971,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries ++ random.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -1959,12 +2024,21 @@ pub fn hidden(name: []const u8, descriptor: []const u8) classfile.Field {
 
 /// What a method of a class that comes from here is, if it is not bytecode.
 pub fn native(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
+    if (javaNative(class_name, name, descriptor)) |it| return it;
     const m = methodOf(class_name, name, descriptor) orelse return null;
     return if (m.body == .native) m.body.native else null;
 }
 
+fn javaNative(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
+    if (!std.mem.eql(u8, class_name, system_values)) return null;
+    return for (java_natives) |of| {
+        if (std.mem.eql(u8, name, of[0]) and std.mem.eql(u8, descriptor, of[1])) break of[2];
+    } else null;
+}
+
 /// What a call that can only reach the method does, if it does not call it.
 pub fn direct(class_name: []const u8, name: []const u8, descriptor: []const u8) ?Native {
+    if (javaNative(class_name, name, descriptor)) |it| return it;
     const m = methodOf(class_name, name, descriptor) orelse return null;
     return if (m.body == .native) m.body.native else m.direct;
 }
@@ -2409,6 +2483,8 @@ fn inheritedBy(class_name: []const u8) usize {
 }
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
+    // It is in library/java, and without the one method of Java.
+    if (std.mem.eql(u8, interface, "java/lang/Readable")) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;
     for (from.methods) |m| {
@@ -2431,7 +2507,6 @@ test "the classes that inherit methods of interfaces do so in Java" {
         .{ "java/util/Arrays$NaturalOrder", 7 },
         .{ "java/util/Comparators$NaturalOrderComparator", 6 },
         .{ "java/util/Comparators$NullComparator", 5 },
-        .{ "java/util/Random", 7 },
     };
     for (entries) |entry| {
         if (entry.flags & acc.interface != 0) continue;

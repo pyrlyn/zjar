@@ -279,6 +279,12 @@ public final class Main {
         parts("", (args.length == 0 ? "d,e" : "f").split(","));
         parts("", (args.length == 0 ? "d,e" : "f").split(",", 1));
         System.out.println("a1b22c".split("\\d+")[2]);
+        // The pattern is not known before the program runs, or has groups.
+        parts("", "a,b".split(args.length == 0 ? "(,)" : ","));
+        parts("", "a,b".split("(,)", ",".length()));
+        java.util.function.BiFunction<String, String, String[]> split = String::split;
+        parts("", split.apply("a,b", COMMA));
+        System.out.println("a,b".matches("(a|b),b") + "a,b".replaceAll(",", "$0$0"));
 
         // Each part lives without the text and the other parts.
         String kept = new StringBuilder("left right").reverse().toString().split(" ")[1];

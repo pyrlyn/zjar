@@ -674,12 +674,25 @@ class LongStage extends Stage<Long, LongStream> implements LongStream {
         }
     }
 
-    static final class Generated extends Spliterators.AbstractLongSpliterator {
+    static final class Generated implements Spliterator.OfLong {
         private final LongSupplier supplier;
+        private long estimate;
 
-        Generated(LongSupplier supplier) {
-            super(Long.MAX_VALUE, IMMUTABLE);
+        Generated(LongSupplier supplier, long estimate) {
             this.supplier = supplier;
+            this.estimate = estimate;
+        }
+
+        public long estimateSize() {
+            return estimate;
+        }
+
+        public int characteristics() {
+            return IMMUTABLE;
+        }
+
+        public Spliterator.OfLong trySplit() {
+            return estimate == 0 ? null : new Generated(supplier, estimate >>>= 1);
         }
 
         public boolean tryAdvance(LongConsumer action) {

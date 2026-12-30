@@ -104,17 +104,6 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
 ([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
 
-### random.zig
-
-[src/random.zig](../src/random.zig) has the entries of `library.zig` for `java/util/Random` and `RandomGenerator`
-([[support#Random numbers]]). It depends on `classfile.zig`, `library.zig`, `arrays.zig` and `streams.zig`.
-
-### regex.zig
-
-[src/regex.zig](../src/regex.zig) has the methods of `String` that take a regular expression, and says which patterns
-are supported ([[support#Patterns]]). `program.zig` asks it about each call. The matcher is in `runtime.c`. It depends on
-`bytecode.zig`, `classfile.zig`, `library.zig` and `streams.zig`.
-
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
@@ -132,7 +121,7 @@ streams whose hidden target is a pair of functions of `src/runtime.c`; every oth
 
 [src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
 wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
-format into numbers, six for each part, and makes the text of a number. It depends on `classfile.zig`, `library.zig`,
+format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. It depends on `classfile.zig`, `library.zig`,
 `arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### traces.zig
@@ -240,6 +229,8 @@ location and an error in the form both commands use.
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
+| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
+| [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
@@ -265,6 +256,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/collections/` | `ArrayList`, classes of the program that extend `AbstractList` and the like, and lists in a tree |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
+| `fixtures/limits/` | What works in Java and is refused when the program runs, with the messages |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
