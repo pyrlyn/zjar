@@ -78,6 +78,10 @@ pub const Input = struct {
     arrays: []const program.Array,
     statics: []const program.StaticField,
     report: ?usize,
+    /// What these methods of `Members` call.
+    calls: []const usize = &.{},
+    fields: []const usize = &.{},
+    proxies: []const usize = &.{},
     changing: *const construction.Changing,
     /// How many nodes there may be. With more, the objects of a class count as
     /// one, as do the arrays of a type that one class makes.
@@ -397,6 +401,12 @@ const Following = struct {
                 }
                 return;
             }
+            if (m.written) |written| switch (written) {
+                .call => return for (f.in.calls) |used| try f.enter(used, .none, args[2..], to),
+                .field => return for (f.in.fields) |used| try f.enter(used, .none, args[2..], to),
+                .proxy => return for (f.in.proxies) |used| try f.enter(used, .none, args[1..], to),
+                else => {},
+            };
             if (to) |at| try f.edge(try f.anyOf(bytecode.resultDescriptor(m.descriptor)), at, null);
             return;
         }

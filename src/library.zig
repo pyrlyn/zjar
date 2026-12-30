@@ -305,7 +305,7 @@ pub const members = "java/lang/reflect/Members";
 /// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
 /// all classes of the program: `constants_of`, and the others of
 /// Members.java.
-pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller, proxy, annotations, signature, nested, array };
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, field, nest, caller, proxy, annotations, signature, nested, array };
 
 pub fn written(class_name: []const u8, name: []const u8) ?Written {
     if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;

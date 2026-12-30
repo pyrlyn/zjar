@@ -30,11 +30,13 @@ final class Members {
     static native void initialize(Class<?> of);
 
     /**
-     * Uses the member of the class with this number. The target and the arguments
-     * have been checked. For a field {@code args} is null to read it, or else has
-     * the new value.
+     * Calls the method or the constructor of the class with this number. The
+     * target and the arguments have been checked.
      */
     static native Object call(Class<?> of, int number, Object target, Object[] args) throws Throwable;
+
+    /** Reads the field with this number if {@code value} is null, or else writes what the array has. */
+    static native Object field(Class<?> of, int number, Object target, Object[] value);
 
     /** The same number for all classes of a nest. */
     private static native int nest(Class<?> of);

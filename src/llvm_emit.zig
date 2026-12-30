@@ -605,15 +605,16 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
                 try w.print("k{0d}:\n  %x{0d} = call ptr @zjar_init{1d}() [ \"deopt\"() ]\n  ret ptr %x{0d}\n", .{ i, init });
             try w.writeAll("}\n\n");
         },
-        .call => {
+        .call, .field => {
+            const of_fields = written == .field;
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %member, ptr %target, ptr %args");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  unreachable\n");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) {
                 try w.print("k{d}:\n  switch i32 %member, label %none [", .{i});
-                for (m.accesses, 0..) |access, n| try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
+                for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields) try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
                 try w.writeAll(" ]\n");
-                for (m.accesses, 0..) |access, n|
+                for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields)
                     try w.print("k{0d}.{1d}:\n  %r{0d}.{1d} = call {{ ptr, ptr }} @zjar_f{2d}(ptr %target, ptr %args) [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}.{1d}\n", .{ i, n, access.method });
             };
             try w.writeAll("}\n\n");

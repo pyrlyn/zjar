@@ -185,6 +185,7 @@ pub const Members = struct {
     /// These make the arrays, in the order of `reflection.lists`. Null for one
     /// that the program cannot ask for.
     lists: [reflection.lists.len]?usize = @splat(null),
+    /// A field has a number below zero.
     accesses: []const Access = &.{},
     makes_proxy: ?usize = null,
     /// In the order of `reflection.answers`.
@@ -714,12 +715,13 @@ const Plan = struct {
             }
         }
         const calls = p.reaches(world, library.members, @tagName(library.Written.call));
+        const fields = p.reaches(world, library.members, @tagName(library.Written.field));
         var lists: [reflection.lists.len]bool = undefined;
         for (reflection.lists, &lists) |name, *reached| reached.* = p.reaches(world, library.members, name);
         const proxies = p.reaches(world, library.members, reflection.makes_proxy);
         var answers: [reflection.answers.len]bool = undefined;
         for (reflection.answers, &answers) |name, *reached| reached.* = p.reaches(world, library.members, name);
-        if (!calls and !proxies and std.mem.indexOfScalar(bool, &(lists ++ answers), true) == null) return;
+        if (!calls and !fields and !proxies and std.mem.indexOfScalar(bool, &(lists ++ answers), true) == null) return;
         p.catches = true;
         for (p.class_objects.values()) |*object| {
             const index = world.find(object.name) orelse continue;
@@ -732,9 +734,10 @@ const Plan = struct {
                     if (reached and std.mem.eql(u8, method.name, name)) list.* = try p.addMethod(.{ .class_index = class, .method_index = i });
                 }
             }
-            if (calls and members.accesses.len == 0) {
+            {
                 var accesses: std.ArrayList(Members.Access) = .empty;
                 for (methods, 0..) |*method, i| if (reflection.accessNumber(method)) |number| {
+                    if (!(if (number < 0) fields else calls)) continue;
                     try accesses.append(p.arena, .{ .number = number, .method = try p.addMethod(.{ .class_index = class, .method_index = i }) });
                 };
                 members.accesses = accesses.items;
@@ -2135,6 +2138,14 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, methods: []const Veri
     const changing = try construction.changing(arena, methods, plan.called.items);
     const owners = try arena.alloc(usize, plan.jobs.items.len);
     for (owners, plan.jobs.items) |*owner, job| owner.* = job.class_index;
+    var calls: std.ArrayList(usize) = .empty;
+    var fields: std.ArrayList(usize) = .empty;
+    var proxies: std.ArrayList(usize) = .empty;
+    for (plan.class_objects.values()) |object| if (object.members) |members| {
+        for (members.accesses) |access| try (if (access.number < 0) &fields else &calls).append(arena, access.method);
+        // Annotations have texts, numbers and classes, and lead to nothing.
+        if (members.makes_proxy) |maker| if (world.list[world.find(object.name).?].cf.access_flags & classfile.acc.annotation == 0) try proxies.append(arena, maker);
+    };
     const objects = try flow.follow(arena, .{
         .world = world,
         .methods = methods,
@@ -2143,6 +2154,9 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, methods: []const Veri
         .arrays = plan.arrays.items,
         .statics = plan.fields.items,
         .report = plan.report,
+        .calls = calls.items,
+        .fields = fields.items,
+        .proxies = proxies.items,
         .changing = &changing,
     });
     const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);

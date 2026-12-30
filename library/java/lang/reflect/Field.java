@@ -83,17 +83,7 @@ public final class Field extends AccessibleObject implements Member {
 
     private Object read(Class<?> caller, Object obj) throws IllegalAccessException {
         checkObject(caller, obj);
-        return call(obj, null);
-    }
-
-    private Object call(Object obj, Object[] value) {
-        try {
-            return Members.call(declaring, number, obj, value);
-        } catch (RuntimeException | Error e) {
-            throw e;
-        } catch (Throwable e) {
-            throw new InternalError(e);
-        }
+        return Members.field(declaring, number, obj, null);
     }
 
     /** What {@code read} gives as another primitive type. */
@@ -112,7 +102,7 @@ public final class Field extends AccessibleObject implements Member {
         if (type.isPrimitive()) fits = value == null ? null : Members.widen(type, value);
         else if (primitive != null || value != null && !type.isInstance(value)) throw new IllegalArgumentException(wrong(text));
         if (fits == null && type.isPrimitive()) throw new IllegalArgumentException(wrong(text));
-        call(obj, new Object[] {fits});
+        Members.field(declaring, number, obj, new Object[] {fits});
     }
 
     public Object get(Object obj) throws IllegalArgumentException, IllegalAccessException {
