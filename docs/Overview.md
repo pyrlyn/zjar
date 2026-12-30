@@ -47,8 +47,7 @@ since.
 ## What is not there
 
 These are refused today: objects that could
-form a cycle that no ownership file answers, most methods of strings, most library calls, JNI
-and reflection on annotations and generic types. [[support#Input]] lists the refusals precisely.
+form a cycle that no ownership file answers, most methods of strings, most library calls and JNI. [[support#Input]] lists the refusals precisely.
 
 ## Planned
 

@@ -11,3 +11,9 @@ com.example.Main$Unnamed Class.forName of com.example.Main$Unnamed, because the 
 [J Class.forName of [J, because the program has the name in no string
 java.lang.Integer Class.forName of java.lang.Integer, which zjar does not have or the program has in no string
 javax.net.ssl.SSLSocket Class.forName of javax.net.ssl.SSLSocket, which zjar does not have or the program has in no string
+annotations the annotations of java.lang.String
+annotation the annotations of java.lang.String
+variable the annotations of a type parameter
+classes the classes in java.util.ArrayList
+array an array of long[], because the program does not have its type
+proxy a proxy for java.lang.Comparable, java.lang.Runnable, because the program has no such list

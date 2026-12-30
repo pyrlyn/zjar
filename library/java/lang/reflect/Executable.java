@@ -2,7 +2,7 @@ package java.lang.reflect;
 
 import java.lang.annotation.Annotation;
 
-public abstract class Executable extends AccessibleObject implements Member, GenericDeclaration {
+public abstract sealed class Executable extends AccessibleObject implements Member, GenericDeclaration permits Constructor, Method {
     final Class<?> declaring;
     final String name;
     final int modifiers;
