@@ -1,15 +1,21 @@
 package java.net;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.util.Arrays;
+import sun.util.resources.Texts;
 
 public final class Inet6Address extends InetAddress {
     private static final long serialVersionUID = 6880410070516793377L;
 
-    private final byte[] address;
+    private transient byte[] address;
     /** Below 0 if there is none. */
-    private final int scope;
+    private transient int scope;
     /** That of the network interface, if the address came with it. */
-    private final String scopeName;
+    private transient String scopeName;
 
     Inet6Address(String name, byte[] bytes, int scope, String scopeName) {
         super(name);
@@ -130,5 +136,42 @@ public final class Inet6Address extends InetAddress {
     public boolean isIPv4CompatibleAddress() {
         for (int i = 0; i < 12; i++) if (address[i] != 0) return false;
         return true;
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("ipaddress", byte[].class), new ObjectStreamField("scope_id", int.class), new ObjectStreamField("scope_id_set", boolean.class),
+        new ObjectStreamField("scope_ifname_set", boolean.class), new ObjectStreamField("ifname", String.class)
+    };
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("ipaddress", address);
+        fields.put("scope_id", getScopeId());
+        fields.put("scope_id_set", scope >= 0);
+        fields.put("scope_ifname_set", scopeName != null);
+        fields.put("ifname", scopeName);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        address = ((byte[]) fields.get("ipaddress", null)).clone();
+        if (address.length != 16) throw new InvalidObjectException("invalid address length: " + address.length);
+        scope = fields.get("scope_id_set", false) ? fields.get("scope_id", 0) : -1;
+        if (scope < -1) Texts.stop("an address with a scope below 0");
+        String of = (String) fields.get("ifname", null);
+        if (of == null || of.isEmpty()) return;
+        // The interface can have another number here, or not be there.
+        NetworkInterface found = NetworkInterface.getByName(of);
+        if (found == null) {
+            scope = -1;
+            return;
+        }
+        scopeName = of;
+        try {
+            scope = getByAddress(null, address, found).scope;
+        } catch (UnknownHostException e) {
+            // It keeps the number of the stream.
+        }
     }
 }

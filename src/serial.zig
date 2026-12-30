@@ -235,16 +235,19 @@ fn hasPersistent(cf: *const classfile.ClassFile) bool {
 }
 
 /// Whether the class of the library is in a stream as serial.txt says. Of an
-/// object that is `replaced` no field is there.
+/// object that is `replaced` or that writes all itself no field is there.
 fn agrees(cf: *const classfile.ClassFile, line: []const u8, replaced: bool) bool {
     var words = std.mem.tokenizeScalar(u8, line, ' ');
     _ = words.next();
-    const own = replaced or hasPersistent(cf);
+    var own = replaced or hasPersistent(cf);
     var fields: usize = 0;
     var methods: [4]bool = @splat(false);
     const names = [_][]const u8{ "writeObject", "readObject", "writeReplace", "readResolve" };
     while (words.next()) |word| {
-        if (std.mem.eql(u8, word, "ext")) continue;
+        if (std.mem.eql(u8, word, "ext")) {
+            own = true;
+            continue;
+        }
         if (word[0] == '#') {
             for (names, &methods) |name, *has| if (std.mem.eql(u8, word[1..], name)) {
                 has.* = true;
@@ -389,7 +392,7 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
         const start = methodOf(above, "<init>", "()V");
         const is_object = std.mem.eql(u8, above.thisName(), library.object);
         const allowed = is_object or start != null and if (is_external)
-            start.?.access_flags & acc.public != 0 and modifiers & acc.public != 0
+            start.?.access_flags & acc.public != 0
         else
             start.?.access_flags & acc.private == 0 and (start.?.access_flags & (acc.public | acc.protected) != 0 or samePackage(above, cf));
         // The library may only not have it.

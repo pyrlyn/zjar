@@ -3,6 +3,9 @@ package java.time.temporal;
 import static java.time.temporal.ChronoField.*;
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.DateTimeException;
 import java.time.DayOfWeek;
@@ -322,5 +325,15 @@ public final class WeekFields implements Serializable {
         public String toString() {
             return name + "[" + text(first, least) + "]";
         }
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (firstDayOfWeek == null) throw new InvalidObjectException("firstDayOfWeek is null");
+        if (minimalDays < 1 || minimalDays > 7) throw new InvalidObjectException("Minimal number of days is invalid");
+    }
+
+    private Object readResolve() {
+        return of(firstDayOfWeek, minimalDays);
     }
 }

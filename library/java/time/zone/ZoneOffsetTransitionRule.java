@@ -1,5 +1,7 @@
 package java.time.zone;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -128,5 +130,13 @@ public final class ZoneOffsetTransitionRule implements Serializable {
             if (this == WALL) return dateTime;
             return dateTime.plusSeconds(wallOffset.getTotalSeconds() - (this == UTC ? 0 : standardOffset.getTotalSeconds()));
         }
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.TRANSITION_RULE, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

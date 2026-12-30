@@ -1,5 +1,9 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.io.Serializable;
 import sun.util.resources.LocaleTable;
 import sun.util.resources.Texts;
@@ -36,9 +40,9 @@ public final class Locale implements Cloneable, Serializable {
     /** Java takes the locale of the system, and this one when that has none. */
     private static Locale display = US, format = US;
 
-    private final String language, script, country, variant;
+    private String language, script, country, variant;
     /** Null if there are none. */
-    private final LocaleExtensions extensions;
+    LocaleExtensions extensions;
 
     /** The locales that the program made from a tag or parts, which are the same objects each time. */
     private static final class Known {
@@ -422,5 +426,36 @@ public final class Locale implements Cloneable, Serializable {
         public Locale build() {
             return parts.make();
         }
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("language", String.class), new ObjectStreamField("country", String.class), new ObjectStreamField("variant", String.class),
+        new ObjectStreamField("hashcode", int.class), new ObjectStreamField("script", String.class), new ObjectStreamField("extensions", String.class)
+    };
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        // Java has only one text of each kind, so the stream has it once.
+        fields.put("language", language.intern());
+        fields.put("script", script.intern());
+        fields.put("country", country.intern());
+        fields.put("variant", variant.intern());
+        fields.put("extensions", extensions == null ? "" : extensions.text);
+        fields.put("hashcode", -1);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        language = LocaleParts.language((String) fields.get("language", ""));
+        script = LocaleParts.title((String) fields.get("script", ""));
+        country = LocaleParts.upper((String) fields.get("country", ""));
+        variant = (String) fields.get("variant", "");
+        String text = (String) fields.get("extensions", "");
+        if (!text.isEmpty()) extensions = LocaleParts.extensions(text);
+    }
+
+    private Object readResolve() {
+        return of(language, script, country, variant, extensions);
     }
 }

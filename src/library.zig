@@ -2807,10 +2807,16 @@ pub fn links(name: []const u8, descriptor: []const u8) bool {
     return linksLate(name) or std.mem.eql(u8, name, "<init>") and std.mem.indexOf(u8, descriptor, throwable) != null;
 }
 
-/// The same for one that others know already. So exceptions can hold each
-/// other.
+/// Whether this method of `Throwable` can do the same later. For one that others know
+/// already that lets exceptions hold each other.
 pub fn linksLate(name: []const u8) bool {
     return std.mem.eql(u8, name, "initCause") or std.mem.eql(u8, name, "addSuppressed");
+}
+
+/// Whether this static method only gives a new exception its trace. That is
+/// `fillInStackTrace`, which the program can have for its own.
+pub fn fillsTrace(class_name: []const u8, name: []const u8) bool {
+    return std.mem.eql(u8, class_name, throwable) and std.mem.eql(u8, name, "-fill");
 }
 
 /// Whether this copies elements from its first argument into the third.
@@ -2873,7 +2879,8 @@ test "no table of methods holds a native method" {
 test "only the methods in links make an exception hold another one" {
     for (entries) |entry| {
         for (entry.methods) |m| {
-            if (m.body != .code) continue;
+            // What fills one from a stream is the affair of flow.zig.
+            if (m.body != .code or std.mem.eql(u8, m.name, refill)) continue;
             for (m.body.code) |op| {
                 if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name, m.descriptor));
                 if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name, m.descriptor));

@@ -20,6 +20,9 @@ pub const Changing = struct {
     fields: std.AutoHashMapUnmanaged(bytecode.FieldAt, void) = .empty,
     /// The instructions that store references in arrays late.
     stores: std.AutoHashMapUnmanaged(Store, void) = .empty,
+    /// Whether `initCause` or `addSuppressed` is called for an exception that others
+    /// know. For a new one a cause is as good as one that its constructor takes.
+    links: bool = false,
 
     /// Indices into the methods and the instructions of the method.
     pub const Store = struct { method: usize, inst: usize };
@@ -153,7 +156,8 @@ const Following = struct {
         const arena = f.scratch.allocator();
         // The locals that hold references, each with its place in the state.
         var locals: std.AutoHashMapUnmanaged(u16, usize) = .empty;
-        if (m.receiver) try locals.put(arena, 0, 0);
+        const has_object = m.receiver or library.fillsTrace(m.class_name, m.method_name);
+        if (has_object) try locals.put(arena, 0, 0);
         for (m.insts) |in| if (in.op == .store and in.op.store.ty == .ref) {
             const place = locals.count();
             const known = try locals.getOrPut(arena, in.op.store.slot);
@@ -164,7 +168,11 @@ const Following = struct {
             for (m.insts, 0..) |in, i| switch (in.op) {
                 .put_field => |field| try f.lateField(field),
                 .array_store => |access| if (access.elem == .ref) try f.lateStore(.{ .method = method, .inst = i }),
-                .call => |call| if (library.copiesArray(call.class_name, call.method_name)) try f.lateStore(.{ .method = method, .inst = i }),
+                .call => |call| if (library.copiesArray(call.class_name, call.method_name)) {
+                    try f.lateStore(.{ .method = method, .inst = i });
+                } else if (library.linksLate(call.method_name)) {
+                    f.found.links = true;
+                },
                 else => {},
             };
             return true;
@@ -173,7 +181,7 @@ const Following = struct {
         for (m.insts, 0..) |in, i| if (in.leader) try blocks.at.put(arena, in.at, i);
         var state: State = .{};
         try state.slots.appendNTimes(arena, other, depth);
-        if (m.receiver) state.slots.items[0] = this;
+        if (has_object) state.slots.items[0] = this;
         try blocks.enter(0, state);
         var told_ever = false;
         while (blocks.open.pop()) |first| {
@@ -248,6 +256,7 @@ const Following = struct {
         const op = method.insts[at.inst].op;
         const used = state.slots.items[state.slots.items.len - taken ..];
         const constructs = std.mem.eql(u8, method.method_name, "<init>");
+        if (op == .call and library.linksLate(op.call.method_name) and used.len == 2 and used[1].? != nothing and isLate(used[0].?, used[1..], constructs)) f.found.links = true;
         switch (op) {
             // These only look at the object or move it. The caller knows what a
             // method returns, but nothing that this method writes later.
@@ -261,7 +270,7 @@ const Following = struct {
                 // both are the same one, elements only move.
                 if (isLate(used[2].?, &.{}, false)) try f.lateStore(at);
                 return;
-            } else if (call.receiver() and objectOf(used[0].?) != null) {
+            } else if ((call.receiver() or library.fillsTrace(call.class_name, call.method_name)) and objectOf(used[0].?) != null) {
                 const object = used[0].?;
                 const tells = switch (call.target) {
                     .method => |target| f.tells[target],
@@ -361,7 +370,7 @@ const TestCase = struct {
         return (try lateIn(name, ops, leaders, handler)).field;
     }
 
-    const Late = struct { field: bool, array: bool };
+    const Late = struct { field: bool, array: bool, links: bool };
 
     /// The same for the field and for arrays.
     fn lateIn(name: []const u8, ops: []const bytecode.InstOp, leaders: []const usize, handler: ?u16) !Late {
@@ -392,7 +401,7 @@ const TestCase = struct {
         var called: program.Called = .{ .key = undefined, .from = undefined, .at = 0 };
         try called.versions.appendSlice(a, &.{ .{ .class = 1, .func = 4 }, .{ .class = 2, .func = 5 } });
         const found = try changing(a, &methods, &.{called});
-        return .{ .field = found.fields.contains(.{ .class_index = 1, .field_index = 2 }), .array = found.stores.count() != 0 };
+        return .{ .field = found.fields.contains(.{ .class_index = 1, .field_index = 2 }), .array = found.stores.count() != 0, .links = found.links };
     }
 };
 
@@ -542,6 +551,36 @@ test "objects and arrays that only the running method knows" {
     try expect(!try arrays(&.{ zero, array, dup, .{ .array_length = .{ .elem = .ref } }, load(1), into, .ret }, &.{}));
     // Casting neither.
     try expect(!try fields(&.{ new, .{ .check_cast = .{ .class_name = "A" } }, load(1), put, .ret }, &.{}));
+}
+
+test "causes of new exceptions" {
+    const load = TestCase.load;
+    const Set = struct {
+        fn link(name: []const u8) bytecode.InstOp {
+            return .{ .call = .{ .class_name = "A", .method_name = name, .descriptor = "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", .how = .virtual, .target = TestCase.me } };
+        }
+        fn links(name: []const u8, ops: []const bytecode.InstOp) !bool {
+            return (try TestCase.lateIn(name, ops, &.{}, null)).links;
+        }
+    };
+    const links = Set.links;
+    const dup: bytecode.InstOp = .{ .shuffle = .dup };
+    const new: bytecode.InstOp = .{ .new_object = .{ .class_name = "A" } };
+    const back: bytecode.InstOp = .{ .ret_value = .ref };
+    const expect = std.testing.expect;
+    for ([_][]const u8{ "initCause", "addSuppressed" }) |name| {
+        const link = Set.link(name);
+        try expect(!try links("m", &.{ new, load(1), link, back }));
+        try expect(!try links("m", &.{ new, dup, TestCase.construct(0, "()V"), load(1), link, back }));
+        // Its constructor tells of it, something else does, and it is another one.
+        try expect(try links("m", &.{ new, dup, TestCase.construct(1, "()V"), load(1), link, back }));
+        try expect(try links("m", &.{ new, dup, TestCase.tell, load(1), link, back }));
+        try expect(try links("m", &.{ load(1), load(2), link, back }));
+        try expect(try links("m", &.{ load(0), load(1), link, back }));
+        // The constructor itself does it. `null` is no cause.
+        try expect(!try links("<init>", &.{ load(0), load(1), link, .{ .shuffle = .pop }, .ret }));
+        try expect(!try links("m", &.{ load(1), .null, link, back }));
+    }
 }
 
 test "all writes of a very large method are late" {

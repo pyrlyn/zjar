@@ -1,5 +1,7 @@
 package java.util.regex;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,30 +28,36 @@ public final class Pattern implements Serializable {
     private static final long serialVersionUID = 5073258162644648461L;
 
     private final String pattern;
+    /** As the program gave them, without what the pattern says itself. */
     private final int flags;
+    private transient int allFlags;
     /** What the matcher runs: see `Compiler`. */
-    final transient int[] code;
-    final transient int[][] sets;
+    transient int[] code;
+    transient int[][] sets;
     /** Four words for each set, with a bit for each character below U+0080 that is in it. */
-    final transient int[] low;
+    transient int[] low;
     /** The set or the character that each match begins with, or -1. */
-    final transient int firstSet;
-    final transient int firstUnit;
-    final transient String[] names;
-    final transient int groups;
-    final transient int slots;
-    final transient int loops;
-    final transient int least;
-    final transient boolean wide;
-    final transient boolean begins;
+    transient int firstSet;
+    transient int firstUnit;
+    transient String[] names;
+    transient int groups;
+    transient int slots;
+    transient int loops;
+    transient int least;
+    transient boolean wide;
+    transient boolean begins;
 
     private Pattern(String pattern, int flags) {
         if ((flags & ~511) != 0) throw new IllegalArgumentException("Unknown flag 0x" + Integer.toHexString(flags));
         this.pattern = pattern;
         if ((flags & UNICODE_CHARACTER_CLASS) != 0) flags |= UNICODE_CASE;
-        if (this.pattern.isEmpty()) flags &= ~CANON_EQ;
-        Compiler compiler = new Compiler(pattern, flags);
-        this.flags = compiler.flags;
+        this.flags = flags;
+        compile();
+    }
+
+    private void compile() {
+        Compiler compiler = new Compiler(pattern, pattern.isEmpty() ? flags & ~CANON_EQ : flags);
+        allFlags = compiler.flags;
         code = compiler.code;
         sets = compiler.sets;
         low = new int[4 * sets.length];
@@ -87,11 +95,12 @@ public final class Pattern implements Serializable {
     }
 
     public Matcher matcher(CharSequence input) {
+        if (code == null) compile();
         return new Matcher(this, input);
     }
 
     public int flags() {
-        return flags;
+        return allFlags;
     }
 
     public static boolean matches(String regex, CharSequence input) {
@@ -182,5 +191,12 @@ public final class Pattern implements Serializable {
             next = null;
             return part;
         }
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        allFlags = flags;
+        // The others wait for the first matcher, so a wrong one fails only there.
+        if (pattern.isEmpty()) compile();
     }
 }

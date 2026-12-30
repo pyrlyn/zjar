@@ -1,6 +1,9 @@
 package java.math;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
 
 public final class MathContext implements Serializable {
     private static final long serialVersionUID = 5579720004786848255L;
@@ -60,5 +63,11 @@ public final class MathContext implements Serializable {
 
     public String toString() {
         return "precision=" + precision + " roundingMode=" + roundingMode;
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (precision < 0) throw new StreamCorruptedException("MathContext: invalid digits in stream");
+        if (roundingMode == null) throw new StreamCorruptedException("MathContext: null roundingMode in stream");
     }
 }

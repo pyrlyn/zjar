@@ -3,6 +3,8 @@ package java.time;
 import static java.time.temporal.ChronoField.*;
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoField;
@@ -284,5 +286,13 @@ public final class Instant implements Temporal, TemporalAdjuster, Comparable<Ins
         text.append(rest, 4, rest.length());
         if (there.getSecond() == 0 && nanos == 0) text.append(":00");
         return text.append('Z').toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.INSTANT, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

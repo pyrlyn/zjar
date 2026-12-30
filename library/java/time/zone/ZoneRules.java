@@ -1,5 +1,10 @@
 package java.time.zone;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.DayOfWeek;
 import java.time.Duration;
@@ -304,5 +309,48 @@ public final class ZoneRules implements Serializable {
 
     public String toString() {
         return "ZoneRules[currentStandardOffset=" + standardOffsets[standardOffsets.length - 1] + "]";
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.RULES, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
+    }
+
+    void write(DataOutput out) throws IOException {
+        write(out, standardTransitions, standardOffsets);
+        write(out, savingsInstantTransitions, wallOffsets);
+        out.writeByte(lastRules.length);
+        for (ZoneOffsetTransitionRule rule : lastRules) Ser.writeRule(out, rule);
+    }
+
+    private static void write(DataOutput out, long[] times, ZoneOffset[] offsets) throws IOException {
+        out.writeInt(times.length);
+        for (long time : times) Ser.writeTime(out, time);
+        for (ZoneOffset offset : offsets) Ser.writeOffset(out, offset);
+    }
+
+    static ZoneRules read(DataInput in) throws IOException {
+        long[] standard = readTimes(in);
+        ZoneOffset[] standardOffsets = readOffsets(in, standard.length + 1);
+        long[] savings = readTimes(in);
+        ZoneOffset[] wallOffsets = readOffsets(in, savings.length + 1);
+        ZoneOffsetTransitionRule[] rules = new ZoneOffsetTransitionRule[in.readByte()];
+        for (int i = 0; i < rules.length; i++) rules[i] = Ser.readRule(in);
+        return new ZoneRules(standard, standardOffsets, savings, wallOffsets, rules);
+    }
+
+    private static long[] readTimes(DataInput in) throws IOException {
+        long[] times = new long[in.readInt()];
+        for (int i = 0; i < times.length; i++) times[i] = Ser.readTime(in);
+        return times;
+    }
+
+    private static ZoneOffset[] readOffsets(DataInput in, int count) throws IOException {
+        ZoneOffset[] offsets = new ZoneOffset[count];
+        for (int i = 0; i < count; i++) offsets[i] = Ser.readOffset(in);
+        return offsets;
     }
 }

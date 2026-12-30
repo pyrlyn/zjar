@@ -1,22 +1,31 @@
 package java.net;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 
 public final class URI implements Comparable<URI>, Serializable {
     static final long serialVersionUID = -6052424284110960213L;
 
-    private final String scheme;
-    private final String specific;
-    private final String authority;
-    private final String userInfo;
-    private final String host;
-    private final int port;
-    private final String path;
-    private final String query;
-    private final String fragment;
+    private transient String scheme;
+    private transient String specific;
+    private transient String authority;
+    private transient String userInfo;
+    private transient String host;
+    private transient int port;
+    private transient String path;
+    private transient String query;
+    private transient String fragment;
     private String string;
 
     private URI(UriParser parsed, String input) {
+        take(parsed);
+        string = input;
+    }
+
+    private void take(UriParser parsed) {
         scheme = parsed.scheme;
         specific = parsed.specific;
         authority = parsed.authority;
@@ -26,7 +35,6 @@ public final class URI implements Comparable<URI>, Serializable {
         path = parsed.path;
         query = parsed.query;
         fragment = parsed.fragment;
-        string = input;
     }
 
     /** One that is made of parts of others. */
@@ -295,5 +303,20 @@ public final class URI implements Comparable<URI>, Serializable {
 
     public String toASCIIString() {
         return UriText.ascii(string);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        try {
+            take(parsed(string, false));
+        } catch (URISyntaxException e) {
+            InvalidObjectException problem = new InvalidObjectException("Invalid URI");
+            problem.initCause(e);
+            throw problem;
+        }
     }
 }

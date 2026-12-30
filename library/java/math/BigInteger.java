@@ -1,5 +1,10 @@
 package java.math;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
+import java.io.StreamCorruptedException;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Random;
@@ -21,8 +26,8 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
     public static final BigInteger TWO = valueOf(2);
     public static final BigInteger TEN = valueOf(10);
 
-    private final int signum;
-    private final int[] words;
+    private int signum;
+    private int[] words;
 
     /** @param words with no leading zero */
     private BigInteger(int signum, int[] words) {
@@ -835,5 +840,35 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
     public byte byteValueExact() {
         if (bitLength() > 7) throw new ArithmeticException("BigInteger out of byte range");
         return byteValue();
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("signum", int.class), new ObjectStreamField("magnitude", byte[].class), new ObjectStreamField("bitCount", int.class),
+        new ObjectStreamField("bitLength", int.class), new ObjectStreamField("firstNonzeroByteNum", int.class), new ObjectStreamField("lowestSetBit", int.class)
+    };
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        byte[] magnitude = abs().toByteArray();
+        // Without the byte for the sign.
+        if (magnitude[0] == 0) magnitude = Arrays.copyOfRange(magnitude, 1, magnitude.length);
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("signum", signum);
+        fields.put("magnitude", magnitude);
+        // What an old Java takes for not known.
+        fields.put("bitCount", -1);
+        fields.put("bitLength", -1);
+        fields.put("firstNonzeroByteNum", -2);
+        fields.put("lowestSetBit", -2);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        int sign = fields.get("signum", -2);
+        byte[] magnitude = (byte[]) fields.get("magnitude", null);
+        if (sign < -1 || sign > 1) throw new StreamCorruptedException("BigInteger: Invalid signum value");
+        words = trim(packed(magnitude, 0, magnitude.length, 0));
+        if (words.length == 0 != (sign == 0)) throw new StreamCorruptedException("BigInteger: signum-magnitude mismatch");
+        signum = sign;
     }
 }

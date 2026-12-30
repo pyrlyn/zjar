@@ -2236,11 +2236,10 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
     const throwable = world.find(library.throwable).?;
     var links = false;
     // The cause that a constructor takes was known before the new object.
-    var links_late = false;
+    const links_late = changing.links;
     for (world.list[throwable].cf.methods, 0..) |*method, i| {
         if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
         if (library.links(method.name, method.descriptor)) links = true;
-        if (library.linksLate(method.name)) links_late = true;
     }
     for (objects.objects, edges) |from, *to| {
         if (!isThrown(world, from) or try isAcyclic(world, from)) continue;

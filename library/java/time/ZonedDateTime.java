@@ -2,6 +2,8 @@ package java.time;
 
 import static java.time.temporal.ChronoField.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.ChronoZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -103,6 +105,12 @@ public final class ZonedDateTime implements Temporal, ChronoZonedDateTime<LocalD
             throw new DateTimeException("ZoneOffset '" + offset + "' is not valid for LocalDateTime '" + localDateTime + "' in zone '" + zone + "'");
         }
         return new ZonedDateTime(localDateTime, offset, zone);
+    }
+
+    /** From a stream: only whether two offsets differ counts, as for Java. */
+    static ZonedDateTime read(LocalDateTime dateTime, ZoneOffset offset, ZoneId zone) {
+        if (zone instanceof ZoneOffset && !offset.equals(zone)) throw new IllegalArgumentException("ZoneId must match ZoneOffset");
+        return new ZonedDateTime(dateTime, offset, zone);
     }
 
     public static ZonedDateTime from(TemporalAccessor temporal) {
@@ -412,5 +420,13 @@ public final class ZonedDateTime implements Temporal, ChronoZonedDateTime<LocalD
     public String toString() {
         String text = dateTime.toString() + offset.toString();
         return offset == zone ? text : text + '[' + zone + ']';
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.ZONED_DATE_TIME, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

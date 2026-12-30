@@ -3,6 +3,8 @@ package java.time;
 import static java.time.temporal.ChronoField.NANO_OF_SECOND;
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.math.BigInteger;
 import java.time.format.DateTimeParseException;
@@ -462,5 +464,13 @@ public final class Duration implements TemporalAmount, Comparable<Duration>, Ser
             text.setCharAt(point, '.');
         }
         return text.append('S').toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.DURATION, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

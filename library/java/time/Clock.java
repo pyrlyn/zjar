@@ -106,6 +106,10 @@ public abstract class Clock implements InstantSource {
         public String toString() {
             return "SystemInstantSource";
         }
+
+        private Object readResolve() {
+            return INSTANCE;
+        }
     }
 
     static final class SystemClock extends Clock implements Serializable {
