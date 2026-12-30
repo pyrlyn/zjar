@@ -133,6 +133,8 @@ pub const Effect = union(enum) {
     /// `library.referent`.
     weak_load: struct { dst: Value, object: Value, offset: u32, message: usize, field: usize },
     weak_store: struct { object: Value, offset: u32, arg: Value, message: usize, field: usize },
+    /// Stops the program if the first object is in what `arg` leads to.
+    no_circle: struct { object: Value, arg: Value },
 
     /// In how many places it checks for something to throw.
     pub fn checks(e: Effect) usize {
@@ -300,6 +302,9 @@ const Context = struct {
     throwing: []const bool = &.{},
     inits: []const bool = &.{},
     threads: bool = false,
+    circles: *const @FieldType(program.Program, "circles") = &.{},
+    /// Index into `methods` of the one that is lowered.
+    method: usize = 0,
 
     /// Whether the initialization still has to run or may have failed.
     fn needs(c: Context, init: ?bytecode.Init) ?usize {
@@ -346,12 +351,12 @@ fn divides(bin: anytype) bool {
 }
 
 fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Context {
-    if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods };
+    if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods, .circles = &loaded.circles };
     const methods = try arena.alloc(bool, loaded.methods.len);
     const inits = try arena.alloc(bool, loaded.inits.len);
     for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.written != null or m.recursive;
     @memset(inits, false);
-    const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits, .threads = loaded.threads != null };
+    const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits, .threads = loaded.threads != null, .circles = &loaded.circles };
     var changed = true;
     while (changed) {
         changed = false;
@@ -380,8 +385,11 @@ fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Contex
 pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
     const methods = loaded.methods;
     const funcs = try arena.alloc(Func, methods.len);
-    const context = try contextOf(arena, loaded);
-    for (methods, funcs) |m, *func| func.* = try lowerFunc(arena, m, context);
+    var context = try contextOf(arena, loaded);
+    for (methods, funcs, 0..) |m, *func, i| {
+        context.method = i;
+        func.* = try lowerFunc(arena, m, context);
+    }
     return .{
         .funcs = funcs,
         .fields = loaded.fields,
@@ -651,6 +659,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     const arg = try counts.popStored(&vals, elem);
                     const old: ?Value = if (elem == .ref) try addVal(&vals, arena, .inst) else null;
                     const object = try popSlot(&stack);
+                    if (elem == .ref and context.circles.fields.contains(field.declared)) try effects[bi].append(arena, .{ .no_circle = .{ .object = object.v.?, .arg = arg } });
                     try effects[bi].append(arena, .{ .field_store = .{ .elem = elem, .object = object.v.?, .offset = field.offset, .arg = arg, .message = messages.items.len, .old = old } });
                     try ways.exit(&.{ .{ .v = arg, .count = if (elem == .ref) .own else .none }, object });
                     try messages.append(arena, field.message);
@@ -675,6 +684,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     const old: ?Value = if (access.elem == .ref) try addVal(&vals, arena, .inst) else null;
                     const index = try pop(&stack);
                     const array = try popSlot(&stack);
+                    if (access.elem == .ref and context.circles.stores.contains(.{ .method = context.method, .inst = at })) try effects[bi].append(arena, .{ .no_circle = .{ .object = array.v.?, .arg = arg } });
                     try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .check = access.check, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
                     try ways.exit(&.{ .{ .v = arg, .count = if (access.elem == .ref) .own else .none }, array });
                     try messages.append(arena, access.message);

@@ -306,6 +306,8 @@ pub const Program = struct {
     /// if that calls methods of the program.
     report: ?usize = null,
     threads: ?Threads = null,
+    /// The writes that look for a circle through objects from streams.
+    circles: construction.Changing = .{},
     /// The entry class has a version that `build` refuses, so the subset was not checked.
     skipped: bool = false,
 
@@ -510,6 +512,7 @@ pub const Called = struct {
 /// What the reachable code needs, in the order in which it was found.
 const Plan = struct {
     arena: Allocator,
+    circles: construction.Changing = .{},
     /// Parallel to `Program.methods`.
     jobs: std.ArrayList(Job) = .empty,
     job_at: std.AutoHashMapUnmanaged(Job, usize) = .empty,
@@ -709,10 +712,16 @@ const Plan = struct {
     /// What writes and reads the objects of the classes in streams.
     fn finishForms(p: *Plan, world: *const Classes) !void {
         if (p.reaches(world, library.forms, "known")) {
-            // A stream can name any of these.
+            // A stream can name any of these. Of the library those that the program
+            // names itself, and what is in most streams.
+            var named: std.StringHashMapUnmanaged(void) = .empty;
+            for (serial.usual) |name| try named.put(p.arena, name, {});
+            for (world.list) |*class| if (!class.library) for (class.cf.constants) |constant| {
+                if (constant == .class) try named.put(p.arena, class.cf.constants[constant.class].utf8, {});
+            };
             for (world.list, 0..) |*class, i| {
                 const name = class.cf.thisName();
-                if (class.library or class.cf.host != null or world.find(name) != i) continue;
+                if (class.library and !named.contains(name) or class.cf.host != null or world.find(name) != i) continue;
                 if (world.find(try serial.className(p.arena, name)) != null) _ = try p.addClassObject(world, name);
             }
         }
@@ -992,6 +1001,7 @@ pub fn load(
             .catches = result.catches,
             .report = result.report,
             .threads = result.threads,
+            .circles = result.circles,
             .skipped = result.skipped,
         };
     } else |err| {
@@ -1510,6 +1520,7 @@ const Inner = struct {
     catches: bool = false,
     report: ?usize = null,
     threads: ?Threads = null,
+    circles: construction.Changing = .{},
     skipped: bool = false,
 };
 
@@ -1817,6 +1828,7 @@ fn loadInner(
         .catches = plan.catches,
         .report = plan.report,
         .threads = plan.threads,
+        .circles = plan.circles,
     };
 }
 
@@ -2184,7 +2196,10 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
 /// is a possible cycle if something in it can change once others know the
 /// object: a field or an array that is written late, or what `addSuppressed`
 /// and `initCause` write. The result names the fields in the first one.
-fn possibleCycle(world: *const Classes, plan: *const Plan, methods: []const VerifiedMethod) !?Cycle {
+///
+/// What only objects from streams make possible is not refused: `Plan.circles` gets
+/// the writes that could close such a cycle, and those look for one.
+fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMethod) !?Cycle {
     const arena = world.arena;
     const changing = try construction.changing(arena, methods, plan.called.items);
     const owners = try arena.alloc(usize, plan.jobs.items.len);
@@ -2234,19 +2249,66 @@ fn possibleCycle(world: *const Classes, plan: *const Plan, methods: []const Veri
         }
     }
     const component = try components(arena, edges);
-    const possible = try arena.alloc(bool, component.len);
+    const possible = try possibleIn(world, objects, edges, component, links_late);
+    // Any object from a stream can be in any other one, as far as is known here.
+    // Without them the program must have no possible cycle, and what could close
+    // one with them looks for it when it runs.
+    const streamed = try arena.alloc(bool, component.len);
+    @memset(streamed, false);
+    for (objects.objects, component) |is, in| streamed[in] = streamed[in] or is.streamed;
+    for (possible, streamed) |is, with| {
+        if (is and with) break;
+    } else return nameCycle(world, owners[0], objects, component, possible);
+    const circles = &plan.circles;
+    var arrays = false;
+    for (objects.held, 0..) |all, i| if (possible[component[i]] and streamed[component[i]]) for (all) |held| {
+        // The library fills in an object that others may know already.
+        if (!held.late and !objects.objects[i].streamed) continue;
+        if (held.field) |field| try circles.fields.put(arena, field, {}) else arrays = true;
+    };
+    // `initCause` and `addSuppressed` write these.
+    if (links_late) for ([_][]const u8{ library.throwable, library.suppressed }) |name| {
+        const class = world.find(name) orelse continue;
+        for (world.list[class].cf.fields, 0..) |*field, i| {
+            if (bytecode.leafClass(field.descriptor) != null) try circles.fields.put(arena, .{ .class_index = class, .field_index = i }, {});
+        }
+    };
+    if (arrays) {
+        var stores = changing.stores.keyIterator();
+        while (stores.next()) |at| try circles.stores.put(arena, at.*, {});
+        for (methods, 0..) |*method, i| if (serial.fills(method.class_name, method.method_name, method.descriptor)) for (0..method.insts.len) |at| {
+            try circles.stores.put(arena, .{ .method = i, .inst = at }, {});
+        };
+    }
+    for (objects.objects, edges) |from, *to| {
+        var kept: usize = 0;
+        for (to.items) |j| if (!from.streamed and !objects.objects[j].streamed) {
+            to.items[kept] = j;
+            kept += 1;
+        };
+        to.shrinkRetainingCapacity(kept);
+    }
+    const apart = try components(arena, edges);
+    return nameCycle(world, owners[0], objects, apart, try possibleIn(world, objects, edges, apart, links_late));
+}
+
+/// Which components are possible cycles.
+fn possibleIn(world: *const Classes, objects: flow.Flow, edges: []const std.ArrayList(usize), component: []const usize, links_late: bool) ![]const bool {
+    const possible = try world.arena.alloc(bool, component.len);
     @memset(possible, false);
     for (objects.held, 0..) |all, i| for (all) |held| {
         if (!held.late or edges[i].items.len == 0 or !counts(world, held)) continue;
         for (held.objects) |to| if (component[i] == component[to]) {
-            possible[component[i]] = true;
+            // Without the objects from streams a component of one has an edge only if it is
+            // to itself.
+            if (i != to or std.mem.findScalar(usize, edges[i].items, to) != null) possible[component[i]] = true;
         };
     };
     if (links_late) for (objects.objects, 0..) |from, i| {
         // An edge leads to each exception, and so to itself.
         if (isThrown(world, from) and edges[i].items.len != 0) possible[component[i]] = true;
     };
-    return nameCycle(world, owners[0], objects, component, possible);
+    return possible;
 }
 
 /// Names what can be a cycle.

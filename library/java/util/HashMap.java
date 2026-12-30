@@ -1,5 +1,9 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -36,7 +40,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     transient int modCount;
     /** The table grows when there are more entries. Without buckets: how many there will be, or 0. */
     private int threshold;
-    private final float loadFactor;
+    private float loadFactor;
 
     static class Node<K, V> implements Map.Entry<K, V> {
         final int hash;
@@ -694,6 +698,47 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
+        }
+    }
+
+    final int capacity() {
+        return buckets != null ? buckets.length : threshold > 0 ? threshold : FIRST_CAPACITY;
+    }
+
+    final float loadFactor() {
+        return loadFactor;
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        int capacity = capacity();
+        s.defaultWriteObject();
+        s.writeInt(capacity);
+        s.writeInt(size);
+        for (Iterator<Map.Entry<K, V>> entries = eachEntry(); entries.hasNext(); ) {
+            Map.Entry<K, V> entry = entries.next();
+            s.writeObject(entry.getKey());
+            s.writeObject(entry.getValue());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (!(loadFactor > 0)) throw new InvalidObjectException("Illegal load factor: " + loadFactor);
+        loadFactor = Math.min(Math.max(0.25f, loadFactor), 4);
+        restart();
+        // The capacity follows from the number of the entries.
+        s.readInt();
+        int count = s.readInt();
+        if (count < 0) throw new InvalidObjectException("Illegal mappings count: " + count);
+        if (count == 0) return;
+        float needed = count / loadFactor + 1;
+        threshold = needed < FIRST_CAPACITY ? FIRST_CAPACITY : needed >= LAST_CAPACITY ? LAST_CAPACITY : powerOfTwo((int) needed);
+        grow();
+        for (int i = 0; i < count; i++) {
+            K key = (K) s.readObject();
+            V value = (V) s.readObject();
+            put(key, value, false, false);
         }
     }
 }

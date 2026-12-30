@@ -953,6 +953,54 @@ static void clear_references(struct object *object) {
 }
 #endif
 
+// Whether objects can come from a stream.
+static bool streaming;
+
+void zjar_stream_begins(void) {
+    streaming = true;
+}
+
+#ifdef ZJAR_CIRCLES
+// What was seen, each with this in its count, which only one thread uses at a
+// time. The runtime goes through it to the end.
+enum { seen_bit = 60 };
+static struct object **seen;
+static size_t seen_count, seen_size;
+
+static void see(struct object *object) {
+    if (object == NULL || object->count >> seen_bit != 0) return;
+    // Nothing goes on from there.
+    if (object->type->reference_count == 0 && object->type->holds == NULL) return;
+    if (seen_count == seen_size) {
+        seen_size = seen_size == 0 ? 256 : 2 * seen_size;
+        seen = realloc(seen, seen_size * sizeof *seen);
+        if (seen == NULL) out_of_memory();
+    }
+    object->count += (int64_t)1 << seen_bit;
+    seen[seen_count++] = object;
+}
+
+// The compiler cannot tell whether objects from a stream get into a circle, which
+// would keep them forever. So whatever could close one asks here: whether `into`
+// is in what these lead to.
+static void no_circle(struct object *into, struct object *const *objects, int32_t count) {
+    if (!streaming || into == NULL) return;
+    for (int32_t i = 0; i < count; i++) see(objects[i]);
+    if (seen_count == 0) return;
+    for (size_t i = 0; i < seen_count && into->count >> seen_bit == 0; i++) each_reference(seen[i], see);
+    bool found = into->count >> seen_bit != 0;
+    while (seen_count != 0) seen[--seen_count]->count -= (int64_t)1 << seen_bit;
+    if (!found) return;
+    fflush(stdout);
+    fputs("zjar: not supported: a circle with objects from a stream\n", stderr);
+    exit(70);
+}
+
+void zjar_no_circle(struct object *into, struct object *object) {
+    no_circle(into, &object, 1);
+}
+#endif
+
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
 #ifdef ZJAR_REFERENCES
@@ -3185,6 +3233,9 @@ void zjar_array_copy(const struct array *from, int32_t at, struct array *to, int
     if (holds_references(from)) {
         struct object **read = (struct object **)from->elements + at;
         struct object **write = (struct object **)to->elements + put;
+#ifdef ZJAR_CIRCLES
+        if (from != to) no_circle(&to->object, read, count);
+#endif
         for (int32_t i = 0; i < count; i++) retain(read[i]);
         for (int32_t i = 0; i < count; i++) {
             if (write[i] != NULL && --write[i]->count == 0) zjar_free(write[i]);

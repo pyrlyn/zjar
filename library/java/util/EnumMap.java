@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 
 /** Has a place for the value of each constant of an enum. */
@@ -343,6 +346,29 @@ public class EnumMap<K extends Enum<K>, V> extends AbstractMap<K, V> implements 
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
+        }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (int i = 0; i < vals.length; i++) {
+            if (vals[i] == NONE) continue;
+            s.writeObject(keyUniverse[i]);
+            s.writeObject(vals[i]);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        keyUniverse = EnumSet.constants(keyType);
+        vals = new Object[keyUniverse.length];
+        Arrays.fill(vals, NONE);
+        int count = s.readInt();
+        for (int i = 0; i < count; i++) {
+            K key = (K) s.readObject();
+            put(key, (V) s.readObject());
         }
     }
 }

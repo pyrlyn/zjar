@@ -1,6 +1,10 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.lang.reflect.Array;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -365,7 +369,19 @@ public class Collections {
         private static final long serialVersionUID = 1;
         @SuppressWarnings("serial")
         private final NavigableSet<E> ns;
-        static final NavigableSet<?> EMPTY = new UnmodifiableNavigableSet<>(new TreeSet<>());
+        static final NavigableSet<?> EMPTY = new EmptyNavigableSet<>();
+
+        private static final class EmptyNavigableSet<E> extends UnmodifiableNavigableSet<E> {
+            private static final long serialVersionUID = 1;
+
+            EmptyNavigableSet() {
+                super(new TreeSet<>());
+            }
+
+            private Object readResolve() {
+                return EMPTY;
+            }
+        }
 
         UnmodifiableNavigableSet(NavigableSet<E> s) {
             super(s);
@@ -425,6 +441,11 @@ public class Collections {
         UnmodifiableList(List<? extends E> list) {
             super(list);
             this.list = list;
+        }
+
+        /** What a stream has for the class below. */
+        private Object readResolve() {
+            return list instanceof RandomAccess ? new UnmodifiableRandomAccessList<>(list) : this;
         }
 
         public boolean equals(Object o) {
@@ -530,6 +551,10 @@ public class Collections {
 
         UnmodifiableRandomAccessList(List<? extends E> list) {
             super(list);
+        }
+
+        private Object writeReplace() {
+            return new UnmodifiableList<>(list);
         }
 
         public List<E> subList(int fromIndex, int toIndex) {
@@ -649,6 +674,109 @@ public class Collections {
         public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> remappingFunction) {
             throw refused();
         }
+
+        /** Nor can its entries be changed. */
+        private static final class UnmodifiableEntrySet<K, V> extends UnmodifiableSet<Map.Entry<K, V>> {
+            private static final long serialVersionUID = 1;
+
+            UnmodifiableEntrySet(Set<Map.Entry<K, V>> s) {
+                super(s);
+            }
+
+            public Iterator<Map.Entry<K, V>> iterator() {
+                Iterator<? extends Map.Entry<K, V>> i = c.iterator();
+                return new Iterator<>() {
+                    public boolean hasNext() {
+                        return i.hasNext();
+                    }
+
+                    public Map.Entry<K, V> next() {
+                        return new UnmodifiableEntry<>(i.next());
+                    }
+
+                    public void remove() {
+                        throw refused();
+                    }
+                };
+            }
+
+            @SuppressWarnings("unchecked")
+            public Spliterator<Map.Entry<K, V>> spliterator() {
+                return new EntrySpliterator<>((Spliterator<Map.Entry<K, V>>) c.spliterator());
+            }
+
+            public Stream<Map.Entry<K, V>> stream() {
+                return StreamSupport.stream(spliterator(), false);
+            }
+
+            public Stream<Map.Entry<K, V>> parallelStream() {
+                return StreamSupport.stream(spliterator(), true);
+            }
+
+            private static final class EntrySpliterator<K, V> implements Spliterator<Map.Entry<K, V>> {
+                private final Spliterator<Map.Entry<K, V>> s;
+
+                EntrySpliterator(Spliterator<Map.Entry<K, V>> s) {
+                    this.s = s;
+                }
+
+                public boolean tryAdvance(Consumer<? super Map.Entry<K, V>> action) {
+                    Objects.requireNonNull(action);
+                    return s.tryAdvance(entry -> action.accept(new UnmodifiableEntry<>(entry)));
+                }
+
+                public void forEachRemaining(Consumer<? super Map.Entry<K, V>> action) {
+                    Objects.requireNonNull(action);
+                    s.forEachRemaining(entry -> action.accept(new UnmodifiableEntry<>(entry)));
+                }
+
+                public Spliterator<Map.Entry<K, V>> trySplit() {
+                    Spliterator<Map.Entry<K, V>> part = s.trySplit();
+                    return part == null ? null : new EntrySpliterator<>(part);
+                }
+
+                public long estimateSize() {
+                    return s.estimateSize();
+                }
+
+                public long getExactSizeIfKnown() {
+                    return s.getExactSizeIfKnown();
+                }
+
+                public int characteristics() {
+                    return s.characteristics();
+                }
+
+                public boolean hasCharacteristics(int characteristics) {
+                    return s.hasCharacteristics(characteristics);
+                }
+
+                public Comparator<? super Map.Entry<K, V>> getComparator() {
+                    return s.getComparator();
+                }
+            }
+
+            public void forEach(Consumer<? super Map.Entry<K, V>> action) {
+                Objects.requireNonNull(action);
+                c.forEach(entry -> action.accept(new UnmodifiableEntry<>(entry)));
+            }
+
+            public Object[] toArray() {
+                Object[] all = c.toArray();
+                for (int i = 0; i < all.length; i++) all[i] = new UnmodifiableEntry<>((Map.Entry<K, V>) all[i]);
+                return all;
+            }
+
+            public <T> T[] toArray(T[] a) {
+                // An array of the same type that nobody else has.
+                Object[] all = c.toArray(Arrays.copyOf(a, 0));
+                for (int i = 0; i < all.length; i++) all[i] = new UnmodifiableEntry<>((Map.Entry<K, V>) all[i]);
+                if (all.length > a.length) return (T[]) all;
+                System.arraycopy(all, 0, a, 0, all.length);
+                if (a.length > all.length) a[all.length] = null;
+                return a;
+            }
+        }
     }
 
     static class UnmodifiableSortedMap<K, V> extends UnmodifiableMap<K, V> implements SortedMap<K, V> {
@@ -690,7 +818,19 @@ public class Collections {
         private static final long serialVersionUID = 1;
         @SuppressWarnings("serial")
         private final NavigableMap<K, ? extends V> nm;
-        static final NavigableMap<?, ?> EMPTY = new UnmodifiableNavigableMap<>(new TreeMap<>());
+        static final NavigableMap<?, ?> EMPTY = new EmptyNavigableMap<>();
+
+        private static final class EmptyNavigableMap<K, V> extends UnmodifiableNavigableMap<K, V> {
+            private static final long serialVersionUID = 1;
+
+            EmptyNavigableMap() {
+                super(new TreeMap<>());
+            }
+
+            private Object readResolve() {
+                return EMPTY;
+            }
+        }
 
         UnmodifiableNavigableMap(NavigableMap<K, ? extends V> m) {
             super(m);
@@ -774,109 +914,6 @@ public class Collections {
         }
     }
 
-    /** Nor can its entries be changed. */
-    private static final class UnmodifiableEntrySet<K, V> extends UnmodifiableSet<Map.Entry<K, V>> {
-        private static final long serialVersionUID = 1;
-
-        UnmodifiableEntrySet(Set<Map.Entry<K, V>> s) {
-            super(s);
-        }
-
-        public Iterator<Map.Entry<K, V>> iterator() {
-            Iterator<? extends Map.Entry<K, V>> i = c.iterator();
-            return new Iterator<>() {
-                public boolean hasNext() {
-                    return i.hasNext();
-                }
-
-                public Map.Entry<K, V> next() {
-                    return new UnmodifiableEntry<>(i.next());
-                }
-
-                public void remove() {
-                    throw refused();
-                }
-            };
-        }
-
-        @SuppressWarnings("unchecked")
-        public Spliterator<Map.Entry<K, V>> spliterator() {
-            return new EntrySpliterator<>((Spliterator<Map.Entry<K, V>>) c.spliterator());
-        }
-
-        public Stream<Map.Entry<K, V>> stream() {
-            return StreamSupport.stream(spliterator(), false);
-        }
-
-        public Stream<Map.Entry<K, V>> parallelStream() {
-            return StreamSupport.stream(spliterator(), true);
-        }
-
-        private static final class EntrySpliterator<K, V> implements Spliterator<Map.Entry<K, V>> {
-            private final Spliterator<Map.Entry<K, V>> s;
-
-            EntrySpliterator(Spliterator<Map.Entry<K, V>> s) {
-                this.s = s;
-            }
-
-            public boolean tryAdvance(Consumer<? super Map.Entry<K, V>> action) {
-                Objects.requireNonNull(action);
-                return s.tryAdvance(entry -> action.accept(new UnmodifiableEntry<>(entry)));
-            }
-
-            public void forEachRemaining(Consumer<? super Map.Entry<K, V>> action) {
-                Objects.requireNonNull(action);
-                s.forEachRemaining(entry -> action.accept(new UnmodifiableEntry<>(entry)));
-            }
-
-            public Spliterator<Map.Entry<K, V>> trySplit() {
-                Spliterator<Map.Entry<K, V>> part = s.trySplit();
-                return part == null ? null : new EntrySpliterator<>(part);
-            }
-
-            public long estimateSize() {
-                return s.estimateSize();
-            }
-
-            public long getExactSizeIfKnown() {
-                return s.getExactSizeIfKnown();
-            }
-
-            public int characteristics() {
-                return s.characteristics();
-            }
-
-            public boolean hasCharacteristics(int characteristics) {
-                return s.hasCharacteristics(characteristics);
-            }
-
-            public Comparator<? super Map.Entry<K, V>> getComparator() {
-                return s.getComparator();
-            }
-        }
-
-        public void forEach(Consumer<? super Map.Entry<K, V>> action) {
-            Objects.requireNonNull(action);
-            c.forEach(entry -> action.accept(new UnmodifiableEntry<>(entry)));
-        }
-
-        public Object[] toArray() {
-            Object[] all = c.toArray();
-            for (int i = 0; i < all.length; i++) all[i] = new UnmodifiableEntry<>((Map.Entry<K, V>) all[i]);
-            return all;
-        }
-
-        public <T> T[] toArray(T[] a) {
-            // An array of the same type that nobody else has.
-            Object[] all = c.toArray(Arrays.copyOf(a, 0));
-            for (int i = 0; i < all.length; i++) all[i] = new UnmodifiableEntry<>((Map.Entry<K, V>) all[i]);
-            if (all.length > a.length) return (T[]) all;
-            System.arraycopy(all, 0, a, 0, all.length);
-            if (a.length > all.length) a[all.length] = null;
-            return a;
-        }
-    }
-
     private static final class UnmodifiableEntry<K, V> implements Map.Entry<K, V> {
         private final Map.Entry<? extends K, ? extends V> e;
 
@@ -944,10 +981,10 @@ public class Collections {
     static class SynchronizedCollection<E> implements Collection<E>, Serializable {
         private static final long serialVersionUID = 1;
         @SuppressWarnings("serial")
-        final Collection<E> c;
+        Collection<E> c;
         /** Null for this object, which must not refer to itself. */
         @SuppressWarnings("serial")
-        private final Object mutex;
+        private Object mutex;
 
         SynchronizedCollection(Collection<E> c) {
             this.c = Objects.requireNonNull(c);
@@ -957,6 +994,23 @@ public class Collections {
         SynchronizedCollection(Collection<E> c, Object mutex) {
             this.c = Objects.requireNonNull(c);
             this.mutex = Objects.requireNonNull(mutex);
+        }
+
+        private void writeObject(ObjectOutputStream s) throws IOException {
+            synchronized (mutex()) {
+                ObjectOutputStream.PutField fields = s.putFields();
+                fields.put("c", c);
+                fields.put("mutex", mutex());
+                s.writeFields();
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            ObjectInputStream.GetField fields = s.readFields();
+            c = (Collection<E>) fields.get("c", null);
+            Object given = fields.get("mutex", null);
+            mutex = given == this ? null : given;
         }
 
         final Object mutex() {
@@ -1257,6 +1311,11 @@ public class Collections {
             this.list = list;
         }
 
+        /** What a stream has for the class below. */
+        private Object readResolve() {
+            return list instanceof RandomAccess ? new SynchronizedRandomAccessList<>(list) : this;
+        }
+
         public boolean equals(Object o) {
             if (o == this) return true;
             synchronized (mutex()) {
@@ -1350,6 +1409,10 @@ public class Collections {
             super(list, mutex);
         }
 
+        private Object writeReplace() {
+            return new SynchronizedList<>(list);
+        }
+
         public List<E> subList(int fromIndex, int toIndex) {
             synchronized (mutex()) {
                 return new SynchronizedRandomAccessList<>(list.subList(fromIndex, toIndex), mutex());
@@ -1360,10 +1423,10 @@ public class Collections {
     private static class SynchronizedMap<K, V> implements Map<K, V>, Serializable {
         private static final long serialVersionUID = 1;
         @SuppressWarnings("serial")
-        private final Map<K, V> m;
+        private Map<K, V> m;
         /** Null for this object, which must not refer to itself. */
         @SuppressWarnings("serial")
-        private final Object mutex;
+        private Object mutex;
 
         SynchronizedMap(Map<K, V> m) {
             this.m = Objects.requireNonNull(m);
@@ -1373,6 +1436,23 @@ public class Collections {
         SynchronizedMap(Map<K, V> m, Object mutex) {
             this.m = m;
             this.mutex = mutex;
+        }
+
+        private void writeObject(ObjectOutputStream s) throws IOException {
+            synchronized (mutex()) {
+                ObjectOutputStream.PutField fields = s.putFields();
+                fields.put("m", m);
+                fields.put("mutex", mutex());
+                s.writeFields();
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            ObjectInputStream.GetField fields = s.readFields();
+            m = (Map<K, V>) fields.get("m", null);
+            Object given = fields.get("mutex", null);
+            mutex = given == this ? null : given;
         }
 
         final Object mutex() {
@@ -1770,6 +1850,9 @@ public class Collections {
         @SuppressWarnings("serial")
         final Collection<E> c;
         final Class<E> type;
+        /** There is one after the first copy, and a stream has it. */
+        @SuppressWarnings("serial")
+        private E[] zeroLengthElementArray;
 
         CheckedCollection(Collection<E> c, Class<E> type) {
             this.c = Objects.requireNonNull(c, "c");
@@ -1783,6 +1866,7 @@ public class Collections {
 
         /** What is in the other one now, so that it cannot change after the check. */
         final Collection<E> checkedCopy(Collection<? extends E> coll) {
+            if (zeroLengthElementArray == null) zeroLengthElementArray = (E[]) Array.newInstance(type, 0);
             Object[] all = coll.toArray().clone();
             for (Object o : all) typeCheck(o);
             return (Collection<E>) Arrays.asList(all);
@@ -2707,6 +2791,10 @@ public class Collections {
     private static final class EmptySet<E> extends AbstractSet<E> implements Serializable {
         private static final long serialVersionUID = 1;
 
+        private Object readResolve() {
+            return EMPTY_SET;
+        }
+
         public Iterator<E> iterator() {
             return emptyIterator();
         }
@@ -2741,6 +2829,10 @@ public class Collections {
 
     private static final class EmptyList<E> extends AbstractList<E> implements RandomAccess, Serializable {
         private static final long serialVersionUID = 1;
+
+        private Object readResolve() {
+            return EMPTY_LIST;
+        }
 
         public Iterator<E> iterator() {
             return emptyIterator();
@@ -2798,6 +2890,10 @@ public class Collections {
 
     private static final class EmptyMap<K, V> extends AbstractMap<K, V> implements Serializable {
         private static final long serialVersionUID = 1;
+
+        private Object readResolve() {
+            return EMPTY_MAP;
+        }
 
         public int size() {
             return 0;
@@ -3101,6 +3197,10 @@ public class Collections {
             element = e;
         }
 
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
+        }
+
         public Stream<E> stream() {
             return IntStream.range(0, n).mapToObj(i -> element);
         }
@@ -3156,6 +3256,10 @@ public class Collections {
         private static final long serialVersionUID = 1;
         /** src/functions.zig reads it too. */
         static final Comparator INSTANCE = new ReverseComparator();
+
+        private Object readResolve() {
+            return INSTANCE;
+        }
 
         public int compare(Comparable<Object> c1, Comparable<Object> c2) {
             return c2.compareTo(c1);
@@ -3351,6 +3455,10 @@ public class Collections {
 
         SetFromMap(Map<E, Boolean> map) {
             m = map;
+        }
+
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
         }
 
         public void clear() {

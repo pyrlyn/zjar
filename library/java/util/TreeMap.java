@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -1266,5 +1269,35 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         free = 0;
         last = 0;
         size = 0;
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (int at = end(0); at != 0; at = step(at, 1)) {
+            s.writeObject(nodes[at].key);
+            s.writeObject(nodes[at].value);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        restart();
+        int count = s.readInt();
+        List<Map.Entry<K, V>> entries = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            K key = (K) s.readObject();
+            entries.add(new Node<>(key, (V) s.readObject()));
+        }
+        if (count > 0) build(count, entries.iterator(), null, null);
+    }
+
+    /** The keys of a TreeSet from a stream. */
+    @SuppressWarnings("unchecked")
+    final void readKeys(int count, ObjectInputStream s) throws IOException, ClassNotFoundException {
+        List<K> keys = new ArrayList<>();
+        for (int i = 0; i < count; i++) keys.add((K) s.readObject());
+        if (count > 0) build(count, null, keys.iterator(), null);
     }
 }

@@ -56,6 +56,7 @@ const object_code =
     \\declare noalias nonnull ptr @zjar_new_object(ptr) nounwind
     \\declare noalias nonnull ptr @zjar_arguments(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
+    \\declare void @zjar_no_circle(ptr, ptr) nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
     \\declare ptr @zjar_load_referent(ptr) nounwind
@@ -1320,6 +1321,13 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                 .field_store => |a| {
                     try checks.field(checks.of(ei), index, a);
                     try emitStore(w, f, a);
+                },
+                .no_circle => |a| {
+                    try w.writeAll("  call void @zjar_no_circle(ptr ");
+                    try writeVal(w, f, a.object);
+                    try w.writeAll(", ptr ");
+                    try writeVal(w, f, a.arg);
+                    try w.writeAll(")\n");
                 },
                 .weak_load => |a| {
                     try checks.field(checks.of(ei), index, a);

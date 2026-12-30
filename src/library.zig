@@ -975,6 +975,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ members, "end", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ "java/io/Forms", "begin", "()V", "zjar_stream_begins" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },

@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 
 /** The keys of a map. */
@@ -153,5 +156,20 @@ public class TreeSet<E> extends AbstractSet<E> implements NavigableSet<E>, Clone
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeObject(m.comparator());
+        s.writeInt(m.size());
+        for (Iterator<E> keys = m.navigableKeySet().iterator(); keys.hasNext(); ) s.writeObject(keys.next());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        TreeMap<E, Object> map = new TreeMap<>((Comparator<? super E>) s.readObject());
+        map.readKeys(s.readInt(), s);
+        m = map;
     }
 }

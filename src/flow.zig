@@ -49,6 +49,8 @@ pub const Object = struct {
     /// What makes them. The runtime, or code that need not be told apart, if
     /// `inst` is null.
     origin: Origin = .{ .index = 0 },
+    /// Whether it is from a stream, or made for one that is.
+    streamed: bool = false,
 };
 
 /// An instruction, or a class or type of arrays.
@@ -254,6 +256,7 @@ const Following = struct {
 
     fn result(f: *Following, arena: Allocator) !Flow {
         const objects = try arena.dupe(Object, f.objects.items);
+        for (objects, 0..) |*is, i| is.streamed = f.streamed.contains(i);
         const held = try arena.alloc(std.ArrayList(Flow.Held), objects.len);
         @memset(held, .empty);
         for (f.fields.keys(), f.fields.values()) |key, at| {

@@ -16,6 +16,9 @@ final class Forms {
     /** The classes that the program can get, one for each number from 0, and null after the last one. */
     static native Class<?> known(int at);
 
+    /** From now on objects can come from a stream. */
+    static native void begin();
+
     static Error stop(String what) {
         Texts.stop(what + " in a stream of objects");
         return new InternalError(what);

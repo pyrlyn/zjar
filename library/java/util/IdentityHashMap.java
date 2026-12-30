@@ -1,6 +1,10 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
@@ -9,6 +13,8 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
     private static final long serialVersionUID = 1;
 
     private transient LinkedHashMap<Same<K>, V> map;
+    /** Only for a stream, which has it twice. */
+    private int size;
 
     /** A key that equals only itself. */
     private static final class Same<K> {
@@ -307,6 +313,30 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
+        }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        size = map.size();
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (Map.Entry<Same<K>, V> entry : map.entrySet()) {
+            s.writeObject(entry.getKey().key);
+            s.writeObject(entry.getValue());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        int count = s.readInt();
+        if (count < 0) throw new StreamCorruptedException("Illegal mappings count: " + count);
+        map = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            Same<K> key = new Same<>((K) s.readObject());
+            V value = (V) s.readObject();
+            if (map.containsKey(key)) throw new StreamCorruptedException();
+            map.put(key, value);
         }
     }
 }

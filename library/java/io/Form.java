@@ -22,8 +22,8 @@ abstract class Form {
     private final int flags;
     private final String version;
     /**
-     * A line for each field in the order of the stream: its type, its name, `t` if it is
-     * transient and `w` if it is weak.
+     * A line for each field in the order of the stream: its type, its name, `kept` or
+     * `transient`, and `weak` if it is that.
      */
     final String fields;
 

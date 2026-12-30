@@ -85,6 +85,10 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             return number != NONE && isOpen[number];
         }
 
+        void checkClosed(int number) {
+            if (isOpen(number)) throw Forms.stop("a circle of objects");
+        }
+
         int size() {
             return count;
         }
@@ -212,6 +216,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             int found = find(name, Object.class);
             if (found < 0) return val;
             handles.need(owner, numbers[found]);
+            // A class of the library knows what to do with the object itself.
+            if (of.form.is(Form.OF_LIBRARY) && numbers[found] != owner) handles.checkClosed(numbers[found]);
             return values[found];
         }
     }
@@ -219,6 +225,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     public ObjectInputStream(InputStream in) throws IOException {
         this.in = in;
         isOther = false;
+        Forms.begin();
         readStreamHeader();
         block(true);
     }
@@ -258,7 +265,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     }
 
     private void checkClosed(int number) {
-        if (handles.isOpen(number)) throw Forms.stop("a circle of objects");
+        handles.checkClosed(number);
     }
 
     public void defaultReadObject() throws IOException, ClassNotFoundException {
@@ -280,7 +287,6 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         int[] numbers = new int[in.fields().length];
         Object[] values = readValues(in, numbers);
         last = owner;
-        if (in.form.is(Form.OF_LIBRARY)) for (int number : numbers) checkClosed(number);
         block(true);
         if (!in.is(SC_WRITE_METHOD)) isOver = true;
         return new Values(in, handles, owner, values, numbers);
@@ -338,7 +344,16 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             };
             if (component != null) return Filler.array(component, 0).getClass();
         }
-        return Class.forName(name, false, ClassLoader.getSystemClassLoader());
+        try {
+            return Class.forName(name, false, ClassLoader.getSystemClassLoader());
+        } catch (ClassNotFoundException e) {
+            String of = name.substring(name.lastIndexOf('[') + 1);
+            if (of.startsWith("L") && of.endsWith(";")) of = of.substring(1, of.length() - 1);
+            for (String prefix : new String[] {"java.", "javax.", "jdk.", "sun."}) {
+                if (of.startsWith(prefix)) throw Forms.stop("an object of " + of + ", which the program does not name,");
+            }
+            throw e;
+        }
     }
 
     protected Class<?> resolveProxyClass(String[] interfaces) throws IOException, ClassNotFoundException {

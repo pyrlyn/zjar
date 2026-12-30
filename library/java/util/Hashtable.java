@@ -1,6 +1,10 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -25,7 +29,7 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>, Clon
     private transient int count;
     private transient int modCount;
     private int threshold;
-    private final float loadFactor;
+    private float loadFactor;
 
     private static final class Node<K, V> implements Map.Entry<K, V> {
         final int hash;
@@ -562,5 +566,65 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>, Clon
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        writeTable(s);
+    }
+
+    /** With so many buckets a table is read, unless it had fewer. */
+    static int room(int size, float loadFactor, int more) {
+        int length = (int) (size / loadFactor) + 3 + more;
+        return length > size && (length & 1) == 0 ? length - 1 : length;
+    }
+
+    /** For the one without buckets. */
+    final void setTable(int size) {
+        loadFactor = 0.75f;
+        threshold = (int) (size * loadFactor);
+    }
+
+    /** The last entry comes first. */
+    void writeTable(ObjectOutputStream s) throws IOException {
+        int[] places = new int[count];
+        synchronized (this) {
+            s.defaultWriteObject();
+            s.writeInt(buckets.length);
+            s.writeInt(count);
+            int all = 0;
+            for (int first : buckets) for (int at = first; at != 0; at = next[at]) places[all++] = at;
+        }
+        for (int i = places.length; i-- > 0; ) {
+            s.writeObject(nodes[places[i]].key);
+            s.writeObject(nodes[places[i]].value);
+        }
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        readTable(s);
+    }
+
+    @SuppressWarnings("unchecked")
+    void readTable(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (!(loadFactor > 0)) throw new StreamCorruptedException("Illegal load factor: " + loadFactor);
+        loadFactor = Math.min(Math.max(0.25f, loadFactor), 4);
+        int capacity = s.readInt();
+        int size = s.readInt();
+        if (size < 0) throw new StreamCorruptedException("Illegal # of Elements: " + size);
+        capacity = Math.max(capacity, (int) (size / loadFactor) + 1);
+        buckets = new int[Math.min(room(size + size / 20, loadFactor, 0), capacity)];
+        limit();
+        int full = threshold;
+        // There is room for all.
+        threshold = Integer.MAX_VALUE;
+        for (int i = 0; i < size; i++) {
+            K key = (K) s.readObject();
+            V value = (V) s.readObject();
+            if (value == null || find(key) != 0) throw new StreamCorruptedException();
+            add(key, value);
+        }
+        threshold = full;
+        modCount = 0;
     }
 }

@@ -74,6 +74,19 @@ pub fn ownName(arena: Allocator, of: []const u8) error{OutOfMemory}![]const u8 {
     return name;
 }
 
+/// The classes of the library that a program can read without a name of theirs in
+/// its own code.
+pub const usual = [_][]const u8{
+    "java/lang/Boolean",              "java/lang/Byte",                 "java/lang/Character",     "java/lang/Short",
+    "java/lang/Integer",              "java/lang/Long",                 "java/lang/Float",         "java/lang/Double",
+    "java/lang/Number",               "java/lang/String",               "java/lang/Enum",          "java/math/BigDecimal",
+    "java/math/BigInteger",           "java/time/Ser",                  "java/util/ArrayDeque",    "java/util/ArrayList",
+    "java/util/Arrays$ArrayList",     "java/util/CollSer",              "java/util/Date",          "java/util/HashMap",
+    "java/util/HashSet",              "java/util/LinkedHashMap",        "java/util/LinkedHashSet", "java/util/LinkedList",
+    "java/util/TreeMap",              "java/util/TreeSet",              "java/util/UUID",          "java/util/Collections$EmptyList",
+    "java/util/Collections$EmptyMap", "java/util/Collections$EmptySet",
+};
+
 /// Whether the program can use streams of objects.
 pub fn uses(constant: classfile.Constant) bool {
     if (constant != .utf8) return false;
@@ -212,11 +225,12 @@ fn hasPersistent(cf: *const classfile.ClassFile) bool {
     } else false;
 }
 
-/// Whether the class of the library is in a stream as serial.txt says.
-fn agrees(cf: *const classfile.ClassFile, line: []const u8) bool {
+/// Whether the class of the library is in a stream as serial.txt says. Of an
+/// object that is `replaced` no field is there.
+fn agrees(cf: *const classfile.ClassFile, line: []const u8, replaced: bool) bool {
     var words = std.mem.tokenizeScalar(u8, line, ' ');
     _ = words.next();
-    const own = hasPersistent(cf);
+    const own = replaced or hasPersistent(cf);
     var fields: usize = 0;
     var methods: [4]bool = @splat(false);
     const names = [_][]const u8{ "writeObject", "readObject", "writeReplace", "readResolve" };
@@ -242,7 +256,8 @@ fn agrees(cf: *const classfile.ClassFile, line: []const u8) bool {
         const ours = for (cf.methods) |*m| {
             if (std.mem.eql(u8, m.name, name)) break true;
         } else false;
-        if (ours != has) return false;
+        // One that Java does not have only fills what is different here.
+        if (ours != has and (has or !std.mem.eql(u8, name, "readObject"))) return false;
     }
     return true;
 }
@@ -267,7 +282,7 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
     if (of_library) {
         m.flags |= Flag.of_library;
         if (!is_enum) if (line) |it| {
-            if (!agrees(cf, it)) return null;
+            if (!agrees(cf, it, replaces != null)) return null;
         } else if (replaces == null) return null;
     }
 
@@ -290,7 +305,7 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
         // Of one that the program does not have, no object can be there.
         ty.* = if (element[0] != 'L' or world.has(element[1 .. element.len - 1])) it.field.descriptor else "Ljava/lang/Object;";
         try text.print(arena, "{s} {s}{s}{s}\n", .{
-            it.field.descriptor,                                       it.field.name,
+            it.field.descriptor,                                                       it.field.name,
             if (it.field.access_flags & acc.transient != 0) " transient" else " kept", if (world.list[index].isWeak(it.index)) " weak" else "",
         });
     }

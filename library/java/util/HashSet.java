@@ -1,5 +1,9 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 
 public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Serializable {
@@ -83,5 +87,28 @@ public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Ser
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeInt(map.capacity());
+        s.writeFloat(map.loadFactor());
+        s.writeInt(map.size());
+        for (Iterator<E> keys = map.eachKey(); keys.hasNext(); ) s.writeObject(keys.next());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        int capacity = s.readInt();
+        if (capacity < 0) throw new InvalidObjectException("Illegal capacity: " + capacity);
+        float loadFactor = s.readFloat();
+        if (!(loadFactor > 0)) throw new InvalidObjectException("Illegal load factor: " + loadFactor);
+        loadFactor = Math.min(Math.max(0.25f, loadFactor), 4);
+        int count = s.readInt();
+        if (count < 0) throw new InvalidObjectException("Illegal size: " + count);
+        capacity = (int) Math.min(count * Math.min(1 / loadFactor, 4), 1 << 30);
+        map = this instanceof LinkedHashSet ? new LinkedHashMap<>(capacity, loadFactor) : new HashMap<>(capacity, loadFactor);
+        for (int i = 0; i < count; i++) map.put((E) s.readObject(), null);
     }
 }

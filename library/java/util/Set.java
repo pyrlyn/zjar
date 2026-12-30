@@ -36,11 +36,11 @@ public interface Set<E> extends Collection<E> {
     }
 
     static <E> Set<E> of(E e1) {
-        return new ImmutableCollections.SetN<>(e1);
+        return new ImmutableCollections.Set12<>(e1);
     }
 
     static <E> Set<E> of(E e1, E e2) {
-        return new ImmutableCollections.SetN<>(e1, e2);
+        return new ImmutableCollections.Set12<>(e1, e2);
     }
 
     static <E> Set<E> of(E e1, E e2, E e3) {
@@ -78,13 +78,13 @@ public interface Set<E> extends Collection<E> {
     @SafeVarargs
     @SuppressWarnings("varargs")
     static <E> Set<E> of(E... elements) {
-        return new ImmutableCollections.SetN<>(elements);
+        return ImmutableCollections.setOf(elements);
     }
 
     @SuppressWarnings("unchecked")
     static <E> Set<E> copyOf(Collection<? extends E> coll) {
         if (coll instanceof ImmutableCollections.SetN) return (Set<E>) coll;
-        return (Set<E>) new ImmutableCollections.SetN<>(new HashSet<>(coll).toArray());
+        return (Set<E>) ImmutableCollections.setOf(new HashSet<>(coll).toArray());
     }
 
     default Spliterator<E> spliterator() {
