@@ -96,7 +96,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
-| Charsets by name, `split`, regular expressions | unsupported | plan.md section 3.3 |
+| `split`, `matches`, `replaceAll` and `replaceFirst` with a constant pattern | tested | [[support#Patterns]] lists the patterns. Others are refused |
+| Charsets by name, `java/util/regex` | unsupported | plan.md section 3.3 |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]]. Without `EnumMap` and `EnumSet` |
@@ -105,6 +106,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `asList`, `stream` or `parallelPrefix` |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
+| `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed. No streams of them |
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]]. Without the streams of `chars` and `codePoints` |
 | `clone` of an array | tested | [[support#Arrays]] |

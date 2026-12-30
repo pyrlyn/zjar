@@ -1165,5 +1165,23 @@ for pair in input.jar:input.jar input.jar:link.jar link.jar:input.jar link.jar:l
     grep -qF 'I/O error: the output would replace this input' "$neg/stderr" || fail "$pair: $(cat "$neg/stderr")"
 done
 [ -L "$neg/link.jar" ] && cmp "$first_jar" "$neg/input.jar" || fail "build changed its input"
+
+# Nor is any other file that the build reads.
+cp "$first_jar" "$neg/other.jar"
+echo '# nothing' >"$neg/ownership.txt"
+printf 'Main-Class: com.example.Main\nClass-Path: other.jar\n' >"$neg/manifest.txt"
+jar --create --file "$neg/names-other.jar" --date "$jar_date" --manifest "$neg/manifest.txt" -C "$first_dir/classes" .
+keep() {
+    kept=$1
+    shift
+    before=$(cksum <"$kept")
+    expect_failure 1 build "$@" -o "$kept"
+    grep -qF "$kept: I/O error: the output would replace this input" "$neg/stderr" || fail "$kept: $(cat "$neg/stderr")"
+    [ "$(cksum <"$kept")" = "$before" ] || fail "build changed $kept"
+}
+keep "$neg/ownership.txt" "$first_jar" --ownership "$neg/ownership.txt"
+keep "$neg/other.jar" "$first_jar" --class-path "$neg/no-line-end.jar:$neg/other.jar"
+keep "$neg/other.jar" "$neg/names-other.jar"
+keep "$mods/jars/lib.jar" "$mods/app.jar" --module-path "$mods/jars"
 echo "fixtures: ok: negative builds leave no output"
 echo "fixtures: $passed passed"

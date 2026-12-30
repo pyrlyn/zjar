@@ -17,6 +17,8 @@ const classfile = @import("classfile.zig");
 const dynamic_zig = @import("dynamic.zig");
 const functions = @import("functions.zig");
 const streams = @import("streams.zig");
+const random = @import("random.zig");
+const regex = @import("regex.zig");
 const traces = @import("traces.zig");
 const writers = @import("writers.zig");
 const formatter = @import("formatter.zig");
@@ -1820,7 +1822,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ regex.methods ++ formatter.of_strings), .interfaces = &.{ "java/lang/Comparable", sequence, serializable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
@@ -1891,7 +1893,7 @@ const entries = [_]Entry{
     .{ .name = "java/lang/NoSuchFieldError", .super = "java/lang/IncompatibleClassChangeError", .constructors = two },
     .{ .name = "java/lang/ExceptionInInitializerError", .super = "java/lang/LinkageError", .constructors = &.{.only_cause}, .methods = &initializer_methods },
     .{ .name = "java/lang/NoClassDefFoundError", .super = "java/lang/LinkageError", .constructors = two },
-} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries;
+} ++ functions.entries ++ arrays.entries ++ charset_entries ++ streams.entries ++ writers.entries ++ formatter.entries ++ traces.entries ++ random.entries;
 
 /// `assert` with a detail. If that is an exception, it is the cause too.
 const assertion_methods = [_]Method{
@@ -2374,5 +2376,60 @@ test "only the methods in links make an exception hold another one" {
                 if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name, m.descriptor));
             }
         }
+    }
+}
+
+fn entryOf(name: []const u8) ?Entry {
+    return for (entries) |entry| {
+        if (std.mem.eql(u8, entry.name, name)) break entry;
+    } else null;
+}
+
+/// How many methods of interfaces a class has no own code for.
+fn inheritedBy(class_name: []const u8) usize {
+    var total: usize = 0;
+    var at: ?[]const u8 = class_name;
+    while (at) |name| : (at = entryOf(name).?.super) {
+        for (entryOf(name).?.interfaces) |interface| total += inheritedFrom(class_name, interface);
+    }
+    return total;
+}
+
+fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
+    const from = entryOf(interface).?;
+    var total: usize = 0;
+    for (from.methods) |m| {
+        if (m.flags & (acc.static | acc.private) != 0) continue;
+        var at: ?[]const u8 = class_name;
+        const own = while (at) |name| : (at = entryOf(name).?.super) {
+            if (methodOf(name, m.name, m.descriptor) != null) break true;
+        } else false;
+        if (!own) total += 1;
+    }
+    for (from.interfaces) |above| total += inheritedFrom(class_name, above);
+    return total;
+}
+
+// Java could have an own method where the library has none. So compare the
+// class with `javap` before its number changes here.
+test "the classes that inherit methods of interfaces do so in Java" {
+    const checked = [_]struct { []const u8, usize }{
+        .{ "java/lang/String$CaseInsensitiveComparator", 7 },
+        .{ "java/util/Arrays$NaturalOrder", 7 },
+        .{ "java/util/Collections$ReverseComparator", 6 },
+        .{ "java/util/Collections$ReverseComparator2", 6 },
+        .{ "java/util/Comparators$NaturalOrderComparator", 6 },
+        .{ "java/util/Comparators$NullComparator", 5 },
+        .{ "java/util/Random", 7 },
+    };
+    for (entries) |entry| {
+        if (entry.flags & acc.interface != 0) continue;
+        const expected = for (checked) |c| {
+            if (std.mem.eql(u8, c[0], entry.name)) break c[1];
+        } else 0;
+        std.testing.expectEqual(expected, inheritedBy(entry.name)) catch |err| {
+            std.debug.print("{s}\n", .{entry.name});
+            return err;
+        };
     }
 }

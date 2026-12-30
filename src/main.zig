@@ -147,10 +147,8 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
         return .usage_or_io;
     };
 
-    if (sameFile(io, jar_path, out_path)) {
-        try stderr.print("zjar: error: {s}: I/O error: the output would replace this input\n", .{jar_path});
-        return .usage_or_io;
-    }
+    if (sameFile(io, jar_path, out_path)) return reportReplaced(stderr, jar_path);
+    if (ownership) |path| if (sameFile(io, path, out_path)) return reportReplaced(stderr, path);
     const text = if (ownership) |path| readOwnership(gpa, io, path) catch |err| return reportOwnershipError(stderr, path, err) else null;
     defer if (text) |t| gpa.free(t);
     const limits: zip.Limits = .{};
@@ -163,6 +161,10 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     defer arena.deinit();
     var pdiag: classpath.Diag = .{};
     const path = classpath.open(arena.allocator(), io, jar_path, bytes, class_path, module_path, &pdiag) catch |err| return reportError(stderr, jar_path, pdiag.at, err, null);
+
+    for (path.elements[1..]) |*element| {
+        if (element.archive != null and sameFile(io, element.label, out_path)) return reportReplaced(stderr, element.label);
+    }
 
     var diag: compile.Diag = .{};
     defer diag.deinit(gpa);
@@ -195,6 +197,11 @@ fn sameFile(io: Io, a: []const u8, b: []const u8) bool {
     const first = cwd.realPathFile(io, a, &buffers[0]) catch return false;
     const second = cwd.realPathFile(io, b, &buffers[1]) catch return false;
     return std.mem.eql(u8, buffers[0][0..first], buffers[1][0..second]);
+}
+
+fn reportReplaced(stderr: *Io.Writer, input: []const u8) !ExitCode {
+    try stderr.print("zjar: error: {s}: I/O error: the output would replace this input\n", .{input});
+    return .usage_or_io;
 }
 
 fn reportReadError(stderr: *Io.Writer, path: []const u8, err: Io.Dir.ReadFileAllocError) !ExitCode {
@@ -279,6 +286,7 @@ test {
     _ = @import("program.zig");
     _ = @import("library.zig");
     _ = @import("dynamic.zig");
+    _ = @import("regex.zig");
     _ = @import("construction.zig");
     _ = @import("flow.zig");
     _ = @import("lower.zig");

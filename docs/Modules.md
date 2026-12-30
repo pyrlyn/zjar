@@ -98,6 +98,17 @@ machine throws by itself, in an order that `src/runtime.c` shares. It depends on
 [src/arrays.zig](../src/arrays.zig) has the entry of `library.zig` for `java/util/Arrays`
 ([[support#Methods for arrays]]) and those of its hidden helper classes. It depends on `classfile.zig` and `library.zig`.
 
+### random.zig
+
+[src/random.zig](../src/random.zig) has the entries of `library.zig` for `java/util/Random` and `RandomGenerator`
+([[support#Random numbers]]). It depends on `classfile.zig`, `library.zig`, `arrays.zig` and `streams.zig`.
+
+### regex.zig
+
+[src/regex.zig](../src/regex.zig) has the methods of `String` that take a regular expression, and says which patterns
+are supported ([[support#Patterns]]). `program.zig` asks it about each call. The matcher is in `runtime.c`. It depends on
+`bytecode.zig`, `classfile.zig`, `library.zig` and `streams.zig`.
+
 ### streams.zig
 
 [src/streams.zig](../src/streams.zig) has the entries of `library.zig` for the streams of bytes that read, those that write
@@ -238,7 +249,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/floats/` | `float` arithmetic, remainder, comparisons, conversions and printing |
 | `fixtures/statics/` | Static fields and the order in which classes are initialized |
 | `fixtures/boxes/` | `Integer` and the other wrapper classes, and what their methods read and write |
-| `fixtures/library/` | `Math`, `StrictMath` and `Objects`, and what `Character` says about each character |
+| `fixtures/library/` | `Math`, `StrictMath`, `Objects` and `Random`, and what `Character` says about each character |
 | `fixtures/arrays/` | Arrays of primitive types with one dimension and more, and when each one is freed |
 | `fixtures/objects/` | Instance fields, constructors, method calls, and when each object is freed |
 | `fixtures/lambdas/` | Lambdas and method references, the interfaces of `java/util/function` and comparators |

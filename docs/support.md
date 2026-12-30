@@ -515,6 +515,7 @@ These are refused:
 
 - An interface call for a value that is not known to implement the interface (`UnsupportedType`). The JVM's verifier accepts any object there and throws `IncompatibleClassChangeError` when it runs the call.
 - Methods of JDK classes that this page does not name, and [some of `java/lang/Object`](#methods-of-object) (`UnsupportedInvoke`).
+- A call that names an exception class of the program and finds only a default method of an interface of the program (`UnsupportedInvoke`): `Throwable` could have a method that zjar does not know, and Java would call that one. A call that names the interface works.
 - A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
 The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
@@ -652,6 +653,20 @@ The tests of the other methods are the fixtures [`library/characters`](../fixtur
 
 The tests are the fixtures in [fixtures/library](../fixtures/library/) and the refusal `objects-hash` in [fixtures/negative](../fixtures/negative/).
 
+### Random numbers
+
+`java/util/Random` gives the numbers that Java gives for the same seed: `nextInt` and `nextLong` without and with a bound or a range, `nextBoolean`, `nextFloat`, `nextDouble`, `nextGaussian` and `nextBytes`. A subclass can override each of them, and also `setSeed` and `next`, which the others call as often and in the same order as in Java. `Random()` takes its seed from the random numbers of macOS.
+
+`java/util/random/RandomGenerator` is the interface with the methods for bounds and ranges. A class or a lambda that gives `nextLong` gets the others from it.
+
+These are refused:
+
+- `ints`, `longs` and `doubles`, because there are no streams.
+- `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
+- `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
+
+The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java) and [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
+
 ### Methods for arrays
 
 `java/util/Arrays` has these methods. Where Java has a form for a part of the array, from an index to another, zjar has it too. The exceptions for wrong arguments have Java's messages and come in Java's order.
@@ -749,9 +764,27 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `split`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+`split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
+
+Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `lines` and `chars`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
+
+### Patterns
+
+`split` without and with a limit, `matches`, `replaceAll` and `replaceFirst` of `String` work for the patterns that zjar knows when it compiles and that consist of these elements, one after the other:
+
+- a character, also as `\t`, `\n`, `\r`, `\f` or with a backslash before a sign, as `\.` and `\|`
+- `.`, and the sets `\s`, `\d`, `\w`, `\S`, `\D` and `\W`
+- a set in brackets, as `[,;]`, `[a-z0-9_]` or `[^\s,]`
+
+Each can have `?`, `*` or `+` after it. The empty pattern works too, as in `split("")`.
+
+Every other pattern is refused (`UnsupportedPattern`), also a wrong one, for which Java throws a `PatternSyntaxException`: groups, `|`, `^` and `$` outside brackets, `{2}`, `+?` and `++`, `&&` and brackets inside brackets, other letters after a backslash, characters above U+FFFF, and a range from below the surrogates to above them. In the text all characters can occur.
+
+The pattern has to be a string constant that the bytecode loads right before the call, or right before the second argument. That is so for a literal and for a `static final` field with one. A pattern in a variable, a choice as `b ? "," : ";"` and a method reference as `String::split` are refused with the same error. The limit has to be a constant or a local variable, and the replacement a string constant without `$` and `\`.
+
+`java/util/regex` is not there. JVMS does not describe these methods. The tests compare them with Java 17: `fixtures/strings/patterns`, the refusals `pattern-*` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/regex.zig`.
 
 #### Bytes and charsets
 
@@ -988,7 +1021,7 @@ These codes apply to the `zjar` command. The generated executable has its own ex
 | Code | Meaning | Examples |
 | --- | --- | --- |
 | `0` | Success | Help, version, a completed build or an inspection report, including one with notes |
-| `1` | Invalid command line or I/O failure | Unknown option, invalid `--main-class` syntax, unreadable JAR, unwritable destination or an output that would replace the JAR |
+| `1` | Invalid command line or I/O failure | Unknown option, invalid `--main-class` syntax, unreadable JAR, unwritable destination or an output that would replace the JAR, the ownership file or a JAR of the class path or module path |
 | `2` | Malformed input or invalid entry point | Damaged ZIP, malformed class, missing `Main-Class` without an override, missing class or unusable `main` |
 | `3` | Input outside the supported subset | Incompatible class-file version, preview features, unsupported bytecode or archive limits exceeded |
 | `4` | Toolchain or linker failure | Missing Zig, compiler failure, linker timeout or invalid Mach-O output |
