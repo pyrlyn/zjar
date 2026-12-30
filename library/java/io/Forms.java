@@ -70,7 +70,7 @@ final class Forms {
     /** Of a class without anything in the stream. */
     private static final class Empty extends Form {
         Empty(String version) {
-            super(OF_LIBRARY, version, "");
+            super(CONSTRUCTS | OF_LIBRARY, version, "");
         }
     }
 

@@ -384,8 +384,8 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
         try m.finish("persistent", "()" ++ persistent_type);
     }
 
-    const is_made = cf.access_flags & (acc.abstract | acc.interface) == 0 and !is_enum;
-    if (is_made) {
+    const is_abstract = cf.access_flags & acc.abstract != 0;
+    if (!is_interface and !is_enum) {
         // The first class above that is not `Serializable` starts the object.
         var above = cf;
         while (!is_external and !is_record and try isBelow(world, above, library.serializable)) above = superOf(world, above) orelse break;
@@ -396,7 +396,7 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
         else
             start.?.access_flags & acc.private == 0 and (start.?.access_flags & (acc.public | acc.protected) != 0 or samePackage(above, cf));
         // The library may only not have it.
-        if (start == null and !is_object and !is_record and world.list[world.find(above.thisName()).?].library) return null;
+        if (start == null and !is_object and !is_record and !is_abstract and world.list[world.find(above.thisName()).?].library) return null;
         if (is_record) {
             try m.w.add(&.{ .{ .class = .{ .opcode = new, .name = cf.thisName() } }, dup });
             var descriptor: std.ArrayList(u8) = .empty;
@@ -415,6 +415,9 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
             if (methodOf(cf, "<init>", whole) == null) return null;
             try m.w.add(&.{ .{ .call = .{ .opcode = invokespecial, .class = cf.thisName(), .name = "<init>", .descriptor = whole } }, areturn });
             try m.finish("record", "([Ljava/lang/Object;)Ljava/lang/Object;");
+            m.flags |= Flag.constructs;
+        } else if (allowed and is_abstract) {
+            // The stream says so only when it has an object of the class.
             m.flags |= Flag.constructs;
         } else if (allowed) {
             try m.w.add(&.{ .{ .class = .{ .opcode = new, .name = cf.thisName() } }, dup, .{ .call = .{ .opcode = invokespecial, .class = above.thisName(), .name = "<init>", .descriptor = "()V" } }, areturn });

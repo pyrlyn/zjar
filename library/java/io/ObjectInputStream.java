@@ -1,5 +1,6 @@
 package java.io;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -15,6 +16,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     private static final int LONGEST = 1024;
     /** What a class cannot name again. */
     private static final Object UNSHARED = new Object();
+    /** What the stream still says something about. */
+    private static final Object UNFINISHED = new Object();
     private static final int NONE = -1;
 
     /** The classes that a stream can name, by the names that they have there. */
@@ -94,7 +97,11 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         }
 
         Object get(int number) {
-            return number == NONE || failures[number] != null ? null : all[number];
+            return number == NONE || failures[number] != null || all[number] == UNFINISHED ? null : all[number];
+        }
+
+        boolean isUnfinished(int number) {
+            return number != NONE && all[number] == UNFINISHED;
         }
 
         ClassNotFoundException failure(int number) {
@@ -264,6 +271,12 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         }
     }
 
+    /** For a class of the library that has read its fields: throws when one of them names a class that is missing. */
+    final void checkFound() throws ClassNotFoundException {
+        ClassNotFoundException missing = handles.failure(last);
+        if (missing != null) throw missing;
+    }
+
     private void checkClosed(int number) {
         handles.checkClosed(number);
     }
@@ -328,8 +341,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         if (found != null) return found;
         if (name.startsWith("[")) {
             // An array of what the stream could name alone.
-            char type = name.charAt(1);
-            Class<?> component = switch (type) {
+            char type = name.length() == 1 ? 0 : name.charAt(1);
+            Class<?> component = type != '[' && type != 'L' && name.length() != 2 ? null : switch (type) {
                 case '[' -> classes().get(name.substring(1));
                 case 'L' -> name.endsWith(";") ? classes().get(name.substring(2, name.length() - 1)) : null;
                 case 'Z' -> boolean.class;
@@ -396,7 +409,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             char type = (char) readByte();
             String field = readUTF();
             String signature = type == 'L' || type == '[' ? readTypeText() : String.valueOf(type);
-            Class<?> of = signature == null ? null : switch (signature.charAt(0)) {
+            Class<?> of = signature == null || signature.isEmpty() ? null : switch (signature.charAt(0)) {
                 case 'Z' -> boolean.class;
                 case 'B' -> byte.class;
                 case 'C' -> char.class;
@@ -408,7 +421,10 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
                 case 'L', '[' -> Object.class;
                 default -> null;
             };
-            if (of == null) throw new InvalidClassException(name, "invalid descriptor for field " + field);
+            if (of == null) {
+                Throwable why = signature == null ? new NullPointerException("Cannot invoke \"String.intern()\" because \"signature\" is null") : signature.isEmpty() ? new StringIndexOutOfBoundsException("String index out of range: 0") : new IllegalArgumentException("illegal signature");
+                throw (IOException) new InvalidClassException(name, "invalid descriptor for field " + field).initCause(why);
+            }
             fields[i] = new ObjectStreamField(field, signature, of == Object.class ? null : of, false, -1, false);
         }
         return ObjectStreamClass.from(name, version, flags, fields);
@@ -670,13 +686,24 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     private String readChars(long size) throws IOException {
         StringBuilder text = new StringBuilder((int) Math.min(size, LONGEST));
+        int here = 0;
+        int have = 0;
         while (size > 0) {
-            int first = readUnsignedByte();
+            // Outside a block nobody looks at the bytes of a part before all of them are there.
+            if (!inBlock && have - here < 3 && have - here < size) {
+                System.arraycopy(bytes, here, bytes, 0, have - here);
+                have -= here;
+                here = 0;
+                int wanted = (int) Math.min(size, LONGEST);
+                readFully(bytes, have, wanted - have);
+                have = wanted;
+            }
+            int first = inBlock ? readUnsignedByte() : bytes[here++] & 0xFF;
             int count = first < 0x80 ? 1 : first >> 5 == 6 ? 2 : first >> 4 == 14 ? 3 : 0;
             if (count == 0 || count > size) throw new UTFDataFormatException();
             int value = count == 1 ? first : count == 2 ? first & 0x1F : first & 0x0F;
             for (int i = 1; i < count; i++) {
-                int more = readUnsignedByte();
+                int more = inBlock ? readUnsignedByte() : bytes[here++] & 0xFF;
                 if ((more & 0xC0) != 0x80) throw new UTFDataFormatException();
                 value = value << 6 | more & 0x3F;
             }
@@ -801,10 +828,10 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     private Class<?> readClassObject(boolean unshared) throws IOException {
         next();
-        ObjectStreamClass of = readClass(false);
-        if (of == null) throw new NullPointerException();
-        handle(of.forClass(), unshared, of.missing);
-        return of.forClass();
+        ObjectStreamClass desc = readClass(false);
+        Class<?> type = desc.forClass();
+        handle(type, unshared, desc.missing);
+        return type;
     }
 
     /** What the stream says about a class. */
@@ -817,12 +844,17 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
                 return null;
             }
             case TC_REFERENCE -> {
-                return (ObjectStreamClass) readHandle(unshared);
+                ObjectStreamClass of = (ObjectStreamClass) readHandle(unshared);
+                if (handles.isUnfinished(last)) throw new InvalidClassException("Class descriptor should be initialized");
+                return of;
             }
-            case TC_PROXYCLASSDESC -> throw Forms.stop("a proxy");
+            case TC_PROXYCLASSDESC -> {
+                next();
+                return readProxyClass(handles.add(unshared ? UNSHARED : UNFINISHED));
+            }
             case TC_CLASSDESC -> {
                 next();
-                int number = handles.add(unshared ? UNSHARED : null);
+                int number = handles.add(unshared ? UNSHARED : UNFINISHED);
                 last = NONE;
                 ObjectStreamClass read;
                 try {
@@ -840,7 +872,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
                     missing = e;
                 }
                 skipRest();
-                ObjectStreamClass of = read.bind(found, missing, readClass(false));
+                ObjectStreamClass of = read.bind(found, missing, readAbove());
                 if (!unshared) handles.set(number, of);
                 handles.close(number);
                 last = number;
@@ -848,6 +880,37 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             }
             default -> throw wrongTag(tag);
         }
+    }
+
+    private ObjectStreamClass readAbove() throws IOException {
+        depth++;
+        try {
+            return readClass(false);
+        } finally {
+            depth--;
+        }
+    }
+
+    /** One that this program cannot have. */
+    private ObjectStreamClass readProxyClass(int number) throws IOException {
+        int count = readInt();
+        if (count > 0xFFFF) throw new InvalidObjectException("interface limit exceeded: " + count + ", limit: 65535");
+        String[] interfaces = new String[count];
+        for (int i = 0; i < count; i++) interfaces[i] = readUTF();
+        ClassNotFoundException missing;
+        block(true);
+        try {
+            if (resolveProxyClass(interfaces) != null) throw Forms.stop("a proxy");
+            missing = new ClassNotFoundException("null class");
+        } catch (ClassNotFoundException e) {
+            missing = e;
+        }
+        skipRest();
+        ObjectStreamClass of = ObjectStreamClass.from(null, 0, SC_SERIALIZABLE, ObjectStreamClass.NO_FIELDS).bind(null, missing, readAbove());
+        handles.set(number, of);
+        handles.close(number);
+        last = number;
+        return of;
     }
 
     /** What the class has written after what this program asks for. */
@@ -887,7 +950,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     }
 
     private String readText(boolean unshared) throws IOException {
-        int tag = next();
+        int tag = peekTag();
+        next();
         String text = switch (tag) {
             case TC_STRING -> readUTF();
             case TC_LONGSTRING -> readChars(readLong());
@@ -899,12 +963,14 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     private Object readArray(boolean unshared) throws IOException {
         next();
-        ObjectStreamClass of = readClass(false);
+        ObjectStreamClass desc = readClass(false);
         int length = readInt();
-        Class<?> component = of.forClass() == null ? null : of.forClass().getComponentType();
+        Class<?> type = desc.forClass();
+        Class<?> component = type == null ? null : type.getComponentType();
+        if (type != null && component == null) throw new NullPointerException();
         Object array = component == null ? null : Filler.array(component, length);
         int number = handles.add(unshared ? UNSHARED : array);
-        if (of.missing != null) handles.fail(number, of.missing);
+        if (desc.missing != null) handles.fail(number, desc.missing);
         if (component == null || array instanceof Object[]) {
             for (int i = 0; i < length; i++) {
                 Object value = read(false);
@@ -934,17 +1000,18 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     private Enum<?> readEnum(boolean unshared) throws IOException {
         next();
-        ObjectStreamClass of = readClass(false);
-        if (!of.isEnum()) throw new InvalidClassException("non-enum class: " + of);
+        ObjectStreamClass desc = readClass(false);
+        if (!desc.isEnum()) throw new InvalidClassException("non-enum class: " + desc);
         int number = handles.add(unshared ? UNSHARED : null);
-        if (of.missing != null) handles.fail(number, of.missing);
+        if (desc.missing != null) handles.fail(number, desc.missing);
         String name = readText(false);
         Enum<?> constant = null;
-        Class<?> type = of.forClass();
+        Class<?> type = desc.forClass();
         if (type != null) {
-            for (Object one : type.getEnumConstants()) if (((Enum<?>) one).name().equals(name)) constant = (Enum<?>) one;
+            Object[] all = type.getEnumConstants();
+            if (all != null) for (Object one : all) if (((Enum<?>) one).name().equals(name)) constant = (Enum<?>) one;
             if (constant == null) {
-                Throwable why = new IllegalArgumentException("No enum constant " + type.getCanonicalName() + "." + name);
+                Throwable why = new IllegalArgumentException(all == null ? type.getName() + " is not an enum class" : "No enum constant " + type.getCanonicalName() + "." + name);
                 throw (IOException) new InvalidObjectException("enum constant " + name + " does not exist in " + type).initCause(why);
             }
             if (!unshared) handles.set(number, constant);
@@ -956,11 +1023,17 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     private Object readOrdinary(boolean unshared) throws IOException {
         next();
-        ObjectStreamClass of = readClass(false);
-        of.checkRead();
+        ObjectStreamClass desc = readClass(false);
+        desc.checkDeserialize();
+        ObjectStreamClass of = desc;
         Class<?> type = of.forClass();
         if (type == String.class || type == Class.class || type == ObjectStreamClass.class) throw new InvalidClassException("invalid class descriptor");
         Form form = of.form;
+        if (type != null && Modifier.isAbstract(type.getModifiers())) {
+            Exception why = new InstantiationException();
+            if (!form.is(Form.EXTERNALIZABLE)) why.initCause(new InstantiationError(type.getName()));
+            throw (IOException) new InvalidClassException(of.getName(), "unable to create instance").initCause(why);
+        }
         boolean isWhole = form != null && (form.is(Form.RECORD) || form.is(Form.WHOLE));
         Object obj = form == null || isWhole ? null : Filler.create(form);
         int number = handles.add(unshared ? UNSHARED : obj);
@@ -995,7 +1068,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         for (int i = 0; i < values.length; i++) {
             for (ObjectStreamField field : of.here.fields()) if (field.index == i && field.isPrimitive()) values[i] = zero(field.getTypeCode());
         }
-        readAll(of, values, number);
+        readAll(of.form, of, values, number);
         if (handles.failure(number) != null) return null;
         try {
             return Filler.record(of.form, values);
@@ -1004,8 +1077,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
         }
     }
 
-    private void readAll(ObjectStreamClass of, Object[] values, int number) throws IOException {
-        if (of.above() != null) readAll(of.above(), null, number);
+    private void readAll(Form form, ObjectStreamClass of, Object[] values, int number) throws IOException {
+        if (of.above() != null) readAll(form, of.above(), null, number);
         int[] numbers = new int[of.fields().length];
         Object[] read = readValues(of, numbers);
         for (int i = 0; i < read.length; i++) {
@@ -1015,7 +1088,8 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
             checkClosed(numbers[i]);
             values[index] = read[i];
         }
-        if (of.is(SC_WRITE_METHOD)) skipRest();
+        // Nobody looks for more in a record.
+        if (of.is(SC_WRITE_METHOD) && !form.is(Form.RECORD)) skipRest();
     }
 
     private static Object zero(char type) {

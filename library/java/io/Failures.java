@@ -29,13 +29,21 @@ final class Failures {
         to.writeFields();
     }
 
+    private static <T> T field(ObjectInputStream.GetField from, Throwable of, int index, Class<T> type) throws IOException {
+        String name = FIELDS[index].getName();
+        Object value = from.get(name, null);
+        if (value == null || type.isInstance(value)) return type.cast(value);
+        throw new ClassCastException("cannot assign instance of " + value.getClass().getName() + " to field java.lang.Throwable." + name + " of type " + type.getName() + " in instance of " + of.getClass().getName());
+    }
+
     /** What `-refill` of Throwable takes. */
     static Object[] read(Throwable of, ObjectInputStream from) throws IOException, ClassNotFoundException {
         ObjectInputStream.GetField fields = from.readFields();
-        Object cause = fields.get("cause", null);
-        String message = (String) fields.get("detailMessage", null);
-        StackTraceElement[] trace = (StackTraceElement[]) fields.get("stackTrace", null);
-        List<?> list = (List<?>) fields.get("suppressedExceptions", null);
+        Throwable cause = field(fields, of, 0, Throwable.class);
+        String message = field(fields, of, 1, String.class);
+        StackTraceElement[] trace = field(fields, of, 2, StackTraceElement[].class);
+        List<?> list = field(fields, of, 3, List.class);
+        from.checkFound();
         List<Throwable> suppressed = new ArrayList<>();
         if (list != null) {
             if (list.getClass().getClassLoader() != null) throw new StreamCorruptedException("List implementation not in base module.");
@@ -49,6 +57,6 @@ final class Failures {
         if (trace != null) {
             for (StackTraceElement one : trace) if (one == null) throw new NullPointerException("null StackTraceElement in serial stream. ");
         }
-        return new Object[] {message, cause == of ? null : (Throwable) cause, cause != of, untraced || trace == null ? new StackTraceElement[0] : trace, untraced, suppressed.toArray(new Throwable[0]), list == null};
+        return new Object[] {message, cause == of ? null : cause, cause != of, untraced || trace == null ? new StackTraceElement[0] : trace, untraced, suppressed.toArray(new Throwable[0]), list == null};
     }
 }

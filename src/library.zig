@@ -2699,6 +2699,7 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     if (std.mem.eql(u8, class_name, "java/util/logging/Logger")) return std.mem.eql(u8, name, "parent");
     // The cause under another name, and a circle of causes is allowed.
     if (std.mem.eql(u8, class_name, "java/io/WriteAbortedException")) return std.mem.eql(u8, name, "detail");
+    if (std.mem.eql(u8, class_name, "java/lang/reflect/InvocationTargetException")) return std.mem.eql(u8, name, "target");
     // An annotation has texts, numbers, classes, constants and other annotations,
     // and all of those were there before it.
     if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Handler")) return std.mem.eql(u8, name, "values");

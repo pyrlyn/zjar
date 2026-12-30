@@ -114,10 +114,10 @@ public class ObjectStreamClass implements Serializable {
             ObjectStreamClass above = superclass == null || cl.isArray() ? null : lookup(superclass);
             // Java has special cases for these.
             if (cl.isArray() || cl == String.class || cl == Class.class || cl == ObjectStreamClass.class)
-                return new ObjectStreamClass(cl, name, cl == String.class ? -6849794470754667710L : cl == Class.class ? 3206093459760846163L : cl == ObjectStreamClass.class ? serialVersionUID : versionOf(cl), ObjectStreamConstants.SC_SERIALIZABLE, NO_FIELDS, null, above, null, null, null, null);
+                return new ObjectStreamClass(cl, name, cl == String.class ? -6849794470754667710L : cl == Class.class ? 3206093459760846163L : cl == ObjectStreamClass.class ? serialVersionUID : versionOf(cl), ObjectStreamConstants.SC_SERIALIZABLE, NO_FIELDS, null, above, null, null, cl.isArray() ? "no valid constructor" : null, null);
             Form form = Forms.form(cl);
             if (form == null) throw Forms.stop("an object of " + name);
-            if (form.is(Form.ENUM)) return new ObjectStreamClass(cl, name, 0, ObjectStreamConstants.SC_SERIALIZABLE | ObjectStreamConstants.SC_ENUM, NO_FIELDS, form, above, null, null, null, null);
+            if (form.is(Form.ENUM)) return new ObjectStreamClass(cl, name, 0, ObjectStreamConstants.SC_SERIALIZABLE | ObjectStreamConstants.SC_ENUM, NO_FIELDS, form, above, null, null, "enum type", null);
             int flags = form.is(Form.EXTERNALIZABLE) ? ObjectStreamConstants.SC_EXTERNALIZABLE | ObjectStreamConstants.SC_BLOCK_DATA : form.is(Form.WRITES) ? ObjectStreamConstants.SC_SERIALIZABLE | ObjectStreamConstants.SC_WRITE_METHOD : ObjectStreamConstants.SC_SERIALIZABLE;
             ObjectStreamField[] fields;
             String wrongFields = null;
@@ -192,15 +192,14 @@ public class ObjectStreamClass implements Serializable {
         if (cl == null) return new ObjectStreamClass(null, name, version, flags, fields, null, above, null, missing, null, null);
         ObjectStreamClass own = lookupAny(cl);
         if (isEnum() != own.isEnum()) throw new InvalidClassException(isEnum() ? "cannot bind enum descriptor to a non-enum class" : "cannot bind non-enum descriptor to an enum class");
-        if (is(ObjectStreamConstants.SC_SERIALIZABLE) == own.is(ObjectStreamConstants.SC_SERIALIZABLE) && !cl.isArray() && !cl.isRecord() && version != own.version)
+        if (isSerializable() == own.isSerializable() && !cl.isArray() && !cl.isRecord() && version != own.version)
             throw new InvalidClassException(own.name, "local class incompatible: stream classdesc serialVersionUID = " + version + ", local class serialVersionUID = " + own.version);
         if (!name.substring(name.lastIndexOf('.') + 1).equals(own.name.substring(own.name.lastIndexOf('.') + 1))) throw new InvalidClassException(own.name, "local class name incompatible with stream class name \"" + name + "\"");
         String wrong = own.wrong;
         if (!isEnum()) {
-            boolean isSerializable = is(ObjectStreamConstants.SC_SERIALIZABLE);
-            boolean isExternalizable = is(ObjectStreamConstants.SC_EXTERNALIZABLE);
-            if (isSerializable == own.is(ObjectStreamConstants.SC_SERIALIZABLE) && isExternalizable != own.is(ObjectStreamConstants.SC_EXTERNALIZABLE)) throw new InvalidClassException(own.name, "Serializable incompatible with Externalizable");
-            if (isSerializable != own.is(ObjectStreamConstants.SC_SERIALIZABLE) || isExternalizable != own.is(ObjectStreamConstants.SC_EXTERNALIZABLE) || !isSerializable && !isExternalizable) wrong = "class invalid for deserialization";
+            boolean isOther = isSerializable() != own.isSerializable();
+            if (!isOther && is(ObjectStreamConstants.SC_EXTERNALIZABLE) != own.is(ObjectStreamConstants.SC_EXTERNALIZABLE)) throw new InvalidClassException(own.name, "Serializable incompatible with Externalizable");
+            if (isOther || !isSerializable()) wrong = "class invalid for deserialization";
         }
         ObjectStreamField[] bound = new ObjectStreamField[fields.length];
         for (int i = 0; i < fields.length; i++) {
@@ -224,6 +223,11 @@ public class ObjectStreamClass implements Serializable {
         return (flags & flag) != 0;
     }
 
+    /** In one of the two ways. */
+    final boolean isSerializable() {
+        return is(ObjectStreamConstants.SC_SERIALIZABLE | ObjectStreamConstants.SC_EXTERNALIZABLE);
+    }
+
     final boolean isEnum() {
         return is(ObjectStreamConstants.SC_ENUM);
     }
@@ -244,7 +248,7 @@ public class ObjectStreamClass implements Serializable {
         return count;
     }
 
-    final void checkRead() throws InvalidClassException {
+    final void checkDeserialize() throws InvalidClassException {
         if (wrong != null) throw new InvalidClassException(name, wrong);
     }
 

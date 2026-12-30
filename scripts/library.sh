@@ -51,6 +51,11 @@ cmp "$work/CompactTable.java" library/sun/util/resources/CompactTable.java || {
     echo "library: library/sun/util/resources/CompactTable.java is not what scripts/CompactTable.java prints" >&2
     exit 1
 }
+java scripts/SerialForms.java >"$work/serial.txt"
+cmp "$work/serial.txt" src/serial.txt || {
+    echo "library: src/serial.txt is not what scripts/SerialForms.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do

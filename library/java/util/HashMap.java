@@ -723,7 +723,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     @SuppressWarnings("unchecked")
     private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
-        s.defaultReadObject();
+        loadFactor = s.readFields().get("loadFactor", 0.75f);
         if (!(loadFactor > 0)) throw new InvalidObjectException("Illegal load factor: " + loadFactor);
         loadFactor = Math.min(Math.max(0.25f, loadFactor), 4);
         restart();
