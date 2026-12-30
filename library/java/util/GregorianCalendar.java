@@ -34,11 +34,11 @@ public class GregorianCalendar extends Calendar {
     private boolean julian;
 
     public GregorianCalendar() {
-        this(TimeZone.getDefault(), Texts.LOCALE);
+        this(TimeZone.getDefault(), Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public GregorianCalendar(TimeZone zone) {
-        this(zone, Texts.LOCALE);
+        this(zone, Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public GregorianCalendar(Locale aLocale) {
@@ -64,7 +64,7 @@ public class GregorianCalendar extends Calendar {
     }
 
     public GregorianCalendar(int year, int month, int dayOfMonth, int hourOfDay, int minute, int second) {
-        this(TimeZone.getDefault(), Texts.LOCALE, false);
+        this(TimeZone.getDefault(), Locale.getDefault(Locale.Category.FORMAT), false);
         set(year, month, dayOfMonth);
         boolean afternoon = hourOfDay >= 12 && hourOfDay <= 23;
         set(AM_PM, afternoon ? PM : AM);

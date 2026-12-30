@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import sun.util.resources.Numbers;
 
 public final class DecimalStyle {
     public static final DecimalStyle STANDARD = new DecimalStyle('0', '+', '-', '.');
@@ -22,17 +23,18 @@ public final class DecimalStyle {
     }
 
     public static Set<Locale> getAvailableLocales() {
-        return new HashSet<>(Arrays.asList(Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US));
+        return new HashSet<>(Arrays.asList(Locale.getAvailableLocales()));
     }
 
     public static DecimalStyle ofDefaultLocale() {
-        return STANDARD;
+        return of(Locale.getDefault(Locale.Category.FORMAT));
     }
 
-    /** All locales that there are write numbers in the same way. */
     public static DecimalStyle of(Locale locale) {
         Objects.requireNonNull(locale, "locale");
-        return STANDARD;
+        Numbers numbers = Numbers.of(locale);
+        DecimalStyle style = new DecimalStyle(numbers.sign(0), '+', numbers.sign(5), numbers.sign(1));
+        return style.equals(STANDARD) ? STANDARD : style;
     }
 
     public char getZeroDigit() {

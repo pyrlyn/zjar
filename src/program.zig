@@ -16,6 +16,8 @@ const diagnostic = @import("diagnostic.zig");
 const opcode = @import("opcode.zig");
 const lower = @import("lower.zig");
 const library = @import("library.zig");
+const bundles = @import("bundles.zig");
+const services = @import("services.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
 const formatter = @import("formatter.zig");
@@ -159,13 +161,31 @@ pub const ClassObject = struct {
     /// Index into `Program.tests`, if the program can ask for its instances
     /// and it is not primitive.
     instances: ?usize = null,
+    /// What library/java/lang/ClassLinks.java asks for, if the program can.
+    links: ?ClassLinks = null,
     /// Of an enum class whose constants the program can ask for: indices into
     /// `Program.inits` and `Program.methods`.
     constants: ?struct { init: ?usize, values: usize } = null,
 };
 
+pub const ClassLinks = struct {
+    modifiers: u16,
+    /// The class that this one is a member of, and the one that it is in.
+    declaring: ?Outer = null,
+    enclosing: ?Outer = null,
+    /// Indices into `Program.class_objects`.
+    interfaces: []const usize = &.{},
+
+    pub const Outer = union(enum) {
+        /// Index into `Program.class_objects`.
+        class: usize,
+        /// Index into `Program.strings`: its name, if the JAR does not have it.
+        missing: usize,
+    };
+};
+
 /// Where the last field of `ClassObject` is: its index.
-pub const class_number_offset = 84;
+pub const class_number_offset = 92;
 
 /// What a cast or `instanceof` asks of an object that is not null.
 pub const Test = struct {
@@ -304,7 +324,13 @@ const Loaded = struct {
     instantiated: bool = false,
 
     fn isWeak(l: *const Loaded, field: usize) bool {
-        return l.weak.len != 0 and l.weak[field];
+        return l.weak.len != 0 and l.weak[field] or l.isReferent(field);
+    }
+
+    /// Whether the library says that the field is weak, and not the ownership
+    /// file.
+    fn isReferent(l: *const Loaded, field: usize) bool {
+        return l.library and std.mem.eql(u8, l.cf.thisName(), library.reference) and std.mem.eql(u8, l.cf.fields[field].name, "referent");
     }
 };
 
@@ -601,6 +627,15 @@ const Plan = struct {
             while (i < p.instantiated.items.len) : (i += 1) _ = try p.addClassObject(world, world.list[p.instantiated.items[i]].cf.thisName());
             for (p.arrays.items) |array| _ = try p.addClassObject(world, array.name);
         }
+        if (world.find(library.class_links) != null and (p.reaches(world, library.class_links, "link") or p.reaches(world, library.class_links, "modifiers"))) {
+            // They add others.
+            var i: usize = 0;
+            while (i < p.class_objects.count()) : (i += 1) {
+                if (p.class_objects.values()[i].links != null) continue;
+                const links = try p.linksOf(gpa, diag, world, p.class_objects.keys()[i]);
+                p.class_objects.values()[i].links = links;
+            }
+        }
         if (p.reaches(world, library.class, library.is_instance)) {
             for (p.class_objects.values()) |*object| {
                 if (object.instances == null and !library.isPrimitive(object.name)) object.instances = try p.addTest(object.name);
@@ -619,6 +654,38 @@ const Plan = struct {
             try initialize(gpa, diag, world, p, class);
             object.constants = .{ .init = world.list[class].init, .values = try p.addMethod(.{ .class_index = class, .method_index = method }) };
         }
+    }
+
+    fn linksOf(p: *Plan, gpa: Allocator, diag: *Diag, world: *const Classes, name: []const u8) !ClassLinks {
+        const acc = classfile.acc;
+        if (library.isPrimitive(name)) return .{ .modifiers = acc.public | acc.final | acc.abstract };
+        if (name[0] == '[') {
+            const leaf = bytecode.leafClass(name) orelse return .{ .modifiers = acc.public | acc.final | acc.abstract };
+            const held = modifiersOf(&world.list[world.find(leaf).?]);
+            return .{ .modifiers = held & (acc.public | acc.private | acc.protected) | acc.final | acc.abstract };
+        }
+        const class = &world.list[world.find(name).?];
+        var interfaces: std.ArrayList(usize) = .empty;
+        for (class.cf.interfaces) |index| {
+            const above = class.cf.className(index);
+            // Some hold a constant in library.zig.
+            if (class.library and std.mem.indexOfScalar(u8, above, '-') != null) continue;
+            try interfaces.append(p.arena, try p.addClassObject(world, above));
+        }
+        const declaring = if (innerClass(&class.cf, class.library).outer) |outer| try p.outerClass(gpa, diag, world, outer) else null;
+        const around = if (class.cf.attribute(.EnclosingMethod)) |data| classConstant(&class.cf, std.mem.readInt(u16, data[0..2], .big)) else null;
+        return .{
+            .modifiers = modifiersOf(class),
+            .declaring = declaring,
+            .enclosing = if (around) |outer| try p.outerClass(gpa, diag, world, outer) else declaring,
+            .interfaces = interfaces.items,
+        };
+    }
+
+    fn outerClass(p: *Plan, gpa: Allocator, diag: *Diag, world: *const Classes, name: []const u8) !ClassLinks.Outer {
+        const index = world.find(name) orelse return .{ .missing = try p.addString(name) };
+        try link(gpa, diag, world, p, index);
+        return .{ .class = try p.addClassObject(world, name) };
     }
 
     fn addTest(p: *Plan, name: []const u8) !usize {
@@ -711,6 +778,7 @@ const Plan = struct {
 
     /// The number of a weak field in the messages of the runtime.
     fn addWeak(p: *Plan, class: *const Loaded, index: usize) !usize {
+        if (class.isReferent(index)) return library.referent;
         const field = &class.cf.fields[index];
         const name = try std.fmt.allocPrint(p.arena, "{s}.{s}:{s}", .{ class.cf.thisName(), field.name, field.descriptor });
         for (p.weak.items, 0..) |known, i| if (std.mem.eql(u8, known, name)) return i;
@@ -742,7 +810,8 @@ const Plan = struct {
                 const elem = bytecode.Elem.ofDescriptor(field.descriptor);
                 offset.* = std.mem.alignForward(u32, size, elem.size());
                 size = offset.* + elem.size();
-                if (elem == .ref) try (if (class.isWeak(at_field)) &weak else &references).append(p.arena, offset.*);
+                // The runtime sees to that of a `Reference`.
+                if (elem == .ref and !class.isReferent(at_field)) try (if (class.isWeak(at_field)) &weak else &references).append(p.arena, offset.*);
             }
             class.offsets = offsets;
             class.class = p.classes.items.len;
@@ -826,6 +895,8 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     try names.put(arena, main_path[0 .. main_path.len - ".class".len], {});
     var next_name: usize = 0;
     var next_class: usize = 0;
+    var next_service: usize = 0;
+    var has_bundles = path.graph != null;
     while (true) {
         while (next_name < names.count()) : (next_name += 1) {
             const name = names.keys()[next_name];
@@ -840,7 +911,24 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             const at = path.location(found.element, found.name);
             try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
-        if (next_class == classes.items.len) return;
+        if (next_class == classes.items.len) {
+            if (!has_bundles and namesClass(classes.items, bundles.bundle)) {
+                has_bundles = true;
+                var pdiag: classpath.Diag = .{};
+                const all = bundles.named(gpa, arena, path, &pdiag) catch |err| {
+                    try publishFile(gpa, diag, pdiag.at, "");
+                    return err;
+                };
+                for (all) |name| try names.put(arena, name, {});
+                continue;
+            }
+            if (next_service == names.count() or !namesClass(classes.items, services.loader)) return;
+            // They get into a program with the class of the service.
+            const all = try servicesOf(gpa, arena, path, names.keys()[next_service], diag);
+            next_service += 1;
+            for (all orelse &.{}) |provider| try names.put(arena, provider.name, {});
+            continue;
+        }
         const cf = &classes.items[next_class].cf;
         next_class += 1;
         for (cf.constants) |constant| switch (constant) {
@@ -854,6 +942,145 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         for (cf.fields) |field| try addNames(arena, &names, field.descriptor);
         for (cf.methods) |method| try addNames(arena, &names, method.descriptor);
     }
+}
+
+fn namesClass(classes: []const Loaded, name: []const u8) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| {
+        if (constant == .class and std.mem.eql(u8, class.cf.utf8(constant.class), name)) return true;
+    };
+    return false;
+}
+
+fn servicesOf(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, service: []const u8, diag: *Diag) !?[]const services.Named {
+    var pdiag: classpath.Diag = .{};
+    return services.named(arena, path, service, &pdiag) catch |err| {
+        try publishFile(gpa, diag, pdiag.at, "");
+        return err;
+    };
+}
+
+/// Adds the classes that `services.zig` makes, for a program that names
+/// `ServiceLoader`.
+fn addServices(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), diag: *Diag) !void {
+    const of: Loaded = .{ .entry_name = "java.base", .cf = undefined };
+    var found: std.ArrayList([]const u8) = .empty;
+    for (world.list, 0..) |*class, i| {
+        const service = class.cf.thisName();
+        if (world.find(service) != i or class.cf.host != null) continue;
+        const all = try servicesOf(gpa, arena, path, service, diag) orelse continue;
+        var providers: std.ArrayList(services.Found) = .empty;
+        for (all) |provider| {
+            // Java passes over a class of a module that a file names.
+            if (!provider.by_module and isPlatform(provider.name)) {
+                if (world.find(provider.name) != null) continue;
+                try publish(gpa, diag, .{ .entry = try std.mem.concat(arena, u8, &.{ services.directory, try binaryName(arena, service) }), .class_name = provider.name });
+                return error.UnsupportedProvider;
+            }
+            try providers.append(arena, try findProvider(world, i, provider));
+        }
+        var made = of;
+        made.cf = try services.providersClass(arena, service, providers.items);
+        try classes.append(arena, made);
+        try found.append(arena, service);
+    }
+    if (found.items.len != 0) {
+        var made = of;
+        made.cf = try services.tableClass(arena, found.items);
+        try classes.append(arena, made);
+    }
+    if (world.graph) |g| for (g.modules, 0..) |*m, i| {
+        if (m.automatic) continue;
+        var made = of;
+        made.cf = try services.userClass(arena, i, m);
+        try classes.append(arena, made);
+    };
+}
+
+/// Adds the table that `ResourceBundle` asks for the bundles that are classes.
+fn addBundles(arena: Allocator, world: *const Classes, classes: *std.ArrayList(Loaded)) !void {
+    const base = world.find(bundles.bundle).?;
+    var found: std.ArrayList(bundles.Found) = .empty;
+    for (world.list, 0..) |*class, i| {
+        const cf = &class.cf;
+        const name = cf.thisName();
+        if (class.library or world.find(name) != i or try extends(world, name, base) != .yes) continue;
+        const constructor = methodIndex(cf, "<init>", "()V") orelse continue;
+        try found.append(arena, .{
+            .name = name,
+            // In this order.
+            .state = if (cf.methods[constructor].access_flags & classfile.acc.public == 0) .closed else if (cf.access_flags & classfile.acc.abstract != 0) .abstract else .open,
+        });
+    }
+    if (found.items.len != 0) try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try bundles.tableClass(arena, found.items) });
+}
+
+/// What Java says about a class that is named as a provider.
+fn findProvider(world: *const Classes, service: usize, named: services.Named) !services.Found {
+    const arena = world.arena;
+    const name = try binaryName(arena, named.name);
+    const index = world.find(named.name) orelse return .{ .wrong = try std.fmt.allocPrint(arena, "Provider {s} not found", .{name}) };
+    const cf = &world.list[index].cf;
+    const abstract = cf.access_flags & classfile.acc.abstract != 0;
+    if (named.by_module) {
+        const flags = innerClass(cf, world.list[index].library).flags orelse cf.access_flags;
+        const kind = if (cf.access_flags & classfile.acc.interface != 0) "interface" else "class";
+        if (flags & classfile.acc.public == 0) return .{ .wrong = try std.fmt.allocPrint(arena, "{s} {s} is not public", .{ kind, name }) };
+        if (!world.graph.?.modules[world.moduleOf(index).?].automatic) for (cf.methods) |*m| {
+            const wanted = classfile.acc.public | classfile.acc.static;
+            if (m.access_flags & wanted != wanted or !std.mem.eql(u8, m.name, "provider") or !std.mem.startsWith(u8, m.descriptor, "()")) continue;
+            const result = bytecode.resultDescriptor(m.descriptor);
+            const text = try methodText(arena, cf, m);
+            const returns = if (result[0] == 'L') result[1 .. result.len - 1] else if (result[0] == '[') result else null;
+            const fit: bytecode.Fit = if (returns) |it| try extends(world, it, service) else .no;
+            if (fit == .no) return .{ .wrong = try std.fmt.allocPrint(arena, "{s} return type not a subtype", .{text}) };
+            return .{ .provider = .{ .type = returns.?, .make = .{ .method = .{
+                .class = named.name,
+                .descriptor = m.descriptor,
+                .in_interface = cf.access_flags & classfile.acc.interface != 0,
+                .text = text,
+            } } } };
+        };
+    }
+    if (try extends(world, named.name, service) == .no) return .{ .wrong = try std.fmt.allocPrint(arena, "{s} not a subtype", .{name}) };
+    const constructor = methodIndex(cf, "<init>", "()V");
+    if (constructor == null or cf.methods[constructor.?].access_flags & classfile.acc.public == 0) return .{ .no_constructor = name };
+    return .{
+        .provider = .{
+            .type = named.name,
+            // In this order.
+            .make = if (cf.access_flags & classfile.acc.public == 0) .{ .throw = .{
+                .class = "java/lang/IllegalAccessException",
+                .message = try std.fmt.allocPrint(arena, "class java.util.ServiceLoader$ProviderImpl (in module java.base) cannot access a member of class {s} with modifiers \"public\"", .{name}),
+            } } else if (abstract) .{ .throw = .{ .class = "java/lang/InstantiationException" } } else .{ .constructor = named.name },
+        },
+    };
+}
+
+/// Whether objects of a type are of a class. It is not known when a superclass
+/// is missing. Then the program cannot be built.
+fn extends(world: *const Classes, name: []const u8, class: usize) !bytecode.Fit {
+    if (std.mem.eql(u8, world.list[class].cf.thisName(), object_name)) return .yes;
+    if (name[0] == '[') return .no;
+    const supers = try world.supersOf(world.find(name) orelse return .unknown);
+    return if (supers.set.isSet(class)) .yes else if (supers.open) .unknown else .no;
+}
+
+/// A public static method without parameters as Java writes it.
+fn methodText(arena: Allocator, cf: *const classfile.ClassFile, method: *const classfile.Method) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "public static ");
+    for ([_]u16{ classfile.acc.final, classfile.acc.synchronized, classfile.acc.native, classfile.acc.strict }, [_][]const u8{ "final ", "synchronized ", "native ", "strictfp " }) |flag, word| {
+        if (method.access_flags & flag != 0) try out.appendSlice(arena, word);
+    }
+    const result = bytecode.resultDescriptor(method.descriptor);
+    const held = std.mem.trimStart(u8, result, "[");
+    try out.appendSlice(arena, if (held[0] == 'L') try binaryName(arena, held[1 .. held.len - 1]) else library.primitiveType(held[0])[1..]);
+    for (0..result.len - held.len) |_| try out.appendSlice(arena, "[]");
+    try out.print(arena, " {s}.{s}()", .{ try binaryName(arena, cf.thisName()), method.name });
+    for (method.attributes) |a| if (std.mem.eql(u8, a.name, "Exceptions")) {
+        for (1..a.data.len / 2) |i| try out.print(arena, "{s}{s}", .{ if (i == 1) " throws " else ",", try binaryName(arena, cf.className(std.mem.readInt(u16, a.data[2 * i ..][0..2], .big))) });
+    };
+    return out.items;
 }
 
 /// Adds the classes in a descriptor.
@@ -979,14 +1206,13 @@ fn loadInner(
     const in_path = classes.items.len;
     try addDynamic(arena, &classes);
     try classes.appendSlice(arena, try libraryClasses(gpa));
-    const loaded = classes.items;
-    var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
-    world.has_dates = for (loaded[0..in_path]) |*c| {
+    var world: Classes = .{ .arena = arena, .list = classes.items, .graph = if (path.graph) |*g| g else null };
+    world.has_dates = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             if (constant == .utf8 and formatter.hasDate(constant.utf8)) break true;
         } else false) break true;
     } else false;
-    for (loaded, 0..) |*c, i| {
+    for (classes.items, 0..) |*c, i| {
         const name = c.cf.thisName();
         if (i >= in_path) {
             try world.by_name.put(arena, name, i);
@@ -995,6 +1221,18 @@ fn loadInner(
         if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
+    const has_services = namesClass(classes.items[0..in_path], services.loader);
+    const has_bundles = world.graph == null and namesClass(classes.items[0..in_path], bundles.bundle);
+    if (has_services or has_bundles) {
+        const known = classes.items.len;
+        if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
+        if (has_bundles) try addBundles(arena, &world, &classes);
+        world.list = classes.items;
+        // The answers so far do not have the new classes.
+        for (world.list) |*class| class.supers = null;
+        for (world.list[known..], known..) |*class, i| try world.by_name.put(arena, class.cf.thisName(), i);
+    }
+    const loaded = classes.items;
 
     if (policy.check_versions) {
         // The classes of the other files count when the program uses them.
@@ -1249,12 +1487,34 @@ fn namedClass(world: *const Classes, user: Job, name: []const u8) !?Target {
     return .{ .class_index = index };
 }
 
+/// The class whose `load` a call in a module has instead of that of
+/// `ServiceLoader`.
+fn usesServices(world: *const Classes, user: Job, call: *const bytecode.Call) !?[]const u8 {
+    const g = world.graph orelse return null;
+    if (!std.mem.eql(u8, call.class_name, services.loader) or !services.isLoad(call.method_name, call.descriptor) or
+        comesWithZjar(world, user.class_index)) return null;
+    const module = world.moduleOf(user.class_index) orelse return null;
+    return if (g.modules[module].automatic) null else try services.userName(world.arena, module);
+}
+
+/// Java looks for a bundle in the module that calls, and in others that provide
+/// it, which is not done here.
+fn asksForBundle(world: *const Classes, user: Job, call: *const bytecode.Call) bool {
+    if (world.graph == null or comesWithZjar(world, user.class_index)) return false;
+    for ([_][2][]const u8{ .{ bundles.bundle, "getBundle" }, .{ bundles.control, "newBundle" } }) |it| {
+        if (std.mem.eql(u8, call.class_name, it[0]) and std.mem.eql(u8, call.method_name, it[1])) return true;
+    }
+    return false;
+}
+
 /// Finds what an instruction names, and adds a method or a static field to the
 /// plan. Null for an instruction that needs no class of the JAR.
 fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst) !?Target {
     const op = &in.op;
     switch (op.*) {
         .call => |*call| {
+            if (try usesServices(world, user, call)) |name| call.class_name = name;
+            if (asksForBundle(world, user, call)) return error.UnsupportedInvoke;
             const found = try resolve(world, user.class_index, call.*);
             // What it finds depends on who asks.
             if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.eql(u8, call.method_name, "getResourceAsStream"))
@@ -1994,6 +2254,8 @@ fn findField(world: *const Classes, start: usize, name: []const u8, descriptor: 
 fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
     const cf = &world.list[to].cf;
     if (samePackage(world.list[from].cf.thisName(), cf.thisName())) return true;
+    // `ServiceLoader` can use all classes.
+    if (world.list[from].cf.host) |host| if (std.mem.eql(u8, host, services.loader)) return true;
     if (cf.access_flags & classfile.acc.public == 0) return false;
     const g = world.graph orelse return true;
     if (comesWithZjar(world, from) or comesWithZjar(world, to)) return true;
@@ -2137,10 +2399,15 @@ fn binaryName(arena: Allocator, name: []const u8) error{OutOfMemory}![]const u8 
 
 const Nested = struct { outer: ?[]const u8 = null, name: ?[]const u8 = null, flags: ?u16 = null };
 
+/// What `Class.getModifiers` returns.
+fn modifiersOf(class: *const Loaded) u16 {
+    return (innerClass(&class.cf, class.library).flags orelse class.cf.access_flags) & ~classfile.acc.super;
+}
+
 /// What the class says about itself as a member of another one. For a class of
 /// library.zig its name says it.
 fn innerClass(cf: *const classfile.ClassFile, in_library: bool) Nested {
-    if (in_library) {
+    if (in_library and cf.attribute(.InnerClasses) == null) {
         const at = std.mem.lastIndexOfScalar(u8, cf.thisName(), '$') orelse return .{};
         return .{ .outer = cf.thisName()[0..at], .name = cf.thisName()[at + 1 ..] };
     }

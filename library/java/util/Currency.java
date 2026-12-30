@@ -2,6 +2,7 @@ package java.util;
 
 import java.io.Serializable;
 import sun.util.resources.Currencies;
+import sun.util.resources.Numbers;
 import sun.util.resources.Texts;
 
 public final class Currency implements Serializable {
@@ -32,8 +33,10 @@ public final class Currency implements Serializable {
 
     public static Currency getInstance(Locale locale) {
         String country = locale.getCountry();
-        if (country.isEmpty()) throw new IllegalArgumentException("The country of the input locale: \"" + locale + "\" is not a valid ISO 3166 country code");
-        return getInstance(country.equals("GB") ? "GBP" : "USD");
+        if (locale.getUnicodeLocaleType("cu") != null || locale.getUnicodeLocaleType("rg") != null) Texts.stop("the currency of the locale", locale);
+        String code = Numbers.currency(country);
+        if (code == null) throw new IllegalArgumentException("The country of the input locale: \"" + locale + "\" is not a valid ISO 3166 country code");
+        return code.equals("---") ? null : getInstance(code);
     }
 
     public static Set<Currency> getAvailableCurrencies() {
@@ -45,11 +48,13 @@ public final class Currency implements Serializable {
     }
 
     public String getSymbol() {
-        return getSymbol(Texts.LOCALE);
+        return getSymbol(Locale.getDefault(Locale.Category.DISPLAY));
     }
 
     public String getSymbol(Locale locale) {
-        String symbol = part(4, locale);
+        String own = Numbers.currencySymbol(locale, getCurrencyCode());
+        if (own != null) return own;
+        String symbol = line.substring(line.lastIndexOf('|') + 1);
         return symbol.isEmpty() ? getCurrencyCode() : symbol;
     }
 
@@ -66,20 +71,14 @@ public final class Currency implements Serializable {
     }
 
     public String getDisplayName() {
-        return getDisplayName(Texts.LOCALE);
+        return getDisplayName(Locale.getDefault(Locale.Category.DISPLAY));
     }
 
     public String getDisplayName(Locale locale) {
-        String name = part(1, locale);
-        return name.isEmpty() ? getCurrencyCode() : name;
-    }
-
-    /** There are three of each: for no language, for Britain where it is another one, and for English. */
-    private String part(int first, Locale locale) {
+        Texts.need(locale);
         String[] parts = line.split("\\|", -1);
-        if (locale.getLanguage().isEmpty()) return parts[first];
-        String british = parts[first + 1];
-        return locale.getCountry().equals("GB") && !british.isEmpty() ? british : parts[first + 2];
+        String name = locale.getLanguage().isEmpty() ? parts[1] : locale.getCountry().equals("GB") && !parts[2].isEmpty() ? parts[2] : parts[3];
+        return name.isEmpty() ? getCurrencyCode() : name;
     }
 
     public String toString() {

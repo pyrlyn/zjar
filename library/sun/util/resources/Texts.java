@@ -14,9 +14,6 @@ import java.util.Set;
 
 /** The words of the locales that there are. */
 public final class Texts {
-    /** Java takes the locale of the system, and this one when that has none. */
-    public static final Locale LOCALE = Locale.US;
-
     private static final String[] DAYS = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
     private static final String[] DAYS_SHORT = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
     private static final String[] DAYS_NARROW = {"M", "T", "W", "T", "F", "S", "S"};
@@ -38,12 +35,32 @@ public final class Texts {
 
     private Texts() {}
 
+    /** Ends the program, because it cannot do what Java does. */
+    public static void stop(String what, Locale locale) {
+        stop(what + ' ' + locale);
+    }
+
+    private static native void stop(String what);
+
+    /** Whether the words of the locale are here. */
+    public static boolean has(Locale locale) {
+        String language = locale.getLanguage(), country = locale.getCountry();
+        return locale.getVariant().isEmpty() && locale.getScript().isEmpty() && !Numbers.hasOwnRules(locale)
+            && (language.isEmpty() || language.equals("en") && (country.isEmpty() || country.equals("US") || country.equals("GB")));
+    }
+
+    /** Goes on only for such a locale. */
+    public static void need(Locale locale) {
+        if (!has(locale)) stop("words in the locale", locale);
+    }
+
     private static boolean root(Locale locale) {
+        need(locale);
         return locale.getLanguage().isEmpty();
     }
 
     private static boolean uk(Locale locale) {
-        return locale.getCountry().equals("GB");
+        return locale.getLanguage().equals("en") && locale.getCountry().equals("GB");
     }
 
     /** From the lowest value of the field, or null if the field has no words. */
@@ -162,7 +179,7 @@ public final class Texts {
         return cut(text, '\n');
     }
 
-    private static String[] cut(String text, char at) {
+    static String[] cut(String text, char at) {
         int count = 1;
         for (int i = 0; i < text.length(); i++) if (text.charAt(i) == at) count++;
         String[] parts = new String[count];

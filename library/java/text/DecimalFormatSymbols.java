@@ -4,44 +4,58 @@ import java.io.Serializable;
 import java.util.Currency;
 import java.util.Locale;
 import java.util.Objects;
-import sun.util.resources.Texts;
+import sun.util.resources.Numbers;
 
 public class DecimalFormatSymbols implements Cloneable, Serializable {
     private static final long serialVersionUID = 5772796243397350300L;
 
-    private char zeroDigit = '0';
-    private char groupingSeparator = ',';
-    private char decimalSeparator = '.';
-    private char perMill = '\u2030';
-    private char percent = '%';
+    private char zeroDigit;
+    private char groupingSeparator;
+    private char decimalSeparator;
+    private char perMill;
+    private char percent;
     private char digit = '#';
-    private char patternSeparator = ';';
-    private String infinity = "\u221e";
-    private String NaN = "NaN";
-    private char minusSign = '-';
+    private char patternSeparator;
+    private String infinity;
+    private String NaN;
+    private char minusSign;
+    /** Some locales also have marks for the direction of the text in these. */
+    String perMillText, percentText, minusSignText;
     private String currencySymbol;
     private String intlCurrencySymbol;
-    private char monetarySeparator = '.';
-    private char monetaryGroupingSeparator = ',';
-    private String exponentialSeparator = "E";
+    private char monetarySeparator;
+    private char monetaryGroupingSeparator;
+    private String exponentialSeparator;
     private final Locale locale;
     private Currency currency;
 
     public DecimalFormatSymbols() {
-        this(Texts.LOCALE);
+        this(Locale.getDefault(Locale.Category.FORMAT));
     }
 
     public DecimalFormatSymbols(Locale locale) {
         this.locale = locale;
-        if (locale.getCountry().isEmpty()) {
-            intlCurrencySymbol = "XXX";
-            currency = Currency.getInstance("XXX");
-            currencySymbol = "\u00a4";
-        } else {
-            currency = Currency.getInstance(locale);
-            intlCurrencySymbol = currency.getCurrencyCode();
-            currencySymbol = currency.getSymbol(locale);
-        }
+        Numbers numbers = Numbers.of(locale);
+        zeroDigit = numbers.sign(0);
+        decimalSeparator = numbers.sign(1);
+        groupingSeparator = numbers.sign(2);
+        percent = numbers.sign(3);
+        perMill = numbers.sign(4);
+        minusSign = numbers.sign(5);
+        monetarySeparator = numbers.sign(6);
+        monetaryGroupingSeparator = numbers.sign(7);
+        patternSeparator = numbers.sign(8);
+        infinity = numbers.symbol(1);
+        NaN = numbers.symbol(2);
+        exponentialSeparator = numbers.symbol(3);
+        percentText = numbers.symbol(4);
+        perMillText = numbers.symbol(5);
+        minusSignText = numbers.symbol(6);
+        String code = Numbers.currency(locale.getCountry());
+        boolean hasMoney = code != null && !code.equals("---");
+        currency = Currency.getInstance(hasMoney ? code : "XXX");
+        intlCurrencySymbol = currency.getCurrencyCode();
+        currencySymbol = hasMoney ? currency.getSymbol(locale) : "\u00a4";
     }
 
     public static Locale[] getAvailableLocales() {
@@ -86,6 +100,7 @@ public class DecimalFormatSymbols implements Cloneable, Serializable {
 
     public void setPerMill(char perMill) {
         this.perMill = perMill;
+        perMillText = String.valueOf(perMill);
     }
 
     public char getPercent() {
@@ -94,6 +109,7 @@ public class DecimalFormatSymbols implements Cloneable, Serializable {
 
     public void setPercent(char percent) {
         this.percent = percent;
+        percentText = String.valueOf(percent);
     }
 
     public char getDigit() {
@@ -134,6 +150,7 @@ public class DecimalFormatSymbols implements Cloneable, Serializable {
 
     public void setMinusSign(char minusSign) {
         this.minusSign = minusSign;
+        minusSignText = String.valueOf(minusSign);
     }
 
     public String getCurrencySymbol() {

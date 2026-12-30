@@ -12,6 +12,11 @@ public class MissingResourceException extends RuntimeException {
         this.key = key;
     }
 
+    MissingResourceException(String s, String className, String key, Throwable cause) {
+        this(s, className, key);
+        if (cause != null) initCause(cause);
+    }
+
     public String getClassName() {
         return className;
     }

@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import sun.util.resources.Numbers;
 
 public final class WeekFields implements Serializable {
     private static final long serialVersionUID = 1;
@@ -44,7 +45,8 @@ public final class WeekFields implements Serializable {
 
     public static WeekFields of(Locale locale) {
         Objects.requireNonNull(locale, "locale");
-        return locale.getCountry().equals("GB") ? of(DayOfWeek.MONDAY, 4) : of(DayOfWeek.SUNDAY, 1);
+        int rule = Numbers.week(locale);
+        return of(DayOfWeek.of(rule / 10), rule % 10);
     }
 
     public static WeekFields of(DayOfWeek firstDayOfWeek, int minimalDaysInFirstWeek) {

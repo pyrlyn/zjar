@@ -1,0 +1,3 @@
+exit SecurityManager.checkExit
+read SecurityManager.checkRead
+callers SecurityManager.getClassContext

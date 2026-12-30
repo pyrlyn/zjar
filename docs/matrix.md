@@ -82,7 +82,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
 | Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
 | `StackOverflowError` | tested | [[support#Stack overflow]] |
-| Catching `OutOfMemoryError` | unsupported | It ends the program |
+| `OutOfMemoryError` | tested | [[support#Exceptions]]. A program can throw and catch one, but without memory it ends |
 | Class initialization | tested | [[support#Static fields and initialization]] |
 | Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
 | Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
@@ -101,7 +101,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
-| `Main.class`, `getClass`, names of classes, `isInstance`, `cast` | tested | [[support#Class objects]] lists the methods. No reflection |
+| `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods. No reflection |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
@@ -113,18 +113,25 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` cannot write a file |
 | `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`, their arrays, adders and accumulators | tested | [[support#Atomic values]]. No field updaters |
 | `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. A parallel one works in the thread that calls it |
+| `java.lang.ref` with `Cleaner`, `WeakHashMap` | tested | [[support#References]]. Objects go when their count is zero, soft references too |
 | `Optional` and its forms for numbers, `StringJoiner`, `StringTokenizer` | tested | [[support#Optional values and joined texts]] |
 | Other collections and maps | unsupported | plan.md section 3.5 |
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `java.time` with `chrono`, `format`, `temporal` and `zone` | tested | [[support#Dates and times]]. Only the ISO calendar, and texts in English |
 | `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
-| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Texts in English |
+| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Numbers in all locales, words in English |
+| `java/util/Locale` | tested | [[support#Locales]]. A program that asks for words that are not English stops |
 | `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
-| `java.util.jar`, `ResourceBundle`, `ServiceLoader`, the rest of `java.security` | unsupported | plan.md section 3.5 |
+| `ServiceLoader` | tested | [[support#Services]]. No module layers |
+| `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
+| `URI`, `URLEncoder`, `URLDecoder` | tested | [[support#Addresses]] |
+| `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
+| `java.util.jar` | tested | [[support#JAR files]]. No signatures |
+| The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
@@ -140,12 +147,12 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
-| `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. No dates, locales with `,` and `.` only |
+| `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. Numbers in all locales, the words of dates in English |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]] |
@@ -161,11 +168,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | One JAR, stored or deflated | tested | [[support#Input]] |
 | `Main-Class` or `--main-class`, own or inherited `main` | tested | |
 | `Class-Path`, `--class-path`: JARs and class directories | tested | [[support#Class path]] |
-| Resources: `Class.getResourceAsStream` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource`, no `ClassLoader` |
+| Resources: `getResourceAsStream` of `Class` and `ClassLoader` | tested | [[support#Resources]]. Names of class files and directories stop the program. No `getResource` |
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No `ServiceLoader`, no reflection on modules, none of the `--add-*` options |
+| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No reflection on modules, none of the `--add-*` options |
 
 ## Targets
 

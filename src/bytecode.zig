@@ -488,7 +488,7 @@ pub const Field = struct {
     /// The loader fills this in, and `offset`: where it is in the object.
     declared: FieldAt = .{ .class_index = 0, .field_index = 0 },
     offset: u32 = 0,
-    /// Index into `Program.weak`, if the field is weak. Filled by the loader.
+    /// Index into `Program.weak` or `library.referent`, if the field is weak. Filled by the loader.
     weak: ?usize = null,
     /// As in `Access`.
     message: []const u8 = "",

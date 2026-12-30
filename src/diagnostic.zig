@@ -148,6 +148,8 @@ pub fn kindOf(err: anyerror) Kind {
         error.ModuleNotFound,
         error.ModuleCycle,
         error.SplitPackage,
+        // Services (services.zig)
+        error.BadServiceFile,
         => .malformed,
 
         error.BadMainClassName,
@@ -189,6 +191,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.MissingCode,
         error.UnsupportedSuperclass,
         error.PossibleCycle,
+        error.UnsupportedProvider,
         => .unsupported,
 
         error.WrongHost => .host,

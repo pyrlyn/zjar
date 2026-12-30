@@ -1,5 +1,7 @@
 package java.io;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -32,6 +34,18 @@ public class File implements Serializable, Comparable<File> {
     public File(File parent, String child) {
         if (child == null) throw new NullPointerException();
         path = parent == null ? normal(child) : below(parent.path.isEmpty() ? "/" : parent.path, normal(child));
+    }
+
+    public File(URI uri) {
+        if (!uri.isAbsolute()) throw new IllegalArgumentException("URI is not absolute");
+        if (uri.isOpaque()) throw new IllegalArgumentException("URI is not hierarchical");
+        if (!"file".equalsIgnoreCase(uri.getScheme())) throw new IllegalArgumentException("URI scheme is not \"file\"");
+        if (uri.getRawAuthority() != null) throw new IllegalArgumentException("URI has an authority component");
+        if (uri.getRawFragment() != null) throw new IllegalArgumentException("URI has a fragment component");
+        if (uri.getRawQuery() != null) throw new IllegalArgumentException("URI has a query component");
+        String text = uri.getPath();
+        if (text.isEmpty()) throw new IllegalArgumentException("URI path component is empty");
+        path = normal(text);
     }
 
     private static String normal(String text) {
@@ -80,6 +94,19 @@ public class File implements Serializable, Comparable<File> {
 
     public String getAbsolutePath() {
         return isAbsolute() ? path : below(directory, path);
+    }
+
+    public URI toURI() {
+        File file = getAbsoluteFile();
+        String text = file.path;
+        if (!text.endsWith("/") && file.isDirectory()) text += "/";
+        // Without an authority two slashes would begin one.
+        if (text.startsWith("//")) text = "//" + text;
+        try {
+            return new URI("file", null, text, null);
+        } catch (URISyntaxException e) {
+            throw new Error(e);
+        }
     }
 
     public File getAbsoluteFile() {

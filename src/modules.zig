@@ -26,6 +26,8 @@ pub const Module = struct {
     /// The names of services, as `com/example/Service`.
     uses: []const []const u8 = &.{},
     provides: []const []const u8 = &.{},
+    /// For each of these services, the names of the classes that do it.
+    providers: []const []const []const u8 = &.{},
     /// It comes with Java. Only what decides about the others is known.
     platform: bool = false,
     /// As `com.example.Main`.
@@ -222,15 +224,18 @@ pub fn read(arena: Allocator, cf: *const classfile.ClassFile, contents: *const C
     if (m.open and m.opens.len != 0) return error.BadModule;
     m.uses = try r.names(arena, .class);
     const services = try arena.alloc([]const u8, try r.number());
+    const providers = try arena.alloc([]const []const u8, services.len);
     var needed: Names = .empty;
     for (services, 0..) |*one, i| {
         one.* = try r.name(.class);
         if (contains(services[0..i], one.*)) return error.BadModule;
         const with = try r.names(arena, .class);
+        providers[i] = with;
         if (with.len == 0) return error.BadModule;
         for (with) |class| try needed.put(arena, packageOf(class), {});
     }
     m.provides = services;
+    m.providers = providers;
     if (r.data.len != 0) return error.BadModule;
     if (main_class) |class| {
         try needed.put(arena, packageOf(class), {});
@@ -284,10 +289,10 @@ pub fn automatic(arena: Allocator, file: []const u8, given_name: ?[]const u8, ma
     return m;
 }
 
-/// Whether a file of `META-INF/services` names a class. All that it names have
-/// to be in the module.
-pub fn provides(arena: Allocator, m: *const Module, text: []const u8) error{ BadModule, OutOfMemory }!bool {
-    var any = false;
+/// The classes that a file of `META-INF/services` names. All of them have to be
+/// in the module.
+pub fn provides(arena: Allocator, m: *const Module, text: []const u8) error{ BadModule, OutOfMemory }![]const []const u8 {
+    var named: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.tokenizeAny(u8, text, "\r\n");
     while (lines.next()) |line| {
         const name = std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len], " \t");
@@ -295,9 +300,9 @@ pub fn provides(arena: Allocator, m: *const Module, text: []const u8) error{ Bad
         const class = try arena.dupe(u8, name);
         std.mem.replaceScalar(u8, class, '.', '/');
         if (!isName(class, '/') or !m.packages.contains(packageOf(class))) return error.BadModule;
-        any = true;
+        try named.append(arena, class);
     }
-    return any;
+    return named.items;
 }
 
 /// All that is no letter or digit of ASCII.
@@ -554,8 +559,11 @@ test "files of META-INF/services" {
     const arena = arena_state.allocator();
     var m: Module = .{ .name = "m" };
     try m.packages.put(arena, "m/in", {});
-    try testing.expect(try provides(arena, &m, "# text\r\n\r\n \tm.in.A # more\nm.in.B"));
-    try testing.expect(!try provides(arena, &m, "\n# m.in.A\n  \n"));
+    const named = try provides(arena, &m, "# text\r\n\r\n \tm.in.A # more\nm.in.B");
+    try testing.expectEqual(2, named.len);
+    try testing.expectEqualStrings("m/in/A", named[0]);
+    try testing.expectEqualStrings("m/in/B", named[1]);
+    try testing.expectEqual(0, (try provides(arena, &m, "\n# m.in.A\n  \n")).len);
     for ([_][]const u8{ "m.A", "A", "m.in.A m.in.B", "m.in.A\ngone.B", "m.in.1" }) |text| try testing.expectError(error.BadModule, provides(arena, &m, text));
 }
 

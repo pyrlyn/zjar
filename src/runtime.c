@@ -385,8 +385,10 @@ struct type {
     int64_t weak_count;
     // The object of java.lang.Class, if the program can get it.
     struct object *class;
+    // Whether it is of a `java.lang.ref.Reference`.
+    int64_t refers;
 };
-_Static_assert(sizeof(struct type) == 80, "llvm_emit.zig");
+_Static_assert(sizeof(struct type) == 88, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, class) == 72, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, number) == 48, "llvm_emit.zig");
 _Static_assert(offsetof(struct type, holds) == 56, "llvm_emit.zig");
@@ -774,8 +776,16 @@ void zjar_close(int32_t is_error) {
 // Those without a count whose own references are not released yet.
 static struct object *dying;
 
+#ifdef ZJAR_REFERENCES
+static void forget(struct object *object);
+void zjar_free(struct object *object);
+#endif
+
 static void release(struct object *object) {
     if (object == NULL || --object->count != 0) return;
+#ifdef ZJAR_REFERENCES
+    if (object->type->refers != 0) forget(object);
+#endif
     object->next = dying;
     dying = object;
 }
@@ -805,14 +815,147 @@ static void leave_pool(const struct array *string) {
     pooled--;
 }
 
+#ifdef ZJAR_REFERENCES
+#ifdef ZJAR_THREADS
+static void announce(struct object *lock);
+#endif
+
+// The objects of java.lang.ref. Their fields are in the order of the sources.
+struct reference_queue {
+    struct object object;
+    struct reference *head;
+    struct object *lock;
+};
+struct reference {
+    struct object object;
+    // Without a count. Null once the object is freed.
+    struct object *referent;
+    // In the list of a queue.
+    struct reference *next;
+    // Null when it was put there.
+    struct reference_queue *queue;
+    // Among those whose referents have the same place in `referring`.
+    struct reference *link;
+    bool enqueued;
+};
+// Every one that has a referent, by the address of that.
+static struct { struct reference **all; size_t size, count; } referring;
+
+static struct reference **place_of_referent(const struct object *object) {
+    return &referring.all[((uintptr_t)object >> 4) * 0x9E3779B97F4A7C15 >> 32 & (referring.size - 1)];
+}
+
+static void remember(struct reference *reference) {
+    struct reference **at = place_of_referent(reference->referent);
+    reference->link = *at;
+    *at = reference;
+}
+
+static void more_references(void) {
+    struct reference **old = referring.all;
+    size_t size = referring.size;
+    referring.size = size == 0 ? 64 : 2 * size;
+    referring.all = calloc(referring.size, sizeof *referring.all);
+    if (referring.all == NULL) out_of_memory();
+    for (size_t i = 0; i < size; i++) {
+        for (struct reference *reference = old[i], *next; reference != NULL; reference = next) {
+            next = reference->link;
+            remember(reference);
+        }
+    }
+    free(old);
+}
+
+static void forget(struct object *object) {
+    struct reference *reference = (struct reference *)object;
+    if (reference->referent == NULL || is_constant(reference->referent)) return;
+    struct reference **at = place_of_referent(reference->referent);
+    while (*at != reference) at = &(*at)->link;
+    *at = reference->link;
+    referring.count--;
+    reference->referent = NULL;
+}
+
+void zjar_store_referent(struct object **field, struct object *referent) {
+    struct reference *reference = (struct reference *)(field - 2);
+    forget(&reference->object);
+    reference->referent = referent;
+    if (referent == NULL || is_constant(referent)) return;
+    if (referring.count++ == referring.size) more_references();
+    remember(reference);
+}
+
+struct object *zjar_load_referent(struct object *const *field) {
+    if (*field != NULL) (*field)->count++;
+    return *field;
+}
+
+// Returns what loses a count then. Null if it has no queue or was in it.
+static struct object *put_in_queue(struct reference *reference) {
+    struct reference_queue *queue = reference->queue;
+    if (queue == NULL) return NULL;
+    reference->queue = NULL;
+    reference->enqueued = true;
+    reference->next = queue->head;
+    reference->object.count++;
+    queue->head = reference;
+#ifdef ZJAR_THREADS
+    announce(queue->lock);
+#endif
+    return &queue->object;
+}
+
+int32_t zjar_reference_enqueue(struct reference *reference) {
+    struct object *queue = put_in_queue(reference);
+    if (queue == NULL) return 0;
+    if (--queue->count == 0) zjar_free(queue);
+    return 1;
+}
+
+// Whether it was still there.
+int32_t zjar_reference_take(struct reference_queue *queue, struct reference *reference) {
+    struct reference **at = &queue->head;
+    while (*at != NULL && *at != reference) at = &(*at)->next;
+    if (*at == NULL) return 0;
+    *at = reference->next;
+    reference->next = NULL;
+    reference->enqueued = false;
+    reference->object.count--;
+    return 1;
+}
+
+// Called when an object is freed.
+static void clear_references(struct object *object) {
+    if (referring.count == 0) return;
+    struct reference **at = place_of_referent(object);
+    while (*at != NULL) {
+        struct reference *reference = *at;
+        if (reference->referent != object) {
+            at = &reference->link;
+            continue;
+        }
+        *at = reference->link;
+        referring.count--;
+        reference->referent = NULL;
+        release(put_in_queue(reference));
+    }
+}
+#endif
+
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
+#ifdef ZJAR_REFERENCES
+    if (object->type->refers != 0) forget(object);
+#endif
     object->next = NULL;
     dying = object;
     while (dying != NULL) {
         object = dying;
         dying = object->next;
         if (object->type == zjar_string_type && ((struct array *)object)->interned) leave_pool((struct array *)object);
+#ifdef ZJAR_REFERENCES
+        clear_references(object);
+#endif
         each_reference(object, release);
 #ifdef ZJAR_WEAK_FIELDS
         each_weak(object, release_weak);
@@ -1238,6 +1381,27 @@ struct array *zjar_object_text(const struct object *object, int32_t hash) {
 
 static void retain(struct object *object) {
     if (object != NULL) object->count++;
+}
+
+// An object of `Class`, as emitClassObjects in llvm_emit.zig writes it.
+struct class {
+    struct object object;
+    const void *names_and_classes[8];
+    // Null in a program that cannot ask.
+    const struct {
+        int64_t modifiers;
+        struct object *classes[];
+    } *links;
+};
+
+struct object *zjar_class_link(const struct class *class, int32_t place) {
+    struct object *link = class->links->classes[place];
+    retain(link);
+    return link;
+}
+
+int32_t zjar_class_modifiers(const struct class *class) {
+    return (int32_t)class->links->modifiers;
 }
 
 struct array *zjar_copy_range(const struct array *array, int32_t from, int32_t to);
@@ -1885,6 +2049,15 @@ struct array *zjar_string_of_part(const struct array *chars, int32_t offset, int
     return string_from((const uint16_t *)chars->elements + offset, (size_t)count);
 }
 
+// Each byte is the low half of a character, and all have the same high one.
+struct array *zjar_string_of_low_bytes(const struct array *bytes, int32_t high, int32_t offset, int32_t count) {
+    struct array *string = new_string((size_t)count);
+    for (int32_t i = 0; i < count; i++) {
+        ((uint16_t *)string->elements)[i] = (uint16_t)((uint32_t)high << 8 | (uint8_t)bytes->elements[offset + i]);
+    }
+    return string;
+}
+
 // The first of these numbers that is no character, or -1.
 int32_t zjar_no_character_at(const struct array *characters, int32_t offset, int32_t count) {
     for (int32_t i = offset; i < offset + count; i++) {
@@ -2135,6 +2308,8 @@ int64_t zjar_remainder_unsigned(int64_t a, int64_t b) {
     type zjar_rotate_right_##name(type v, int32_t by) { return zjar_rotate_left_##name(v, -(by & (size - 1))); }
 BITS(int, int32_t, uint32_t, 32, )
 BITS(long, int64_t, uint64_t, 64, ll)
+
+int32_t zjar_reverse_bytes_short(int32_t v) { return (int16_t)__builtin_bswap16((uint16_t)v); }
 
 // Java has one NaN here, and orders all values: -0.0 is below 0.0, and NaN is
 // above infinity.
@@ -3884,7 +4059,9 @@ const struct resource *zjar_find_resource(const struct array *name, int32_t modu
     if (found != NULL && found->kind == in_module_directory) no_resource(name, "file of a module in a directory");
     // A program with files from a directory has the empty name of the directory
     // itself.
-    if (found == NULL && resource_of(module, text, 0) != NULL) {
+    // Java does not leave it, so it has nothing with a slash in front.
+    int outside = module == no_module && size > 0 && text[0] == '/';
+    if (found == NULL && !outside && resource_of(module, text, 0) != NULL) {
         size_t begin = 0;
         for (size_t end = 0; end <= size; end++) {
             if (end < size && text[end] != '/') continue;
@@ -4239,6 +4416,15 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     }
     int32_t flag = c == 'o' || c == 'x' ? first_flag(part, "( +") : 0;
     return flag != 0 ? wrong(like, mismatch, c, part, flag) : NULL;
+}
+
+// Java goes on here. This would give something else.
+__attribute__((noreturn)) void zjar_not_supported(const struct array *what) {
+    fflush(stdout);
+    fputs("zjar: not supported: ", stderr);
+    write_units(stderr, units_of(what), (size_t)what->length);
+    fputc('\n', stderr);
+    exit(70);
 }
 
 // In place of the text of a date, if no text of the program is a format for one.

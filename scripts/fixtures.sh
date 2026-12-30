@@ -484,6 +484,21 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
+# What zjar does not know about a locale, a JAR or a policy. A program never gets a wrong answer.
+for name in locale-stops jar-stops security-stops; do
+    work="$out/library/$name"
+    while read -r argument message; do
+        for opt in none speed; do
+            code=0
+            sandboxed "$work/native-$opt" "$argument" >"$work/stop.stdout" 2>"$work/stop.stderr" || code=$?
+            [ "$code" = 70 ] || fail "library/$name: exit $code instead of 70 for $argument"
+            echo before | cmp - "$work/stop.stdout" || fail "library/$name: wrong stdout for $argument"
+            echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "library/$name: $argument stopped with $(cat "$work/stop.stderr")"
+        done
+    done <"$root/fixtures/library/$name/expected.stops"
+done
+echo "fixtures: ok: what zjar does not know about a locale, a JAR or a policy stops the program"
+
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
 for opt in none speed; do
@@ -994,16 +1009,16 @@ read_resources() {
     option=$3
     shift 3
     code=0
-    bounded java -Xint -cp "$file${option:+:$option}" com.example.Main "$@" >"$label.java" 2>"$label.error" || code=$?
+    bounded java -Xint -cp "$file${option:+:$option}" com.example.Main loaders "$@" >"$label.java" 2>"$label.error" || code=$?
     [ "$code" = 0 ] && [ ! -s "$label.error" ] || fail "$label: Java failed: $(cat "$label.error")"
     for level in none speed; do
         bounded "$zjar" build "$file" -o "$label-$level" --main-class com.example.Main --opt "$level" ${option:+--class-path "$option"} || fail "$label: build failed"
         check_binary "$label-$level" "$label"
-        sandboxed "$PWD/$label-$level" "$@" >"$label.stdout" 2>"$label.stderr" || fail "$label: exit $?: $(cat "$label.stderr")"
+        sandboxed "$PWD/$label-$level" loaders "$@" >"$label.stdout" 2>"$label.stderr" || fail "$label: exit $?: $(cat "$label.stderr")"
         cmp "$label.java" "$label.stdout" && [ ! -s "$label.stderr" ] || fail "$label: output differs from the JVM at --opt $level"
     done
 }
-names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt /com/example/other.txt nothing /nothing /top/ //top TEXT.TXT /META-INF/notes new/9 new/13 new/18 /only /META-INF/versions/9/top /META-INF/versions/13/com/example/text.txt /META-INF/versions/18/top null'
+names='text.txt sub/text.txt /com/example/text.txt /top top empty /empty /numbers numbers other.txt /com/example/other.txt com/example/text.txt com/example/other.txt nothing /nothing /top/ //top TEXT.TXT /META-INF/notes new/9 new/13 new/18 /only /META-INF/versions/9/top /META-INF/versions/13/com/example/text.txt /META-INF/versions/18/top null'
 cd "$files"
 set -f
 # shellcheck disable=SC2086
@@ -1014,7 +1029,7 @@ set -f
     read_resources late classes.jar late.jar $names
     read_resources last classes.jar multi.jar:other.jar:app.jar $names new new/ /META-INF/versions/9/ /META-INF/versions/13/com
 }
-names='text.txt sub/text.txt /com/example/text.txt /top top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
+names='text.txt sub/text.txt /com/example/text.txt com/example/text.txt /top top //top /empty /numbers other.txt nothing /nothing /.a /a. /..a'
 # shellcheck disable=SC2086
 {
     read_resources directory classes.jar app $names '/a b%20#é'
@@ -1036,7 +1051,7 @@ stop_resource 'directory' directory-speed sub/ 'com/example/sub/'
 stop_resource 'directory' directory-none / ''
 stop_resource 'unusual name' directory-none ./text.txt 'com/example/./text.txt'
 stop_resource 'unusual name' directory-none sub/../text.txt 'com/example/sub/../text.txt'
-stop_resource 'unusual name' directory-speed //top '/top'
+stop_resource 'unusual name' directory-speed sub//text.txt 'com/example/sub//text.txt'
 stop_resource 'unusual name' directory-speed /top/ 'top/'
 stop_resource 'unusual name' stored-none /😀 '😀'
 cd "$root"
@@ -1155,6 +1170,66 @@ jar --create --no-compress --file res-stored.jar --date "$jar_date" -C res .
     run_modules res-deflated res.jar res/com.example.Main jars '' $names
     run_modules res-stored res-stored.jar res/com.example.Main jars '' $names
 }
+set +f
+# Services: what modules, a JAR without a descriptor and the class path provide.
+# After javac has seen that they fit, some classes of `bad` change. `jar` would
+# find that too, so that module stays a directory.
+mkdir -p services/jars services/auto services/old
+cd services
+sources="$root/fixtures/services"
+javac --release 17 --module-source-path "$sources" -d open -m main,api,one,bad
+rm open/bad/bad/Gone.class
+javac --release 17 --module-path open -d open/bad --patch-module "bad=$sources/changed" "$sources"/changed/bad/*.java
+javac --release 17 -cp open/api -d auto "$sources/auto/auto/Found.java"
+javac --release 17 -cp open/api -d old "$sources/old/old/Old.java"
+mkdir -p auto/META-INF/services old/META-INF/services
+echo auto.Found >auto/META-INF/services/api.Service
+printf '# of the class path\none.Plain\r\n\n  old.Old\t# text\nold.Old\nold.Gone' >old/META-INF/services/api.Service
+echo one.Another >old/META-INF/services/api.Other
+for module in api one; do
+    jar --create --file "jars/$module.jar" --date "$jar_date" -C "open/$module" .
+done
+jar --create --file jars/auto-1.jar --date "$jar_date" -C auto .
+jar --create --file main.jar --main-class main.Main --date "$jar_date" -C open/main .
+run_modules services main.jar main jars:open/bad old
+run_modules services-without main.jar main jars/api.jar ''
+run_modules services-exploded main.jar main/main.Main open:jars/auto-1.jar old
+grep -q 'old of class old.Old' services.java || fail "services: $(cat services.java)"
+# Without modules only the files count.
+bounded java -Xint -cp main.jar:jars/api.jar:old:auto:open/one main.Main >path.java
+for level in none speed; do
+    bounded "$zjar" build main.jar -o "path-$level" --opt "$level" --class-path jars/api.jar:old:auto:open/one || fail "services: build failed"
+    sandboxed "$PWD/path-$level" >path.stdout 2>&1 || fail "services: exit $?: $(cat path.stdout)"
+    cmp path.java path.stdout || fail "services: output differs from the JVM at --opt $level"
+done
+mkdir -p wrong/META-INF/services
+echo 'old.Old and more' >wrong/META-INF/services/api.Service
+refuse_build 2 services-wrong main.jar 'wrong/META-INF/services/api.Service: malformed input: BadServiceFile' --class-path jars/api.jar:wrong
+# Bundles in the other files of the class path, a JAR and a directory.
+sources="$root/fixtures/bundles"
+mkdir -p "$mods/bundles"
+cd "$mods/bundles"
+javac --release 17 -d main "$sources/main/main/Main.java"
+javac --release 17 -d lib "$sources"/lib/lib/*.java
+javac --release 17 -cp lib -d other "$sources"/other/lib/*.java
+head -c 100 lib/lib/Broken.class >broken && mv broken lib/lib/Broken.class
+cp lib/lib/Texts.class lib/lib/Renamed.class
+echo 'a = of the other file' >other/words_de.properties
+echo 'a = of the first file' | tee lib/lib/Words.properties >words.properties
+jar --create --file lib.jar --date "$jar_date" -C lib .
+jar --create --file main.jar --main-class main.Main --date "$jar_date" -C main .
+bounded java -Xint -Duser.language=en -Duser.country=US -cp main.jar:lib.jar:other:. main.Main >java.txt
+for level in none speed; do
+    bounded "$zjar" build main.jar -o "native-$level" --opt "$level" --class-path lib.jar:other:. || fail "bundles: build failed"
+    sandboxed "$PWD/native-$level" >native.txt 2>&1 || fail "bundles: exit $?: $(cat native.txt)"
+    cmp java.txt native.txt || fail "bundles: output differs from the JVM at --opt $level"
+done
+grep -q 'of the first file' java.txt || fail "bundles: $(cat java.txt)"
+echo 'module main { }' >module-info.java
+javac --release 17 -d main --patch-module main=main module-info.java
+jar --create --file module.jar --main-class main.Main --date "$jar_date" -C main .
+refuse_build 3 bundles-module module.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path module.jar
+cd "$mods"
 set +f
 stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'
 stop_resource 'file of a module in a directory' exploded-none text 'lib/api/text'

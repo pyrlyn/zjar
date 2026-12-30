@@ -416,6 +416,8 @@ const to_bytes: Entry = .{
 /// runtime.c. A module gives streams of other classes, without a buffer.
 const resources = [_]Entry{
     resourceOf(resource_name, filter_name, &.{}, &resource_helpers),
+    // For library/java/lang/ClassLoader.java.
+    .{ .name = "java/lang/Resources", .flags = acc.super | acc.final, .methods = &.{.{ .flags = acc.static, .name = "open", .descriptor = "(" ++ S ++ "I)" ++ I, .body = .{ .code = &.{ a(0), i(1), open_resource, areturn } } }} },
     resourceOf(inflater_name, filter_name, &.{}, &.{}),
     resourceOf(stored_name, input_name, &.{library.hidden("in", I)}, &.{}),
 };

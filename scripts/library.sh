@@ -35,6 +35,12 @@ cmp "$work/Currencies.java" library/sun/util/resources/Currencies.java || {
     echo "library: library/sun/util/resources/Currencies.java is not what scripts/Currencies.java prints" >&2
     exit 1
 }
+java --add-opens java.base/java.text=ALL-UNNAMED --add-exports java.base/sun.util.locale.provider=ALL-UNNAMED --add-exports java.base/sun.util.resources=ALL-UNNAMED \
+    scripts/LocaleTable.java >"$work/LocaleTable.java"
+cmp "$work/LocaleTable.java" library/sun/util/resources/LocaleTable.java || {
+    echo "library: library/sun/util/resources/LocaleTable.java is not what scripts/LocaleTable.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do
@@ -47,8 +53,8 @@ find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # The names of variables are in the messages of a NullPointerException.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"
 cd "$work/classes"
-# Arrays itself is in src/arrays.zig.
-rm java/util/Arrays.class
+# These are in src/arrays.zig and src/streams.zig.
+rm java/util/Arrays.class java/lang/Resources.class
 find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
 jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
 java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar"

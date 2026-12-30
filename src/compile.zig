@@ -7,6 +7,7 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const classpath = @import("classpath.zig");
+const library = @import("library.zig");
 const program = @import("program.zig");
 const lower = @import("lower.zig");
 const llvm_emit = @import("llvm_emit.zig");
@@ -54,5 +55,8 @@ pub fn compile(
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
     // Only a program that can ask for a resource has them.
     const resources = if (std.mem.indexOf(u8, text.written(), "@zjar_find_resource") == null) null else try program.resources(gpa, path, &diag.program);
-    try link.link(gpa, io, zig_exe, text.written(), resources, output_path, level, ir.weak.len != 0, &diag.detail);
+    const references = for (ir.classes) |class| {
+        if (std.mem.eql(u8, class.name, library.reference)) break true;
+    } else false;
+    try link.link(gpa, io, zig_exe, text.written(), resources, output_path, level, ir.weak.len != 0, references, &diag.detail);
 }

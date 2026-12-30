@@ -48,7 +48,7 @@ public abstract class TimeZone implements Serializable, Cloneable {
     }
 
     public final String getDisplayName(boolean daylight, int style) {
-        return getDisplayName(daylight, style, Texts.LOCALE);
+        return getDisplayName(daylight, style, Locale.getDefault(Locale.Category.DISPLAY));
     }
 
     public String getDisplayName(boolean daylight, int style, Locale locale) {

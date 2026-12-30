@@ -86,7 +86,7 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 The modules of the program are found as in Java 17 (`java.lang.module`, JVMS 4.7.25):
 
 - `requires` brings a module, and `requires static` does not. The modules of the JDK are known by name with what they require, export and use (`src/platform_modules.txt`).
-- A module that provides a service which another one uses comes too, although `ServiceLoader` is refused.
+- A module that provides a service which another one uses comes too ([Services](#services)).
 - A JAR without a descriptor is an automatic module. It gets its name from `Automatic-Module-Name` or the file, exports all its packages, reads all other modules and brings the other automatic ones.
 - In one directory no module may be there twice. Among the parts of the list the first one with a name wins.
 - `Multi-Release` holds for the descriptor too.
@@ -113,7 +113,7 @@ The message of a `ClassCastException` names the modules, as `class lib.Text is i
 
 [Resources](#resources) in a module are found by the classes of this module only, and by others if the package is open to them or if the directory is no package. A class outside of the modules, in a program that has some, stops the program when it looks for a resource. So does a class that finds a file in a module that is a directory.
 
-Not supported: `Class.getModule`, `ModuleLayer`, `ServiceLoader`, and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
+Not supported: `Class.getModule`, `ModuleLayer` and Java's options `--add-modules`, `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module` and `--limit-modules`.
 
 The tests are in `fixtures/modules`: `cases.txt` has small modules for each of these rules, for which the output and the list of modules are the same as Java's, and there is a program with its own modules, an automatic one and a class path.
 
@@ -136,11 +136,17 @@ Where Java finds something that zjar does not have, the program stops with exit 
 - names that end in `.class`, since Java also finds the class files of its own library
 - a directory on the class path or in one, for which Java gives the list of its files
 - a file of a module that is a directory, and any file for a class outside of the [modules](#modules)
-- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`
+- names with a character outside the basic plane, as an emoji, and, if a directory is on the class path, names with an empty part, `.` or `..`. For a name that still starts with `/`, such as `//top`, the result is null as in Java
 
 With a directory on the class path, Java also finds `TEXT.TXT` for `text.txt` if the file system does. zjar compares names exactly. Java looks into its own modules first, and there are a few files that a program could ask for: `/META-INF/services/java.nio.file.spi.FileSystemProvider` and some of `jdk.javadoc`. zjar gives those of the class path, or null.
 
-`getResource`, `getClassLoader` and everything in `ClassLoader` are refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+`ClassLoader.getResourceAsStream` and `getSystemResourceAsStream` find the same files. Their names count from the root and do not start with `/`. `getResource` and all that has a `URL` is refused (`UnsupportedSignature`). The tests are in `fixtures/resources` and `scripts/fixtures.sh`, and the refusal `resource-url`.
+
+### Class loaders
+
+A program has all its classes from the start, so a class loader only finds resources and [services](#services). There are the two loaders of Java, `app` for the classes of the program and `platform`, which has nothing here. `Class.getClassLoader`, `ClassLoader.getSystemClassLoader`, `getPlatformClassLoader`, `getParent`, `getName`, and `getContextClassLoader` and `setContextClassLoader` of `Thread` give them as Java 17 does. The class loader of a class that comes with Java is null. Java gives `platform` for the few that are not in `java.base`, such as those of `java.sql`, which zjar does not have.
+
+A program can have subclasses of `ClassLoader`. They ask their parents, and may replace `getResourceAsStream`. What finds, makes or prepares classes, `loadClass`, `findClass`, `defineClass` and `Class.forName`, is refused (`UnsupportedInvoke`), as are the packages, assertions and modules of a loader. `getResourceAsStream` of a program with [modules](#modules) stops the program, since Java looks into all of them. The tests are the library fixture `class-loaders`, `fixtures/resources` and `fixtures/services`, and the refusal `load-class`.
 
 ## Instructions
 
@@ -586,14 +592,15 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
-- `getResourceAsStream` reads [resources](#resources).
+- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no other than `Serializable`.
+- `getResourceAsStream` reads [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getInterfaces`, `isAssignableFrom`, `getModifiers`, `getResource`, `getClassLoader`, `newInstance` and the ones that find methods, fields, constructors or annotations.
+- Other methods are refused (`UnsupportedInvoke`): `forName`, `getPackage`, `getResource`, `newInstance`, `toGenericString` and the ones that find methods, fields, constructors or annotations.
 
-Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. They also do not check that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
+Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. No method checks that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
-The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), `library/class-links`, which asks `isAssignableFrom` for each pair of 53 classes, and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
 
 ### Wrapper classes
 
@@ -601,7 +608,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 
 - `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
-- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`, and `Short` has `reverseBytes`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
@@ -621,9 +628,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 `String` has `toUpperCase`, `toLowerCase`, `equalsIgnoreCase`, `compareToIgnoreCase` and `regionMatches` with `ignoreCase`. One character can become up to three, as `ß` becomes `SS`. A `Σ` at the end of a word becomes `ς`, where zjar finds the end of the word as Java 17 does.
 
-One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
-
-`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString`, `equals`, `hashCode` and `clone`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
+In Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase(new Locale("tr"))` is `İ`. Without a `Locale` the methods give the cases of all other languages ([locales](#locales)).
 
 `getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
@@ -637,7 +642,30 @@ A character above U+FFFF is a pair of two `char`s in a string.
 
 `Character.codePointCount` and `Character.offsetByCodePoints` read a `CharSequence` of the program once from its start to its end, or the asked part, where Java reads only the characters it needs, some of them twice. The test is [`strings/code-points`](../fixtures/strings/code-points/src/com/example/Main.java).
 
-The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), and the refusals `character-name` and `locale-default` in [fixtures/negative](../fixtures/negative/).
+The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java) and [`library/locale-cases`](../fixtures/library/locale-cases/src/com/example/Main.java), and the refusal `character-name` in [fixtures/negative](../fixtures/negative/).
+
+### Locales
+
+`java/util/Locale` has all its methods of Java 17: constructors, tags of BCP 47 (RFC 5646), `Builder`, extensions, ISO codes, defaults and names. A program always begins with `Locale.US` as its default, whatever the language of the system, and `Locale.setDefault` changes it.
+
+The program has a table of what the pinned Java (CLDR 39) knows about locales (`scripts/LocaleTable.java`). What it needs of other languages is only in part there:
+
+| What | For which locales |
+|---|---|
+| Numbers, percents, money and the symbols of currencies, in `java.text`, `Formatter`, `Scanner` and `DecimalStyle` | All 1017 of Java, and unknown ones as in Java |
+| The first day of the week, the currency of a country, small and big letters | All |
+| Words: names of months, days, eras, zones, languages, countries and currencies, and the styles of dates | `Locale.ROOT`, `ENGLISH`, `US` and `UK` |
+
+A program that asks for anything else stops with the exit code 70 and a line such as `zjar: not supported: words in the locale de_DE`. It never gets the words of another language. The same happens for:
+
+- The Unicode extensions `ca`, `cf`, `cu`, `fw`, `hc`, `nu`, `rg` and `tz` where they would change the result, as `ar-u-nu-latn`, and the name of a locale with Unicode extensions.
+- A default locale in Turkish, Azerbaijani or Lithuanian, because `toUpperCase()` does not look at it.
+- In these languages, a dot above (U+0307) that follows other marks, and marks on the Lithuanian `I`, `J` and `Į`.
+- Zeros in front of a number with groups in `en_US_POSIX`, which has no groups.
+
+The message of a `NullPointerException` for a `null` argument can be another one, and `getAvailableLocales` has another order.
+
+The tests are the library fixtures `locales`, `locale-names`, `locale-numbers` with every locale of Java, `locale-cases` and `locale-stops`.
 
 ### Math and Objects
 
@@ -693,7 +721,7 @@ The time zones and their names are in the program, as the pinned Java has them (
 
 These things differ from Java:
 
-- A formatter or calendar without a locale is in American English (`Locale.US`), so weeks begin on Sunday, whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- A formatter or calendar without a locale is in American English (`Locale.US`) until the program sets another default, so weeks begin on Sunday, whatever the language of the system. The words of other languages are [not there](#locales).
 - `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
 - The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
 - The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
@@ -730,13 +758,59 @@ These classes have their methods of Java 17, with the same texts, the same resul
 
 These things differ from Java:
 
-- A format without a locale is in American English, and `getAvailableLocales` has only the locales of zjar.
+- A format without a locale is in American English until the program sets another default. Numbers are right in all [locales](#locales), and words are there only in English.
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
 `NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer` and `Bidi` are refused.
 
 The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
+
+### Services
+
+`java/util/ServiceLoader` finds the providers that Java finds: first those that the [modules](#modules) of the program provide, then those in the files `META-INF/services/<service>` of the [class path](#class-path), in its order. It has `load(Class)`, `load(Class, ClassLoader)`, `loadInstalled`, `iterator`, `stream` with `Provider`, `findFirst`, `forEach` and `reload`. As in Java, it makes a provider when the program asks for it, keeps those of `iterator`, and goes on after a wrong one.
+
+A program loads no classes while it runs, so zjar reads the files and the descriptors when it builds one. If the program names `ServiceLoader`, the providers of each service whose class it has become part of it, with what they call. `src/services.zig` writes the class that makes them.
+
+What is wrong with a provider is thrown when Java does it, as a `ServiceConfigurationError` with the message and the cause of Java 17: a class that is not there, is no subtype or has no public constructor without parameters, one that is not public or abstract, and what the constructor or the method `provider` of a module throws. A module that does not declare `uses` for a service gets the error of Java from `load`.
+
+These things differ from Java:
+
+- Java asks the modules in an order that can be another one in each run. zjar takes that of `inspect --module-path`.
+- A file with a line that is no name of a class is an error in the input (`BadServiceFile`), if the program has the service. Java throws an error that names the address of the file.
+- A file that names a class of the JDK which zjar does not have is refused (`UnsupportedProvider`).
+- `load` does not check that the calling class can see the class of the service.
+
+With the loader `platform`, or one that does not have `app` above it, no provider is found, and so with `loadInstalled`. As in Java, `load(Class)` takes the loader of the thread. `load` with a `ModuleLayer` is refused.
+
+The tests are the library fixture `services`, the modules of `fixtures/services` with sixteen wrong providers, which also run from the class path, and the refusals `service-file` and `service-platform`.
+
+### Resource bundles
+
+`java/util/ResourceBundle`, `ListResourceBundle`, `PropertyResourceBundle` and `ResourceBundle.Control` work as in Java 17, by zjar's own code: the locales to try with the special cases of Norwegian and Chinese, the bundle of the default locale and the one without a locale, the parents, what is kept and for how long, `clearCache`, the messages and causes of errors, and files in UTF-8 or ISO-8859-1. A program can have its own subclass of `Control`: its methods are called in the order and with the arguments of Java.
+
+A program names a bundle only in a text, so it cannot be known which ones it needs. If the program names `ResourceBundle`, all classes of the [class path](#class-path) that extend one of these classes become part of it, with what they call. `src/bundles.zig` finds them and writes the class that makes them. One of them that zjar refuses makes it refuse the program. Files with properties are [resources](#resources).
+
+These things differ from Java:
+
+- `needsReload` of `Control` is false. Java compares the time of the file, but the files are part of the program here.
+- For a class that is no bundle, or whose file is broken, the `MissingResourceException` has no cause, or a later one. `Control.newBundle` gives null for it.
+- A file with properties that is longer than 8192 bytes and is in ISO-8859-1 only after that is read as ISO-8859-1 as a whole. Java keeps what it has read before.
+- The class loader is always `app`, if the call does not have one.
+- In a program with [modules](#modules), `getBundle` and `Control.newBundle` are refused (`UnsupportedInvoke`), and so are the methods with a `Module` and `ResourceBundleProvider`.
+- A bundle whose parents form a circle by `setParent` stays in memory.
+
+The tests are the library fixture `bundles` and `fixtures/bundles`, with a JAR and a directory on the class path, and refused as a module.
+
+### Addresses
+
+`java/net/URI`, `URLEncoder`, `URLDecoder` and `URISyntaxException` have their methods of Java 17 and are written in Java ([[Build#Library JAR]]), by zjar's own code. `URI` follows RFC 2396 with the additions of its class description, as Java does: other characters than ASCII, addresses of IPv6 with a scope, authorities that name no server, and what `resolve`, `relativize`, `normalize` and `toASCIIString` do in unusual cases. `File.toURI`, `Path.toUri`, `Path.of(URI)`, `Paths.get(URI)` and `new File(URI)` turn paths into addresses and back.
+
+Two things differ: the bytes of an escape in the address of a file that are no UTF-8, as `%ff`, become U+FFFD in a path, and only addresses with the scheme `file` name a path. Java has a `jar` file system too.
+
+The rest of `java.net` is refused: `URL`, connections and sockets.
+
+The tests are the library fixtures `uris` and `url-encoding`, with random texts, and `file-uris`.
 
 ### Checksums, digests and compressed files
 
@@ -755,9 +829,20 @@ These things differ from Java:
 - A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
 - Base64 or hexadecimal text that is longer than an array can be ends in a `NegativeArraySizeException`, where Java throws an `OutOfMemoryError`.
 - A damaged archive whose long numbers are negative can give another exception.
-- `ZipFile` and `ZipInputStream` do not know `java/util/jar`, which is refused, with the signatures of JARs.
 
 The tests are the library fixtures `base64`, `hex-format`, `uuids`, `digests`, `deflate`, `inflate`, `inflate-headers`, `compressed-streams`, `gzip-members`, `zip-streams`, `zip-files`, `zip-checks` and `observers`, most of them with random and damaged bytes.
+
+### JAR files
+
+`java/util/jar` is there: `JarFile`, `JarEntry`, `JarInputStream`, `JarOutputStream`, `Manifest`, `Attributes` with its `Name`, and `JarException`. Manifests are read and written byte for byte as in Java, with its limits for the length of a line and its exceptions. A `JarFile` with `Multi-Release: true` gives the entry of the version that the program asks for. These files are data for the program: it cannot load classes from them.
+
+These things differ from Java:
+
+- Signatures are not checked. A program that opens a signed JAR to check it, as is the default, stops when it reads an entry of a `JarFile` or gets to the signature in a `JarInputStream`, and says `zjar: not supported: the signature of a JAR file`. With `verify` as `false` it goes on as in Java.
+- `JarEntry.getCertificates` and `getCodeSigners` are refused.
+- Java writes a warning to the standard error output when a section of a manifest has a name twice. zjar only takes the last value, as Java does.
+
+The tests are the library fixtures `jar-manifests`, with random manifests, `jar-files` and `jar-stops`, and the refusal `jar-certificates`.
 
 ### Collections
 
@@ -812,6 +897,21 @@ The tests are the fixtures in [fixtures/collections](../fixtures/collections/), 
 `java/util/Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` have all their methods of Java 17. `java/util/StringJoiner` and `java/util/StringTokenizer` are complete. Their exceptions have Java's messages. They are written in Java, like the [collections](#collections).
 
 The tests are the fixtures [`collections/optional`](../fixtures/collections/optional/src/com/example/Main.java) and [`collections/joined-text`](../fixtures/collections/joined-text/src/com/example/Main.java).
+
+### References
+
+`java.lang.ref` has `WeakReference`, `SoftReference`, `PhantomReference`, `ReferenceQueue` and `Cleaner`, and `java/util/WeakHashMap` uses them. JLS 12.6.1 and 12.6.2 say when an object can go. zjar [counts references](#objects), so this happens earlier than on a JVM:
+
+- An object is freed when nothing refers to it any more, and its references are cleared and in their queues at once, without `System.gc()`. That can be right after the last use of a local variable. `Reference.reachabilityFence` keeps the object until then, as in Java.
+- A `SoftReference` goes at the same time as a weak one. A cache with soft references so keeps only what is in use elsewhere.
+- A `Cleaner` runs an action in its thread, as in Java, soon after the object is freed. As in Java, the actions of objects that are still there when the program ends do not run.
+- Constants, objects of `Class` and small boxed numbers never go.
+
+`WeakHashMap` gives its entries in the order of Java. Only the place of the key `null` is another one in each run, there as here. As in Java, an entry whose value refers to its key stays.
+
+An object with references in both directions is [no cycle](#ownership-file) if one of them is a `WeakReference`, so a program can also use one in place of a weak field.
+
+A program without these classes pays nothing for them. The tests are the fixtures `library/references`, `collections/weak-hash-map` and `threads/cleaner`. They call `System.gc()` until an object is gone, since Java needs that.
 
 ### Atomic values
 
@@ -888,7 +988,7 @@ The tests are [the object fixture](../fixtures/objects/) `casts`, [the failing p
 - `identityHashCode` gives what `hashCode` of `Object` would, and 0 for null.
 - `lineSeparator` gives `"\n"`.
 - `gc` does nothing: an object is freed when the last reference to it goes.
-
+- `getSecurityManager` gives null, and there is no `setSecurityManager`. A class of the program can extend `SecurityManager`, but its methods stop the program with exit status 70, all but `getThreadGroup`: Java would ask a policy, and there is none. `AccessController.doPrivileged` runs the action, without a context.
 - `getenv` gives a variable of the environment, or all of them in a map that cannot be changed. It is the environment at the time of the first call. The map has the order of Java if the names are ASCII.
 - `getProperty`, `setProperty`, `clearProperty`, `getProperties` and `setProperties` work as in Java, and so do `Integer.getInteger`, `Long.getLong` and `Boolean.getBoolean`.
 
@@ -907,11 +1007,11 @@ A compiled program has no Java around it, so it has only these properties:
 
 Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
 
-`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these.
+`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
 
-Every other method of the two, as `System.console`, `System.getLogger`, `Runtime.exec` and `Runtime.version`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+Every other method of the two, as `System.console`, `System.getLogger` and `Runtime.exec`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
 
-The tests are the fixture [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and the refusals `system-method` and `runtime-version`.
+The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls` and `library/security-stops`, and the refusals `system-method` and `runtime-exec`.
 
 ### Arrays and marker interfaces
 
@@ -970,7 +1070,7 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames`, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
 
 The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop` and `field-updater`.
 
@@ -996,7 +1096,7 @@ A `switch` on a string needs only `hashCode` and `equals`. The message of a `Str
 
 `String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has all its methods.
 
-These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
+These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets), or with the high half of all characters as an `int`. Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
 `split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
 
@@ -1135,7 +1235,7 @@ One thing differs: a stream that the program does not close keeps its file open 
 
 These are refused:
 
-- `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+- `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
 
 The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`. `getChannel` is [below](#channels).
 
@@ -1152,7 +1252,7 @@ The tests are the library fixtures `files`, `file-streams`, `scanner-files` and 
 These are refused:
 
 - `WatchService`.
-- `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
+- `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
 - Other file systems, as one for a ZIP file.
 
 The tests are the library fixtures `paths` for names and matchers, `file-times`, `time-units` for a `FileTime` as an `Instant`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `path-uri` and `file-attribute`. `newByteChannel` is [below](#channels).
@@ -1204,7 +1304,7 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 These things differ from Java:
 
-- A scanner begins with [`Locale.US`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
+- A scanner begins with the default [locale](#locales), which is `Locale.US` and not the one of the system.
 - After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
 - Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
 
@@ -1231,7 +1331,7 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java. A [`BigInteger` or `BigDecimal`](#big-numbers) has all its digits; `%x` and `%o` show a negative `BigInteger` with a sign.
 
 - A program has the code for `%t` and `%T` only if a text in its classes has such a conversion, or a `%` that ends the text or is followed by an inserted value. Otherwise a date in a format that the program makes or reads when it runs stops it with exit status 70 and a message on stderr, ``zjar: a format has %tY, but no text in the classes of the program has `%t` ``. This code has the zones and their names and adds 1.7 MB to the executable.
-- A format without a locale is made for [`Locale.US`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- A format without a locale is made for the default [locale](#locales), which is `Locale.US` and not the one of the system.
 
 The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, `format-dates` for `%t`, `format-argument` for a format from the command line, and `formatter` for the calls.
 
@@ -1243,8 +1343,8 @@ A program can throw and catch its own subclasses and these classes of `java.base
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
-- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError` and the errors of linking, but not `OutOfMemoryError`, which is refused as is said below.
-- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
+- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError`, `OutOfMemoryError` and the errors of linking.
+- `GeneralSecurityException`, `PrivilegedActionException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `JarException` of `java.util.jar`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 
@@ -1269,8 +1369,10 @@ If a class that the program uses overrides one of the methods that the report ca
 These are refused:
 
 - Every other method and constructor of the exception classes (`UnsupportedInvoke`).
-- A `catch` of any other class (`UnsupportedType`). That includes `OutOfMemoryError`: when no memory is left the native program prints it and ends. A handler for `VirtualMachineError`, `Error` or `Throwable`, and `finally`, do not run then, although they do in Java.
+- A `catch` of any other class (`UnsupportedType`).
 - A handler in a constructor that covers the call of `this(…)` or `super(…)`, which `javac` never writes and the verifier of Java 17 refuses too (`UnsupportedExceptionHandler`).
+
+A program can throw an `OutOfMemoryError` of its own and catch it. But when no memory is left the native program prints one and ends: no handler, also not one for `VirtualMachineError`, `Error` or `Throwable`, and no `finally` runs then, although they do in Java.
 
 There are no landing pads. If no reachable method has a handler and the report is the simple one, a failed check ends the program at once. Otherwise each function returns the exception, or null, next to its result, and its caller looks at it. On Apple silicon at `--opt speed`, a recursive method with a division took as long with a handler in the program as without, and so did a loop over an array and one that calls a method of each object in an array.
 

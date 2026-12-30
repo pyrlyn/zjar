@@ -41,6 +41,7 @@ const lower = @import("lower.zig");
 const classfile = @import("classfile.zig");
 const bytecode = @import("bytecode.zig");
 const program = @import("program.zig");
+const library = @import("library.zig");
 const safe = @import("text.zig").safe;
 
 pub const datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
@@ -57,6 +58,8 @@ const object_code =
     \\declare void @zjar_free(ptr) nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
+    \\declare ptr @zjar_load_referent(ptr) nounwind
+    \\declare void @zjar_store_referent(ptr, ptr) nounwind
     \\declare void @zjar_uncaught(ptr) noreturn nounwind cold
     \\declare void @zjar_reported(ptr) noreturn nounwind cold
     \\declare ptr @zjar_throw_div_by_zero() nounwind cold
@@ -412,9 +415,9 @@ fn emitRoots(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
 }
 
 /// In a format string.
-const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr, i64, ptr, i64, ptr }}";
+const type_ty = "{{ ptr, i64, ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64 }}";
 /// Its size. The methods follow (`program.Class.table`, `Program.array_table`).
-const type_size = 80;
+const type_size = 88;
 
 /// The types of the objects that the program makes, as `struct type` in
 /// runtime.c, and those that they lead to.
@@ -425,8 +428,10 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         // With those of the classes above.
         var references: usize = 0;
         var weak: usize = 0;
+        var refers = false;
         var above: ?usize = i;
         while (above) |at| : (above = ir.classes[at].super) {
+            refers = refers or std.mem.eql(u8, ir.classes[at].name, library.reference);
             references += ir.classes[at].references.len;
             weak += ir.classes[at].weak.len;
         }
@@ -445,6 +450,7 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (class.super) |super| try w.print("@zjar_c{d}", .{super}) else try w.writeAll("null");
         try w.print(", i64 {d}, ptr @zjar_cr{d}, i64 {d}, ptr null, i64 {d}, ptr ", .{ references, i, i, weak });
         try writeClassObject(w, class.object);
+        try w.print(", i64 {d}", .{@intFromBool(refers)});
         try w.print(" }}, [{d} x ptr] [", .{class.table.len});
         try writeTable(w, class.table);
     }
@@ -458,6 +464,7 @@ fn emitTypes(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (array.holds) |check| try w.print("@zjar_xs{d}", .{check}) else try w.writeAll("null");
         try w.writeAll(", i64 0, ptr ");
         try writeClassObject(w, array.object);
+        try w.writeAll(", i64 0");
         try w.print(" }}, [{d} x ptr] [", .{ir.array_table.len});
         try writeTable(w, ir.array_table);
     }
@@ -540,7 +547,7 @@ fn emitPackages(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void
 /// fields are those that library.zig declares, in the same order.
 fn emitClassObjects(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     for (ir.class_objects, 0..) |object, i| {
-        try w.print("; {f}\n@zjar_k{d} = internal global {{ ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @zjar_c{d}, i64 {d}", .{ safe(object.name), i, object.type, constant_count });
+        try w.print("; {f}\n@zjar_k{d} = internal global {{ ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @zjar_c{d}, i64 {d}", .{ safe(object.name), i, object.type, constant_count });
         for (object.texts) |text| {
             try w.writeAll(", ptr ");
             if (text) |at| try w.print("@zjar_l{d}", .{at}) else try w.writeAll("null");
@@ -551,7 +558,25 @@ fn emitClassObjects(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!
         }
         try w.writeAll(", ptr ");
         if (object.instances) |check| try w.print("@zjar_xs{d}", .{check}) else try w.writeAll("null");
+        try w.writeAll(", ptr ");
+        if (object.links != null) try w.print("@zjar_kl{d}", .{i}) else try w.writeAll("null");
         try w.print(", i32 {d}, i32 {d} }}\n", .{ object.flags, i });
+        const links = object.links orelse continue;
+        try w.print("@zjar_kl{d} = private constant {{ i64, [{d} x ptr] }} {{ i64 {d}, [{d} x ptr] [", .{ i, links.interfaces.len + 3, links.modifiers, links.interfaces.len + 3 });
+        for ([_]?program.ClassLinks.Outer{ links.declaring, links.enclosing }) |outer| {
+            try w.writeAll("ptr ");
+            if (outer) |it| switch (it) {
+                .class => |index| try writeClassObject(w, index),
+                .missing => |text| try w.print("@zjar_l{d}", .{text}),
+            } else try w.writeAll("null");
+            try w.writeAll(", ");
+        }
+        for (links.interfaces) |index| {
+            try w.writeAll("ptr ");
+            try writeClassObject(w, index);
+            try w.writeAll(", ");
+        }
+        try w.writeAll("ptr null] }\n");
     }
 }
 
@@ -1200,11 +1225,14 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                 },
                 .weak_load => |a| {
                     try checks.field(checks.of(ei), index, a);
-                    try w.print("  %v{d} = call ptr @zjar_load_weak(ptr %e{d}, ptr @zjar_w{d})\n", .{ a.dst, a.message, a.field });
+                    if (a.field == library.referent)
+                        try w.print("  %v{d} = call ptr @zjar_load_referent(ptr %e{d})\n", .{ a.dst, a.message })
+                    else
+                        try w.print("  %v{d} = call ptr @zjar_load_weak(ptr %e{d}, ptr @zjar_w{d})\n", .{ a.dst, a.message, a.field });
                 },
                 .weak_store => |a| {
                     try checks.field(checks.of(ei), index, a);
-                    try w.print("  call void @zjar_store_weak(ptr %e{d}, ptr ", .{a.message});
+                    try w.print("  call void @zjar_store_{s}(ptr %e{d}, ptr ", .{ if (a.field == library.referent) "referent" else "weak", a.message });
                     try writeVal(w, f, a.arg);
                     try w.writeAll(")\n");
                 },

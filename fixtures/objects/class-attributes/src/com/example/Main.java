@@ -12,6 +12,16 @@ public final class Main {
                     + (c.isMemberClass() ? " member" : "") + (c.isLocalClass() ? " local" : "")
                     + (c.isAnonymousClass() ? " anonymous" : "")
                     + (c.getEnumConstants() == null ? "" : " constants"));
+            System.out.println("  " + c.getModifiers() + " " + c.getDeclaringClass() + " " + c.getEnclosingClass());
+        }
+        Class<?> orphan = Ops.orphan();
+        System.out.println(orphan.getName() + " " + orphan.getModifiers() + " " + orphan.isAssignableFrom(Main.class));
+        for (int i = 0; i < 2; i++) {
+            try {
+                System.out.println(i == 0 ? orphan.getDeclaringClass() : orphan.getEnclosingClass());
+            } catch (NoClassDefFoundError e) {
+                System.out.println(e + " | " + e.getCause());
+            }
         }
     }
 }

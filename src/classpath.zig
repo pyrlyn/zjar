@@ -10,6 +10,7 @@ const Io = std.Io;
 const zip = @import("zip.zig");
 const manifest = @import("manifest.zig");
 const modules = @import("modules.zig");
+const services = @import("services.zig");
 const classfile = @import("classfile.zig");
 const diagnostic = @import("diagnostic.zig");
 
@@ -98,7 +99,7 @@ pub const ClassPath = struct {
         return if (p.elements[0].manifest) |mf| mf.mainClass() else null;
     }
 
-    fn readFrom(p: *const ClassPath, from: usize, to: usize, name: []const u8, diag: *Diag) !?Found {
+    pub fn readFrom(p: *const ClassPath, from: usize, to: usize, name: []const u8, diag: *Diag) !?Found {
         for (p.elements[from..to], from..) |*element, i| {
             if (element.archive) |*archive| {
                 const entry = element.files.get(name) orelse continue;
@@ -116,6 +117,45 @@ pub const ClassPath = struct {
             return .{ .element = i, .name = name, .data = data };
         }
         return null;
+    }
+
+    /// The names of all class files. One can come more than once.
+    pub fn classFiles(p: *const ClassPath, diag: *Diag) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (p.elements, 0..) |*element, i| {
+            if (element.archive == null) {
+                try p.addClassFiles(&out, i, "", 0, diag);
+                continue;
+            }
+            var names = element.files.keyIterator();
+            while (names.next()) |name| if (std.mem.endsWith(u8, name.*, ".class")) try out.append(p.arena, name.*);
+        }
+        diag.at = .{};
+        std.mem.sort([]const u8, out.items, {}, struct {
+            fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.lessThan);
+        return out.items;
+    }
+
+    fn addClassFiles(p: *const ClassPath, out: *std.ArrayList([]const u8), at: usize, name: []const u8, depth: usize, diag: *Diag) !void {
+        diag.at = p.location(at, name);
+        // A link can lead back to where it is.
+        if (depth > 100) return error.ClassPathTooLong;
+        const io = p.io.?;
+        const label = p.elements[at].label;
+        var dir = try Io.Dir.cwd().openDir(io, try std.fmt.allocPrint(p.arena, "{s}/{s}", .{ if (label.len == 0) "/" else label, name }), .{ .iterate = true });
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (try it.next(io)) |file| {
+            const stat = dir.statFile(io, file.name, .{}) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            const full = try std.fmt.allocPrint(p.arena, "{s}{s}{s}", .{ name, if (name.len == 0) "" else "/", file.name });
+            if (stat.kind == .directory) try p.addClassFiles(out, at, full, depth + 1, diag) else if (std.mem.endsWith(u8, full, ".class")) try out.append(p.arena, full);
+        }
     }
 
     /// What `Class.getResourceAsStream` can find, in the form that runtime.c
@@ -417,18 +457,22 @@ const Builder = struct {
         m.element = at;
         // The services that `META-INF/services` says it has.
         var provides: std.ArrayList([]const u8) = .empty;
-        const services = "META-INF/services/";
+        var providers: std.ArrayList([]const []const u8) = .empty;
         var files = element.files.iterator();
         while (files.next()) |file_of| {
             const name = file_of.key_ptr.*;
-            if (!std.mem.startsWith(u8, name, services)) continue;
-            const service = try b.arena.dupe(u8, name[services.len..]);
+            if (!std.mem.startsWith(u8, name, services.directory)) continue;
+            const service = try b.arena.dupe(u8, name[services.directory.len..]);
             if (!modules.isName(service, '.')) continue;
             std.mem.replaceScalar(u8, service, '.', '/');
             b.diag.at = p.location(at, name);
-            if (try modules.provides(b.arena, &m, try archive.read(b.arena, file_of.value_ptr.*))) try provides.append(b.arena, service);
+            const named = try modules.provides(b.arena, &m, try archive.read(b.arena, file_of.value_ptr.*));
+            if (named.len == 0) continue;
+            try provides.append(b.arena, service);
+            try providers.append(b.arena, named);
         }
         m.provides = provides.items;
+        m.providers = providers.items;
         return m;
     }
 

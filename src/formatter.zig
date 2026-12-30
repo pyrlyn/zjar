@@ -149,11 +149,12 @@ const entry: Entry = .{
             a(4),                                                               virtual(library.object, "toString", "()" ++ S),             static(formatter, "-big", "([II" ++ S ++ ")" ++ S),         astore(5),
             branch(goto, 5),                                                    target(4),                                                  a(2),                                                       i(3),
             a(4),                                                               static(formatter, "-number", "([II" ++ Object ++ ")" ++ S), astore(5),                                                  target(5),
-            of(2, 3, conversion),                                               bipush,                                                     slot('c'),                                                  branch(if_icmpeq, 3),
-            a(0),                                                               a(2),                                                       i(3),                                                       new(builder, "(" ++ S ++ ")V", &.{a(5)}),
-            justify,                                                            @"return",                                                  target(3),                                                  a(0),
-            a(2),                                                               i(3),                                                       a(5),                                                       put_text,
-            @"return",
+            of(2, 3, conversion),                                               a(5),                                                       a(1),                                                       static("sun/util/resources/Numbers", "text", "(I" ++ S ++ L ++ ")" ++ S),
+            astore(5),                                                          of(2, 3, conversion),                                       bipush,                                                     slot('c'),
+            branch(if_icmpeq, 3),                                               a(0),                                                       a(2),                                                       i(3),
+            new(builder, "(" ++ S ++ ")V", &.{a(5)}),                           justify,                                                    @"return",                                                  target(3),
+            a(0),                                                               a(2),                                                       i(3),                                                       a(5),
+            put_text,                                                           @"return",
         }))),
         // The text for `%%`, `%b` and `%h`, and for null, or null for others.
         hidden("-simple", "([II" ++ Object ++ ")" ++ S, flat(.{
@@ -455,7 +456,7 @@ fn interface(comptime class: []const u8, comptime name: []const u8, comptime des
 
 const as = arrays.as;
 const builder = "java/lang/StringBuilder";
-const default: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/util/Locale", .name = "US", .descriptor = L } };
+const default: Op = static("java/util/Locale", "forFormat", "()" ++ L);
 const utf_8 = writers.utf_8;
 const throwNew = writers.throwNew;
 const missing = writers.missing;

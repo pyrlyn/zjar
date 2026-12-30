@@ -40,13 +40,13 @@ public class DecimalFormat extends NumberFormat {
                 int start = place + result.length();
                 Format.Field field = null;
                 if (mark == PERCENT) {
-                    result.append(symbols.getPercent());
+                    result.append(symbols.percentText);
                     field = Field.PERCENT;
                 } else if (mark == PER_MILLE) {
-                    result.append(symbols.getPerMill());
+                    result.append(symbols.perMillText);
                     field = Field.PERMILLE;
                 } else if (mark == MINUS) {
-                    result.append(symbols.getMinusSign());
+                    result.append(symbols.minusSignText);
                     field = Field.SIGN;
                 } else if (mark == CURRENCY) {
                     result.append(symbols.getCurrencySymbol());
@@ -257,7 +257,7 @@ public class DecimalFormat extends NumberFormat {
         if (exponent < 0) {
             exponent = -exponent;
             start = result.length();
-            result.append(symbols.getMinusSign());
+            result.append(symbols.minusSignText);
             fields.add(Field.EXPONENT_SIGN, start, result.length());
         }
         start = result.length();
@@ -353,8 +353,8 @@ public class DecimalFormat extends NumberFormat {
     /** What stands after the symbol, or null if that is no `long`. */
     private Long exponent(String text, ParsePosition pos) {
         int at = pos.index;
-        boolean negative = at < text.length() && text.charAt(at) == symbols.getMinusSign();
-        if (negative) at++;
+        boolean negative = text.startsWith(symbols.minusSignText, at);
+        if (negative) at += symbols.minusSignText.length();
         int first = at;
         long value = 0;
         for (; at < text.length(); at++) {
@@ -562,7 +562,7 @@ public class DecimalFormat extends NumberFormat {
         result.append(number);
         affix(result, positiveAfter, positiveSuffix, localized);
         boolean usual = same(positiveAfter, positiveSuffix, negativeAfter, negativeSuffix)
-            && (negativeBefore != null && positiveBefore != null ? positiveBefore.after(MINUS).same(negativeBefore) : negativeBefore == positiveBefore && negativePrefix.equals(symbols.getMinusSign() + positivePrefix));
+            && (negativeBefore != null && positiveBefore != null ? positiveBefore.after(MINUS).same(negativeBefore) : negativeBefore == positiveBefore && negativePrefix.equals(symbols.minusSignText + positivePrefix));
         if (usual) return result.toString();
         result.append(symbol(SEPARATOR, localized));
         affix(result, negativeBefore, negativePrefix, localized);
@@ -584,7 +584,8 @@ public class DecimalFormat extends NumberFormat {
             literal(result, affix.text.substring(from, i), localized);
             if (quote) result.append("''");
             else if (mark == CURRENCY_CODE) result.append(CURRENCY).append(CURRENCY);
-            else if (mark != 0) result.append(symbol(mark, localized));
+            else if (mark == 0 || !localized) result.append(mark == 0 ? "" : String.valueOf(mark));
+            else result.append(mark == PERCENT ? symbols.percentText : mark == PER_MILLE ? symbols.perMillText : mark == MINUS ? symbols.minusSignText : String.valueOf(symbol(mark, true)));
             from = i + 1;
         }
     }

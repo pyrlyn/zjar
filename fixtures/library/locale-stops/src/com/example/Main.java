@@ -1,0 +1,40 @@
+package com.example;
+
+import java.text.DateFormat;
+import java.text.NumberFormat;
+import java.time.DayOfWeek;
+import java.time.format.TextStyle;
+import java.time.temporal.WeekFields;
+import java.util.Currency;
+import java.util.Date;
+import java.util.Locale;
+
+/** What zjar does not know about a locale. `expected.stops` has what it says for each argument. */
+public final class Main {
+    private static String ask(String what) {
+        switch (what) {
+            case "month": return String.format(Locale.GERMANY, "%tB", new Date(0));
+            case "day": return DayOfWeek.MONDAY.getDisplayName(TextStyle.FULL, Locale.FRANCE);
+            case "date": return DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(new Date(0));
+            case "language": return Locale.GERMAN.getDisplayLanguage(Locale.GERMAN);
+            case "name": return Locale.forLanguageTag("de-u-co-phonebk").getDisplayName();
+            case "currency-name": return Currency.getInstance("EUR").getDisplayName(Locale.ITALY);
+            case "digits": return NumberFormat.getInstance(Locale.forLanguageTag("ar-u-nu-latn")).format(1.5);
+            case "currency": return Currency.getInstance(Locale.forLanguageTag("de-DE-u-cu-usd")).toString();
+            case "week": return WeekFields.of(Locale.forLanguageTag("de-DE-u-fw-sun")).toString();
+            case "groups": return String.format(new Locale("en", "US", "POSIX"), "%,010d", 1234);
+            case "default":
+                Locale.setDefault(new Locale("tr"));
+                return "i".toUpperCase();
+            case "dot": return "I\u0323\u0307".toLowerCase(new Locale("tr"));
+            case "mark": return "I\u0300".toLowerCase(new Locale("lt"));
+            case "above": return "i\u0307".toUpperCase(new Locale("lt"));
+            default: return "nothing";
+        }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("before");
+        System.out.println(ask(args.length == 0 ? "" : args[0]));
+    }
+}

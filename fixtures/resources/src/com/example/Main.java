@@ -117,7 +117,22 @@ public class Main {
         }
     }
 
+    /** What loaders find. They take the name from the root. */
+    private static void load(String[] names) throws IOException {
+        ClassLoader app = Main.class.getClassLoader();
+        for (String name : names) {
+            if (name.endsWith("/")) continue; // the program stops for some of them
+            for (ClassLoader loader : new ClassLoader[] {app, app.getParent(), new ClassLoader() {}, new ClassLoader(null) {}}) {
+                try (InputStream in = loader.getResourceAsStream(name)) {
+                    byte[] all = in == null ? null : in.readAllBytes();
+                    System.out.println("[" + name + "] " + (in == null ? "is not there" : in.getClass().getName() + " " + sum(all, all.length)));
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws IOException {
+        if (args.length > 0 && args[0].equals("loaders")) load(args);
         for (String arg : args) {
             String name = arg.equals("null") ? null : arg;
             read(Main.class, name);
