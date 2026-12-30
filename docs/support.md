@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection`, [HTTPS and TLS](#https-and-tls) for clients, [`java.net.http`](#javanethttp) | TLS for servers, HTTP/2, `WebSocket` |
@@ -822,6 +822,7 @@ These classes have their methods of Java 17, with the same texts, the same resul
 - `DateFormat`, `SimpleDateFormat` and `DateFormatSymbols`, on the [calendars and zones](#date-and-calendar) that there are.
 - `MessageFormat`, with formats in it.
 - `Normalizer` with its four forms, for the characters of Unicode 13 as in Java 17 (`scripts/NormalizerTable.java`).
+- `CompactNumberFormat`: the short and the long style in all locales (`scripts/CompactTable.java`), own patterns, plural rules, and `parse`. Java's surprises are kept: the plural of 10,000,000.0 is that of 0, and the first form of a power says for all of them by how much a number is divided. `hashCode` differs from Java's.
 - `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
 
 `DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
@@ -832,9 +833,11 @@ These things differ from Java:
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
-`NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator` and `Bidi` are refused.
+`Collator`, `BreakIterator` and `Bidi` are refused.
 
-The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, `text-normalizer` with every character, and the refusals `text-compact` and `text-collator`.
+A compact pattern with a `{` inside its braces is refused at run time, and so is `parse` when the text around a number does not say whether it is negative: the decimal pattern has a text around positive numbers or after negative ones, or a compact form writes nothing before a negative number, or writes there what another one writes before a positive one.
+
+The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, `text-normalizer` with every character, `text-compact` with random patterns and numbers, and the refusals `locale-stops` and `text-collator`.
 
 ### Services
 

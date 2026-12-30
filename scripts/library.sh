@@ -46,6 +46,11 @@ cmp "$work/LocaleTable.java" library/sun/util/resources/LocaleTable.java || {
     echo "library: library/sun/util/resources/LocaleTable.java is not what scripts/LocaleTable.java prints" >&2
     exit 1
 }
+java --add-opens java.base/java.text=ALL-UNNAMED scripts/CompactTable.java >"$work/CompactTable.java"
+cmp "$work/CompactTable.java" library/sun/util/resources/CompactTable.java || {
+    echo "library: library/sun/util/resources/CompactTable.java is not what scripts/CompactTable.java prints" >&2
+    exit 1
+}
 mkdir "$work/nio"
 java scripts/Buffers.java "$work/nio"
 for made in "$work"/nio/*; do

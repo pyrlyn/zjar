@@ -16,17 +16,22 @@ public final class Numbers {
     private Numbers(Locale locale) {
         this.locale = locale;
         if (hasOwnRules(locale)) Texts.stop("numbers in the locale", locale);
-        String language = locale.getLanguage(), script = locale.getScript(), country = locale.getCountry(), variant = locale.getVariant(), found = null;
-        for (int i = script.isEmpty() ? 3 : 0; i < 6 && found == null; i++) {
-            found = line(LocaleTable.LOCALES, name(language, i < 3 ? script : "", i % 3 < 2 ? country : "", i % 3 == 0 ? variant : "") + '|');
-        }
-        String[] parts = Texts.cut(found == null ? line(LocaleTable.LOCALES, "|") : found, '|');
+        String[] parts = Texts.cut(row(LocaleTable.LOCALES, locale), '|');
         symbols = Texts.cut(Texts.cut(LocaleTable.SYMBOLS, '\n')[Integer.parseInt(parts[1]) + 1], '|');
         String[] patterns = Texts.cut(Texts.cut(LocaleTable.PATTERNS, '\n')[Integer.parseInt(parts[2]) + 1], '|');
         percent = patterns[0];
         money = patterns[1];
         number = patterns[2];
         currencies = Texts.cut(LocaleTable.MONEY, '\n')[Integer.parseInt(parts[3]) + 1];
+    }
+
+    /** The line of a locale, or else of its language, or else of `Locale.ROOT`. */
+    static String row(String table, Locale locale) {
+        String language = locale.getLanguage(), script = locale.getScript(), country = locale.getCountry(), variant = locale.getVariant(), found = null;
+        for (int i = script.isEmpty() ? 3 : 0; i < 6 && found == null; i++) {
+            found = line(table, name(language, i < 3 ? script : "", i % 3 < 2 ? country : "", i % 3 == 0 ? variant : "") + '|');
+        }
+        return found == null ? line(table, "|") : found;
     }
 
     /** Whether the locale itself says how to write something. */

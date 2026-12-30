@@ -266,6 +266,7 @@ location and an error in the form both commands use.
 | [scripts/Buffers.java](../scripts/Buffers.java) | Writes the 14 classes of `library/java/nio` for the buffers of seven types from its templates. `library.sh` compares the two |
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
+| [scripts/CompactTable.java](../scripts/CompactTable.java) | Prints `library/sun/util/resources/CompactTable.java`: how each locale writes short numbers, from the patterns that `NumberFormat.getCompactNumberInstance` of the pinned Java has. `library.sh` compares the two |
 | [scripts/NormalizerTable.java](../scripts/NormalizerTable.java) | Prints `library/java/text/NormalizerTable.java`: what the characters are made of, from what `Normalizer` of the pinned Java says. `library.sh` compares the two |
 | [scripts/ZoneTable.java](../scripts/ZoneTable.java) | Prints `library/java/time/zone/ZoneTable.java`: the rules of all time zones of the pinned Java. `library.sh` compares the two |
 | [scripts/Currencies.java](../scripts/Currencies.java) | Prints `library/sun/util/resources/Currencies.java`: the currencies of the pinned Java. `library.sh` compares the two |
