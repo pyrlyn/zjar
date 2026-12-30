@@ -384,6 +384,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     }
 
     protected void readStreamHeader() throws IOException, StreamCorruptedException {
+        if (in == null) throw new NullPointerException("Cannot invoke \"java.io.InputStream.read(byte[], int, int)\" because \"this.in\" is null");
         short magic = readShort();
         short version = readShort();
         if (magic != STREAM_MAGIC || version != STREAM_VERSION) throw new StreamCorruptedException("invalid stream header: " + hex(magic, 4) + hex(version, 4));
@@ -548,7 +549,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
 
     public int read(byte[] buf, int off, int len) throws IOException {
         if (buf == null) throw new NullPointerException();
-        java.util.Objects.checkFromIndexSize(off, len, buf.length);
+        if ((off | len | off + len | buf.length - (off + len)) < 0) throw new IndexOutOfBoundsException();
         if (len == 0) return 0;
         if (!inBlock) return some(buf, off, len);
         if (at == end) fill();
@@ -598,7 +599,7 @@ public class ObjectInputStream extends InputStream implements ObjectInput, Objec
     }
 
     public void readFully(byte[] buf, int off, int len) throws IOException {
-        java.util.Objects.checkFromIndexSize(off, len, buf.length);
+        if ((off | len | off + len | buf.length - (off + len)) < 0) throw new IndexOutOfBoundsException();
         while (len > 0) {
             int count = read(buf, off, len);
             if (count < 0) throw new EOFException();

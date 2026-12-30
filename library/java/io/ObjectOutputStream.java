@@ -312,7 +312,7 @@ public class ObjectOutputStream extends OutputStream implements ObjectOutput, Ob
 
     public void write(byte[] buf, int off, int len) throws IOException {
         if (buf == null) throw new NullPointerException();
-        java.util.Objects.checkFromIndexSize(off, len, buf.length);
+        if ((off | len | off + len | buf.length - (off + len)) < 0) throw new IndexOutOfBoundsException();
         writeAll(buf, off, len);
     }
 

@@ -181,6 +181,13 @@ makes through that method and the methods it calls on it. `program.zig` needs no
 `main`, and returns the objects that it tells apart with those that each can refer to. `program.zig` looks for cycles among
 them. It depends on `bytecode.zig`, `classfile.zig`, `construction.zig`, `library.zig`, `npe.zig` and `program.zig`.
 
+### serial.zig
+
+[src/serial.zig](../src/serial.zig) writes a class `<name>.form` for each class that can be in a [[support#Streams of objects|stream of objects]], with what
+Java finds out by reflection, and the code that makes such an object and uses its private members. `formClass` refuses a class of the library
+whose fields and methods are not those of Java in `src/serial.txt`. `flow.zig` keeps apart what the library fills in, and
+`program.zig` lists the writes that look for a circle. It depends on `classfile.zig`, `library.zig`, `modules.zig` and `reflection.zig`.
+
 ### program.zig
 
 [src/program.zig](../src/program.zig) loads the classes of a class path that the program can name and verifies the methods reachable from
@@ -271,6 +278,7 @@ location and an error in the form both commands use.
 | [scripts/ZoneTable.java](../scripts/ZoneTable.java) | Prints `library/java/time/zone/ZoneTable.java`: the rules of all time zones of the pinned Java. `library.sh` compares the two |
 | [scripts/Currencies.java](../scripts/Currencies.java) | Prints `library/sun/util/resources/Currencies.java`: the currencies of the pinned Java. `library.sh` compares the two |
 | [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/sun/util/resources/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
+| [scripts/SerialForms.java](../scripts/SerialForms.java) | Prints `src/serial.txt`: which fields and methods each `Serializable` class of the pinned Java has in a stream. `library.sh` compares the two |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
 
