@@ -124,7 +124,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
 | `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Numbers in all locales, words in English |
 | `java/util/Locale` | tested | [[support#Locales]]. A program that asks for words that are not English stops |
-| `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
+| `java.text.Normalizer` | tested | [[support#Formats of java.text]] |
+| `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Bidi` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |

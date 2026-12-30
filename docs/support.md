@@ -821,6 +821,7 @@ These classes have their methods of Java 17, with the same texts, the same resul
 - `NumberFormat`, `DecimalFormat`, `DecimalFormatSymbols` and `ChoiceFormat`, with all patterns, also the localized ones, and `java/util/Currency` with the currencies of the pinned Java (`scripts/Currencies.java`).
 - `DateFormat`, `SimpleDateFormat` and `DateFormatSymbols`, on the [calendars and zones](#date-and-calendar) that there are.
 - `MessageFormat`, with formats in it.
+- `Normalizer` with its four forms, for the characters of Unicode 13 as in Java 17 (`scripts/NormalizerTable.java`).
 - `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
 
 `DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
@@ -831,9 +832,9 @@ These things differ from Java:
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
-`NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer` and `Bidi` are refused.
+`NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator` and `Bidi` are refused.
 
-The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
+The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, `text-normalizer` with every character, and the refusals `text-compact` and `text-collator`.
 
 ### Services
 
