@@ -121,7 +121,8 @@ streams whose hidden target is a pair of functions of `src/runtime.c`; every oth
 
 [src/formatter.zig](../src/formatter.zig) has the entries of `library.zig` for `java/util/Formatter` and the exceptions for a
 wrong format, and the methods `format`, `printf` and `formatted` of other classes ([[support#Formats]]). `src/runtime.c` reads a
-format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. It depends on `classfile.zig`, `library.zig`,
+format into numbers, six for each part, and makes the text of a number, for a `BigInteger` or `BigDecimal` from what its `toString` gives. The text of a date
+for `%t` comes from `library/sun/util/calendar/Times.java`, which only a program with a text that has `%t` gets. It depends on `classfile.zig`, `library.zig`,
 `arrays.zig`, `streams.zig` and `writers.zig`.
 
 ### traces.zig
@@ -167,8 +168,8 @@ has are in [src/platform_packages.txt](../src/platform_packages.txt).
 
 [src/lower.zig](../src/lower.zig) turns verified stack bytecode into a small SSA IR: functions,
 blocks, phis, effects and terminators. `lower` is the entry point. Shift masking is made
-explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a load borrows the
-reference of its local, and a retain is added only where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]), and a line for the [[support#Stack traces|stack trace]]. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
+explicit here, and so is the reference counting of [[support#Arrays|arrays]] and [[support#Objects|objects]]: a method borrows its arguments from its caller, a load borrows the
+reference of its local, and what was read from a field or an array gets a count only before something could free it (`mayFree` lists the instructions). A retain is added where a reference stays. Each effect that can throw has an exit to a block that releases what the frame holds and finds the handler ([[support#Exceptions]]), and a line for the [[support#Stack traces|stack trace]]. Division stays one operation, and `llvm_emit.zig` adds the checks around it. It
 depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 
 ### llvm_emit.zig
@@ -186,6 +187,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.
+
+At `speed`, `runtime.c` keeps the memory of objects up to 256 bytes in a pool of its own: blocks of 64 KiB, each for one size, and a list of freed places for each size. It needs no lock, because one [[support#Threads|thread]] runs at a time. At `none`, and in a program with [[support#Ownership file|weak fields]], all memory comes from `calloc`, so that `MallocScribble` shows a late use. [[Benchmarks]] has the measurements.
 
 ### compile.zig
 
@@ -227,6 +230,7 @@ location and an error in the form both commands use.
 | [scripts/coverage.awk](../scripts/coverage.awk) | Checks the generated programs against the instruction rows of [[support]] and the `javap` output |
 | [scripts/check-inputs.awk](../scripts/check-inputs.awk) | Checks the inputs of the generated programs against `fixtures/boundaries.txt` |
 | [scripts/check-coverage.awk](../scripts/check-coverage.awk) | Requires an executed instance of every supported instruction form |
+| [scripts/bench.sh](../scripts/bench.sh) | Measures the programs in `benchmarks/` with Java and as built by zjar ([[Benchmarks]]) |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
 | [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
@@ -234,7 +238,8 @@ location and an error in the form both commands use.
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/ZoneTable.java](../scripts/ZoneTable.java) | Prints `library/java/time/zone/ZoneTable.java`: the rules of all time zones of the pinned Java. `library.sh` compares the two |
-| [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/java/time/format/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
+| [scripts/Currencies.java](../scripts/Currencies.java) | Prints `library/sun/util/resources/Currencies.java`: the currencies of the pinned Java. `library.sh` compares the two |
+| [scripts/ZoneNames.java](../scripts/ZoneNames.java) | Prints `library/sun/util/resources/ZoneNames.java`: what the pinned Java calls the zones in English. `library.sh` compares the two |
 | [scripts/PlatformPackages.java](../scripts/PlatformPackages.java) | Prints `src/platform_packages.txt`, the packages of the modules that the pinned Java starts with: `mise exec -- java scripts/PlatformPackages.java > src/platform_packages.txt` |
 | [scripts/PlatformModules.java](../scripts/PlatformModules.java) | Prints `src/platform_modules.txt`, what each module of the pinned Java requires, exports, uses and provides: `mise exec -- java scripts/PlatformModules.java > src/platform_modules.txt` |
 

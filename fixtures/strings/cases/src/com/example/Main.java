@@ -21,6 +21,16 @@ public class Main {
             + " " + a.regionMatches(true, 0, b, 0, b.length()) + " " + a.regionMatches(false, 0, b, 0, b.length()));
     }
 
+    /** All of ASCII, whose letters have other characters next to them. */
+    static void ascii() {
+        StringBuilder all = new StringBuilder();
+        for (char c = 0; c < 128; c++) all.append(c);
+        String text = all.toString();
+        System.out.println(text.toUpperCase().substring(32) + text.toLowerCase().substring(32));
+        add(text.toUpperCase());
+        add(text.toLowerCase());
+    }
+
     static void nulls() {
         System.out.println("a".equalsIgnoreCase(null));
         try {
@@ -80,6 +90,7 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        ascii();
         for (String text : new String[] {"", "abc", "ABC", "aBc 12", "stra\u00dfe", "\u00ff\u00b5", "\u0130\u0131", "\ufb03", "\u0149", "\u01c5\u01f0", "\u1f80\u1fb7",
             "\ud801\udc28\ud801\udc00", "\ud83d\ude00", "\ud801", "\udc28x", "z\u0345"}) show(text);
         for (int c = 0; c <= Character.MAX_VALUE; c++) {

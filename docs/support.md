@@ -40,7 +40,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java/util/Date` and times in formats |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -526,9 +526,11 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
 
-`getClass` returns a [class object](#class-objects). `notify`, `notifyAll` and `wait` are described with the [monitors](#monitors). `clone` of an object that is no [array](#arrays) and `finalize` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
+`getClass` returns a [class object](#class-objects). `notify`, `notifyAll` and `wait` are described with the [monitors](#monitors). A call of `finalize` is refused (`UnsupportedInvoke`), and nothing calls one that a class declares. Java does not promise that either.
 
-The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
+`clone` makes an object of the same class whose fields have the same values, without a constructor. An object whose class does not implement `Cloneable` throws a `CloneNotSupportedException` with the name of the class. A constant of an [enum](#enums) and a [thread](#threads) throw one without a message, also when they are `Cloneable`. A [weak field](#ownership-file) is weak in the copy too. The compiler takes a copy for the object itself when it looks for [cycles](#objects), so an object with a field that can get its copy needs an answer.
+
+The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java), for `clone` [`objects/clone`](../fixtures/objects/clone/src/com/example/Main.java), [`collections/clone`](../fixtures/collections/clone/src/com/example/Main.java) and [`objects/clone-weak`](../fixtures/objects/clone-weak/src/com/example/Main.java), and the refusal `clone-cycle`.
 
 The tests are [the object fixtures](../fixtures/objects/), the `null-field` programs among the [failing ones](../fixtures/throws/) and the refusals in [fixtures/negative](../fixtures/negative/).
 
@@ -541,7 +543,7 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 - `Enum` implements `Comparable`, and `Serializable`, but not `Constable`.
 - An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
 
-The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*`, `array-method` and `object-clone` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*` and `array-method` in [fixtures/negative](../fixtures/negative/).
 
 ### Records
 
@@ -599,7 +601,7 @@ The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/examp
 
 - `valueOf` returns the same object each time for a `Boolean`, for a `Byte`, `Short`, `Integer` or `Long` from −128 to 127 and for a `Character` up to 127. `==` tells these from other boxes as in Java with its default cache size.
 - All have the constructor from the primitive type, `equals`, `hashCode`, `toString`, `compareTo`, `compare` and the conversions of `Number`. A class of the program can extend `Number`.
-- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
+- `Integer`, `Long`, `Short` and `Byte` have `decode`. `Integer` and `Long` have `parseInt` and `parseLong`, also of a part of a text, `parseUnsignedInt` and `parseUnsignedLong`, `valueOf` of a string, with and without a radix, `toString` with a radix, `toUnsignedString`, `toBinaryString`, `toOctalString`, `toHexString`, `sum`, `max`, `min`, `signum`, the unsigned `compare`, `divide` and `remainder`, and the methods for bits. `Short` and `Byte` have what reads a string and `toUnsignedInt` and `toUnsignedLong`.
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
@@ -621,7 +623,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 One thing differs. Without a `Locale`, Java takes the language of the user, and in Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase()` is `İ` in Turkish. A program that zjar compiles gives `I` everywhere, as Java does with `Locale.ROOT`.
 
-`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString` and `hashCode`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
+`java/util/Locale` has only `ROOT`, `ENGLISH`, `US` and `UK`, `getLanguage`, `getCountry`, `toString`, `equals`, `hashCode` and `clone`. Any other locale is refused (`UnsupportedInvoke` or `UnsupportedField`), so none has other rules.
 
 `getName` and `codePointOf` are refused (`UnsupportedInvoke`).
 
@@ -661,12 +663,14 @@ The tests are the fixtures in [fixtures/library](../fixtures/library/) and the r
 
 `ints`, `longs` and `doubles` of both give [streams](#streams) of numbers. Those of a `Random` have the spliterators of Java and do not call the methods for ranges that a subclass overrides, as in Java.
 
+`java/util/SplittableRandom` gives the numbers of Java too, also after `split` and in the streams of `splits`. `java/security/SecureRandom` takes each number from the random numbers of macOS: a seed adds nothing to them, and there are no algorithms or providers to choose.
+
 These are refused:
 
 - `nextExponential`, `nextGaussian(mean, stddev)`, and `nextGaussian` of a `RandomGenerator`, which is not the one of `Random`.
-- `RandomGenerator.of` and `getDefault`, and the other generators of Java, as `SplittableRandom`.
+- `RandomGenerator.of` and `getDefault`, the interfaces `JumpableGenerator`, `LeapableGenerator` and `ArbitrarilyJumpableGenerator`, and the other generators of Java, as `L64X128MixRandom`.
 
-The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java), [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java) and [`library/random-streams`](../fixtures/library/random-streams/src/com/example/Main.java), and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures [`library/random`](../fixtures/library/random/src/com/example/Main.java), [`library/random-generators`](../fixtures/library/random-generators/src/com/example/Main.java), [`library/random-streams`](../fixtures/library/random-streams/src/com/example/Main.java), `splittable-random` and `secure-random`, and the refusal `random-gaussian` in [fixtures/negative](../fixtures/negative/).
 
 ### Big numbers
 
@@ -689,7 +693,7 @@ The time zones and their names are in the program, as the pinned Java has them (
 
 These things differ from Java:
 
-- A formatter without a locale is in English (`Locale.ENGLISH`), whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- A formatter or calendar without a locale is in American English (`Locale.US`), so weeks begin on Sunday, whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
 - `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
 - The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
 - The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
@@ -697,18 +701,71 @@ These things differ from Java:
 These are refused:
 
 - The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception for an unknown calendar for their names, too.
-- `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
-- `java/util/Date`, `Calendar` and `TimeZone`, and [formats](#formats) with `%t`.
 
-JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusals `time-calendar` and `time-format`.
+JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusal `time-calendar`.
+
+#### Date and Calendar
+
+`java/util/Date`, `Calendar` with its builder, `GregorianCalendar`, `TimeZone` and `SimpleTimeZone` have their methods of Java 17, with the same fields, texts and rules for lenient and strict calendars and for the change from the Julian calendar. A class of the program can extend them. The zones and their names are those of `java.time`. `Timer` and `Condition.awaitUntil` take a `Date`, and [formats](#formats) have `%t`.
+
+These things differ from Java:
+
+- `Calendar.getAvailableCalendarTypes` has only `gregory`. The Japanese and the Buddhist calendar are not there.
+- `hashCode` of a `TimeZone` whose rules change gives another number.
+- Dates at the ends of the range of `long`, a calendar whose change from the Julian calendar lies there or before the year 200, and a month that was set and then cleared together with only some of the other fields can give other results.
+- The message of a `NullPointerException` for a `null` zone, locale or name can be another one.
+
+The tests are the library fixtures `dates`, `calendars`, `calendar-changes` with random changes, `time-zone-names`, `time-zone-rules`, `simple-time-zones` and `format-dates`.
+
+### Formats of java.text
+
+These classes have their methods of Java 17, with the same texts, the same results of `parse` with its positions, and the same parts in a `FieldPosition` and in `formatToCharacterIterator`:
+
+- `NumberFormat`, `DecimalFormat`, `DecimalFormatSymbols` and `ChoiceFormat`, with all patterns, also the localized ones, and `java/util/Currency` with the currencies of the pinned Java (`scripts/Currencies.java`).
+- `DateFormat`, `SimpleDateFormat` and `DateFormatSymbols`, on the [calendars and zones](#date-and-calendar) that there are.
+- `MessageFormat`, with formats in it.
+- `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
+
+`DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
+
+These things differ from Java:
+
+- A format without a locale is in American English, and `getAvailableLocales` has only the locales of zjar.
+- `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
+- The message of a `NullPointerException` for a `null` locale can be another one.
+
+`NumberFormat.getCompactNumberInstance` with `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer` and `Bidi` are refused.
+
+The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, and the refusals `text-compact` and `text-collator`.
+
+### Checksums, digests and compressed files
+
+These classes have their methods of Java 17, with the same results, exceptions and messages:
+
+- `java/util/Base64`, `HexFormat` and `UUID`.
+- `java/util/zip`: `CRC32`, `CRC32C` and `Adler32`, `Deflater` and `Inflater`, the streams that compress, expand or sum up, `GZIPInputStream` and `GZIPOutputStream`, and `ZipEntry`, `ZipInputStream`, `ZipOutputStream` and `ZipFile`. `Deflater` makes the choices of zlib 1.3.2, which the pinned Java has, so that the compressed bytes are the same ones, for each level and strategy.
+- `java/security/MessageDigest` with `DigestInputStream` and `DigestOutputStream`. A class of the program can extend `MessageDigest`. `getInstance` knows MD5, SHA-1, SHA-2, SHA-3 and SHAKE by the names that Java has for them, also by their numbers, as `2.16.840.1.101.3.4.2.1`.
+- `java/util/Observable` and `Observer`, `EventObject` and `EventListenerProxy`.
+
+All of them are in Java, so nothing else is linked. A program built with `--opt speed` compresses in about twice the time of Java, expands and makes a SHA-256 in about three times, and with `--opt none` in ten times that.
+
+These things differ from Java:
+
+- There is no MD2. `MessageDigest` has no providers, and its `toString` always names `SUN`, as Java's does.
+- A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
+- Base64 or hexadecimal text that is longer than an array can be ends in a `NegativeArraySizeException`, where Java throws an `OutOfMemoryError`.
+- A damaged archive whose long numbers are negative can give another exception.
+- `ZipFile` and `ZipInputStream` do not know `java/util/jar`, which is refused, with the signatures of JARs.
+
+The tests are the library fixtures `base64`, `hex-format`, `uuids`, `digests`, `deflate`, `inflate`, `inflate-headers`, `compressed-streams`, `gzip-members`, `zip-streams`, `zip-files`, `zip-checks` and `observers`, most of them with random and damaged bytes.
 
 ### Collections
 
-`java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
+`java/util/ArrayList` has all its methods of Java 17. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
 
 `List.of`, `List.copyOf` and `Arrays.asList` return lists of the same classes as in Java. Those of the first two have no `null` and refuse every change with an `UnsupportedOperationException`. The one of `asList` writes through to its array.
 
-`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17 but `clone`, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
+`java/util/HashMap` and `java/util/HashSet` have all their methods of Java 17, and so have `Map`, `Map.Entry`, `Set`, `AbstractMap` with its two classes of entries, and `AbstractSet`. The entries come in the order of Java, because the hash codes decide it and the table has the same size.
 
 `java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
 
@@ -716,13 +773,13 @@ JVMS does not describe any of this, so the tests compare with Java 17 what many 
 
 A synchronized view locks itself, and the views that it gives, as `subList` and `keySet`, lock the one that they came from. An iterator or a stream of it locks nothing, as in Java: the program does that.
 
-`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
+`java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
 
-`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
+`java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
 
-`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
 
-`java/util/BitSet` has all its methods of Java 17 but `clone`. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
+`java/util/BitSet` has all its methods of Java 17. So have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
 
 `java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. It cannot write: `store`, `save`, `storeToXML` and `loadFromXML` are refused.
 
@@ -748,7 +805,7 @@ These things differ from Java:
 
 These are refused: the methods named above, and all other collections and maps.
 
-The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself`, `map-clone` and `properties-store` in [fixtures/negative](../fixtures/negative/).
+The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `as-list-of-itself`, `map-of-itself` and `properties-store` in [fixtures/negative](../fixtures/negative/).
 
 ### Optional values and joined texts
 
@@ -913,9 +970,9 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date`.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
 
-The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop`, `field-updater` and `timer-date`.
+The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop` and `field-updater`.
 
 ### Strings
 
@@ -1147,7 +1204,7 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 These things differ from Java:
 
-- A scanner begins with [`Locale.ROOT`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
+- A scanner begins with [`Locale.US`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
 - After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
 - Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
 
@@ -1169,14 +1226,14 @@ The tests are the library fixtures `writers`, which prints each call that a stre
 
 #### Formats
 
-`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion but those for dates. So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
+`String.format`, `String.formatted`, `format` and `printf` of `PrintStream` and `PrintWriter`, and `java/util/Formatter` work as in Java 17, with every flag, width, precision and index of an argument, and each conversion, with those for [dates and times](#dates-and-times). So do `Formattable`, which a class of the program can implement, `FormattableFlags` and the exceptions for a wrong format, with their messages and in the order in which Java finds what is wrong. What a formatter writes to gets the same calls in the same order, and an `IOException` from it is kept for `ioException`.
 
 Numbers have the digits of Java 17, which are not always those of the exact value: a `double` has the shortest digits that `Double.toString` gives, zeros after them, and rounding of a half upwards. `%a` rounds to even, as in Java. A [`BigInteger` or `BigDecimal`](#big-numbers) has all its digits; `%x` and `%o` show a negative `BigInteger` with a sign.
 
-- `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
-- A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
+- A program has the code for `%t` and `%T` only if a text in its classes has such a conversion, or a `%` that ends the text or is followed by an inserted value. Otherwise a date in a format that the program makes or reads when it runs stops it with exit status 70 and a message on stderr, ``zjar: a format has %tY, but no text in the classes of the program has `%t` ``. This code has the zones and their names and adds 1.7 MB to the executable.
+- A format without a locale is made for [`Locale.US`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
 
-The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls.
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, `format-dates` for `%t`, `format-argument` for a format from the command line, and `formatter` for the calls.
 
 ### Exceptions
 
@@ -1186,6 +1243,8 @@ A program can throw and catch its own subclasses and these classes of `java.base
 
 - `java.lang`: `Throwable`, `Exception`, `CloneNotSupportedException`, `InterruptedException`, `RuntimeException`, `ArithmeticException`, `ArrayStoreException`, `ClassCastException`, `IllegalArgumentException`, `NumberFormatException`, `IllegalMonitorStateException`, `IllegalStateException`, `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException`, `NegativeArraySizeException`, `NullPointerException`, `UnsupportedOperationException`, `Error`, `AssertionError`, `LinkageError`, `ExceptionInInitializerError`, `IncompatibleClassChangeError`, `NoSuchFieldError`, `NoClassDefFoundError`, `VirtualMachineError`, `StackOverflowError`
 - `java.io.IOException`, `java.io.EOFException`, `java.io.UncheckedIOException`, `java.util.NoSuchElementException` and `java.util.ConcurrentModificationException`, and those for [formats](#formats)
+- The others of `java.lang`, as `ReflectiveOperationException` with its subclasses, `SecurityException`, `InternalError` and the errors of linking, but not `OutOfMemoryError`, which is refused as is said below.
+- `GeneralSecurityException`, `NoSuchAlgorithmException` and `DigestException` of `java.security`, `ZipException` and `DataFormatException` of `java.util.zip`, `MissingResourceException`, `IllformedLocaleException`, `TooManyListenersException` and `ServiceConfigurationError` of `java.util`
 
 They have the public and protected constructors of Java 17 that take nothing, a message, a cause, a message and a cause, or an index, those of `AssertionError` for an object and for primitive types, and the protected ones that take two `boolean`s. `getMessage`, `getLocalizedMessage`, `getCause` and `toString` give what they do in Java, also for the exceptions that instructions throw. A subclass can override each of them, and they are called where Java calls them: a constructor calls `fillInStackTrace` before it sets the message, the message of an exception that is made from a cause alone is what `toString` of the cause returns, and the report below calls `toString` and `getCause`. An exception holds its cause. That is one more way to form a [cycle](#objects), through a field of the program that can hold an exception.
 

@@ -11,11 +11,15 @@
 //!
 //! References are counted here. Every local and every stack slot with a
 //! reference holds one count of the object, and so does the slot that a phi
-//! stands for; an argument and a result hand theirs over. A load only
-//! borrows: the slot it pushes has no count while the local still has one.
+//! stands for; a result hands its count over. An argument does not: the caller
+//! keeps its count until the method returns, so a parameter that the method
+//! never changes needs none, and the others get theirs at the entry. A load
+//! only borrows: the slot it pushes has no count while the local has a value.
 //! It gets its own when the local changes, when the block ends, or when the
 //! reference is stored or passed on. So a loop that reads an array counts
-//! nothing. Where a frame drops a reference, the edge to that block
+//! nothing. What was read from a field or an array has no count either, until
+//! something could free the object that it came from (`Counts.settle`).
+//! Where a frame drops a reference, the edge to that block
 //! releases it.
 //!
 //! An instruction that can throw has an exit to a block that is not in the
@@ -153,8 +157,9 @@ const Slot = struct {
     /// Null for the second slot of a long or a double, and
     /// for a local that is not in use.
     v: ?Value = null,
-    /// `none` for what is not an object.
-    count: enum { none, borrowed, own } = .none,
+    /// `none` for what is not an object. `borrowed` has the count of a local,
+    /// and `loaded` that of the field or the element that it was read from.
+    count: enum { none, borrowed, loaded, own } = .none,
 };
 
 pub const Term = union(enum) {
@@ -250,8 +255,10 @@ pub const Func = struct {
     constants: bool = false,
     /// Of `NullPointerException`s.
     messages: []const []const u8 = &.{},
-    /// Released before the first block, whose frame drops them.
-    unused_params: []const Value = &.{},
+    /// Those that the method changes. They get a count at the entry.
+    changed_params: []const Value = &.{},
+    /// The first parameter is the object, and not null.
+    receiver: bool = false,
     trace: ?program.VerifiedMethod.Trace = null,
     /// What it locks while it runs, if there are threads.
     locks: @FieldType(program.VerifiedMethod, "locks") = .nothing,
@@ -466,6 +473,25 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
     };
 
     var vals: std.ArrayList(Val) = .empty;
+    // Parameters are in consecutive locals.
+    const params = try paramsOf(arena, method.receiver, method.descriptor);
+    const entry_locals = try arena.alloc(Slot, nlocals);
+    @memset(entry_locals, .{});
+    var changed_params: std.ArrayList(Value) = .empty;
+    // The locals that hold a parameter in the whole method.
+    const fixed = try arena.alloc(bool, nlocals);
+    @memset(fixed, false);
+    var param_slot: usize = 0;
+    for (params, 0..) |ty, i| {
+        const v = try addVal(&vals, arena, .{ .param = @intCast(i) });
+        entry_locals[param_slot] = .{ .v = v, .count = if (ty == .ref) .borrowed else .none };
+        if (ty == .ref) {
+            fixed[param_slot] = !changes(insts, param_slot);
+            if (!fixed[param_slot] and valueTy(insts[0].locals[param_slot]) != null) try changed_params.append(arena, v);
+        }
+        param_slot += ty.slots();
+    }
+
     var phis = try arena.alloc(std.ArrayList(Phi), blocks_n);
     var effects = try arena.alloc(std.ArrayList(Effect), blocks_n);
     for (phis) |*p| p.* = .empty;
@@ -492,8 +518,12 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         stack_phi[bi] = try arena.alloc(Slot, entry.stack.len);
         @memset(stack_phi[bi], .{});
         for ([_][]const bytecode.Ty{ entry.locals, entry.stack }, [_][]Slot{ local_phi[bi], stack_phi[bi] }) |types, slots| {
-            for (types, slots) |ty, *slot| {
+            for (types, slots, 0..) |ty, *slot, at| {
                 const prim = valueTy(ty) orelse continue;
+                if (slots.ptr == local_phi[bi].ptr and fixed[at]) {
+                    slot.* = entry_locals[at];
+                    continue;
+                }
                 const dst = try addVal(&vals, arena, .inst);
                 try phis[bi].append(arena, .{ .dst = dst, .ty = prim, .incoming = &.{} });
                 slot.* = .{ .v = dst, .count = if (prim == .ref) .own else .none };
@@ -543,6 +573,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                 line = trace.code.line(in.at) orelse -1;
             }
             ways.handlers = in.handlers;
+            if (mayFree(context, in.op)) try counts.settle();
             switch (in.op) {
                 .nop => {},
                 .iconst => |v| try push(&stack, arena, try addVal(&vals, arena, .{ .iconst = v })),
@@ -622,7 +653,10 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     try effects[bi].append(arena, .{ .field_store = .{ .elem = elem, .object = object.v.?, .offset = field.offset, .arg = arg, .message = messages.items.len, .old = old } });
                     try ways.exit(&.{ .{ .v = arg, .count = if (elem == .ref) .own else .none }, object });
                     try messages.append(arena, field.message);
-                    if (old) |v| try effects[bi].append(arena, .{ .release = v });
+                    if (old) |v| {
+                        try counts.settle();
+                        try effects[bi].append(arena, .{ .release = v });
+                    }
                     try counts.drop(object);
                 },
                 .array_load => |access| {
@@ -643,7 +677,10 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     try effects[bi].append(arena, .{ .array_store = .{ .elem = access.elem, .check = access.check, .array = array.v.?, .index = index, .arg = arg, .message = messages.items.len, .old = old } });
                     try ways.exit(&.{ .{ .v = arg, .count = if (access.elem == .ref) .own else .none }, array });
                     try messages.append(arena, access.message);
-                    if (old) |v| try effects[bi].append(arena, .{ .release = v });
+                    if (old) |v| {
+                        try counts.settle();
+                        try effects[bi].append(arena, .{ .release = v });
+                    }
                     try counts.drop(array);
                 },
                 .check_cast => |cast| {
@@ -736,8 +773,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     const dst = try addVal(&vals, arena, .inst);
                     try effects[bi].append(arena, .{ .get_static = .{ .dst = dst, .ty = field.prim(), .field = field.index } });
                     if (field.prim() == .ref) {
-                        try effects[bi].append(arena, .{ .retain = dst });
-                        try stack.append(arena, .{ .v = dst, .count = .own });
+                        try stack.append(arena, .{ .v = dst, .count = .loaded });
                     } else try pushPrim(&stack, arena, field.prim(), dst);
                 },
                 .put_static => |field| {
@@ -784,9 +820,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     while (n > 0) {
                         n -= 1;
                         if (types[n] == .ref) {
-                            var arg = try popSlot(&stack);
-                            args[n] = if (native == null) try counts.own(&arg) else arg.v.?;
-                            popped[n] = arg;
+                            popped[n] = try popSlot(&stack);
+                            args[n] = popped[n].v.?;
                         } else {
                             args[n] = try popPrim(&stack, types[n]);
                             popped[n] = .{};
@@ -807,11 +842,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                             try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.await_unlocked, .result = null, .types = types[0..1], .args = args[0..1] } });
                         try effects[bi].append(arena, .{ .native = .{ .dst = dst, .native = it, .result = result, .types = types, .args = args } });
                         if (it.fails != null) try ways.exit(popped);
-                        for (popped) |slot| try counts.drop(slot);
                     } else {
                         try effects[bi].append(arena, .{ .call = .{ .dst = dst, .target = target, .result = result, .types = types, .args = args } });
-                        if (context.catches and context.callThrows(target)) try ways.exit(&.{});
+                        if (context.catches and context.callThrows(target)) try ways.exit(popped);
                     }
+                    for (popped) |slot| try counts.drop(slot);
                     if (c.made) |made| {
                         var string: Slot = .{ .v = dst, .count = .own };
                         for ([_][]Slot{ locals, stack.items }, [_][]const usize{ made.locals, made.stack }) |all, slots| for (slots) |slot| {
@@ -958,19 +993,6 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         }
     }
 
-    // Parameters are in consecutive locals.
-    const params = try paramsOf(arena, method.receiver, method.descriptor);
-    const entry_locals = try arena.alloc(Slot, nlocals);
-    @memset(entry_locals, .{});
-    var unused_params: std.ArrayList(Value) = .empty;
-    var param_slot: usize = 0;
-    for (params, 0..) |ty, i| {
-        const v = try addVal(&vals, arena, .{ .param = @intCast(i) });
-        entry_locals[param_slot] = .{ .v = v };
-        if (ty == .ref and valueTy(insts[0].locals[param_slot]) == null) try unused_params.append(arena, v);
-        param_slot += ty.slots();
-    }
-
     // Phi operands are the predecessor's values at the matching local or stack slot.
     for (starts.items, 0..) |start, bi| {
         const entry = insts[start];
@@ -983,7 +1005,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             const caught = if (pred != entry_pred and pred >= blocks_n) ways.states.get(pred) orelse return error.BadIr else null;
             var phi_i: usize = 0;
             for (entry.locals, 0..) |ty, slot| {
-                if (valueTy(ty) == null) continue;
+                if (valueTy(ty) == null or fixed[slot]) continue;
                 const from = if (pred == entry_pred) entry_locals else if (caught) |state| state.locals else end_locals[pred];
                 const v = from[slot].v orelse return error.BadIr;
                 phis[bi].items[phi_i].incoming[pi] = v;
@@ -1027,11 +1049,21 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .vals = vals.items,
         .blocks = out_blocks,
         .messages = messages.items,
-        .unused_params = unused_params.items,
+        .changed_params = changed_params.items,
+        .receiver = method.receiver,
         .trace = method.trace,
         .locks = method.locks,
         .locks_field = method.locks_field,
     };
+}
+
+/// If the method puts something else into the local.
+fn changes(insts: []const bytecode.Inst, local: usize) bool {
+    for (insts) |in| switch (in.op) {
+        .store => |store| if (local >= store.slot and local < store.slot + store.ty.slots()) return true,
+        else => {},
+    };
+    return false;
 }
 
 /// The label of the block with this index among those that are not in the
@@ -1194,6 +1226,22 @@ fn sameSlots(a: []const Slot, b: []const Slot) bool {
     return true;
 }
 
+/// Whether the instruction can free an object before it drops its operands:
+/// it runs other code, or lets another thread run. What it drops itself and
+/// what it overwrites is seen to in `lower`.
+fn mayFree(context: Context, op: bytecode.InstOp) bool {
+    return switch (op) {
+        .nop, .iconst, .lconst, .dconst, .fconst, .null, .string, .class, .load, .store, .iinc => false,
+        .bin, .neg, .conv, .cmp, .shuffle, .narrow, .text, .new_array => false,
+        .array_load, .array_store, .array_length, .check_cast, .instance_of => false,
+        .branch, .goto, .@"switch", .throw, .ret, .ret_value => false,
+        .get_field, .put_field => |field| field.weak != null,
+        .new_object => |new| context.needs(new.init) != null,
+        .get_static => |field| context.needs(field.init) != null,
+        .put_static, .call, .monitor => true,
+    };
+}
+
 /// Keeps the counts right while a block is lowered.
 const Counts = struct {
     arena: Allocator,
@@ -1204,24 +1252,32 @@ const Counts = struct {
     /// Gives the slot a count of its own, if it only borrows.
     fn own(c: Counts, slot: *Slot) LowerError!Value {
         const v = slot.v orelse return 0;
-        if (slot.count == .borrowed) {
+        if (slot.count == .borrowed or slot.count == .loaded) {
             try c.effects.append(c.arena, .{ .retain = v });
             slot.count = .own;
         }
         return v;
     }
 
-    /// The slot is gone.
-    fn drop(c: Counts, slot: Slot) LowerError!void {
-        if (slot.count == .own) try c.effects.append(c.arena, .{ .release = slot.v.? });
+    /// The next effect may free any object that nothing here counts.
+    fn settle(c: Counts) LowerError!void {
+        for (c.stack.items) |*slot| {
+            if (slot.count == .loaded) _ = try c.own(slot);
+        }
     }
 
-    /// Pushes what was read from an array or an object. Called before that may
-    /// be freed with what it holds.
+    /// The slot is gone.
+    fn drop(c: Counts, slot: Slot) LowerError!void {
+        if (slot.count != .own) return;
+        try c.settle();
+        try c.effects.append(c.arena, .{ .release = slot.v.? });
+    }
+
+    /// Pushes what was read from an array or an object. Called before that is
+    /// dropped.
     fn pushLoaded(c: Counts, elem: bytecode.Elem, v: Value) LowerError!void {
         if (elem != .ref) return pushPrim(c.stack, c.arena, elem.prim(), v);
-        try c.effects.append(c.arena, .{ .retain = v });
-        try c.stack.append(c.arena, .{ .v = v, .count = .own });
+        try c.stack.append(c.arena, .{ .v = v, .count = .loaded });
     }
 
     /// Pops what an array or an object will hold. It takes over the count.
@@ -1248,6 +1304,9 @@ const Counts = struct {
 
     /// The method returns.
     fn leave(c: Counts) LowerError!void {
+        for (c.stack.items) |*slot| {
+            if (slot.count == .loaded) slot.count = .none;
+        }
         for (c.locals) |*slot| {
             try c.drop(slot.*);
             slot.* = .{};
@@ -1523,12 +1582,13 @@ test "a loop that reads an array counts nothing" {
 
 test "each reference that stays gets a count" {
     const ints = [_]bytecode.Ty{.{ .object = "[I" }};
-    // aload_0 areturn: the result needs a count, the local gives its own away.
+    // aload_0 areturn: the result needs a count, the parameter has none.
     try expectCounts("([I)[I", &.{
         .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &ints, .stack = &.{}, .leader = true },
         .{ .at = 1, .op = .{ .ret_value = .ref }, .locals = &.{}, .stack = &.{}, .leader = false },
-    }, &.{ .retain, .release });
-    // aload_0 aconst_null astore_0 areturn: the store ends what the stack
+    }, &.{.retain});
+    // aload_0 aconst_null astore_0 areturn: a parameter that changes has a
+    // count from the entry on. The store ends what the stack
     // borrows from, so that gets its count first. Null has none.
     try expectCounts("([I)[I", &.{
         .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &ints, .stack = &.{}, .leader = true },
@@ -1548,15 +1608,15 @@ test "each reference that stays gets a count" {
 
 test "an array of arrays holds a count of each" {
     const rows = [_]bytecode.Ty{.{ .object = "[[I" }};
-    // aload_0 iconst_0 aaload areturn: only the element and the parameter.
+    // aload_0 iconst_0 aaload areturn: only the element.
     try expectCounts("([[I)[I", &.{
         .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &rows, .stack = &.{}, .leader = true },
         .{ .at = 1, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 2, .op = .{ .array_load = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 3, .op = .{ .ret_value = .ref }, .locals = &.{}, .stack = &.{}, .leader = false },
-    }, &.{ .retain, .release });
+    }, &.{.retain});
     // aload_0 iconst_0 aload_1 aastore return: one for the new element, one
-    // less for the old one, and the parameters.
+    // less for the old one.
     const both = [_]bytecode.Ty{ .{ .object = "[[I" }, .{ .object = "[I" } };
     try expectCounts("([[I[I)V", &.{
         .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &both, .stack = &.{}, .leader = true },
@@ -1564,17 +1624,45 @@ test "an array of arrays holds a count of each" {
         .{ .at = 2, .op = .{ .load = .{ .slot = 1, .ty = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 3, .op = .{ .array_store = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 4, .op = .ret, .locals = &.{}, .stack = &.{}, .leader = false },
-    }, &.{ .retain, .release, .release, .release });
+    }, &.{ .retain, .release });
+}
+
+test "what was read gets a count before something can free it" {
+    const rows = [_]bytecode.Ty{.{ .object = "[[I" }};
+    // aload_0 iconst_0 aaload arraylength ireturn: nothing can free the element.
+    try expectCounts("([[I)I", &.{
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &rows, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 2, .op = .{ .array_load = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 3, .op = .{ .array_length = .{ .elem = .int } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 4, .op = .{ .ret_value = .int }, .locals = &.{}, .stack = &.{}, .leader = false },
+    }, &.{});
+    // aload_0 iconst_0 aaload aload_0 iconst_0 aconst_null aastore
+    // arraylength ireturn: the store takes the count of the array from it.
+    try expectCounts("([[I)I", &.{
+        .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &rows, .stack = &.{}, .leader = true },
+        .{ .at = 1, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 2, .op = .{ .array_load = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 3, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 4, .op = .{ .iconst = 0 }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 5, .op = .null, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 6, .op = .{ .array_store = .{ .elem = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 7, .op = .{ .array_length = .{ .elem = .int } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 8, .op = .{ .ret_value = .int }, .locals = &.{}, .stack = &.{}, .leader = false },
+    }, &.{ .retain, .release, .release });
 }
 
 test "an edge to a frame without a reference releases it" {
-    // aload_0 ifnull 5; 4: return; 5: return. Only the frame of 5 has local 0.
+    // aload_0 ifnull 5; 4: return; 5: aconst_null astore_0 return. Only the
+    // frame of 5 has local 0.
     const ints = [_]bytecode.Ty{.{ .object = "[I" }};
     const insts = [_]bytecode.Inst{
         .{ .at = 0, .op = .{ .load = .{ .slot = 0, .ty = .ref } }, .locals = &ints, .stack = &.{}, .leader = true },
         .{ .at = 1, .op = .{ .branch = .{ .cond = .isnull, .target = 5 } }, .locals = &.{}, .stack = &.{}, .leader = false },
         .{ .at = 4, .op = .ret, .locals = &.{.top}, .stack = &.{}, .leader = true },
-        .{ .at = 5, .op = .ret, .locals = &ints, .stack = &.{}, .leader = true },
+        .{ .at = 5, .op = .null, .locals = &ints, .stack = &.{}, .leader = true },
+        .{ .at = 6, .op = .{ .store = .{ .slot = 0, .ty = .ref } }, .locals = &.{}, .stack = &.{}, .leader = false },
+        .{ .at = 7, .op = .ret, .locals = &.{}, .stack = &.{}, .leader = false },
     };
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -1639,14 +1727,14 @@ test "division never hands LLVM a zero divisor or MIN_VALUE / -1" {
             .trace = .{ .code = &code, .file = "T.java" },
         }, &out);
         const name = if (op == .div) "sdiv" else "srem";
-        const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v1, 0").?;
+        const zero = std.mem.indexOf(u8, text, "icmp eq i64 %v3, 0").?;
         const branch = std.mem.indexOf(u8, text, "br i1 %b0.c0, label %b0.f0, label %b0.k0\n").?;
-        const divisor = std.mem.indexOf(u8, text, "select i1 %v2.m1, i64 1, i64 %v1").?;
+        const divisor = std.mem.indexOf(u8, text, "select i1 %v4.m1, i64 1, i64 %v3").?;
         const instr = std.mem.indexOf(u8, text, name).?;
         try t.expect(zero < branch and branch < divisor and divisor < instr);
-        try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v0, %v2.d", .{name})) != null);
+        try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(arena.allocator(), "{s} i64 %v2, %v4.d", .{name})) != null);
         try t.expect(std.mem.indexOf(u8, text, "b0.f0:\n  %b0.x0 = call ptr @zjar_throw_div_by_zero() [ \"deopt\"(i32 0, i32 9) ]\n  br label %b65536\nb0.k0:\n") != null);
-        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v3 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v3) [ \"deopt\"(i32 0, i32 -1) ]\n  unreachable\n") != null);
+        try t.expect(std.mem.indexOf(u8, text, "b65536:\n  %v5 = phi ptr [ %b0.x0, %b0.f0 ]\n  call void @zjar_uncaught(ptr %v5) [ \"deopt\"(i32 0, i32 -1) ]\n  unreachable\n") != null);
         try t.expect(std.mem.indexOf(u8, text, "noreturn") != null);
     }
 }

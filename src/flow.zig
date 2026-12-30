@@ -379,8 +379,8 @@ const Following = struct {
         const m = &f.in.methods[callee];
         if (m.insts.len == 0) {
             if (m.native) |native| if (native.symbol) |symbol| {
-                // The copy of an array counts as the array itself.
-                for ([_][]const u8{ library.clone_symbol, library.range_symbol }) |copies| {
+                // The copy of an array or an object counts as that itself.
+                for ([_][]const u8{ library.clone_symbol, library.clone_object_symbol, library.range_symbol }) |copies| {
                     if (std.mem.eql(u8, symbol, copies)) return f.edge(args[0].?, to.?, null);
                 }
                 if (std.mem.eql(u8, symbol, library.copy_symbol)) {
@@ -1045,6 +1045,11 @@ test "objects get into arrays" {
         const clone: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = symbol } };
         try expect("array0.1 B0.6", &.{ .{ .ops = &.{ zero, array, T.call(.static, 1, clone.descriptor), T.set(0), T.load(0), zero, T.new("B"), T.into, .ret } }, clone });
     }
+    // The copy of an object holds what the object holds.
+    const twin: T.Code = .{ .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .native = .{ .symbol = library.clone_object_symbol } };
+    const held: FieldAt = .{ .class_index = 6, .field_index = 0 };
+    const store: bytecode.InstOp = .{ .put_field = .{ .class_name = "X", .name = "f", .descriptor = "LA;", .declared = held } };
+    try expect("X B0.4", &.{ .{ .ops = &.{ T.new("X"), T.call(.static, 1, twin.descriptor), T.cast("X"), T.set(0), T.new("B"), T.set(1), T.load(0), T.load(1), store, .ret } }, twin });
     // Only the arrays that the late instructions store in.
     try T.expectWith("array0.1 late B0.8, array0.4 B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 9 }});
     try T.expectWith("array0.1 B0.8, array0.4 late B0.8", &.{ .{ .ops = &copied }, copy }, 1 << 21, &.{.{ .method = 0, .inst = 15 }});

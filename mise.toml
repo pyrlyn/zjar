@@ -30,6 +30,11 @@ run = "zig build test --fuzz=15000"
 description = "All tests"
 depends = ["test:unit", "test:fixtures"]
 
+[tasks.bench]
+description = "Measure the programs in benchmarks/ with Java and as built by zjar"
+depends = ["build"]
+run = "scripts/bench.sh"
+
 [tasks."library:gen"]
 description = "Compile the Java sources in library/ to src/library.jar"
 run = "scripts/library.sh"

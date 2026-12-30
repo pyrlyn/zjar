@@ -30,10 +30,11 @@ static const struct type booleans = {"boolean[]", 1, NULL}, chars = {"char[]", 2
                          rows = {"short[][]", 8, &(const struct type){"short[]", 2, NULL}, .holds = any},
                          bytes = {"byte[][]", 8, &(const struct type){"byte[]", 1, NULL}, .holds = any};
 
-// A Sub has a reference of its own at offset 32, and one from Base at 16.
+// A Sub has a reference of its own at offset 32, and one from Base at 16. A type
+// lists those of the types above it too.
 static const struct type object = {"java/lang/Object", 16},
                          base = {"Base", 24, NULL, &object, 1, (const int32_t[]){16}},
-                         sub = {"Sub", 40, NULL, &base, 1, (const int32_t[]){32}};
+                         sub = {"Sub", 40, NULL, &base, 2, (const int32_t[]){32, 16}};
 
 static void *field, *table, *empty, *kept;
 void **const zjar_roots[] = {&field, &table, &empty, &kept};

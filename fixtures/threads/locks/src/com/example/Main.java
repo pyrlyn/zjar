@@ -146,6 +146,13 @@ public class Main {
         Condition c = l.newCondition();
         l.lock();
         System.out.println(c.await(5, TimeUnit.MILLISECONDS) + " " + (c.awaitNanos(1000) <= 0) + " " + l.getHoldCount());
+        long soon = System.currentTimeMillis() + 20;
+        System.out.println(c.awaitUntil(new Date(soon)) + " " + (System.currentTimeMillis() >= soon) + " " + c.awaitUntil(new Date(Long.MIN_VALUE)));
+        try {
+            c.awaitUntil(null);
+        } catch (NullPointerException e) {
+            System.out.println("no date");
+        }
         l.lock();
         Thread sig = new Thread(() -> {
             l.lock();

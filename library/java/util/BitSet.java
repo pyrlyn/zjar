@@ -14,6 +14,8 @@ public class BitSet implements Cloneable, Serializable {
     private long[] words;
     /** The words up to the last one that is not 0. */
     private transient int used;
+    /** Whether the program gave the size and it was enough so far. */
+    private transient boolean sized;
 
     public BitSet() {
         words = new long[1];
@@ -22,6 +24,7 @@ public class BitSet implements Cloneable, Serializable {
     public BitSet(int nbits) {
         if (nbits < 0) throw new NegativeArraySizeException("nbits < 0: " + nbits);
         words = new long[(nbits - 1 >> 6) + 1];
+        sized = true;
     }
 
     private BitSet(long[] words) {
@@ -79,7 +82,10 @@ public class BitSet implements Cloneable, Serializable {
 
     private void need(int count) {
         if (used >= count) return;
-        if (words.length < count) words = Arrays.copyOf(words, Math.max(2 * words.length, count));
+        if (words.length < count) {
+            words = Arrays.copyOf(words, Math.max(2 * words.length, count));
+            sized = false;
+        }
         used = count;
     }
 
@@ -343,6 +349,18 @@ public class BitSet implements Cloneable, Serializable {
 
         public Comparator<? super Integer> getComparator() {
             return null;
+        }
+    }
+
+    /** As in Java, this also gives up the words that the set does not need. */
+    public Object clone() {
+        if (!sized && used != words.length) words = Arrays.copyOf(words, used);
+        try {
+            BitSet copy = (BitSet) super.clone();
+            copy.words = words.clone();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
         }
     }
 }

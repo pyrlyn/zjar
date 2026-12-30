@@ -2,6 +2,7 @@ package java.util.concurrent.locks;
 
 import java.io.Serializable;
 import java.util.Collection;
+import java.util.Date;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -306,6 +307,11 @@ public abstract class AbstractQueuedSynchronizer extends AbstractOwnableSynchron
 
         public final boolean await(long time, TimeUnit unit) throws InterruptedException {
             return await(true, true, System.nanoTime() + Math.max(unit.toNanos(time), 0));
+        }
+
+        public final boolean awaitUntil(Date deadline) throws InterruptedException {
+            long left = Math.max(deadline.getTime(), 0) - System.currentTimeMillis();
+            return await(Math.max(left, 0), TimeUnit.MILLISECONDS);
         }
 
         protected final boolean hasWaiters() {

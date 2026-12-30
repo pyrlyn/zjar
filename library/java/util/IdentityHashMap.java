@@ -8,7 +8,7 @@ import java.util.function.BiFunction;
 public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Serializable, Cloneable {
     private static final long serialVersionUID = 1;
 
-    private final transient LinkedHashMap<Same<K>, V> map;
+    private transient LinkedHashMap<Same<K>, V> map;
 
     /** A key that equals only itself. */
     private static final class Same<K> {
@@ -296,6 +296,17 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
                 removed = true;
             }
             return removed;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            IdentityHashMap<K, V> copy = (IdentityHashMap<K, V>) super.clone();
+            copy.map = (LinkedHashMap<Same<K>, V>) map.clone();
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
         }
     }
 }

@@ -18,6 +18,7 @@ const lower = @import("lower.zig");
 const library = @import("library.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
+const formatter = @import("formatter.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
@@ -327,6 +328,8 @@ pub const Classes = struct {
     acyclic_arrays: std.ArrayList([]const u8) = .empty,
     /// The modules of the program, if it has some.
     graph: ?*const modules.Graph = null,
+    /// A text of the program can be a format with a date.
+    has_dates: bool = false,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -978,6 +981,11 @@ fn loadInner(
     try classes.appendSlice(arena, try libraryClasses(gpa));
     const loaded = classes.items;
     var world: Classes = .{ .arena = arena, .list = loaded, .graph = if (path.graph) |*g| g else null };
+    world.has_dates = for (loaded[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (constant == .utf8 and formatter.hasDate(constant.utf8)) break true;
+        } else false) break true;
+    } else false;
     for (loaded, 0..) |*c, i| {
         const name = c.cf.thisName();
         if (i >= in_path) {
@@ -1094,7 +1102,7 @@ fn loadInner(
             .insts = insts,
             .native = native,
             .constants = constants,
-            .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) else null,
+            .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) orelse native else null,
             // Java hides the classes that it makes itself. The lines of its
             // library are not those of library.zig.
             .trace = if (class.library or class.cf.host != null) null else .{
@@ -1802,7 +1810,7 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
         if (flags & (classfile.acc.private | classfile.acc.static) == 0) return null; // not accessible
         at = world.find(cf.superName() orelse break) orelse break;
     }
-    if (isObjectMethod(wanted.name, wanted.descriptor)) return null;
+    if (isFinalize(wanted.name, wanted.descriptor)) return null;
     return (try findInInterfaces(world, index, wanted.name, wanted.descriptor)).only;
 }
 
@@ -1813,7 +1821,9 @@ fn withCode(world: *const Classes, job: Job) ?Job {
 fn nativeOf(world: *const Classes, job: Job) ?library.Native {
     const class = &world.list[job.class_index];
     const method = &class.cf.methods[job.method_index];
-    return if (class.library) library.native(class.cf.thisName(), method.name, method.descriptor) else null;
+    if (!class.library) return null;
+    if (!world.has_dates) if (formatter.withoutDates(class.cf.thisName(), method.name)) |it| return it;
+    return library.native(class.cf.thisName(), method.name, method.descriptor);
 }
 
 /// The same for a method of a class.
@@ -1857,24 +1867,14 @@ fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call
         if (cf.methods[found.method_index].access_flags & classfile.acc.static == 0) return found;
         at = world.find(cf.superName() orelse break) orelse break;
     }
-    if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+    if (isFinalize(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
     return (try findInInterfaces(world, start, call.method_name, call.descriptor)).only orelse error.MissingCode;
 }
 
-/// The instance methods of `java.lang.Object` that library.zig does not have.
-/// They come before those of the interfaces.
-fn isObjectMethod(name: []const u8, descriptor: []const u8) bool {
-    const methods = [_]struct { []const u8, []const u8 }{
-        .{ "clone", "()Ljava/lang/Object;" },
-        .{ "finalize", "()V" },
-        .{ "notify", "()V" },
-        .{ "notifyAll", "()V" },
-        .{ "wait", "()V" },
-        .{ "wait", "(J)V" },
-        .{ "wait", "(JI)V" },
-    };
-    for (methods) |method| if (std.mem.eql(u8, name, method[0]) and std.mem.eql(u8, descriptor, method[1])) return true;
-    return false;
+/// The instance method of `java.lang.Object` that library.zig does not have. It
+/// comes before those of the interfaces.
+fn isFinalize(name: []const u8, descriptor: []const u8) bool {
+    return std.mem.eql(u8, name, "finalize") and std.mem.eql(u8, descriptor, "()V");
 }
 
 /// The maximally-specific methods in the interfaces of a class (JVMS
@@ -1940,7 +1940,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
         // interface inherits.
         const misses = missesMethods(world, class_index, call.how == .constructor);
         if (call.how == .constructor) return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
-        if (isObjectMethod(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
+        if (isFinalize(call.method_name, call.descriptor)) return error.UnsupportedInvoke;
         const above = try findInInterfaces(world, class_index, call.method_name, call.descriptor);
         const inherited = above.only orelse above.any orelse return if (misses) error.UnsupportedInvoke else error.UnresolvedMethod;
         // A test in library.zig says which classes do not have their own one.

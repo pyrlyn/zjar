@@ -38,10 +38,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        if (args.length != 0) {
-            System.out.printf("%s %tY%n", args[0], 0L);
-            return;
-        }
         all(new Object[] {0, 7, -1234567, Integer.MIN_VALUE, (byte) -1, (short) -2, -3L, Long.MIN_VALUE, Long.MAX_VALUE, 999, 1000}, WHOLE);
         all(new Object[] {
             0.0, -0.0, 0.1, 0.1f, 1e23, 2e-3, 0.125, 1.005, 2.5, 0.5, 9.995, 99.95, 1e16, 1.2345678901234567e20, 1e300, 5e-324, 4.9e-5, 1e-4, 0.00009999995, 123456.5, 999999.5, -12345.678, 9999995.0, 1e10,

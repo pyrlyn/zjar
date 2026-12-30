@@ -3,6 +3,7 @@ package java.util.random;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 /** Without the ways to find other generators, and without `nextGaussian` and `nextExponential`. */
 public interface RandomGenerator {
@@ -172,5 +173,42 @@ public interface RandomGenerator {
     private static double between(RandomGenerator from, double origin, double bound) {
         double number = from.nextDouble() * (bound - origin) + origin;
         return number >= bound ? Math.nextAfter(bound, origin) : number;
+    }
+
+    default boolean isDeprecated() {
+        return false;
+    }
+
+    interface StreamableGenerator extends RandomGenerator {
+        Stream<RandomGenerator> rngs();
+
+        default Stream<RandomGenerator> rngs(long streamSize) {
+            checkSize(streamSize);
+            return rngs().limit(streamSize);
+        }
+    }
+
+    interface SplittableGenerator extends StreamableGenerator {
+        SplittableGenerator split();
+
+        SplittableGenerator split(SplittableGenerator source);
+
+        default Stream<SplittableGenerator> splits() {
+            return splits(this);
+        }
+
+        Stream<SplittableGenerator> splits(long streamSize);
+
+        Stream<SplittableGenerator> splits(SplittableGenerator source);
+
+        Stream<SplittableGenerator> splits(long streamSize, SplittableGenerator source);
+
+        default Stream<RandomGenerator> rngs() {
+            return splits().map(made -> made);
+        }
+
+        default Stream<RandomGenerator> rngs(long streamSize) {
+            return splits(streamSize).map(made -> made);
+        }
     }
 }

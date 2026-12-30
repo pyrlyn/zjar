@@ -99,4 +99,13 @@ public abstract class EnumSet<E extends Enum<E>> extends AbstractSet<E> implemen
     abstract void fill(int from, int to);
 
     abstract void complement();
+
+    @SuppressWarnings("unchecked")
+    public EnumSet<E> clone() {
+        try {
+            return (EnumSet<E>) super.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

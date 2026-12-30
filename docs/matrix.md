@@ -118,8 +118,13 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Math`, `StrictMath`, `Objects` | tested | [[support#Math and Objects]] lists their methods. `Math.sin` and `Math.cos` can differ from a JVM in the last digit |
 | `BigInteger`, `BigDecimal`, `MathContext`, `RoundingMode` | tested | [[support#Big numbers]]. Random primes are other ones than in Java |
 | `java.time` with `chrono`, `format`, `temporal` and `zone` | tested | [[support#Dates and times]]. Only the ISO calendar, and texts in English |
-| `java/util/Date`, `Calendar`, `TimeZone`, `java.text` | unsupported | plan.md section 3.5 |
-| `Random`, `RandomGenerator` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `java/util/Date`, `Calendar`, `GregorianCalendar`, `TimeZone`, `SimpleTimeZone` | tested | [[support#Date and Calendar]]. Only the Gregorian calendar |
+| `java.text`: numbers, dates, messages, attributed texts; `java/util/Currency` | tested | [[support#Formats of java.text]]. Texts in English |
+| `java.text`: `CompactNumberFormat`, `Collator`, `BreakIterator`, `Normalizer`, `Bidi` | unsupported | plan.md section 3.5 |
+| `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
+| `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
+| `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
+| `java.util.jar`, `ResourceBundle`, `ServiceLoader`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
@@ -129,7 +134,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
-| `clone` of other objects, `finalize` | unsupported | plan.md sections 3.3 and 3.6 |
+| `clone` of other objects | tested | [[support#Objects]] |
+| `finalize` | unsupported | plan.md section 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |

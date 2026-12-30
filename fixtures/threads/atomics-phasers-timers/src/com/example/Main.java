@@ -163,6 +163,26 @@ public class Main {
         say("t1", () -> { tm.schedule(c, 1); return 0; });
         say("t2", () -> { tm.schedule(t("", b), -1); return 0; });
         say("t3", () -> { tm.schedule(t("", b), 1, 0); return 0; });
+        CountDownLatch dated = new CountDownLatch(5);
+        long then = System.currentTimeMillis() + 20;
+        TimerTask once = new TimerTask() {
+            public void run() { if (System.currentTimeMillis() >= then && scheduledExecutionTime() == then) dated.countDown(); }
+        };
+        TimerTask often = new TimerTask() {
+            public void run() { dated.countDown(); if (dated.getCount() < 3) cancel(); }
+        };
+        TimerTask fixed = new TimerTask() {
+            int left = 2;
+            public void run() { dated.countDown(); if (--left == 0) cancel(); }
+        };
+        tm.schedule(once, new Date(then));
+        tm.schedule(often, new Date(0), 2);
+        tm.scheduleAtFixedRate(fixed, new Date(then), 2);
+        dated.await();
+        say("d1", () -> { tm.schedule(once, new Date(then)); return 0; });
+        say("d2", () -> { tm.schedule(t("", b), new Date(-1)); return 0; });
+        say("d3", () -> { tm.schedule(t("", b), (Date) null, 0); return 0; });
+        say("d4", () -> { tm.scheduleAtFixedRate(t("", b), new Date(), -1); return 0; });
         tm.cancel();
         say("t4", () -> { tm.schedule(t("", b), 1); return 0; });
         say("t5", () -> { tm.schedule(null, 1); return 0; });

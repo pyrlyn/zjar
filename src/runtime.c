@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -370,8 +371,8 @@ struct type {
     const struct type *component;
     // Of the superclass. Null for an array and for java.lang.Object.
     const struct type *super;
-    // Where the fields that the class declares hold references, in bytes from
-    // the start of the object.
+    // Where the fields of the class and of those above it hold references, in
+    // bytes from the start of the object.
     int64_t reference_count;
     const int32_t *references;
     // For casts, among those of all types. The compiled code reads it, and
@@ -380,7 +381,7 @@ struct type {
     // Of an array with references: a bit for each type, by number, whose
     // objects it can hold.
     const uint8_t *holds;
-    // The weak fields that the class declares follow in `references`.
+    // Their weak fields follow in `references`.
     int64_t weak_count;
     // The object of java.lang.Class, if the program can get it.
     struct object *class;
@@ -420,10 +421,9 @@ static void each_reference(struct object *object, void (*with)(struct object *))
         struct array *array = (struct array *)object;
         for (int32_t i = 0; i < array->length; i++) with(((struct object **)array->elements)[i]);
     }
-    for (const struct type *type = object->type; type != NULL; type = type->super) {
-        for (int64_t i = 0; i < type->reference_count; i++) {
-            with(*(struct object **)((char *)object + type->references[i]));
-        }
+    const struct type *type = object->type;
+    for (int64_t i = 0; i < type->reference_count; i++) {
+        with(*(struct object **)((char *)object + type->references[i]));
     }
 }
 
@@ -455,7 +455,62 @@ static void leave_ring(struct front *at) {
 }
 #endif
 
+#if !defined(ZJAR_REPORT_LEAKS) && !defined(ZJAR_WEAK_FIELDS)
+#define ZJAR_POOL
+// Small objects come from here, which takes a third of the time of `calloc`
+// and `free`. The space is cut into blocks, and each has objects of one size.
+// It is only an address range: the system gives memory for what is used. What
+// is freed is kept for others of its size. One thread at a time runs code that
+// makes or frees an object (docs/support.md, Threads).
+enum { grain = 16, largest = 256, block_size = 1 << 16, block_count = 1 << 20 };
+struct hole {
+    struct hole *next;
+};
+static char *pool_space;
+static uint8_t grains_of[block_count];
+static size_t blocks;
+// For each size in grains: those that were freed, and the rest of a block.
+static struct hole *holes[largest / grain + 1];
+static struct { char *at, *end; } rest_of[largest / grain + 1];
+
+// Null when there is no space left.
+static __attribute__((noinline)) void *allocate_in_new_block(size_t grains) {
+    if (pool_space == NULL) {
+        void *mapped = mmap(NULL, (size_t)block_size * block_count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (mapped == MAP_FAILED) blocks = block_count;
+        else pool_space = mapped;
+    }
+    if (blocks == block_count) return NULL;
+    char *block = pool_space + blocks * block_size;
+    grains_of[blocks++] = (uint8_t)grains;
+    size_t size = grains * grain;
+    rest_of[grains].at = block + size;
+    rest_of[grains].end = block + block_size / size * size;
+    return block;
+}
+
+static void *allocate_small(size_t grains) {
+    struct hole *hole = holes[grains];
+    if (hole != NULL) {
+        holes[grains] = hole->next;
+        uint64_t *words = (uint64_t *)hole;
+        for (size_t i = 0; i < grains; i++) words[2 * i] = words[2 * i + 1] = 0;
+        return hole;
+    }
+    char *at = rest_of[grains].at;
+    if (at == rest_of[grains].end) return allocate_in_new_block(grains);
+    rest_of[grains].at = at + grains * grain;
+    return at;
+}
+#endif
+
 static void *allocate(size_t size) {
+#ifdef ZJAR_POOL
+    if (size <= largest) {
+        void *made = allocate_small((size + grain - 1) / grain);
+        if (made != NULL) return made;
+    }
+#endif
 #if defined(ZJAR_REPORT_LEAKS) || defined(ZJAR_WEAK_FIELDS)
     struct front *made = calloc(1, sizeof *made + size);
     if (made == NULL) return NULL;
@@ -481,7 +536,11 @@ static void deallocate(struct object *object) {
 #if defined(ZJAR_REPORT_LEAKS) || defined(ZJAR_WEAK_FIELDS)
     free(front(object));
 #else
-    free(object);
+    size_t block = ((size_t)object - (size_t)pool_space) / block_size;
+    if (pool_space == NULL || block >= block_count) return free(object);
+    struct hole *hole = (struct hole *)object;
+    hole->next = holes[grains_of[block]];
+    holes[grains_of[block]] = hole;
 #endif
 }
 
@@ -568,10 +627,9 @@ struct object *zjar_load_weak(struct object *const *field, const char *name) {
 }
 
 static void each_weak(struct object *object, void (*with)(struct object *)) {
-    for (const struct type *type = object->type; type != NULL; type = type->super) {
-        for (int64_t i = 0; i < type->weak_count; i++) {
-            with(*(struct object **)((char *)object + type->references[type->reference_count + i]));
-        }
+    const struct type *type = object->type;
+    for (int64_t i = 0; i < type->weak_count; i++) {
+        with(*(struct object **)((char *)object + type->references[type->reference_count + i]));
     }
 }
 #endif
@@ -781,6 +839,24 @@ struct object *zjar_new_object(const struct type *type) {
     object->type = type;
     object->count = 1;
     return object;
+}
+
+// Both have the same fields then.
+struct object *zjar_clone_object(const struct object *object) {
+    struct object *copy = zjar_new_object(object->type);
+    memcpy(copy + 1, object + 1, object->type->size - sizeof(struct object));
+    const struct type *type = object->type;
+    for (int64_t i = 0; i < type->reference_count; i++) {
+        struct object *held = *(struct object **)((char *)copy + type->references[i]);
+        if (held != NULL) held->count++;
+    }
+#ifdef ZJAR_WEAK_FIELDS
+    for (int64_t i = 0; i < type->weak_count; i++) {
+        struct object *held = *(struct object **)((char *)copy + type->references[type->reference_count + i]);
+        if (held != NULL && !is_constant(held)) front(held)->weak++;
+    }
+#endif
+    return copy;
 }
 
 struct array *zjar_new_array(const struct type *type, int32_t length) {
@@ -1471,7 +1547,14 @@ int32_t zjar_string_hash(const struct array *string) {
 }
 
 static int32_t compared(const uint16_t *a, int32_t a_length, const uint16_t *b, int32_t b_length) {
-    for (int32_t i = 0; i < a_length && i < b_length; i++) {
+    int32_t i = 0, both = a_length < b_length ? a_length : b_length;
+    // Four at a time as long as they are the same.
+    for (uint64_t in_a, in_b; i + 4 <= both; i += 4) {
+        memcpy(&in_a, a + i, sizeof in_a);
+        memcpy(&in_b, b + i, sizeof in_b);
+        if (in_a != in_b) break;
+    }
+    for (; i < both; i++) {
         if (a[i] != b[i]) return a[i] - b[i];
     }
     return a_length - b_length;
@@ -3302,7 +3385,15 @@ int64_t zjar_system_number(int32_t which) {
     if (which == 1) return (int64_t)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE);
     malloc_statistics_t all;
     malloc_zone_statistics(NULL, &all);
-    return (int64_t)(which == 2 ? all.size_allocated : all.size_in_use);
+    size_t size = which == 2 ? all.size_allocated : all.size_in_use;
+#ifdef ZJAR_POOL
+    size += blocks * block_size;
+    if (which != 2) for (size_t grains = 1; grains <= largest / grain; grains++) {
+        size -= (size_t)(rest_of[grains].end - rest_of[grains].at);
+        for (const struct hole *hole = holes[grains]; hole != NULL; hole = hole->next) size -= grains * grain;
+    }
+#endif
+    return (int64_t)size;
 }
 
 // The files of FileCalls.java. An error is its number with a minus.
@@ -3393,6 +3484,10 @@ int32_t zjar_file_sync(int32_t file) {
     int failed = fsync(file);
     enter_turn(self);
     return failed == 0 ? 0 : -errno;
+}
+
+void zjar_fill_random(struct array *bytes) {
+    arc4random_buf(bytes->elements, (size_t)bytes->length);
 }
 
 int32_t zjar_file_read(int32_t file, struct array *bytes, int32_t offset, int32_t count) {
@@ -4134,14 +4229,7 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     const int32_t *part = (const int32_t *)parts->elements + at;
     int32_t c = part[conversion];
     char kind = boxed(object);
-    if ((part[part_flags] & date) != 0) {
-        if (kind == 'L') {
-            fflush(stdout);
-            fprintf(stderr, "zjar: `format` with %%t%c is not supported\n", (char)c);
-            exit(70);
-        }
-        return wrong(like, illegal_conversion, c, part, 0);
-    }
+    if ((part[part_flags] & date) != 0) return wrong(like, illegal_conversion, c, part, 0);
     if (big_kind(object) != 0 && strchr(big_kind(object) == 'I' ? "dox" : "efg", c) != NULL) return NULL;
     const char *fits = c == 'c' ? "CBSI" : strchr("dox", c) != NULL ? "BSIL" : "FD";
     if (kind == 0 || strchr(fits, kind) == NULL) return wrong(like, illegal_conversion, c, part, 0);
@@ -4151,6 +4239,14 @@ struct array *zjar_check_argument(const struct array *parts, int32_t at, const s
     }
     int32_t flag = c == 'o' || c == 'x' ? first_flag(part, "( +") : 0;
     return flag != 0 ? wrong(like, mismatch, c, part, flag) : NULL;
+}
+
+// In place of the text of a date, if no text of the program is a format for one.
+struct array *zjar_no_date(int32_t conversion, const struct object *time, const struct object *locale) {
+    (void)time, (void)locale;
+    fflush(stdout);
+    fprintf(stderr, "zjar: a format has %%t%c, but no text in the classes of the program has `%%t`\n", (char)conversion);
+    exit(70);
 }
 
 static void put_many(struct text *text, char character, int64_t count) {

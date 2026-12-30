@@ -346,7 +346,7 @@ int64_t zjar_thread_adopt(struct object *object, struct array *name) {
     return (int64_t)current;
 }
 
-// llvm_emit.zig makes it from `Thread.enter`, which takes over the count.
+// llvm_emit.zig makes it from `Thread.enter`.
 struct throwable *zjar_thread_enter(struct object *object);
 
 static void *run_thread(void *made) {
@@ -354,7 +354,6 @@ static void *run_thread(void *made) {
     pthread_mutex_lock(&gate);
     await_turn(self, 0);
     pthread_mutex_unlock(&gate);
-    retain(self->object);
     drop((struct object *)zjar_thread_enter(self->object));
     drop(self->object);
     drop(&self->name->object);

@@ -1,7 +1,10 @@
 package java.time.format;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 public final class DecimalStyle {
     public static final DecimalStyle STANDARD = new DecimalStyle('0', '+', '-', '.');
@@ -16,6 +19,10 @@ public final class DecimalStyle {
         positiveSign = positiveSignChar;
         negativeSign = negativeSignChar;
         decimalSeparator = decimalPointChar;
+    }
+
+    public static Set<Locale> getAvailableLocales() {
+        return new HashSet<>(Arrays.asList(Locale.ROOT, Locale.ENGLISH, Locale.UK, Locale.US));
     }
 
     public static DecimalStyle ofDefaultLocale() {

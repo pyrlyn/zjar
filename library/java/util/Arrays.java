@@ -15,12 +15,21 @@ import java.util.stream.Stream;
 public class Arrays {
     public static native int[] copyOfRange(int[] original, int from, int to);
 
+    public static native byte[] copyOfRange(byte[] original, int from, int to);
+
     public static native boolean equals(int[] a, int[] a2);
+
     public static native boolean equals(byte[] a, byte[] a2);
 
     public static native boolean equals(long[] a, long[] a2);
 
+    public static native boolean equals(double[] a, double[] a2);
+
     public static native boolean equals(Object[] a, Object[] a2);
+
+    public static native boolean deepEquals(Object[] a1, Object[] a2);
+
+    public static native int deepHashCode(Object[] a);
 
     public static native int binarySearch(long[] a, long key);
 
@@ -62,6 +71,8 @@ public class Arrays {
     public static native void fill(int[] a, int val);
 
     public static native void fill(byte[] a, byte val);
+
+    public static native void fill(byte[] a, int fromIndex, int toIndex, byte val);
 
     public static native void fill(boolean[] a, boolean val);
 

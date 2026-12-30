@@ -15,7 +15,7 @@ public class Properties extends Hashtable<Object, Object> {
     private static final long serialVersionUID = 1;
 
     protected volatile Properties defaults;
-    private final transient ConcurrentHashMap<Object, Object> map;
+    private transient ConcurrentHashMap<Object, Object> map;
 
     public Properties() {
         this(null, 8);
@@ -404,4 +404,10 @@ public class Properties extends Hashtable<Object, Object> {
     }
 
     protected void rehash() {}
+
+    public synchronized Object clone() {
+        Properties copy = (Properties) copy();
+        copy.map = new ConcurrentHashMap<>(map);
+        return copy;
+    }
 }

@@ -271,8 +271,23 @@ static bool stays(const struct array *string, bool upper) {
     return true;
 }
 
+// Of a string of ASCII characters. Null for others.
+static struct array *ascii_with_case(const struct array *string, bool upper) {
+    const uint16_t *units = units_of(string);
+    uint16_t all = 0;
+    for (int32_t i = 0; i < string->length; i++) all |= units[i];
+    if (all >= 0x80) return NULL;
+    struct array *made = new_string((size_t)string->length);
+    uint16_t *to = (uint16_t *)made->elements;
+    uint16_t first = upper ? 'a' : 'A';
+    for (int32_t i = 0; i < string->length; i++) to[i] = units[i] ^ ((uint16_t)(units[i] - first) < 26 ? 0x20 : 0);
+    return made;
+}
+
 struct array *zjar_character_upper_string(struct array *string) {
     if (stays(string, true)) return kept(string);
+    struct array *ascii = ascii_with_case(string, true);
+    if (ascii != NULL) return ascii;
     const uint16_t *units = units_of(string);
     struct text text = {0};
     for (int32_t i = 0; i < string->length;) {
@@ -290,6 +305,8 @@ struct array *zjar_character_upper_string(struct array *string) {
 
 struct array *zjar_character_lower_string(struct array *string) {
     if (stays(string, false)) return kept(string);
+    struct array *ascii = ascii_with_case(string, false);
+    if (ascii != NULL) return ascii;
     const uint16_t *units = units_of(string);
     struct text text = {0};
     for (int32_t i = 0; i < string->length;) {

@@ -272,7 +272,7 @@ check_fixture() {
     fi
 
     status=0
-    bounded env LC_ALL=en_US.UTF-8 java -Xint -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
+    bounded env LC_ALL=en_US.UTF-8 java -Xint -Duser.language=en -Duser.country=US -jar "$work/$name.jar" <"$input" >"$work/oracle.stdout" 2>"$work/oracle.stderr" || status=$?
     echo "$status" >"$work/oracle.status"
     [ "$status" != 142 ] || fail "$suite/$name: Java reached the limit of $timeout_s seconds"
     for stream in stdout stderr; do
@@ -469,17 +469,20 @@ for opt in none speed; do
 done
 echo "fixtures: ok: main gets the arguments of the command line"
 
-# A date in a format, which Java has. All that is before it is written.
-work="$out/library/format"
+# A date in a format that the compiler does not see. All that is before it is
+# written.
+work="$out/library/format-argument"
 for opt in none speed; do
     code=0
-    sandboxed "$work/native-$opt" before >"$work/date.stdout" 2>"$work/date.stderr" || code=$?
-    [ "$code" = 70 ] || fail "library/format: exit $code instead of 70 for a date"
-    printf 'before ' | cmp - "$work/date.stdout" || fail "library/format: wrong stdout before a date"
+    sandboxed "$work/native-$opt" 'before %d ' >"$work/date.stdout" || fail "library/format-argument: exit $? without a date"
+    printf 'before 0 ' | cmp - "$work/date.stdout" || fail "library/format-argument: wrong stdout without a date"
+    sandboxed "$work/native-$opt" 'before %tY' >"$work/date.stdout" 2>"$work/date.stderr" || code=$?
+    [ "$code" = 70 ] || fail "library/format-argument: exit $code instead of 70 for a date"
+    printf 'before ' | cmp - "$work/date.stdout" || fail "library/format-argument: wrong stdout before a date"
     # shellcheck disable=SC2016
-    printf 'zjar: `format` with %%tY is not supported\n' | cmp - "$work/date.stderr" || fail "library/format: stopped with $(cat "$work/date.stderr")"
+    printf 'zjar: a format has %%tY, but no text in the classes of the program has `%%t`\n' | cmp - "$work/date.stderr" || fail "library/format-argument: stopped with $(cat "$work/date.stderr")"
 done
-echo "fixtures: ok: a date in a format stops the program"
+echo "fixtures: ok: a date in an unknown format stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"

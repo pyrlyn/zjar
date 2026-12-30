@@ -3,7 +3,7 @@ package java.util;
 /** The one kind of {@code EnumSet}. Java has another one for more than 64 constants. */
 final class RegularEnumSet<E extends Enum<E>> extends EnumSet<E> {
     private static final long serialVersionUID = 1;
-    private final long[] elements;
+    private long[] elements;
 
     RegularEnumSet(Class<E> elementType, Enum<?>[] universe) {
         super(elementType, universe);
@@ -126,5 +126,11 @@ final class RegularEnumSet<E extends Enum<E>> extends EnumSet<E> {
             set.elements[last / 64] &= ~(1L << last);
             last = -1;
         }
+    }
+
+    public EnumSet<E> clone() {
+        RegularEnumSet<E> copy = (RegularEnumSet<E>) super.clone();
+        copy.elements = elements.clone();
+        return copy;
     }
 }

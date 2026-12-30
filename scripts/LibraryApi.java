@@ -23,7 +23,7 @@ public final class LibraryApi {
     private static final int SEEN = Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED;
     private static final int COMPARED = SEEN | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE | Opcodes.ACC_VOLATILE | Opcodes.ACC_TRANSIENT;
     /** What src/library.zig has of java.lang.Object, without the final methods. */
-    private static final List<String> OF_OBJECT = List.of("equals(Ljava/lang/Object;)Z", "hashCode()I", "toString()Ljava/lang/String;");
+    private static final List<String> OF_OBJECT = List.of("clone()Ljava/lang/Object;", "equals(Ljava/lang/Object;)Z", "hashCode()I", "toString()Ljava/lang/String;");
 
     /** A class and what it declares, each with its modifiers. */
     private static final class Shape extends ClassVisitor {

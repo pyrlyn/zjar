@@ -3,47 +3,48 @@ package java.util;
 import java.util.function.DoubleConsumer;
 import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
+import java.util.random.RandomGenerator;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.StreamSupport;
 
-/** The numbers of a `Random` that are left for a stream or a part of it. Each is made when it is wanted. */
+/** The numbers of a generator that are left for a stream or a part of it. Each is made when it is wanted. */
 abstract class RandomNumbers {
-    final Random from;
+    final RandomGenerator from;
     long left;
 
-    RandomNumbers(Random from, long left) {
+    RandomNumbers(RandomGenerator from, long left) {
         if (left < 0) throw new IllegalArgumentException("size must be non-negative");
         this.from = from;
         this.left = left;
     }
 
-    static IntStream ints(Random from, long size) {
+    static IntStream ints(RandomGenerator from, long size) {
         return StreamSupport.intStream(new Ints(from, size, 0, 0), false);
     }
 
-    static IntStream ints(Random from, long size, int origin, int bound) {
+    static IntStream ints(RandomGenerator from, long size, int origin, int bound) {
         Ints numbers = new Ints(from, size, origin, bound);
         check(origin < bound);
         return StreamSupport.intStream(numbers, false);
     }
 
-    static LongStream longs(Random from, long size) {
+    static LongStream longs(RandomGenerator from, long size) {
         return StreamSupport.longStream(new Longs(from, size, 0, 0), false);
     }
 
-    static LongStream longs(Random from, long size, long origin, long bound) {
+    static LongStream longs(RandomGenerator from, long size, long origin, long bound) {
         Longs numbers = new Longs(from, size, origin, bound);
         check(origin < bound);
         return StreamSupport.longStream(numbers, false);
     }
 
-    static DoubleStream doubles(Random from, long size) {
+    static DoubleStream doubles(RandomGenerator from, long size) {
         return StreamSupport.doubleStream(new Doubles(from, size, 0, 0), false);
     }
 
-    static DoubleStream doubles(Random from, long size, double origin, double bound) {
+    static DoubleStream doubles(RandomGenerator from, long size, double origin, double bound) {
         Doubles numbers = new Doubles(from, size, origin, bound);
         check(origin < bound && bound - origin < Double.POSITIVE_INFINITY);
         return StreamSupport.doubleStream(numbers, false);
@@ -89,7 +90,7 @@ abstract class RandomNumbers {
         private final int origin;
         private final int bound;
 
-        Ints(Random from, long left, int origin, int bound) {
+        Ints(RandomGenerator from, long left, int origin, int bound) {
             super(from, left);
             this.origin = origin;
             this.bound = bound;
@@ -101,7 +102,8 @@ abstract class RandomNumbers {
         }
 
         private int next() {
-            return origin < bound ? from.between(origin, bound) : from.nextInt();
+            if (origin >= bound) return from.nextInt();
+            return from instanceof Random ? ((Random) from).between(origin, bound) : from.nextInt(origin, bound);
         }
 
         public boolean tryAdvance(IntConsumer action) {
@@ -119,7 +121,7 @@ abstract class RandomNumbers {
         private final long origin;
         private final long bound;
 
-        Longs(Random from, long left, long origin, long bound) {
+        Longs(RandomGenerator from, long left, long origin, long bound) {
             super(from, left);
             this.origin = origin;
             this.bound = bound;
@@ -131,7 +133,8 @@ abstract class RandomNumbers {
         }
 
         private long next() {
-            return origin < bound ? from.between(origin, bound) : from.nextLong();
+            if (origin >= bound) return from.nextLong();
+            return from instanceof Random ? ((Random) from).between(origin, bound) : from.nextLong(origin, bound);
         }
 
         public boolean tryAdvance(LongConsumer action) {
@@ -149,7 +152,7 @@ abstract class RandomNumbers {
         private final double origin;
         private final double bound;
 
-        Doubles(Random from, long left, double origin, double bound) {
+        Doubles(RandomGenerator from, long left, double origin, double bound) {
             super(from, left);
             this.origin = origin;
             this.bound = bound;
@@ -161,7 +164,8 @@ abstract class RandomNumbers {
         }
 
         private double next() {
-            return origin < bound ? from.between(origin, bound) : from.nextDouble();
+            if (origin >= bound) return from.nextDouble();
+            return from instanceof Random ? ((Random) from).between(origin, bound) : from.nextDouble(origin, bound);
         }
 
         public boolean tryAdvance(DoubleConsumer action) {

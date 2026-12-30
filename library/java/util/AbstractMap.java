@@ -280,4 +280,8 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
             return key + "=" + value;
         }
     }
+
+    protected Object clone() throws CloneNotSupportedException {
+        return super.clone();
+    }
 }

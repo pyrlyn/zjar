@@ -498,4 +498,16 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
             return new Each();
         }
     }
+
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        try {
+            ArrayList<E> copy = (ArrayList<E>) super.clone();
+            copy.elements = Arrays.copyOf(elements, size);
+            copy.modCount = 0;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new Error(e);
+        }
+    }
 }

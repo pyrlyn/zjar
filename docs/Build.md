@@ -72,6 +72,7 @@ OpenJDK ([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)).
 | `mise run test` | both tasks above | All tests |
 | `mise run test:integers` | `scripts/fixtures.sh --integers` | Extended `int` and `long` differential run, with an optional seed |
 | `mise run test:fuzz` | `zig build test --fuzz=15000` | Bounded fuzz smoke run |
+| `mise run bench` | `scripts/bench.sh` | [[Benchmarks]] against the reference JVM. Not in CI, whose computers are shared |
 
 `scripts/fixtures.sh` uses the executable at `zig-out/bin/zjar`. It compiles each fixture with
 `javac --release 17`, packs a repeatable JAR and records the stdout, stderr and exit status of
