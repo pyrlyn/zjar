@@ -869,9 +869,13 @@ perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/Answer.class" >"$p
 library_jar old.jar "$paths/old"
 library_jar sealed-own.jar "$paths/own" 'Sealed: true'
 library_jar sealed-app.jar "$paths/app" 'Main-Class: com.example.Main' 'Sealed: true'
-cp -R "$paths/first" "$paths/old-named"
-perl -0777 -pe 'substr($_, 7, 1) = "\x32"' "$paths/java-8/lib/OnlyMethod.class" >"$paths/old-named/lib/OnlyMethod.class"
-library_jar old-named.jar "$paths/old-named"
+# And two that are too new.
+cp -R "$paths/first" "$paths/new"
+perl -0777 -pe 'substr($_, 7, 1) = "\x3e"' "$paths/first/lib/Answer.class" >"$paths/new/lib/Answer.class"
+library_jar new.jar "$paths/new"
+cp -R "$paths/first" "$paths/new-named"
+perl -0777 -pe 'substr($_, 7, 1) = "\x3e"' "$paths/first/lib/OnlyMethod.class" >"$paths/new-named/lib/OnlyMethod.class"
+library_jar new-named.jar "$paths/new-named"
 cp -R "$paths/first" "$paths/wrong/lib"
 cp "$paths/first/lib/More.class" "$paths/wrong/lib/Answer.class"
 library_jar wrong-name.jar "$paths/wrong"
@@ -963,7 +967,7 @@ grep -qx 'for other versions of Java: 12 class(es)' "$paths/case-multi-app/inspe
 refuse_build 2 single "$jars/single.jar" 'META-INF/versions/' --main-class lib.Holder
 refuse_build 3 sealed-app "$jars/sealed-app.jar" 'unsupported input: SealedPackage' --class-path "$jars/first.jar"
 # The program's own JAR may not have one, even if no code uses it.
-refuse_build 3 old-own "$jars/old-named.jar" 'lib/OnlyMethod.class: lib/OnlyMethod: class-file offset 6: incompatible class-file version' \
+refuse_build 3 new-own "$jars/new-named.jar" 'lib/OnlyMethod.class: lib/OnlyMethod: class-file offset 6: incompatible class-file version' \
     --main-class lib.Holder
 echo "fixtures: ok: $count class paths"
 
