@@ -77,6 +77,8 @@ pub const Op = union(enum) {
     local: struct { opcode: u8, slot: u8 },
     /// `ldc_w` of a string.
     string: []const u8,
+    /// `ldc_w` or `ldc2_w` of a number.
+    number: classfile.Constant,
     /// Of the class with this name, or of this one.
     field: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     class: struct { opcode: u8, name: []const u8 },
@@ -86,8 +88,9 @@ pub const Op = union(enum) {
     /// Of branches. No instruction.
     target: u8,
     /// A target where an exception of the class goes that is thrown between
-    /// the two others. It is on the stack there.
-    handler: struct { from: u8, to: u8, class: []const u8 },
+    /// the two others. It is on the stack there. Without `to`, the first
+    /// handler is the end.
+    handler: struct { from: u8, to: ?u8, class: []const u8 },
     /// Of the class with this name, or of this one.
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8, in_interface: bool = false },
     /// `invokeinterface`.
@@ -284,7 +287,7 @@ pub const members = "java/lang/reflect/Members";
 /// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
 /// all classes of the program: `constants_of`, and the others of
 /// Members.java.
-pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller };
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller, proxy, annotations, signature, nested };
 
 pub fn written(class_name: []const u8, name: []const u8) ?Written {
     if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;
@@ -2395,6 +2398,7 @@ const Writer = struct {
                     continue;
                 },
                 .string => |text| .{ 0x13, classfile.Constant{ .string = try w.add(.{ .utf8 = text }) } },
+                .number => |value| .{ if (value == .long or value == .double) @as(u8, 0x14) else 0x13, value },
                 .class => |c| .{ c.opcode, classfile.Constant{ .class = try w.add(.{ .utf8 = c.name }) } },
                 .branch => |b| {
                     try branches.append(w.arena, .{ .at = out.items.len, .to = b.to });
@@ -2422,7 +2426,8 @@ const Writer = struct {
                 .handler => |h| {
                     const at = out.items.len;
                     const caught = try w.class(h.class);
-                    try handlers.append(w.arena, .{ .start_pc = @intCast(targets[h.from]), .end_pc = @intCast(targets[h.to]), .handler_pc = @intCast(at), .catch_type = caught });
+                    const end = if (h.to) |to| targets[to] else if (handlers.items.len != 0) handlers.items[0].handler_pc else at;
+                    try handlers.append(w.arena, .{ .start_pc = @intCast(targets[h.from]), .end_pc = @intCast(end), .handler_pc = @intCast(at), .catch_type = caught });
                     // `same_locals_1_stack_item_frame_extended`, after the frame
                     // of the target `from`.
                     const delta: u16 = @intCast(at - after_frame);

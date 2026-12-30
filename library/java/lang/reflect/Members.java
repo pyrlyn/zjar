@@ -46,6 +46,9 @@ final class Members {
     /** The class whose method has called the one of this package that asks before it does anything else. */
     static native Class<?> caller();
 
+    /** An object of the proxy class for the interfaces, of which {@code first} is the first, or null if there is none. */
+    static native Object proxy(Class<?> first, Class<?>[] interfaces, InvocationHandler handler);
+
     static native void end(String what);
 
     static Error stop(String what) {

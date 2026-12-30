@@ -206,6 +206,10 @@ pub const ClassFile = struct {
     /// For a class that dynamic.zig wrote: the one with the instruction, whose
     /// private members it can use.
     host: ?[]const u8 = null,
+    /// For a class that reflection.zig wrote: it can use all that it names.
+    is_trusted: bool = false,
+    /// Java has this class too, so it says what is null there.
+    is_proxy: bool = false,
 
     /// Internal name of a validated `CONSTANT_Class` entry.
     pub fn className(cf: *const ClassFile, index: u16) []const u8 {

@@ -618,6 +618,28 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             };
             try w.writeAll("}\n\n");
         },
+        .proxy => {
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, ptr %interfaces, ptr %handler");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.makes_proxy != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.makes_proxy) |func|
+                try w.print("k{0d}:\n  %r{0d} = call {{ ptr, ptr }} @zjar_f{1d}(ptr %interfaces, ptr %handler) [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, func });
+            try w.writeAll("}\n\n");
+        },
+        .annotations, .signature, .nested => {
+            const kind = @intFromEnum(written) - @intFromEnum(library.Written.annotations);
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %of");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.answers[kind].len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.answers[kind].len != 0) {
+                try w.print("k{d}:\n  switch i32 %of, label %none [", .{i});
+                for (m.answers[kind], 0..) |answer, n| try w.print(" i32 {d}, label %k{d}.{d}", .{ answer.number, i, n });
+                try w.writeAll(" ]\n");
+                for (m.answers[kind], 0..) |answer, n|
+                    try w.print("k{0d}.{1d}:\n  %r{0d}.{1d} = call {{ ptr, ptr }} @zjar_f{2d}() [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}.{1d}\n", .{ i, n, answer.method });
+            };
+            try w.writeAll("}\n\n");
+        },
         .nest => {
             try w.print("@zjar_nests = private constant [{d} x i32] [", .{ir.class_objects.len});
             for (ir.class_objects, 0..) |object, i| try w.print("{s}i32 {d}", .{ if (i == 0) "" else ", ", object.nest });

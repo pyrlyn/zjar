@@ -892,7 +892,7 @@ pub fn verify(
         });
     }
     // Java hides the methods of lambdas, and there it has no message.
-    if (cf.host == null) npe.addMessages(arena, cf, method, out.items) catch |err| {
+    if (cf.host == null or cf.is_proxy) npe.addMessages(arena, cf, method, out.items) catch |err| {
         if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
         return err;
     };
