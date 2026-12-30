@@ -11,6 +11,9 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.CharBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.IllegalCharsetNameException;
@@ -24,7 +27,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-/** Without files and channels. Numbers have the separators `,` and `.`, as all locales that zjar has. */
+/** Numbers have the separators `,` and `.`, as all locales that zjar has. */
 public final class Scanner implements Iterator<String>, Closeable {
     private static final Pattern WHITESPACE = Pattern.compile("\\p{javaWhitespace}+");
     private static final Pattern ANY = Pattern.compile("(?s).*");
@@ -93,9 +96,24 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public Scanner(Readable source) {
         Objects.requireNonNull(source, "source");
-        if (!(source instanceof Reader)) throw new UnsupportedOperationException("zjar does not support a Scanner for a Readable that is not a Reader");
-        this.source = (Reader) source;
+        this.source = source instanceof Reader ? (Reader) source : new OfReadable(source);
         matcher = WHITESPACE.matcher(text).useTransparentBounds(true).useAnchoringBounds(false);
+    }
+
+    private static final class OfReadable extends Reader {
+        private final Readable source;
+
+        OfReadable(Readable source) {
+            this.source = source;
+        }
+
+        public int read(char[] cbuf, int off, int len) throws IOException {
+            return source.read(CharBuffer.wrap(cbuf, off, len));
+        }
+
+        public void close() throws IOException {
+            if (source instanceof Closeable) ((Closeable) source).close();
+        }
     }
 
     public Scanner(InputStream source) {
@@ -166,6 +184,18 @@ public final class Scanner implements Iterator<String>, Closeable {
         public int available() {
             return 1;
         }
+    }
+
+    public Scanner(ReadableByteChannel source) {
+        this(source, Charset.defaultCharset());
+    }
+
+    public Scanner(ReadableByteChannel source, String charsetName) {
+        this(Channels.newReader(Objects.requireNonNull(source, "source"), decoderOf(charsetName), -1));
+    }
+
+    public Scanner(ReadableByteChannel source, Charset charset) {
+        this(Channels.newReader(Objects.requireNonNull(source, "source"), charset));
     }
 
     public Scanner(String source) {

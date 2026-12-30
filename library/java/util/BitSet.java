@@ -1,6 +1,8 @@
 package java.util;
 
 import java.io.Serializable;
+import java.nio.ByteBuffer;
+import java.nio.LongBuffer;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
@@ -31,6 +33,20 @@ public class BitSet implements Cloneable, Serializable {
         int count = longs.length;
         while (count > 0 && longs[count - 1] == 0) count--;
         return new BitSet(Arrays.copyOf(longs, count));
+    }
+
+    public static BitSet valueOf(LongBuffer lb) {
+        LongBuffer all = lb.slice();
+        long[] longs = new long[all.remaining()];
+        all.get(longs);
+        return valueOf(longs);
+    }
+
+    public static BitSet valueOf(ByteBuffer bb) {
+        ByteBuffer all = bb.slice();
+        byte[] bytes = new byte[all.remaining()];
+        all.get(bytes);
+        return valueOf(bytes);
     }
 
     public static BitSet valueOf(byte[] bytes) {

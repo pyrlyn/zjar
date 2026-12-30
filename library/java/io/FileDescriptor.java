@@ -1,38 +1,37 @@
 package java.io;
 
+import sun.nio.ch.OpenFile;
+
 /** Streams that have the same one are closed together. */
 public final class FileDescriptor {
     public static final FileDescriptor in = new FileDescriptor(0);
     public static final FileDescriptor out = new FileDescriptor(1);
     public static final FileDescriptor err = new FileDescriptor(2);
 
-    /** -1 if it is closed. */
-    private int number;
+    final OpenFile file;
 
     public FileDescriptor() {
         this(-1);
     }
 
     FileDescriptor(int number) {
-        this.number = number;
+        file = new OpenFile(number);
     }
 
     public boolean valid() {
-        return number >= 0;
+        return file.number >= 0;
     }
 
     public void sync() throws SyncFailedException {
-        if (FileCalls.sync(number) < 0) throw new SyncFailedException("sync failed");
+        if (FileCalls.sync(file.number) < 0) throw new SyncFailedException("sync failed");
     }
 
     int open() throws IOException {
-        if (number < 0) throw new IOException("Stream Closed");
-        return number;
+        if (file.number < 0) throw new IOException("Stream Closed");
+        return file.number;
     }
 
     void close() throws IOException {
-        int old = number;
-        number = -1;
-        if (old >= 0) FileCalls.done(FileCalls.close(old));
+        file.close();
     }
 }

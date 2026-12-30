@@ -11,9 +11,22 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-/** The streams of a String, of a StringBuilder and of a CharSequence of the program. */
+/** The streams of a String, of a StringBuilder and of a CharSequence of the program, and how two are compared. */
 final class TextStreams {
     private TextStreams() {}
+
+    @SuppressWarnings("unchecked")
+    static int compare(CharSequence cs1, CharSequence cs2) {
+        if (Objects.requireNonNull(cs1) == Objects.requireNonNull(cs2)) return 0;
+        if (cs1.getClass() == cs2.getClass() && cs1 instanceof Comparable) return ((Comparable<Object>) cs1).compareTo(cs2);
+        int shorter = Math.min(cs1.length(), cs2.length());
+        for (int i = 0; i < shorter; i++) {
+            char a = cs1.charAt(i);
+            char b = cs2.charAt(i);
+            if (a != b) return a - b;
+        }
+        return cs1.length() - cs2.length();
+    }
 
     static IntStream chars(String text) {
         return StreamSupport.intStream(new Units(text, 0, text.length(), Spliterator.IMMUTABLE), false);

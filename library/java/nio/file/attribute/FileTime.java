@@ -1,5 +1,6 @@
 package java.nio.file.attribute;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -10,28 +11,46 @@ public final class FileTime implements Comparable<FileTime> {
 
     private final long value;
     private final TimeUnit unit;
+    /** What comes on top of the seconds of an Instant. */
+    private final int rest;
+    /** As in Java, the text has a year beyond an Instant only until something asks for that Instant. */
+    private boolean asked;
 
-    private FileTime(long value, TimeUnit unit) {
+    private FileTime(long value, TimeUnit unit, int rest) {
         this.value = value;
         this.unit = unit;
+        this.rest = rest;
     }
 
     public static FileTime from(long value, TimeUnit unit) {
         Objects.requireNonNull(unit, "unit");
-        return new FileTime(value, unit);
+        return new FileTime(value, unit, 0);
+    }
+
+    public static FileTime from(Instant instant) {
+        Objects.requireNonNull(instant, "instant");
+        return new FileTime(instant.getEpochSecond(), TimeUnit.SECONDS, instant.getNano());
     }
 
     public static FileTime fromMillis(long value) {
-        return new FileTime(value, TimeUnit.MILLISECONDS);
+        return new FileTime(value, TimeUnit.MILLISECONDS, 0);
     }
 
     public long to(TimeUnit unit) {
         Objects.requireNonNull(unit, "unit");
-        return unit.convert(value, this.unit);
+        return sum(unit.convert(value, this.unit), unit.convert(rest, TimeUnit.NANOSECONDS));
     }
 
     public long toMillis() {
-        return unit.toMillis(value);
+        return to(TimeUnit.MILLISECONDS);
+    }
+
+    private static long sum(long value, long more) {
+        return value == Long.MIN_VALUE || value > Long.MAX_VALUE - more ? value < 0 ? value : Long.MAX_VALUE : value + more;
+    }
+
+    public Instant toInstant() {
+        return Instant.ofEpochSecond(limitedSeconds(), limitedNanos());
     }
 
     /** Rounded down. */
@@ -42,7 +61,7 @@ public final class FileTime implements Comparable<FileTime> {
 
     private int nanos() {
         long perSecond = unit.convert(1, TimeUnit.SECONDS);
-        return perSecond == 0 ? 0 : (int) (Math.floorMod(value, perSecond) * (BILLION / perSecond));
+        return perSecond <= 1 ? rest : (int) (Math.floorMod(value, perSecond) * (BILLION / perSecond));
     }
 
     public boolean equals(Object obj) {
@@ -51,6 +70,7 @@ public final class FileTime implements Comparable<FileTime> {
 
     /** As far as an Instant of Java goes. */
     private long limitedSeconds() {
+        asked = true;
         return Math.max(MIN_SECOND, Math.min(MAX_SECOND, seconds()));
     }
 
@@ -63,11 +83,11 @@ public final class FileTime implements Comparable<FileTime> {
     }
 
     public int compareTo(FileTime other) {
-        if (unit == other.unit) return Long.compare(value, other.value);
+        if (unit == other.unit && value != other.value) return Long.compare(value, other.value);
         int order = Long.compare(limitedSeconds(), other.limitedSeconds());
         if (order == 0) order = Integer.compare(limitedNanos(), other.limitedNanos());
+        if (order != 0 || limitedSeconds() != MIN_SECOND && limitedSeconds() != MAX_SECOND) return order;
         // Beyond those limits, whole days tell more.
-        if (order != 0) return order;
         long days = unit.toDays(value), others = other.unit.toDays(other.value);
         return days != others ? Long.compare(days, others) : Long.compare(nanosAfter(days), other.nanosAfter(days));
     }
@@ -77,8 +97,9 @@ public final class FileTime implements Comparable<FileTime> {
     }
 
     public String toString() {
-        long second = seconds();
-        int nanos = nanos();
+        boolean limited = asked || rest != 0 || unit.compareTo(TimeUnit.SECONDS) < 0;
+        long second = limited ? limitedSeconds() : seconds();
+        int nanos = limited ? limitedNanos() : nanos();
         long day = Math.floorDiv(second, 86400L);
         int rest = (int) Math.floorMod(second, 86400L);
         // Years that begin in March, so that a day more is at the end of one.

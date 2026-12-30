@@ -16,6 +16,15 @@ public class Arrays {
     public static native int[] copyOfRange(int[] original, int from, int to);
 
     public static native boolean equals(int[] a, int[] a2);
+    public static native boolean equals(byte[] a, byte[] a2);
+
+    public static native boolean equals(long[] a, long[] a2);
+
+    public static native boolean equals(Object[] a, Object[] a2);
+
+    public static native int binarySearch(long[] a, long key);
+
+    public static native int hashCode(long[] a);
 
     private Arrays() {}
 
@@ -51,6 +60,8 @@ public class Arrays {
     public static native DoubleStream stream(double[] array);
 
     public static native void fill(int[] a, int val);
+
+    public static native void fill(byte[] a, byte val);
 
     public static native void fill(boolean[] a, boolean val);
 

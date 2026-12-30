@@ -1,5 +1,8 @@
 package java.lang;
 
-/** Without its method, as there is no `CharBuffer`. */
+import java.io.IOException;
+import java.nio.CharBuffer;
+
 public interface Readable {
+    int read(CharBuffer cb) throws IOException;
 }

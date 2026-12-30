@@ -2685,6 +2685,7 @@ static bool is_replacement(const unsigned char *text, const unsigned char *end, 
 // charset, which the mark for the order of the bytes changes. What to do with
 // bytes that are no text is above the charset: 0 to replace them, 1 to stop and
 // 2 to leave them out. Where it stopped, their number is above the charset too.
+// The highest 16 bits say what differs between U+FFFD and what replaces them.
 int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, struct array *characters, int32_t at, int32_t end, int32_t how, int32_t last) {
     const unsigned char *start = (const unsigned char *)bytes->elements;
     const unsigned char *text = start + from;
@@ -2692,7 +2693,8 @@ int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, st
     int32_t room = end - at;
     bool full = false;
     enum charset now = after_mark(&text, start + to, (enum charset)(how & 0xFF));
-    int action = how >> 8;
+    int action = how >> 8 & 3;
+    const uint32_t other = (uint32_t)how >> 16;
     int64_t wrong = 0;
     while (text < start + to && (room > 0 || action == 1) && !full) {
         bool cut;
@@ -2700,7 +2702,7 @@ int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, st
         uint32_t character = next_of(&next, start + to, now, &cut);
         if (cut && !last) break;
         // U+FFFD can be in the text.
-        bool is_wrong = action != 0 && character == 0xFFFD && !is_replacement(text, next, now);
+        bool is_wrong = (action != 0 || other != 0) && character == 0xFFFD && !is_replacement(text, next, now);
         // Java finds these even if there is no room.
         bool seen = now > utf_8 || (now == utf_8 && next - text == 1 && (*text < 0xC2 || *text > 0xDF)) || (now == utf_8 && next - text == 2 && *text >= 0xF0);
         if (room == 0 && !(is_wrong && seen && !cut)) break;
@@ -2711,10 +2713,11 @@ int64_t zjar_decode_some(const struct array *bytes, int32_t from, int32_t to, st
             wrong = next - text;
             break;
         }
-        if (is_wrong) {
+        if (is_wrong && action == 2) {
             text = next;
             continue;
         }
+        if (is_wrong) character ^= other;
         units = put_units(units, character);
         room -= character > 0xFFFF ? 2 : 1;
         text = next;
@@ -3268,6 +3271,10 @@ int64_t zjar_time(void) {
     return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000);
 }
 
+int64_t zjar_micros(void) {
+    return (int64_t)(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000);
+}
+
 // The numbers in SystemValues.java say what is asked for.
 static struct array *text_of(const char *text) {
     if (text == NULL) return NULL;
@@ -3356,7 +3363,8 @@ static int opened(char *text, int flags, mode_t mode) {
 }
 
 int32_t zjar_file_open(const struct array *path, int32_t how) {
-    static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL };
+    static const int flags[] = { O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND, O_RDWR | O_CREAT | O_EXCL,
+        O_RDWR | O_CREAT, O_RDWR | O_CREAT | O_SYNC, O_RDWR | O_CREAT | O_DSYNC };
     char *text = path_of(path);
     int file = opened(text, flags[how], 0666);
     int32_t failed = failure(text, file < 0);
@@ -3413,6 +3421,47 @@ int32_t zjar_file_write(int32_t file, const struct array *bytes, int32_t offset,
 int64_t zjar_file_move(int32_t file, int64_t by) {
     off_t to = lseek(file, by, SEEK_CUR);
     return to < 0 ? -errno : to;
+}
+
+int32_t zjar_file_read_at(int32_t file, struct array *bytes, int32_t offset, int32_t count, int64_t at) {
+    ssize_t size;
+    struct thread *self = leave_turn();
+    do size = pread(file, bytes->elements + offset, (size_t)count, at);
+    while (size < 0 && errno == EINTR);
+    enter_turn(self);
+    return size < 0 ? -errno : (int32_t)size;
+}
+
+int32_t zjar_file_write_at(int32_t file, const struct array *bytes, int32_t offset, int32_t count, int64_t at) {
+    while (count > 0) {
+        struct thread *self = leave_turn();
+        ssize_t size = pwrite(file, bytes->elements + offset, (size_t)count, at);
+        enter_turn(self);
+        if (size < 0 && errno != EINTR) return -errno;
+        if (size > 0) {
+            offset += (int32_t)size;
+            count -= (int32_t)size;
+            at += size;
+        }
+    }
+    return 0;
+}
+
+int64_t zjar_file_seek(int32_t file, int64_t to) {
+    off_t at = lseek(file, to, SEEK_SET);
+    return at < 0 ? -errno : at;
+}
+
+int64_t zjar_file_length(int32_t file) {
+    struct stat status;
+    return fstat(file, &status) != 0 ? -errno : status.st_size;
+}
+
+int32_t zjar_file_set_length(int32_t file, int64_t length) {
+    int failed;
+    do failed = ftruncate(file, length);
+    while (failed != 0 && errno == EINTR);
+    return failed == 0 ? 0 : -errno;
 }
 
 int32_t zjar_file_available(int32_t file) {
@@ -3544,7 +3593,7 @@ static char *place_of(const struct array *path) {
 
 int32_t zjar_path_open(const struct array *path, int32_t how, int32_t mode) {
     static const int also[] = { 0, 0, O_APPEND, O_TRUNC, O_CREAT, O_CREAT | O_EXCL, O_SYNC, O_DSYNC, O_NOFOLLOW };
-    int flags = how & 2 ? O_WRONLY : O_RDONLY;
+    int flags = (how & 3) == 3 ? O_RDWR : how & 2 ? O_WRONLY : O_RDONLY;
     for (int bit = 2; bit < 9; bit++) flags |= how >> bit & 1 ? also[bit] : 0;
     char *text = place_of(path);
     int file = opened(text, flags, (mode_t)mode);
@@ -3616,6 +3665,29 @@ struct array *zjar_path_target(const struct array *path, struct array *error) {
 
 struct array *zjar_path_real(const struct array *path, struct array *error) {
     return real_of(place_of(path), (int32_t *)error->elements);
+}
+
+// As Java finds the zone of the system: TZ, or else what /etc/localtime links to.
+// With `offset`, how far the clock of the system is from UTC now.
+struct array *zjar_system_zone(int32_t offset) {
+    char text[PATH_MAX];
+    if (offset) {
+        time_t now = time(NULL);
+        struct tm local;
+        if (localtime_r(&now, &local) == NULL || local.tm_gmtoff == 0) return text_of("GMT");
+        long minutes = labs(local.tm_gmtoff) / 60;
+        snprintf(text, sizeof text, "GMT%c%02ld:%02ld", local.tm_gmtoff < 0 ? '-' : '+', minutes / 60, minutes % 60);
+        return text_of(text);
+    }
+    const char *zone = getenv("TZ");
+    if (zone == NULL || *zone == '\0') {
+        ssize_t size = readlink("/etc/localtime", text, sizeof text - 1);
+        if (size < 0) return NULL;
+        text[size] = '\0';
+        zone = strstr(text, "zoneinfo/");
+        return zone == NULL ? NULL : text_of(zone + strlen("zoneinfo/"));
+    }
+    return text_of(*zone == ':' ? zone + 1 : zone);
 }
 
 extern char **environ;

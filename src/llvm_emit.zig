@@ -864,18 +864,25 @@ fn emitLocking(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, returns: Re
     for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
     try w.writeAll(") #0 {\n");
     var buffer: [32]u8 = undefined;
-    const locked = if (f.locks == .this) "%a0" else for (ir.class_objects, 0..) |object, i| {
+    if (f.locks_field) |offset| try w.print(
+        \\  %at = getelementptr i8, ptr %a0, i64 {d}
+        \\  %given = load ptr, ptr %at
+        \\  %none = icmp eq ptr %given, null
+        \\  %lock = select i1 %none, ptr %a0, ptr %given
+        \\
+    , .{offset});
+    const locked = if (f.locks_field != null) "%lock" else if (f.locks == .this) "%a0" else for (ir.class_objects, 0..) |object, i| {
         if (std.mem.eql(u8, object.name, f.class_name)) break std.fmt.bufPrint(&buffer, "@zjar_k{d}", .{i}) catch unreachable;
     } else unreachable;
     // The method releases its parameters.
-    if (f.locks == .this) try w.writeAll("  call void @zjar_retain(ptr %a0)\n");
+    if (f.locks == .this) try w.print("  call void @zjar_retain(ptr {s})\n", .{locked});
     try w.print("  call void @zjar_lock(ptr {s})\n  ", .{locked});
     const nothing = !returns.catches and returns.result == null;
     if (!nothing) try w.writeAll("%result = ");
     try w.print("call {f} @zjar_f{d}_locked(", .{ returns, index });
     for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
     try w.print(") [ \"deopt\"() ]\n  call void @zjar_unlock(ptr {s})\n", .{locked});
-    if (f.locks == .this) try w.writeAll("  call void @zjar_release(ptr %a0)\n");
+    if (f.locks == .this) try w.print("  call void @zjar_release(ptr {s})\n", .{locked});
     if (nothing) return w.writeAll("  ret void\n}\n");
     try w.print("  ret {f} %result\n}}\n", .{returns});
 }

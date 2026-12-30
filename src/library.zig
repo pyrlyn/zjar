@@ -263,6 +263,12 @@ pub fn isPrimitive(name: []const u8) bool {
     return name[0] == '.';
 }
 
+/// Whether a read of the field is a call of `lock_method`.
+pub fn isLock(class_name: []const u8, field_name: []const u8) bool {
+    return std.mem.eql(u8, field_name, streams.lock_field.name) and (std.mem.eql(u8, class_name, "java/io/Reader") or std.mem.eql(u8, class_name, streams.writer_name));
+}
+pub const lock_method = streams.lock_method;
+
 /// The primitive type that a static field stands for: `int.class` is
 /// `Integer.TYPE`.
 pub fn typeOf(class_name: []const u8, field_name: []const u8) ?[]const u8 {
@@ -555,6 +561,7 @@ fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime na
 }
 
 const sequence_methods = textStreams(sequence, "Of", &.{ "chars", "codePoints" }) ++ [_]Method{
+    .{ .flags = acc.public | acc.static, .name = "compare", .descriptor = "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)I", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/lang/TextStreams", "compare", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)I"), ireturn } } },
     .{ .name = "length", .descriptor = "()I", .body = .abstract },
     .{ .name = "charAt", .descriptor = "(I)C", .body = .abstract },
     .{ .name = "subSequence", .descriptor = "(II)Ljava/lang/CharSequence;", .body = .abstract },
@@ -840,6 +847,7 @@ fn valued(comptime name: []const u8, comptime descriptor: []const u8, comptime a
 
 const file_calls = "java/io/FileCalls";
 const path_calls = "java/nio/file/PathCalls";
+const open_file = "sun/nio/ch/OpenFile";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
@@ -861,6 +869,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },
     .{ thread, "waitFor", "(Ljava/lang/Object;J)Z", "zjar_thread_waits" },
     .{ thread, "say", "(Ljava/lang/String;)V", "zjar_thread_say" },
+    .{ "java/time/Clock", "micros", "()J", "zjar_micros" },
+    .{ "java/time/ZoneId", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
     .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },
@@ -870,6 +880,9 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ file_calls, "read", "(I[BII)I", "zjar_file_read" },
     .{ file_calls, "write", "(I[BII)I", "zjar_file_write" },
     .{ file_calls, "move", "(IJ)J", "zjar_file_move" },
+    .{ file_calls, "seek", "(IJ)J", "zjar_file_seek" },
+    .{ file_calls, "length", "(I)J", "zjar_file_length" },
+    .{ file_calls, "setLength", "(IJ)I", "zjar_file_set_length" },
     .{ file_calls, "available", "(I)I", "zjar_file_available" },
     .{ file_calls, "state", "(Ljava/lang/String;I)J", "zjar_file_state" },
     .{ file_calls, "may", "(Ljava/lang/String;I)Z", "zjar_file_may" },
@@ -879,6 +892,17 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ file_calls, "real", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_file_real" },
     .{ file_calls, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ path_calls, "open", "(Ljava/lang/String;II)I", "zjar_path_open" },
+    .{ open_file, "close", "(I)I", "zjar_file_close" },
+    .{ open_file, "sync", "(I)I", "zjar_file_sync" },
+    .{ open_file, "read", "(I[BII)I", "zjar_file_read" },
+    .{ open_file, "write", "(I[BII)I", "zjar_file_write" },
+    .{ open_file, "readAt", "(I[BIIJ)I", "zjar_file_read_at" },
+    .{ open_file, "writeAt", "(I[BIIJ)I", "zjar_file_write_at" },
+    .{ open_file, "move", "(IJ)J", "zjar_file_move" },
+    .{ open_file, "seek", "(IJ)J", "zjar_file_seek" },
+    .{ open_file, "length", "(I)J", "zjar_file_length" },
+    .{ open_file, "setLength", "(IJ)I", "zjar_file_set_length" },
+    .{ open_file, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ path_calls, "close", "(I)I", "zjar_file_close" },
     .{ path_calls, "read", "(I[BII)I", "zjar_file_read" },
     .{ path_calls, "write", "(I[BII)I", "zjar_file_write" },
@@ -1749,6 +1773,10 @@ const charset_methods = [_]Method{
     .{ .name = "hashCode", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), ofString("hashCode", "()I"), ireturn } } },
     .{ .name = "newDecoder", .descriptor = "()Ljava/nio/charset/CharsetDecoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardDecoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetDecoder;"), areturn } } },
     .{ .name = "newEncoder", .descriptor = "()Ljava/nio/charset/CharsetEncoder;", .body = .{ .code = &.{ aload_0, staticOf("java/nio/charset/StandardEncoder", "of", "(Ljava/nio/charset/Charset;)Ljava/nio/charset/CharsetEncoder;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "decode", .descriptor = "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardDecoder", "decode", "(Ljava/nio/charset/Charset;Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "encode", .descriptor = "(Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardEncoder", "encode", "(Ljava/nio/charset/Charset;Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;"), areturn } } },
+    .{ .flags = acc.public | acc.final, .name = "encode", .descriptor = "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", .body = .{ .code = &.{ aload_0, aload_1, staticOf("java/nio/charset/StandardEncoder", "encode", "(Ljava/nio/charset/Charset;Ljava/lang/String;)Ljava/nio/ByteBuffer;"), areturn } } },
+    .{ .name = "displayName", .descriptor = "(Ljava/util/Locale;)Ljava/lang/String;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_name), areturn } } },
     .{ .name = "canEncode", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "isRegistered", .descriptor = "()Z", .body = .{ .code = &.{ iconst_1, ireturn } } },
     .{ .name = "compareTo", .descriptor = "(Ljava/nio/charset/Charset;)I", .body = .{ .code = &([_]Op{ aload_0, field(0xb4, charset_name) } ++
@@ -2480,8 +2508,7 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
 }
 
 /// Whether the method locks its object. In Java it is `synchronized` or locks
-/// the object in its code. A reader or writer locks another one if that was
-/// given to it as its `lock`; here it is always the object itself.
+/// the object, or the `lock` of a reader or writer, in its code.
 fn locks(class_name: []const u8, m: Method) bool {
     if (m.body == .abstract or m.flags & (acc.static | acc.private) != 0 or m.name[0] == '<' or m.name[0] == '-') return false;
     if (std.mem.eql(u8, class_name, throwable)) {
@@ -2490,6 +2517,7 @@ fn locks(class_name: []const u8, m: Method) bool {
     }
     // Java calls `valueOf` before it locks the stream.
     if (std.mem.eql(u8, m.descriptor, "(Ljava/lang/Object;)V")) return false;
+    if (std.mem.eql(u8, class_name, "java/io/Reader")) return std.mem.eql(u8, m.name, "skip");
     for ([_][]const u8{
         buffer,
         "java/io/BufferedInputStream",
@@ -2507,6 +2535,16 @@ fn locks(class_name: []const u8, m: Method) bool {
         "java/io/Writer",
     }) |other| if (std.mem.eql(u8, class_name, other)) return true;
     return false;
+}
+
+/// The class whose field `lock` a method of the library locks, if it is not
+/// null. Java gives an `InputStreamReader` or `OutputStreamWriter` its stream as
+/// `lock`, but these lock themselves.
+pub fn lockHolder(class_name: []const u8, method_name: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, class_name, "java/io/Reader")) return if (std.mem.eql(u8, method_name, "skip")) class_name else null;
+    for ([_][]const u8{ "java/io/BufferedReader", "java/io/StringReader" }) |other| if (std.mem.eql(u8, class_name, other)) return "java/io/Reader";
+    for ([_][]const u8{ "java/io/BufferedWriter", "java/io/PrintWriter", "java/io/StringWriter", streams.writer_name }) |other| if (std.mem.eql(u8, class_name, other)) return streams.writer_name;
+    return null;
 }
 
 const concurrent = "java/util/concurrent/";
@@ -2626,7 +2664,7 @@ fn inheritedBy(class_name: []const u8) usize {
 }
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
-    // It is in library/java, and without the one method of Java.
+    // It is in library/java.
     if (std.mem.eql(u8, interface, "java/lang/Readable")) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;

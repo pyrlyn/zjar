@@ -1,8 +1,12 @@
 package java.io;
 
+import java.nio.channels.FileChannel;
+import sun.nio.ch.FileChannelImpl;
+
 /** A program that does not close it has the file open until it ends. */
 public class FileInputStream extends InputStream {
     private final FileDescriptor file;
+    private FileChannel channel;
 
     public FileInputStream(String name) throws FileNotFoundException {
         this(name == null ? null : new File(name));
@@ -19,6 +23,24 @@ public class FileInputStream extends InputStream {
 
     public final FileDescriptor getFD() throws IOException {
         return file;
+    }
+
+    public FileChannel getChannel() {
+        synchronized (file) {
+            if (channel == null) {
+                channel = FileChannelImpl.open(file.file, true, false, false);
+                if (!file.valid()) closeChannel();
+            }
+            return channel;
+        }
+    }
+
+    private void closeChannel() {
+        try {
+            channel.close();
+        } catch (IOException e) {
+            throw new Error(e);
+        }
     }
 
     public int read() throws IOException {
@@ -57,9 +79,7 @@ public class FileInputStream extends InputStream {
     }
 
     private long moved(long by) throws IOException {
-        long to = FileCalls.move(file.open(), by);
-        if (to < 0) throw new IOException(FileCalls.problem((int) -to));
-        return to;
+        return FileCalls.place(FileCalls.move(file.open(), by));
     }
 
     public int available() throws IOException {
@@ -67,6 +87,7 @@ public class FileInputStream extends InputStream {
     }
 
     public void close() throws IOException {
+        if (channel != null) channel.close();
         file.close();
     }
 }

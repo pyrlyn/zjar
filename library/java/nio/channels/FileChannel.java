@@ -1,0 +1,62 @@
+package java.nio.channels;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.spi.AbstractInterruptibleChannel;
+import java.nio.file.Files;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+/** Without `map`, `lock` and `tryLock`. */
+public abstract class FileChannel extends AbstractInterruptibleChannel implements SeekableByteChannel, GatheringByteChannel, ScatteringByteChannel {
+    protected FileChannel() {
+    }
+
+    public static FileChannel open(Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
+        return (FileChannel) Files.newByteChannel(path, options, attrs);
+    }
+
+    public static FileChannel open(Path path, OpenOption... options) throws IOException {
+        Set<OpenOption> set = new HashSet<>();
+        Collections.addAll(set, options);
+        return open(path, set, new FileAttribute<?>[0]);
+    }
+
+    public abstract int read(ByteBuffer dst) throws IOException;
+
+    public abstract long read(ByteBuffer[] dsts, int offset, int length) throws IOException;
+
+    public final long read(ByteBuffer[] dsts) throws IOException {
+        return read(dsts, 0, dsts.length);
+    }
+
+    public abstract int write(ByteBuffer src) throws IOException;
+
+    public abstract long write(ByteBuffer[] srcs, int offset, int length) throws IOException;
+
+    public final long write(ByteBuffer[] srcs) throws IOException {
+        return write(srcs, 0, srcs.length);
+    }
+
+    public abstract long position() throws IOException;
+
+    public abstract FileChannel position(long newPosition) throws IOException;
+
+    public abstract long size() throws IOException;
+
+    public abstract FileChannel truncate(long size) throws IOException;
+
+    public abstract void force(boolean metaData) throws IOException;
+
+    public abstract long transferTo(long position, long count, WritableByteChannel target) throws IOException;
+
+    public abstract long transferFrom(ReadableByteChannel src, long position, long count) throws IOException;
+
+    public abstract int read(ByteBuffer dst, long position) throws IOException;
+
+    public abstract int write(ByteBuffer src, long position) throws IOException;
+}

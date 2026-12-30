@@ -40,8 +40,8 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | files, dates in formats |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner) | Files, sockets |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats) | `java/util/Date` and times in formats |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files) and [paths](#paths) | Sockets |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -681,6 +681,27 @@ These things differ from Java:
 
 The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`.
 
+### Dates and times
+
+`java.time` has all its classes and methods of Java 17 for the calendar of ISO 8601, with the same results, texts and messages of exceptions: `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime`, `Instant`, `Duration`, `Period`, `Clock` and the others, `java.time.temporal`, and `DateTimeFormatter` with its builder, patterns, styles and strict, smart and lenient parsing. They are written in Java ([[Build#Library JAR]]), by zjar's own code. `TimeUnit` and `FileTime` have their methods for `Duration`, `ChronoUnit` and `Instant`.
+
+The time zones and their names are in the program, as the pinned Java has them (tzdata 2026f, `scripts/ZoneTable.java` and `scripts/ZoneNames.java`). A program does not read those of the system, so it needs a new build for new rules, as Java needs an update. `ZoneId.systemDefault` is the zone of `TZ`, or else of `/etc/localtime`, and the offset of the system's clock when Java does not know that zone.
+
+These things differ from Java:
+
+- A formatter without a locale is in English (`Locale.ENGLISH`), whatever the language of the system. Texts are there for the locales that zjar has: `ROOT`, `ENGLISH`, `US` and `UK`.
+- `appendFraction` with `INSTANT_SECONDS` or another field that has more values than a fraction can tell apart can give other last digits.
+- The message `Unable to obtain ... from TemporalAccessor: {...}` can list the fields that were parsed in another order. In Java the order can change from run to run, and so does `IsoChronology.hashCode`.
+- The cause of an exception for a number in a `Period` or a `Duration` that is too long can have another message.
+
+These are refused:
+
+- The calendars `HijrahChronology`, `JapaneseChronology`, `MinguoChronology` and `ThaiBuddhistChronology`, with their dates. `Chronology.of` throws the exception for an unknown calendar for their names, too.
+- `DateTimeFormatter.toFormat` and `DecimalStyle.getAvailableLocales`.
+- `java/util/Date`, `Calendar` and `TimeZone`, and [formats](#formats) with `%t`.
+
+JVMS does not describe any of this, so the tests compare with Java 17 what many fixed and random values give. They are the library fixtures `time-dates`, `time-weeks`, `time-zones`, `time-format`, `time-parse` and `time-units`, and the refusals `time-calendar` and `time-format`.
+
 ### Collections
 
 `java/util/ArrayList` has all its methods of Java 17 but `clone`. Its iterators, list iterators and sublists are there too, and so are the interfaces `Iterable`, `Iterator`, `ListIterator`, `Collection`, `List` and `RandomAccess`, and `AbstractCollection` and `AbstractList`, which a class of the program can extend. A loop `for (String s : list)` works for each of them. The exceptions have Java's messages, also a `ConcurrentModificationException`, and come when Java's come.
@@ -691,7 +712,9 @@ The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`
 
 `java/util/LinkedHashMap` and `java/util/LinkedHashSet` keep the order in which the entries came, or with `accessOrder` the one in which they were used. A subclass can override `removeEldestEntry`, as a cache does.
 
-`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable views of all collections and maps. `java/util/Enumeration` is there too.
+`java/util/Collections` has the methods that sort, search, shuffle, turn, fill, copy and compare lists, `min`, `max`, `frequency`, `disjoint`, `addAll`, `nCopies`, `asLifoQueue`, `reverseOrder`, `enumeration`, `list` and `newSetFromMap`, the empty lists, sets, maps and iterators, those with one element, and the unmodifiable, synchronized and checked views of all collections and maps. `java/util/Enumeration` is there too.
+
+A synchronized view locks itself, and the views that it gives, as `subList` and `keySet`, lock the one that they came from. An iterator or a stream of it locks nothing, as in Java: the program does that.
 
 `java/util/ArrayDeque`, `java/util/LinkedList` and `java/util/PriorityQueue` have all their methods of Java 17 but `clone`, and so have `Queue`, `Deque`, `AbstractQueue` and `AbstractSequentialList`. A `PriorityQueue` keeps its elements in the same order as in Java, which a program sees when it prints one.
 
@@ -699,7 +722,7 @@ The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`
 
 `java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
 
-`java/util/BitSet` has all its methods of Java 17 but `clone` and `valueOf` of a `java.nio` buffer. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
+`java/util/BitSet` has all its methods of Java 17 but `clone`. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
 
 `java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. It cannot write: `store`, `save`, `storeToXML` and `loadFromXML` are refused.
 
@@ -723,7 +746,7 @@ These things differ from Java:
 - The objects of `Set.of` and `Map.of` with one or two elements have the class of those with more, and an `EnumSet` of more than 64 constants the class of those with fewer.
 - The memory that a list keeps for later elements can have another size. A program cannot see it.
 
-These are refused: the methods named above, the methods of `Collections` with `synchronized` or `checked` in their names, and all other collections and maps.
+These are refused: the methods named above, and all other collections and maps.
 
 The tests are the fixtures in [fixtures/collections](../fixtures/collections/), the uncaught exceptions `list-index` and `list-changed`, and the refusals `list-tree`, `list-of-itself`, `list-clone`, `as-list-of-itself`, `map-of-itself`, `map-clone` and `properties-store` in [fixtures/negative](../fixtures/negative/).
 
@@ -890,7 +913,7 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date` or a `java/time/Duration`.
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date`.
 
 The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop`, `field-updater` and `timer-date`.
 
@@ -914,13 +937,13 @@ Where Java 17 returns the string itself or the constant `""` instead of a new st
 
 A `switch` on a string needs only `hashCode` and `equals`. The message of a `StringIndexOutOfBoundsException` from `charAt` depends on the string, as in Java: `String index out of range: 3`, or `index 3, length 2` if the string has a character above U+00FF.
 
-`String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has its methods except `chars`, `codePoints` and `compare`.
+`String` implements `java/lang/CharSequence` and `java/lang/Comparable`, and a class of the program can implement them too. `CharSequence` has all its methods.
 
 These constructors of `String` are there: without arguments, and from a `String`, a `char[]`, a part of a `char[]`, a part of an `int[]` with code points, a [`StringBuilder` or `StringBuffer`](#stringbuilder), and a `byte[]` or a part of one, with or without a [charset](#bytes-and-charsets). Each makes a new object, so `new String("a") == "a"` is false, as in Java. A program that compares the object with null or with another reference before its constructor has run is refused (`UnsupportedType`). That is valid bytecode, but `javac` does not produce it.
 
 `split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
 
-Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `lines` and `chars`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+`chars`, `codePoints` and `lines` give streams. Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `describeConstable`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
 
@@ -952,7 +975,7 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 `Charset.forName`, `isSupported`, `aliases` and `contains` find and compare the six charsets by the names and aliases that Java has, in upper or lower case. So do `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner` with a name. A name that Java does not have gives the exception of Java.
 
-Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Buffers and `availableCharsets` are refused when it is compiled. Decoders and encoders are only for [readers](#readers) and [writers](#writers-and-print-streams).
+Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. `availableCharsets` is refused when it is compiled. Decoders and encoders work with [buffers](#buffers), [readers](#readers) and [writers](#writers-and-print-streams).
 
 The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset-names` and [`limits`](../fixtures/limits/src/com/example/Main.java), which has what is refused at run time, and the refusals `charset-*`.
 
@@ -965,7 +988,7 @@ The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset
 - `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
 - `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
 
-They implement `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`). The methods of `StringBuffer` lock the buffer, as in Java.
+They implement `CharSequence` and `Comparable`, with `chars` and `codePoints`. The methods of `StringBuffer` lock the buffer, as in Java.
 
 These things differ:
 
@@ -999,7 +1022,7 @@ The output is UTF-8, with `?` for half of a surrogate pair. Java does this when 
 
 Each other call writes its text before the program continues. A failed write is ignored, as in Java, also when nobody reads the pipe any more. `checkError` tells of it, and of text after `close`.
 
-The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `sequence-method`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
+The tests are [the string fixtures](../fixtures/strings/), `cast-string`, `half-character`, `char-at*` and `null-string-*` in [the failing programs](../fixtures/throws/) and the refusals `string-*`, `stream-*` and `system-*` in [fixtures/negative](../fixtures/negative/).
 
 #### Streams of bytes
 
@@ -1019,10 +1042,27 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 
 These are refused:
 
-- `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
-- Every other class of `java.io`, as `RandomAccessFile` and `ObjectInputStream`, apart from [readers](#readers), [writers](#writers-and-print-streams) and [files](#files).
+- `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
+- `ObjectInputStream`, `ObjectOutputStream` and what belongs to them, `Console`, and `FilePermission`.
 
-The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Other streams
+
+The rest of `java.io` is written in Java ([[Build#Library JAR]]), by zjar's own code:
+
+- `DataInputStream` and `DataOutputStream` with `DataInput` and `DataOutput`, `PushbackInputStream`, `SequenceInputStream`, `LineNumberInputStream`, `StringBufferInputStream`
+- `LineNumberReader`, `PushbackReader`, `CharArrayReader`, `CharArrayWriter`, `FilterReader`, `FilterWriter`, `StreamTokenizer`
+- `PipedInputStream`, `PipedOutputStream`, `PipedReader` and `PipedWriter`, for two [threads](#threads)
+- `RandomAccessFile`
+- `InterruptedIOException`, `CharConversionException`, `UTFDataFormatException` and `IOError`
+
+JVMS does not describe them, so the tests compare with Java 17 what a program sees: results, places, line numbers, exceptions with their messages, and the calls that the stream below gets. Two things differ:
+
+- `DataInputStream.readLine` replaces the field `in` after a line that ends with `\r`, as in Java, but not by a `PushbackInputStream`.
+- `readUTF` reads into an array of its own, and Java into one that can be longer.
+
+The tests are the library fixtures `data-streams`, `random-access-file`, `more-streams` and `stream-tokenizer`, which reads 20,000 random texts with random settings, and `pipes` in [fixtures/threads](../fixtures/threads/).
 
 #### Files
 
@@ -1038,9 +1078,9 @@ One thing differs: a stream that the program does not close keeps its file open 
 
 These are refused:
 
-- `getChannel`, `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+- `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
 
-The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`, and the refusal `file-channel`.
+The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`. `getChannel` is [below](#channels).
 
 #### Paths
 
@@ -1054,12 +1094,36 @@ The tests are the library fixtures `files`, `file-streams`, `scanner-files` and 
 
 These are refused:
 
-- Channels, as `newByteChannel`, and `WatchService`.
+- `WatchService`.
 - `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
 - Other file systems, as one for a ZIP file.
-- `FileTime.toInstant` and `from(Instant)`, as there is no `java.time` yet.
 
-The tests are the library fixtures `paths` for names and matchers, `file-times`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `byte-channel`, `path-uri` and `file-attribute`.
+The tests are the library fixtures `paths` for names and matchers, `file-times`, `time-units` for a `FileTime` as an `Instant`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `path-uri` and `file-attribute`. `newByteChannel` is [below](#channels).
+
+#### Buffers
+
+`java.nio` has `ByteBuffer`, `CharBuffer`, `ShortBuffer`, `IntBuffer`, `LongBuffer`, `FloatBuffer`, `DoubleBuffer`, `Buffer`, `ByteOrder` and their exceptions, with all their methods of Java 17: buffers on the heap, of arrays and of text, slices, duplicates, views of bytes as other types, read-only ones, and both orders. They are written in Java ([[Build#Library JAR]]), by zjar's own code. `scripts/Buffers.java` writes the classes for the seven types from one template. JVMS does not describe them, so the tests compare with Java 17 what random calls give and leave, with the exceptions and their messages.
+
+- `allocateDirect` gives a buffer that says that it is direct. Its bytes are in an array that the program cannot see, so it is not faster for files. `toString` names the class that Java has.
+- `CharsetDecoder` and `CharsetEncoder` have their methods with buffers, with `CoderResult`, for [the six charsets](#bytes-and-charsets), and `Charset` has `decode` and `encode`. A program cannot extend the two classes (`UnsupportedInvoke`).
+- `MappedByteBuffer` is refused.
+
+The tests are the library fixtures `buffers`, `charset-buffers` and `buffer-users`, and the refusal `charset-encoder`.
+
+#### Channels
+
+`java.nio.channels` has `FileChannel`, `Channels`, the interfaces for channels of bytes and their exceptions. A channel comes from `FileChannel.open`, `Files.newByteChannel` or `getChannel` of a `FileInputStream`, a `FileOutputStream` or a `RandomAccessFile`. It has the place in the file in common with that stream, and closing one closes the other. `Channels` makes channels from streams, and streams, readers and writers from channels.
+
+- A thread that is interrupted before it reads or writes gets a `ClosedByInterruptException`, and the channel is closed, as in Java.
+- A call that the system lets wait, as a read from an empty pipe, does not end when another thread interrupts it or closes the channel. In Java it does.
+- A channel that the program does not close keeps its file open until the program ends, as a stream does.
+
+These are refused:
+
+- `map`, `lock` and `tryLock`
+- Asynchronous channels, sockets, selectors and pipes
+
+The tests are the library fixtures `channels`, with each set of options and random calls on six channels for two files, and `buffer-users`, and the refusals `file-channel` and `mapped-file`.
 
 #### Readers
 
@@ -1067,36 +1131,29 @@ The tests are the library fixtures `paths` for names and matchers, `file-times`,
 
 `InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
 
-A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. The decoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
+A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. It has its methods with [buffers](#buffers) too, but the program cannot extend it. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
 
 `java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
 
-These are refused:
+`java/lang/Readable` has its method `read(CharBuffer)`, and so do all readers.
 
-- Everything with a `java.nio.CharBuffer`, as `read(CharBuffer)` (`UnsupportedSignature`). `java/lang/Readable` has no method, so a program can name the type but not read from it.
-- The field `lock` of `Reader` and `Writer` (`UnresolvedField`). The constructors that take a lock check that it is not null, and do not keep it.
-- `Reader.nullReader` and `Writer.nullWriter`.
+The field `lock` of `Reader` and `Writer` is the object that Java has there, and the readers and writers lock what Java locks. A class of the program can use it and change it. zjar keeps null for a reader or writer that is its own lock, as an object that refers to itself would never be freed, and gives the object when the field is read.
 
-The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `standard-input-lines` and `appendable`, and the refusals `reader-*`.
+The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequences`, `reader-lock`, `writer-lock`, `more-streams` for `nullReader` and `nullWriter`, `stream-locks` in [fixtures/threads](../fixtures/threads/), `standard-input-lines` and `appendable`, and the refusal `stream-cycle`.
 
 #### Scanner
 
-`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader`, a [`File`](#files) or a [`Path`](#paths). In a `File`, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
-
-These are refused:
-
-- The constructor for a channel.
+`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader` or another `Readable`, a [`File`](#files), a [`Path`](#paths) or a [channel](#channels). In a `File`, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
 
 These things differ from Java:
 
 - A scanner begins with [`Locale.ROOT`](#characters) and not with the locale of the system. Numbers have `,` between groups and `.` before the fraction in all locales that zjar has.
 - After a number, `match()` gives the text and its place, but no groups. Java shows there the groups of its own pattern (`groupCount()` is 35 for `nextInt`).
-- A `Readable` of the program that is no `Reader` gives an `UnsupportedOperationException`.
 - Of 100,000 random programs of 14 calls, about 13 differ. In nearly all of those a spliterator of `tokens` or `findAll` is used again after it ended or after other calls: Java can then give one more empty match, or another exception.
 
 To read 300,000 numbers of up to six digits with `nextInt` takes about 0.16 s, twice as long as in Java. `BufferedReader` is faster in both.
 
-The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 14 calls) and `scanner-input` in [fixtures/library](../fixtures/library/).
+The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 14 calls), `scanner-input` and `buffer-users` in [fixtures/library](../fixtures/library/).
 
 #### Writers and print streams
 
@@ -1104,15 +1161,11 @@ The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 
 
 `OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
 
-A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. The encoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it.
+A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. It has its methods with [buffers](#buffers) too, but the program cannot extend it. An `OutputStreamWriter` refuses an encoder whose replacement the program changed, with an `UnsupportedOperationException`.
 
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
-These are refused:
-
-- The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
-
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `charset-encoder`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-cycle`, `charset-encoder`, `stream-method` and `system-err`.
 
 #### Formats
 

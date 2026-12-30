@@ -108,6 +108,8 @@ pub const VerifiedMethod = struct {
     library: bool = false,
     /// What a `synchronized` method locks.
     locks: enum { nothing, this, class } = .nothing,
+    /// The offset of a field: with `.this` it locks what is there if that is not null.
+    locks_field: ?u32 = null,
 
     pub const Trace = struct { code: *const classfile.Code, file: ?[]const u8 };
 };
@@ -1087,6 +1089,7 @@ fn loadInner(
             .descriptor = method.descriptor,
             .receiver = method.access_flags & classfile.acc.static == 0,
             .locks = if (method.access_flags & classfile.acc.synchronized == 0) .nothing else if (method.access_flags & classfile.acc.static == 0) .this else .class,
+            .locks_field = if (class.library) lockField(&world, class.cf.thisName(), method.name) else null,
             .library = class.library,
             .insts = insts,
             .native = native,
@@ -1272,6 +1275,20 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         },
         .get_field, .put_field => |field| {
             const found = try resolveField(world, user, field.class_name, field.name, field.descriptor, false, op.* == .put_field);
+            const holder = &world.list[found.class_index].cf;
+            const asker = world.list[user.class_index].cf.methods[user.method_index].name;
+            if (op.* == .get_field and library.isLock(holder.thisName(), field.name) and !std.mem.eql(u8, asker, library.lock_method)) {
+                const lock: Job = .{ .class_index = found.class_index, .method_index = methodIndex(holder, library.lock_method, "()Ljava/lang/Object;").? };
+                op.* = .{ .call = .{
+                    .class_name = holder.thisName(),
+                    .method_name = library.lock_method,
+                    .descriptor = "()Ljava/lang/Object;",
+                    .how = .special,
+                    .target = .{ .method = try plan.addMethod(lock) },
+                    .message = field.message,
+                } };
+                return .{ .class_index = found.class_index };
+            }
             return .{ .class_index = found.class_index, .member_index = found.field_index };
         },
         .check_cast, .instance_of => |*cast| {
@@ -2154,6 +2171,13 @@ fn samePackage(a: []const u8, b: []const u8) bool {
 fn packageOf(internal: []const u8) []const u8 {
     const slash = std.mem.lastIndexOfScalar(u8, internal, '/') orelse return "";
     return internal[0..slash];
+}
+
+/// Where the object has the `lock` that this method of the library uses.
+fn lockField(world: *const Classes, class_name: []const u8, method_name: []const u8) ?u32 {
+    const holder = &world.list[world.find(library.lockHolder(class_name, method_name) orelse return null).?];
+    for (holder.cf.fields, holder.offsets) |field, offset| if (library.isLock(holder.cf.thisName(), field.name)) return offset;
+    unreachable;
 }
 
 fn methodIndex(cf: *const classfile.ClassFile, name: []const u8, descriptor: []const u8) ?usize {

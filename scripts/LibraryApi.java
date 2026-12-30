@@ -43,6 +43,11 @@ public final class LibraryApi {
             above = superName + " " + String.join(" ", interfaces);
         }
 
+        /** A class of Java may be sealed, for which this version of ASM would want another number. */
+        @Override
+        @SuppressWarnings("deprecation")
+        public void visitPermittedSubclassExperimental(String name) {}
+
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
             if ((access & Opcodes.ACC_SYNTHETIC) == 0) methods.put(name + descriptor, access & COMPARED);
@@ -84,7 +89,7 @@ public final class LibraryApi {
         for (String name : ours.keySet()) {
             Shape have = ours.get(name);
             // No module of Java offers `jdk.internal` to programs.
-            if ((have.access & Opcodes.ACC_PUBLIC) == 0 || name.startsWith("jdk/internal/")) continue;
+            if ((have.access & Opcodes.ACC_PUBLIC) == 0 || name.startsWith("jdk/internal/") || name.startsWith("sun/")) continue;
             InputStream in = ClassLoader.getSystemResourceAsStream(name + ".class");
             if (in == null) {
                 wrong.add(name + " is not in Java");
