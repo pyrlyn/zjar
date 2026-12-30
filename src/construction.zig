@@ -140,8 +140,8 @@ const Following = struct {
     /// anything else can know its object at the end or when it throws.
     fn follow(f: *Following, method: usize) error{OutOfMemory}!bool {
         const m = &f.methods[method];
-        // A native method only looks at it.
-        if (m.insts.len == 0) return false;
+        // A native method only looks at it, and so does `getClass`.
+        if (m.insts.len == 0 or std.mem.eql(u8, m.class_name, "java/lang/Object") and std.mem.eql(u8, m.method_name, "getClass")) return false;
         _ = f.scratch.reset(.retain_capacity);
         const arena = f.scratch.allocator();
         // The locals that hold references, each with its place in the state.
@@ -197,8 +197,11 @@ const Following = struct {
                             if (objectOf(slot.*.?) == pushed) slot.* = any;
                         }
                     },
-                    // A method can return the object that it is called for.
-                    .call => |call| if (call.receiver() and bytecode.resultOf(call.descriptor) == .ref) {
+                    // A method can return the object that it is called for. Text and
+                    // the object of a class lead to nothing, so that is no loss.
+                    .call => |call| if (call.receiver() and bytecode.resultOf(call.descriptor) == .ref and !std.mem.endsWith(u8, call.descriptor, ")Ljava/lang/String;") and
+                        !std.mem.endsWith(u8, call.descriptor, ")Ljava/lang/Class;"))
+                    {
                         const receiver = state.slots.items[state.slots.items.len - taken].?;
                         if (objectOf(receiver)) |object| pushed = object + 1;
                     },
@@ -415,6 +418,11 @@ test "fields that are written before anything knows the object" {
     try expect(try late(init, &.{ load(0), TestCase.call(TestCase.either), pop, load(0), load(1), put, .ret }, &.{}, null));
     // What a method returns may be the object.
     try expect(try late(init, &.{ load(0), load(0), TestCase.call(TestCase.me), put, .ret }, &.{}, null));
+    // Unless that is text or the object of a class.
+    for ([_][]const u8{ "()Ljava/lang/String;", "()Ljava/lang/Class;" }) |descriptor| {
+        const of: bytecode.InstOp = .{ .call = .{ .class_name = "A", .method_name = "m", .descriptor = descriptor, .how = .virtual, .target = TestCase.me } };
+        try expect(!try late(init, &.{ load(0), load(0), of, put, .ret }, &.{}, null));
+    }
     // For another object the constructor tells nothing of this one.
     try expect(!try late(init, &.{ load(1), construct(1, "()V"), load(0), load(1), put, .ret }, &.{}, null));
     // Through a local, and with something else in the place of `this`.

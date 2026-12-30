@@ -41,6 +41,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
+| Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) and [sockets](#sockets) | Channels of sockets, HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -1304,13 +1305,14 @@ The tests are the library fixtures `buffers`, `charset-buffers` and `buffer-user
 - A thread that is interrupted before it reads or writes gets a `ClosedByInterruptException`, and the channel is closed, as in Java.
 - A call that the system lets wait, as a read from an empty pipe, does not end when another thread interrupts it or closes the channel. In Java it does.
 - A channel that the program does not close keeps its file open until the program ends, as a stream does.
+- `lock` and `tryLock` lock a file or a part of it with `fcntl`, as Java on macOS does, so the locks count between programs too, also between a program of zjar and one of Java. In one program a second lock of the same bytes throws an `OverlappingFileLockException`, whatever channel asks. A thread that waits in `lock` lets the others run. When another thread interrupts it or closes the channel, it waits on. In Java it does not.
 
 These are refused:
 
-- `map`, `lock` and `tryLock`
+- `map`
 - Asynchronous channels, sockets, selectors and pipes
 
-The tests are the library fixtures `channels`, with each set of options and random calls on six channels for two files, and `buffer-users`, and the refusals `file-channel` and `mapped-file`.
+The tests are the library fixtures `channels`, with each set of options and random calls on six channels for two files, `file-locks` and `buffer-users`, and the refusals `file-channel` and `mapped-file`.
 
 #### Readers
 
@@ -1353,6 +1355,29 @@ A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what 
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
 The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-cycle`, `charset-encoder`, `stream-method` and `system-err`.
+
+#### Logs
+
+`java.util.logging` has all its classes but `LoggingMXBean`, `LoggingPermission` and the parts for them: loggers with their parents, levels, filters, the formatters `SimpleFormatter` and `XMLFormatter`, and the handlers for the console, files, streams, memory and sockets. They are written in Java ([[Build#Library JAR]]), by zjar's own code. The Java API documentation is the specification. Where it leaves something open, such as the texts of exceptions, the lines of a file with XML or the names of rotated files, zjar does what Java 17 does.
+
+- The configuration is that of `logging.properties` in Java: a `ConsoleHandler` for the root logger, from `INFO` on. `java.util.logging.config.file` names another file, and `LogManager.readConfiguration` reads one. A configuration can name the handlers, formatters and filters of `java.util.logging`.
+- Handlers are closed when the program ends, also after `System.exit`. A `FileHandler` writes its last lines then and deletes its lock file.
+- A log line has the class and the method that logged, which zjar finds in the [stack trace](#stack-traces) as Java does.
+- `java.util.logging` is in the module `java.logging`. A program with modules can use it if its module reads that one, also through another one such as `java.sql`. Otherwise `build` stops with `IllegalAccess`, where Java throws an `IllegalAccessError`.
+- A logger that got a name lives until the program ends. Java can free it when nothing else knows it, and makes a new one with the settings of its parent when the program asks again. A program must not depend on that.
+- A level that has a name in the language of the locale stops the program in the languages for which Java has texts, such as German and Japanese ([locales](#locales)).
+
+These stop the program with `not supported`:
+
+- A configuration that names a class of the program: a handler, a formatter, a filter or `config`
+- `java.util.logging.config.class` and `java.util.logging.manager`
+
+These are refused:
+
+- `LogManager.getLoggingMXBean` and `updateConfiguration`
+- The name of a resource bundle in a program with modules, as for `ResourceBundle.getBundle` ([resource bundles](#resource-bundles)). A `ResourceBundle` can be given.
+
+The tests are the library fixtures `logging`, `logging-configuration`, `logging-handlers`, `logging-files`, `logging-bundles` and `logging-stops`, the fixture `logging` for modules, and the refusal `logging-bean`.
 
 #### Formats
 

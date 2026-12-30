@@ -947,6 +947,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ open_file, "seek", "(IJ)J", "zjar_file_seek" },
     .{ open_file, "length", "(I)J", "zjar_file_length" },
     .{ open_file, "setLength", "(IJ)I", "zjar_file_set_length" },
+    .{ open_file, "identity", "(I[J)I", "zjar_file_identity" },
+    .{ open_file, "lock", "(IJJIZ)I", "zjar_file_lock" },
     .{ open_file, "problem", "(I)Ljava/lang/String;", "zjar_file_problem" },
     .{ path_calls, "close", "(I)I", "zjar_file_close" },
     .{ path_calls, "read", "(I[BII)I", "zjar_file_read" },
@@ -2549,9 +2551,10 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     // Null when the action has run.
     if (std.mem.eql(u8, class_name, "java/lang/ref/Cleaner$Action")) return std.mem.eql(u8, name, "work");
     if (std.mem.eql(u8, class_name, "java/util/Timer$Tasks")) return std.mem.eql(u8, name, "heap");
-    // `getBundle` makes the parent first. A program that makes a circle with
-    // `setParent` keeps it.
+    // `getBundle` makes the parent first, and the parent of a logger has a
+    // shorter name. A program that makes a circle with `setParent` keeps it.
     if (std.mem.eql(u8, class_name, "java/util/ResourceBundle")) return std.mem.eql(u8, name, "parent");
+    if (std.mem.eql(u8, class_name, "java/util/logging/Logger")) return std.mem.eql(u8, name, "parent");
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{
         .{ "CompletableFuture", "stack" },

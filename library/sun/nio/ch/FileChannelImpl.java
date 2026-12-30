@@ -5,6 +5,8 @@ import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.FileLockInterruptionException;
 import java.nio.channels.NonReadableChannelException;
 import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.ReadableByteChannel;
@@ -19,6 +21,7 @@ public class FileChannelImpl extends FileChannel {
     private final boolean readable;
     private final boolean writable;
     private final boolean append;
+    private volatile boolean locked;
 
     private FileChannelImpl(OpenFile file, boolean readable, boolean writable, boolean append) {
         this.file = file;
@@ -32,6 +35,7 @@ public class FileChannelImpl extends FileChannel {
     }
 
     protected void implCloseChannel() throws IOException {
+        if (locked) FileLockImpl.closed(this);
         file.close();
     }
 
@@ -213,5 +217,26 @@ public class FileChannelImpl extends FileChannel {
         if (position < 0) throw new IllegalArgumentException("Negative position");
         checkWritable();
         return all(src, position);
+    }
+
+    private FileLock lock(long position, long size, boolean shared, boolean waits) throws IOException {
+        checkOpen();
+        if (shared && !readable) throw new NonReadableChannelException();
+        if (!shared && !writable) throw new NonWritableChannelException();
+        int number = waits ? number() : file.number;
+        locked = true;
+        return FileLockImpl.take(this, file, number, position, size, shared, waits);
+    }
+
+    public FileLock lock(long position, long size, boolean shared) throws IOException {
+        try {
+            return lock(position, size, shared, true);
+        } catch (ClosedByInterruptException e) {
+            throw new FileLockInterruptionException();
+        }
+    }
+
+    public FileLock tryLock(long position, long size, boolean shared) throws IOException {
+        return lock(position, size, shared, false);
     }
 }

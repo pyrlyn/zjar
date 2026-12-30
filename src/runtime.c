@@ -1286,6 +1286,7 @@ static const char *module_of(const char *name) {
         while (*name == '[') name++;
         if (*name++ != 'L') return "java.base";
     }
+    if (strncmp(name, "java/util/logging/", strlen("java/util/logging/")) == 0) return "java.logging";
     if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
     const char *end = strrchr(name, '/');
     size_t size = end == NULL ? 0 : (size_t)(end - name);
@@ -1548,7 +1549,7 @@ struct throwable *zjar_throw_store(const struct object *object) {
 static void put_module(struct text *text, const char *module) {
     put_text(text, module == NULL ? "unnamed module" : "module ");
     if (module != NULL) put_text(text, module);
-    put_text(text, module != NULL && strcmp(module, "java.base") == 0 ? " of loader 'bootstrap'" : " of loader 'app'");
+    put_text(text, module != NULL && (strcmp(module, "java.base") == 0 || strcmp(module, "java.logging") == 0) ? " of loader 'bootstrap'" : " of loader 'app'");
 }
 
 struct throwable *zjar_throw_cast(const struct object *object, const char *target) {
@@ -3738,6 +3739,27 @@ int32_t zjar_file_set_length(int32_t file, int64_t length) {
     do failed = ftruncate(file, length);
     while (failed != 0 && errno == EINTR);
     return failed == 0 ? 0 : -errno;
+}
+
+int32_t zjar_file_identity(int32_t file, struct array *into) {
+    struct stat status;
+    if (fstat(file, &status) != 0) return -errno;
+    int64_t *both = (int64_t *)into->elements;
+    both[0] = status.st_dev;
+    both[1] = (int64_t)status.st_ino;
+    return 0;
+}
+
+// The largest size, and 0 as in Java, stand for all that follows.
+int32_t zjar_file_lock(int32_t file, int64_t from, int64_t size, int32_t kind, int32_t waits) {
+    static const short kinds[] = { F_UNLCK, F_RDLCK, F_WRLCK };
+    struct flock lock = { .l_start = from, .l_len = size == INT64_MAX ? 0 : size, .l_type = kinds[kind], .l_whence = SEEK_SET };
+    int failed;
+    struct thread *self = leave_turn();
+    do failed = fcntl(file, waits ? F_SETLKW : F_SETLK, &lock);
+    while (failed != 0 && errno == EINTR);
+    enter_turn(self);
+    return failed == 0 ? 1 : !waits && (errno == EAGAIN || errno == EACCES) ? 0 : -errno;
 }
 
 int32_t zjar_file_available(int32_t file) {
