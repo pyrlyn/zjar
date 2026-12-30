@@ -25,6 +25,11 @@ cmp "$work/NormalizerTable.java" library/java/text/NormalizerTable.java || {
     echo "library: library/java/text/NormalizerTable.java is not what scripts/NormalizerTable.java prints" >&2
     exit 1
 }
+java scripts/CollationTable.java >"$work/CollationTable.java"
+cmp "$work/CollationTable.java" library/java/text/CollationTable.java || {
+    echo "library: library/java/text/CollationTable.java is not what scripts/CollationTable.java prints" >&2
+    exit 1
+}
 java scripts/ZoneTable.java >"$work/ZoneTable.java"
 cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2

@@ -133,6 +133,16 @@ public final class Normalizer {
         return normalize(src, form).contentEquals(src);
     }
 
+    /** The characters that have canonical parts, except Hangul, in their order. */
+    static int[] composed() {
+        return Parts.CANONICAL.characters;
+    }
+
+    /** Whether no mark after `c` can move before it. */
+    static boolean isStart(int c, boolean compatible) {
+        return c < FIRST || Marks.of(apart(new String(Character.toChars(c)), compatible).codePointAt(0)) == 0;
+    }
+
     private static String apart(String text, boolean compatible) {
         StringBuilder all = new StringBuilder(text.length() + 16);
         for (int at = 0; at < text.length(); ) {

@@ -1,10 +1,13 @@
 package com.example;
 
+import java.text.Collator;
 import java.text.CompactNumberFormat;
 import java.text.DateFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.text.ParseException;
+import java.text.RuleBasedCollator;
+import java.text.StringCharacterIterator;
 import java.time.DayOfWeek;
 import java.time.format.TextStyle;
 import java.time.temporal.WeekFields;
@@ -39,6 +42,14 @@ public final class Main {
                 } catch (ParseException e) {
                     return e.toString();
                 }
+            case "collator-rules": return ((RuleBasedCollator) Collator.getInstance(Locale.ROOT)).getRules();
+            case "collator-pair":
+                try {
+                    return new RuleBasedCollator("< a < \ud83d\ude00").getRules();
+                } catch (ParseException e) {
+                    return e.toString();
+                }
+            case "collator-part": return "" + ((RuleBasedCollator) Collator.getInstance(Locale.ROOT)).getCollationElementIterator(new StringCharacterIterator("abc", 1, 3, 1)).next();
             default: return "nothing";
         }
     }
