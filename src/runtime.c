@@ -1350,8 +1350,15 @@ static const char *module_of(const char *name) {
     return NULL;
 }
 
-// The name of the class, the method or the file, or the name or the version of
-// the module. As in Java, equal ones are one string.
+// What Java's `toString` leaves out for it: 2 is the version of a module of Java,
+// 1 the name of the class loader of all others.
+int32_t zjar_trace_format(const struct throwable *exception, int32_t index) {
+    const char *module = module_of(zjar_frames[frame_at(exception->trace, index) >> 32].class_name);
+    return module != NULL && strncmp(module, "java.", strlen("java.")) == 0 ? 2 : 1;
+}
+
+// The name of the class, the method or the file, the name or the version of the
+// module, or the name of the class loader. As in Java, equal ones are one string.
 struct array *zjar_trace_name(const struct throwable *exception, int32_t index, int32_t which) {
     const struct frame *frame = &zjar_frames[frame_at(exception->trace, index) >> 32];
     struct text text = {0};
@@ -1360,6 +1367,11 @@ struct array *zjar_trace_name(const struct throwable *exception, int32_t index, 
     else if (which == 2) {
         if (frame->file == NULL) return NULL;
         put_text(&text, frame->file);
+    } else if (which == 5 || (which == 4 && zjar_trace_format(exception, index) == 2)) {
+        const bool own = zjar_trace_format(exception, index) == 2;
+        if (own && which == 5) return NULL;
+        // The value of `java.version` in SystemValues.java.
+        put_text(&text, own ? "17" : "app");
     } else {
         // No name has an `@`.
         const char *module = module_of(frame->class_name), *version = module == NULL ? NULL : strchr(module, '@');

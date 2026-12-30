@@ -37,6 +37,8 @@ const suffix = ".form";
 pub const make = "make";
 pub const make_descriptor = "()L" ++ form ++ ";";
 
+/// The code of the library for a `Throwable`.
+const failures = "java/io/Failures";
 const input = "java/io/ObjectInputStream";
 const output = "java/io/ObjectOutputStream";
 const externalizable = "java/io/Externalizable";
@@ -98,7 +100,8 @@ pub fn uses(constant: classfile.Constant) bool {
 pub fn fills(class_name: []const u8, method_name: []const u8, descriptor: []const u8) bool {
     if (std.mem.endsWith(u8, class_name, suffix)) return true;
     if (!modules.isPlatformPackage(modules.packageOf(class_name))) return false;
-    return std.mem.eql(u8, method_name, "readObject") and std.mem.eql(u8, descriptor, read_descriptor) or
+    return std.mem.eql(u8, class_name, library.throwable) and std.mem.eql(u8, method_name, library.refill) or
+        std.mem.eql(u8, method_name, "readObject") and std.mem.eql(u8, descriptor, read_descriptor) or
         std.mem.eql(u8, method_name, "readExternal") and std.mem.eql(u8, descriptor, "(Ljava/io/ObjectInput;)V");
 }
 
@@ -137,6 +140,12 @@ const Maker = struct {
         else if (std.mem.eql(u8, name, "read"))
             "(Ljava/lang/Object;L" ++ input ++ ";)V"
         else if (returns) "(Ljava/lang/Object;)Ljava/lang/Object;" else "(Ljava/lang/Object;)V");
+    }
+
+    /// Puts what an exception has there on the stack.
+    fn ofThrowable(m: *Maker, name: []const u8, descriptor: []const u8) !void {
+        try m.object();
+        try m.w.add(&.{.{ .field = .{ .opcode = getfield, .class = library.throwable, .name = name, .descriptor = descriptor } }});
     }
 
     /// `get` or `set`, each with some of the fields and a call of the next one.
@@ -277,18 +286,20 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
     const is_interface = cf.access_flags & acc.interface != 0;
     const is_record = cf.superName() != null and std.mem.eql(u8, cf.superName().?, library.record);
     const is_external = try isBelow(world, cf, externalizable);
+    // Its fields are not Java's.
+    const is_throwable = std.mem.eql(u8, cf.thisName(), library.throwable);
     var m: Maker = .{ .w = .{ .arena = arena, .cf = cf, .name = try className(arena, cf.thisName()) } };
     const replaces = inherited(world, cf, "writeReplace");
     if (of_library) {
         m.flags |= Flag.of_library;
         if (!is_enum) if (line) |it| {
-            if (!agrees(cf, it, replaces != null)) return null;
+            if (!is_throwable and !agrees(cf, it, replaces != null)) return null;
         } else if (replaces == null) return null;
     }
 
     var fields: std.ArrayList(Field) = .empty;
-    const has_persistent = !is_record and !is_external and hasPersistent(cf);
-    if (!is_enum and !is_external) for (cf.fields, 0..) |*f, i| {
+    const has_persistent = is_throwable or !is_record and !is_external and hasPersistent(cf);
+    if (!is_enum and !is_external and !is_throwable) for (cf.fields, 0..) |*f, i| {
         if (if (has_persistent) f.access_flags & acc.static == 0 else isInStream(f)) try fields.append(arena, .{ .field = f, .index = i });
     };
     std.mem.sort(Field, fields.items, {}, struct {
@@ -337,9 +348,36 @@ pub fn formClass(arena: Allocator, world: anytype, index: usize, of_library: boo
             try m.use("readNoData", cf.thisName(), "readObjectNoData", null, false);
         }
     }
+    if (is_throwable) {
+        const throwable = "L" ++ library.throwable ++ ";";
+        const elements = "[Ljava/lang/StackTraceElement;";
+        m.flags |= Flag.writes | Flag.reads;
+        try m.object();
+        try m.w.add(&.{aload_2});
+        for ([_]struct { []const u8, []const u8 }{
+            .{ "detailMessage", "Ljava/lang/String;" }, .{ "-computed", "Z" }, .{ "cause", throwable }, .{ "-has-cause", "Z" },
+        }) |f| try m.ofThrowable(f[0], f[1]);
+        try m.object();
+        try m.w.add(&.{.{ .call = .{ .opcode = invokestatic, .class = library.throwable, .name = "-trace", .descriptor = "(" ++ throwable ++ ")" ++ elements } }});
+        try m.ofThrowable("-untraced", "Z");
+        try m.object();
+        try m.w.add(&.{.{ .call = .{ .opcode = invokevirtual, .class = library.throwable, .name = "getSuppressed", .descriptor = "()[" ++ throwable } }});
+        try m.ofThrowable("-unsuppressing", "Z");
+        try m.w.add(&.{ .{ .call = .{ .opcode = invokestatic, .class = failures, .name = "write", .descriptor = "(" ++ throwable ++ "L" ++ output ++ ";Ljava/lang/String;Z" ++ throwable ++ "Z" ++ elements ++ "Z[" ++ throwable ++ "Z)V" } }, @"return" });
+        try m.finish("write", "(Ljava/lang/Object;L" ++ output ++ ";)V");
+        try m.object();
+        try m.w.add(&.{dup});
+        try m.w.add(&.{
+            aload_2,
+            .{ .call = .{ .opcode = invokestatic, .class = failures, .name = "read", .descriptor = "(" ++ throwable ++ "L" ++ input ++ ";)[Ljava/lang/Object;" } },
+            .{ .call = .{ .opcode = invokestatic, .class = library.throwable, .name = library.refill, .descriptor = "(" ++ throwable ++ "[Ljava/lang/Object;)V" } },
+            @"return",
+        });
+        try m.finish("read", "(Ljava/lang/Object;L" ++ input ++ ";)V");
+    }
     if (has_persistent) {
         m.flags |= Flag.persistent;
-        try m.w.add(&.{ .{ .field = .{ .opcode = getstatic, .class = cf.thisName(), .name = "serialPersistentFields", .descriptor = persistent_type } }, areturn });
+        try m.w.add(&.{ .{ .field = .{ .opcode = getstatic, .class = if (is_throwable) failures else cf.thisName(), .name = if (is_throwable) "FIELDS" else "serialPersistentFields", .descriptor = persistent_type } }, areturn });
         try m.finish("persistent", "()" ++ persistent_type);
     }
 
@@ -500,6 +538,7 @@ fn cast(class: []const u8) Op {
 const if_icmpne = 0xa0;
 const getstatic = 0xb2;
 const getfield = 0xb4;
+const invokestatic = 0xb8;
 const putfield = 0xb5;
 const invokevirtual = 0xb6;
 const invokespecial = 0xb7;

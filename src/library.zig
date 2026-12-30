@@ -1217,6 +1217,21 @@ const throwable_methods = [_]Method{
         aload_0, static("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;"), areturn,
     } } },
     helper("-count", "(Ljava/lang/Throwable;)I", .{ .symbol = "zjar_suppressed_count" }),
+    // What `read` of Failures.java gives. The local: the index of the next
+    // suppressed exception.
+    .{ .flags = acc.private | acc.static, .name = refill, .descriptor = "(Ljava/lang/Throwable;[Ljava/lang/Object;)V", .locals = &.{"I"}, .body = .{ .code = [_]Op{
+        aload_0,                      aload_1,                 iconst_0, aaload,                     as(string),              field(0xb5, message),
+        aload_0,                      aload_1,                 iconst_1, aaload,                     as(throwable),           field(0xb5, cause),
+        aload_0,                      aload_1,                 iconst_2, aaload,                     as("java/lang/Boolean"), is_true,
+        field(0xb5, has_cause),       aload_0,                 aload_1,  iconst_3,                   aaload,                  as(traces.array_name),
+        field(0xb5, traces.elements), aload_0,                 aload_1,  iconst_4,                   aaload,                  as("java/lang/Boolean"),
+        is_true,                      field(0xb5, untraced),   aload_0,  aload_1,                    bipush,                  .{ .byte = 6 },
+        aaload,                       as("java/lang/Boolean"), is_true,  field(0xb5, unsuppressing), iconst_0,                istore_2,
+        target(0),                    iload_2,                 aload_1,  iconst_5,                   aaload,                  as("[Ljava/lang/Throwable;"),
+        arraylength,                  branch(if_icmpge, 1),    aload_0,
+    } ++ new(suppressed, "(Ljava/lang/Throwable;)V", &.{ aload_1, iconst_5, aaload, as("[Ljava/lang/Throwable;"), iload_2, aaload }) ++ [_]Op{
+        static("-link", "(Ljava/lang/Throwable;L" ++ suppressed ++ ";)V"), iload_2, iconst_1, iadd, istore_2, branch(goto, 0), target(1), @"return",
+    } } },
     helper("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;", .{ .symbol = "zjar_suppressed" }),
 } ++ traces.methods;
 pub const standard_error: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/lang/System", .name = "err", .descriptor = "L" ++ print_stream ++ ";" } };
@@ -1225,7 +1240,10 @@ const text_of: Op = .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valu
 pub const get_cause: Op = .{ .call = .{ .opcode = 0xb6, .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } };
 const fill: [3]Op = .{ aload_0, .{ .call = .{ .opcode = 0xb6, .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;" } }, pop };
 
-/// A method of `Throwable`.
+const is_true: Op = virtualOf("java/lang/Boolean", "booleanValue", "()Z");
+
+/// The methods of `Throwable` that fill one from a stream, and that report one.
+pub const refill = "-refill";
 pub const report = "-report";
 const report_descriptor = "(Ljava/lang/Throwable;)V";
 
@@ -1292,6 +1310,8 @@ const iconst_1: Op = .{ .byte = 0x04 };
 const lconst_0: Op = .{ .byte = 0x09 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
+const iconst_4: Op = .{ .byte = 0x07 };
+const iconst_5: Op = .{ .byte = 0x08 };
 const lmul: Op = .{ .byte = 0x69 };
 const imul: Op = .{ .byte = 0x68 };
 const lload_0: Op = .{ .byte = 0x1e };

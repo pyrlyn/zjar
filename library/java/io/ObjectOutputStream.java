@@ -1,6 +1,8 @@
 package java.io;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class ObjectOutputStream extends OutputStream implements ObjectOutput, ObjectStreamConstants {
@@ -18,6 +20,8 @@ public class ObjectOutputStream extends OutputStream implements ObjectOutput, Ob
     private int handled;
     /** What stands for an object in this stream. */
     private final Map<Object, Object> replaced = new IdentityHashMap<>();
+    /** The lists of suppressed exceptions, which Java has in the exceptions. */
+    private Suppressed suppressed;
     private int depth;
     private int protocol = PROTOCOL_VERSION_2;
     private final boolean isOther;
@@ -27,6 +31,18 @@ public class ObjectOutputStream extends OutputStream implements ObjectOutput, Ob
     private Object current;
     private ObjectStreamClass currentClass;
     private Values put;
+
+    /** Not in a map: the cycle check would take it for one with all objects of the stream. */
+    private static final class Suppressed {
+        final Throwable of;
+        final List<Throwable> all = new ArrayList<>();
+        final Suppressed next;
+
+        Suppressed(Throwable of, Suppressed next) {
+            this.of = of;
+            this.next = next;
+        }
+    }
 
     public abstract static class PutField {
         public PutField() {
@@ -209,8 +225,18 @@ public class ObjectOutputStream extends OutputStream implements ObjectOutput, Ob
 
     private void clear() {
         replaced.clear();
+        suppressed = null;
         handles.clear();
         handled = 0;
+    }
+
+    /** The same one each time, as for Java. */
+    final List<Throwable> listOf(Throwable of, Throwable[] now) {
+        Suppressed known = suppressed;
+        while (known != null && known.of != of) known = known.next;
+        if (known == null) suppressed = known = new Suppressed(of, suppressed);
+        for (int i = known.all.size(); i < now.length; i++) known.all.add(now[i]);
+        return known.all;
     }
 
     protected void annotateClass(Class<?> cl) throws IOException {

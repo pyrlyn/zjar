@@ -590,7 +590,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
     switch (written) {
         .constants => try emitConstants(ir, w, index),
         .fields, .methods, .constructors => {
-            const kind = @intFromEnum(written) - @intFromEnum(library.Written.fields);
+            const kind = @backingInt(written) - @backingInt(library.Written.fields);
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.lists[kind] != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
@@ -629,7 +629,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             try w.writeAll("}\n\n");
         },
         .annotations, .signature, .nested => {
-            const kind = @intFromEnum(written) - @intFromEnum(library.Written.annotations);
+            const kind = @backingInt(written) - @backingInt(library.Written.annotations);
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %of");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.answers[kind].len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");

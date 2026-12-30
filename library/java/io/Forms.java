@@ -74,6 +74,88 @@ final class Forms {
         }
     }
 
+    /** Java writes all characters for which there is room. */
+    private static char[] room(int capacity, int length) {
+        return new char[Math.max(capacity, length)];
+    }
+
+    /** What Java does with the values of a `StringBuilder` or a `StringBuffer`. */
+    private static int checked(int count, char[] value) throws StreamCorruptedException {
+        if (count < 0 || count > value.length) throw new StreamCorruptedException("count value invalid");
+        return count;
+    }
+
+    private static final class Builder extends Form {
+        Builder() {
+            super(WRITES | READS | CONSTRUCTS | OF_LIBRARY, "4383685877147921099", "");
+        }
+
+        public Object create() {
+            return new StringBuilder();
+        }
+
+        public void write(Object of, ObjectOutputStream to) throws IOException {
+            StringBuilder it = (StringBuilder) of;
+            to.writeInt(it.length());
+            char[] value = room(it.capacity(), it.length());
+            it.getChars(0, it.length(), value, 0);
+            to.writeObject(value);
+        }
+
+        public void read(Object of, ObjectInputStream from) throws IOException, ClassNotFoundException {
+            StringBuilder it = (StringBuilder) of;
+            int count = from.readInt();
+            char[] value = (char[]) from.readObject();
+            checked(count, value);
+            it.append(value);
+            it.trimToSize();
+            it.setLength(count);
+        }
+    }
+
+    private static final class Buffer extends Form {
+        Buffer() {
+            super(WRITES | READS | CONSTRUCTS | PERSISTENT | OF_LIBRARY, "3388685877147921107", "");
+        }
+
+        public ObjectStreamField[] persistent() {
+            return new ObjectStreamField[] {new ObjectStreamField("value", char[].class), new ObjectStreamField("count", int.class), new ObjectStreamField("shared", boolean.class)};
+        }
+
+        public Object create() {
+            return new StringBuffer();
+        }
+
+        public void write(Object of, ObjectOutputStream to) throws IOException {
+            StringBuffer it = (StringBuffer) of;
+            char[] value = room(it.capacity(), it.length());
+            it.getChars(0, it.length(), value, 0);
+            ObjectOutputStream.PutField fields = to.putFields();
+            fields.put("value", value);
+            fields.put("count", it.length());
+            fields.put("shared", false);
+            to.writeFields();
+        }
+
+        public void read(Object of, ObjectInputStream from) throws IOException, ClassNotFoundException {
+            StringBuffer it = (StringBuffer) of;
+            ObjectInputStream.GetField fields = from.readFields();
+            char[] value = (char[]) fields.get("value", null);
+            int count = checked(fields.get("count", 0), value);
+            it.append(value);
+            it.trimToSize();
+            it.setLength(count);
+        }
+    }
+
+    static Form java_lang_StringBuilder() {
+        return new Builder();
+    }
+
+    static Form java_lang_StringBuffer() {
+        return new Buffer();
+    }
+
     static Form java_lang_Number() {
         return new Empty("-8742448824652078965");
     }
