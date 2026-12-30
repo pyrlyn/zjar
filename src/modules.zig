@@ -339,10 +339,13 @@ fn isVersion(text: []const u8) bool {
     return first + 1 != text.len and second + 1 != text.len;
 }
 
+/// One on each line.
+pub const platform_packages = @embedFile("platform_packages.txt");
+
 /// Whether the package is one of the modules that Java starts with.
 pub fn isPlatformPackage(package: []const u8) bool {
     if (std.mem.eql(u8, package, "java") or std.mem.startsWith(u8, package, "java/")) return true;
-    var it = std.mem.tokenizeScalar(u8, @embedFile("platform_packages.txt"), '\n');
+    var it = std.mem.tokenizeScalar(u8, platform_packages, '\n');
     while (it.next()) |known| if (std.mem.eql(u8, known, package)) return true;
     return false;
 }

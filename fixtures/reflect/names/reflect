@@ -1,0 +1,7 @@
+# Names that the program puts together while it runs
+
+com.example.Far
+  com.example.plugins.*  
+[Lcom.example.Far;
+[[J
+java.util.ArrayDeque

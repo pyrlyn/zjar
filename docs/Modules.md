@@ -57,6 +57,13 @@ from the modules and from the files of the class path. `providersClass`, `tableC
 files that `java/util/ServiceLoader` uses to make them. `program.zig` checks the providers and adds these classes when
 the program names `ServiceLoader`.
 
+### reflection.zig
+
+[src/reflection.zig](../src/reflection.zig) writes what a program with reflection needs ([[support#Reflection]]).
+`membersClass` writes for each class one that lists its fields, methods and constructors and uses each of them by a
+number, and `namesClass` the one in which `Class.forName` looks. `program.zig` adds them when the program names a method
+or a class of reflection, and reads the file of `--reflect`. The rest is Java, in `library/java/lang/reflect`.
+
 ### bundles.zig
 
 [src/bundles.zig](../src/bundles.zig) finds the classes of the class path that are resource bundles

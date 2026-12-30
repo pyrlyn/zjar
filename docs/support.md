@@ -159,9 +159,9 @@ The tests are in `fixtures/resources` and `scripts/fixtures.sh`.
 
 ### Class loaders
 
-A program has all its classes from the start, so a class loader only finds resources and [services](#services). There are the two loaders of Java, `app` for the classes of the program and `platform`, which has nothing here. `Class.getClassLoader`, `ClassLoader.getSystemClassLoader`, `getPlatformClassLoader`, `getParent`, `getName`, and `getContextClassLoader` and `setContextClassLoader` of `Thread` give them as Java 17 does. The class loader of a class that comes with Java is null. Java gives `platform` for the few that are not in `java.base`, such as those of `java.sql`, which zjar does not have.
+A program has all its classes from the start, so a class loader finds those classes, [resources](#resources) and [services](#services), and makes no new ones. There are the two loaders of Java, `app` for the classes of the program and `platform`, which has nothing here. `Class.getClassLoader`, `ClassLoader.getSystemClassLoader`, `getPlatformClassLoader`, `getParent`, `getName`, and `getContextClassLoader` and `setContextClassLoader` of `Thread` give them as Java 17 does. The class loader of a class that comes with Java is null. Java gives `platform` for the few that are not in `java.base`, such as those of `java.sql`, which zjar does not have.
 
-A program can have subclasses of `ClassLoader`. They ask their parents, and may replace `getResourceAsStream`. What finds, makes or prepares classes, `loadClass`, `findClass`, `defineClass` and `Class.forName`, is refused (`UnsupportedInvoke`), as are the packages, assertions and modules of a loader. `getResourceAsStream` of a program with [modules](#modules) stops the program, since Java looks into all of them. The tests are the library fixture `class-loaders`, `fixtures/resources` and `fixtures/services`, and the refusal `load-class`.
+A program can have subclasses of `ClassLoader`. They ask their parents, and may replace `getResourceAsStream`, `loadClass` and `findClass`, which `Class.forName` calls. What classes they can find is said in [reflection](#reflection). What makes or prepares classes, as `defineClass`, `resolveClass` and `findLoadedClass`, is refused (`UnresolvedMethod`), as are the packages, assertions and modules of a loader. `getResourceAsStream` of a program with [modules](#modules) stops the program, since Java looks into all of them. The tests are the library fixture `class-loaders`, `fixtures/resources` and `fixtures/services`, and the refusal `load-class`.
 
 ## Instructions
 
@@ -579,7 +579,7 @@ The results are those of Java 17:
 
 Its fields are [set once](#fields-that-are-set-once), so a record can hold records of the same type without an ownership file. Only an array, or a field of another class that changes, can close a circle through it.
 
-The instruction is refused (`UnsupportedOpcode`) when its arguments are not what `javac` writes: when a component is not read from a field of the record, or its name has a `%` or one of the characters U+0001 and U+0002. `getRecordComponents` is refused as [the rest of reflection](#class-objects).
+The instruction is refused (`UnsupportedOpcode`) when its arguments are not what `javac` writes: when a component is not read from a field of the record, or its name has a `%` or one of the characters U+0001 and U+0002. `getRecordComponents` is part of [reflection](#reflection).
 
 The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, `fixtures/negative/record-getter` and the unit tests in `src/dynamic.zig`.
 
@@ -611,11 +611,42 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 - `getResource` and `getResourceAsStream` find [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- Other methods are refused (`UnsupportedInvoke`): `forName`, `getPackage`, `newInstance`, `toGenericString` and the ones that find methods, fields, constructors or annotations.
+- `forName`, `newInstance` and what finds fields, methods, constructors and the components of records are described in [reflection](#reflection).
+- Other methods are refused (`UnsupportedInvoke`): `getPackage`, `getModule`, `getClasses`, `getDeclaredClasses`, `getEnclosingMethod`, `toGenericString` and the ones that find annotations or generic types.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. No method checks that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
 The tests are the fixtures [`classes`](../fixtures/objects/classes/src/com/example/Main.java) and [`class-attributes`](../fixtures/objects/class-attributes/Gen.java), `library/class-links`, which asks `isAssignableFrom` for each pair of 53 classes, and the refusals `class-*` in [fixtures/negative](../fixtures/negative/).
+
+### Reflection
+
+A native program has only the code that zjar compiled into it, so reflection finds the classes and members that were known then ([plan.md](../plan.md), section 3.6). A program that asks for something else, which Java would find, stops with exit status 70 and a line that says what is missing. It never gets a wrong answer:
+
+```text
+zjar: not supported: Class.forName of com.example.Plugin, because the program has the name in no string and no file of --reflect has it
+```
+
+**Members.** `getFields`, `getField`, `getDeclaredFields`, `getDeclaredField`, the same four for methods and for constructors, and `getRecordComponents` give the objects of `java.lang.reflect`. All members of the classes of the program are there without a declaration, in the order of the class file, with names, modifiers, types, declared exceptions, `toString` and, from the attribute `MethodParameters`, names of parameters. Java promises no order, and HotSpot can have another one.
+
+- `Method.invoke`, `Constructor.newInstance`, `Class.newInstance` and the methods of `Field` that read and write do what they do in Java: they unpack and widen the arguments, look for the method that overrides, initialize the class, check who calls (JLS 6.6) and pack what a method throws in an `InvocationTargetException`. The messages of the exceptions are those of Java 17. `setAccessible`, `trySetAccessible` and `canAccess` work.
+- A final field of an object can be written after `setAccessible`, as in Java. Code that has read it before can go on with the old value.
+- A class of Java has a member here only if zjar has it, and it can be used only if the program has its name in a string and names the classes of its parameters, as `getMethod("substring", int.class)` does. Of `Object`, `Record`, `Comparable`, `Iterable`, `Runnable`, `Callable`, the common functions of `java/util/function` and a few others all public members are listed. For the other classes of Java the methods that return all of them stop the program, and so does one that zjar does not have.
+- In a program with [modules](#modules) a class can use the members of its own module and of the classes of Java. Those of another module stop the program.
+
+**Names.** `Class.forName` and `loadClass` find a class or an array whose name is a string constant of the program, wherever the string is. `com.example.Main$Inner` and `[Lcom.example.Main;` are such names. Names that the program puts together or reads need a file with the names of the classes, for `zjar build --reflect <file>` and `inspect`:
+
+```text
+# Lines that start with # and empty lines are skipped.
+com.example.Plugin
+[Lcom.example.Plugin;
+com.example.plugins.*
+```
+
+The last line stands for all classes of that package, without those of the packages below. A line that is no name, or that names no class, is an error with its number. The classes can be in the other files of the [class path](#class-path): a string or a line of the file is enough to make them part of the program. A name that no class has throws the `ClassNotFoundException` of Java. The second parameter of `forName` decides whether the class is initialized.
+
+Annotations, generic types, `Proxy` and `java.lang.reflect.Array` are missing, so zjar refuses to build a program that calls them. `defineClass` cannot be there, since it makes classes out of bytes while the program runs.
+
+A program that never names these methods has no tables for them. The tests are `fixtures/reflect` and `fixtures/plugins`, whose plugins are in other files.
 
 ### Wrapper classes
 

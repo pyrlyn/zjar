@@ -242,6 +242,22 @@ const class_methods = methods: {
         .{ .name = "getClassLoader", .descriptor = "()Ljava/lang/ClassLoader;", .body = .{ .code = &.{
             aload_0, field(0xb4, hidden("flags", "I")), bipush, .{ .byte = module_shift }, iushr, staticOf("java/lang/ClassLoader", "of", "(I)Ljava/lang/ClassLoader;"), areturn,
         } } },
+        found("forName", "(Ljava/lang/String;)Ljava/lang/Class;", &.{aload_0}),
+        found("forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &.{ aload_0, iload_1, aload_2 }),
+        member("newInstance", "()Ljava/lang/Object;"),
+        member("getFields", "()[Ljava/lang/reflect/Field;"),
+        member("getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;"),
+        member("getDeclaredFields", "()[Ljava/lang/reflect/Field;"),
+        member("getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;"),
+        member("getMethods", "()[Ljava/lang/reflect/Method;"),
+        member("getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;"),
+        member("getDeclaredMethods", "()[Ljava/lang/reflect/Method;"),
+        member("getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;"),
+        member("getConstructors", "()[Ljava/lang/reflect/Constructor;"),
+        member("getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;"),
+        member("getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;"),
+        member("getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;"),
+        member("getRecordComponents", "()[Ljava/lang/reflect/RecordComponent;"),
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
@@ -263,11 +279,42 @@ const name_from_root = &[_]Op{
 };
 
 pub const class_links = "java/lang/ClassLinks";
+pub const members = "java/lang/reflect/Members";
+
+/// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
+/// all classes of the program: `constants_of`, and the others of
+/// Members.java.
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller };
+
+pub fn written(class_name: []const u8, name: []const u8) ?Written {
+    if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;
+    if (!std.mem.eql(u8, class_name, members)) return null;
+    // Others of the same name have bodies.
+    return for (std.enums.values(Written)) |it| {
+        if (std.mem.eql(u8, name, @tagName(it))) break it;
+    } else null;
+}
+
+/// The methods that use a member or say whether that is allowed.
+pub fn asksCaller(class_name: []const u8, name: []const u8) bool {
+    for ([_][]const u8{ "Method", "Field", "Constructor", "AccessibleObject" }) |of| if (std.mem.startsWith(u8, class_name, "java/lang/reflect/") and std.mem.eql(u8, class_name["java/lang/reflect/".len..], of)) return true;
+    return std.mem.eql(u8, class_name, class) and std.mem.eql(u8, name, "newInstance");
+}
 
 /// A method of `Class` that ClassLinks.java has.
 fn linked(comptime name: []const u8, comptime descriptor: []const u8, comptime there: []const u8, comptime return_it: Op) Method {
     const args: []const Op = if (descriptor[1] == ')') &.{aload_0} else &.{ aload_0, aload_1 };
     return .{ .name = name, .descriptor = descriptor, .body = .{ .code = args ++ [_]Op{ staticOf(class_links, there, "(Ljava/lang/Class;" ++ descriptor[1..]), return_it } } };
+}
+
+/// The same for one that Members.java has.
+fn member(comptime name: []const u8, comptime descriptor: []const u8) Method {
+    const slots = classfile.methodDescriptorSlots(descriptor).?;
+    return .{ .name = name, .descriptor = descriptor, .body = .{ .code = ([_]Op{ aload_0, aload_1, aload_2 })[0 .. 1 + slots] ++ [_]Op{ staticOf(members, name, "(Ljava/lang/Class;" ++ descriptor[1..]), areturn } } };
+}
+
+fn found(comptime name: []const u8, comptime descriptor: []const u8, comptime args: []const Op) Method {
+    return .{ .flags = acc.public | acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = args ++ [_]Op{ staticOf(members, name, descriptor), areturn } } };
 }
 
 /// What the name of a primitive type is among the names of classes. No class
@@ -893,6 +940,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "java/lang/SecurityManager", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ class_links, "link", "(Ljava/lang/Class;I)Ljava/lang/Object;", "zjar_class_link" },
     .{ class_links, "modifiers", "(Ljava/lang/Class;)I", "zjar_class_modifiers" },
+    .{ members, "module", "(Ljava/lang/Class;)I", "zjar_class_module" },
+    .{ members, "end", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
@@ -2651,6 +2700,8 @@ const concurrent = "java/util/concurrent/";
 /// Whether other threads must not see what a method of this class has done so
 /// far. It never loses the turn, not even in a loop.
 pub fn isAtomic(class_name: []const u8) bool {
+    // Until these know who calls them, no other thread may call them.
+    if (std.mem.eql(u8, class_name, class) or std.mem.startsWith(u8, class_name, "java/lang/reflect/")) return true;
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][]const u8{ "Blocking", "CompletableFuture", "ConcurrentHashMap", "CountDownLatch", "CountedCompleter", "Exchanger", "ForkJoin", "FutureTask", "Line", "Phaser", "Semaphore", "ThreadPoolExecutor", "Want", "atomic/", "locks/" }) |other| {
         if (std.mem.startsWith(u8, class_name[concurrent.len..], other)) return true;

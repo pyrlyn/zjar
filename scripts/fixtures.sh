@@ -248,7 +248,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/ "$root"/fixtures/reflect/*/
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -271,6 +271,8 @@ check_fixture() {
     # The answers to possible cycles, as options of zjar.
     set --
     if [ -f "$dir/ownership" ]; then set -- --ownership "$dir/ownership"; fi
+    # The classes that it finds by names which are not in its strings.
+    if [ -f "$dir/reflect" ]; then set -- "$@" --reflect "$dir/reflect"; fi
     if [ -f "$dir/expected.exception" ]; then
         exception=$(cat "$dir/expected.exception")
         [ -n "$exception" ] || fail "$suite/$name: empty expected.exception"
@@ -498,20 +500,20 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
-# What zjar does not know about a locale, a JAR or a policy. A program never gets a wrong answer.
-for name in locale-stops jar-stops security-stops address-stops logging-stops; do
-    work="$out/library/$name"
+# What zjar does not know about a locale, a JAR, a policy or a member. A program never gets a wrong answer.
+for name in library/locale-stops library/jar-stops library/security-stops library/address-stops library/logging-stops reflect/stops; do
+    work="$out/$name"
     while read -r argument message; do
         for opt in none speed; do
             code=0
             sandboxed "$work/native-$opt" "$argument" >"$work/stop.stdout" 2>"$work/stop.stderr" || code=$?
-            [ "$code" = 70 ] || fail "library/$name: exit $code instead of 70 for $argument"
-            echo before | cmp - "$work/stop.stdout" || fail "library/$name: wrong stdout for $argument"
-            echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "library/$name: $argument stopped with $(cat "$work/stop.stderr")"
+            [ "$code" = 70 ] || fail "$name: exit $code instead of 70 for $argument"
+            echo before | cmp - "$work/stop.stdout" || fail "$name: wrong stdout for $argument"
+            echo "zjar: not supported: $message" | cmp - "$work/stop.stderr" || fail "$name: $argument stopped with $(cat "$work/stop.stderr")"
         done
-    done <"$root/fixtures/library/$name/expected.stops"
+    done <"$root/fixtures/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address or a class for logs stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address, a class for logs or a member stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
@@ -770,6 +772,22 @@ refuse_build 3 one-answer "$owned" 'unsupported input: PossibleCycle through com
     --ownership "$neg/ownership"
 refuse_build 1 no-ownership "$owned" "zjar: error: $neg/gone: I/O error: cannot read ownership file: FileNotFound" --ownership "$neg/gone"
 echo "fixtures: ok: ownership files are checked against the JAR"
+
+while IFS='|' read -r error declaration; do
+    printf '# A comment\n\n%s\n' "$declaration" >"$neg/reflect"
+    refuse_build 2 "$declaration" "$owned" "zjar: error: $neg/reflect:3: malformed input: $error" --reflect "$neg/reflect"
+    bounded "$zjar" inspect "$owned" --reflect "$neg/reflect" >"$neg/stdout" || fail "inspect failed for '$declaration'"
+    grep -qF -- "  - $neg/reflect:3: malformed input: $error" "$neg/stdout" || fail "inspect does not note '$declaration'"
+done <<'EOF'
+BadDeclaration|com.example.Main all
+BadDeclaration|com/example/Main
+BadDeclaration|[com.example.Main
+NoSuchClass|com.example.Gone
+NoSuchClass|com.example.gone.*
+NoSuchClass|[Lcom.example.Gone;
+EOF
+refuse_build 1 no-reflect "$owned" "zjar: error: $neg/gone: I/O error: cannot read reflection file: FileNotFound" --reflect "$neg/gone"
+echo "fixtures: ok: reflection files are checked against the JAR"
 
 # A malformed name from the manifest is an input error, unlike a bad CLI override.
 printf 'Main-Class: com..example.Main\n' >"$neg/manifest.txt"
@@ -1263,6 +1281,27 @@ echo 'module main { }' >module-info.java
 javac --release 17 -d main --patch-module main=main module-info.java
 jar --create --file module.jar --main-class main.Main --date "$jar_date" -C main .
 refuse_build 3 bundles-module module.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path module.jar
+# Classes in the other files that only a string or a line of --reflect names.
+sources="$root/fixtures/plugins"
+mkdir -p "$mods/plugins"
+cd "$mods/plugins"
+javac --release 17 -d api "$sources"/api/api/*.java
+for part in main other named; do
+    javac --release 17 -cp api -d "$part" "$sources/$part/$part"/*.java
+done
+jar --create --file other.jar --date "$jar_date" -C other .
+jar --create --file main.jar --main-class main.Main --date "$jar_date" -C main .
+printf 'named.Third\n# and the others\nnamed.*\n' >names
+bounded java -Xint -cp main.jar:api:other.jar:named main.Main named.Third named.Fourth gone.Gone >java.txt
+for level in none speed; do
+    bounded "$zjar" build main.jar -o "native-$level" --opt "$level" --class-path api:other.jar:named --reflect names || fail "plugins: build failed"
+    sandboxed "$PWD/native-$level" named.Third named.Fourth gone.Gone >native.txt 2>&1 || fail "plugins: exit $?: $(cat native.txt)"
+    cmp java.txt native.txt || fail "plugins: output differs from the JVM at --opt $level"
+done
+bounded "$zjar" build main.jar -o unnamed --class-path api:other.jar:named || fail "plugins: build failed"
+code=0
+sandboxed "$PWD/unnamed" named.Third >native.txt 2>&1 || code=$?
+[ "$code" = 70 ] && grep -q 'Class.forName of named.Third, because' native.txt || fail "plugins: exit $code: $(cat native.txt)"
 # Logs, which are in a module of their own. javac gets the one that `silent` does not read as an option.
 sources="$root/fixtures/logging"
 mkdir -p "$mods/logging"
@@ -1330,6 +1369,7 @@ keep() {
     [ "$(cksum <"$kept")" = "$before" ] || fail "build changed $kept"
 }
 keep "$neg/ownership.txt" "$first_jar" --ownership "$neg/ownership.txt"
+keep "$neg/ownership.txt" "$first_jar" --reflect "$neg/ownership.txt"
 keep "$neg/other.jar" "$first_jar" --class-path "$neg/no-line-end.jar:$neg/other.jar"
 keep "$neg/other.jar" "$neg/names-other.jar"
 keep "$mods/jars/lib.jar" "$mods/app.jar" --module-path "$mods/jars"

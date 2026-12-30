@@ -352,7 +352,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
     for (ir.inits, 0..) |init, i| if (ir.threads != null) try emitSharedInit(w, i, init) else if (ir.catches) try emitCatchingInit(w, i, init) else try emitInit(w, i, init);
     try emitFrames(ir, w);
     var frames: usize = 0;
-    for (ir.funcs, 0..) |f, i| if (f.constants) try emitConstants(ir, w, i) else {
+    for (ir.funcs, 0..) |f, i| if (f.written) |written| try emitWritten(ir, w, i, written) else {
         try emitFunc(w, ir, i, if (f.trace == null) null else frames);
         frames += @intFromBool(f.trace != null);
     };
@@ -577,6 +577,59 @@ fn emitClassObjects(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!
             try w.writeAll(", ");
         }
         try w.writeAll("ptr null] }\n");
+    }
+}
+
+/// The start of a function of `library.Written` that is different for each class.
+fn emitSwitch(w: *std.Io.Writer, index: usize, result: []const u8, params: []const u8) std.Io.Writer.Error!void {
+    try w.print("define internal {s} @zjar_f{d}({s}) #0 {{\nentry:\n  %at = getelementptr i8, ptr %class, i64 {d}\n  %number = load i32, ptr %at\n  switch i32 %number, label %none [", .{ result, index, params, program.class_number_offset });
+}
+
+fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: library.Written) std.Io.Writer.Error!void {
+    switch (written) {
+        .constants => try emitConstants(ir, w, index),
+        .fields, .methods, .constructors => {
+            const kind = @intFromEnum(written) - @intFromEnum(library.Written.fields);
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.lists[kind] != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.lists[kind]) |func|
+                try w.print("k{0d}:\n  %r{0d} = call {{ ptr, ptr }} @zjar_f{1d}() [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, func });
+            try w.writeAll("}\n\n");
+        },
+        .initialize => {
+            try emitSwitch(w, index, "ptr", "ptr %class");
+            for (ir.class_objects, 0..) |object, i| if (object.init != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret ptr null\n");
+            for (ir.class_objects, 0..) |object, i| if (object.init) |init|
+                try w.print("k{0d}:\n  %x{0d} = call ptr @zjar_init{1d}() [ \"deopt\"() ]\n  ret ptr %x{0d}\n", .{ i, init });
+            try w.writeAll("}\n\n");
+        },
+        .call => {
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %member, ptr %target, ptr %args");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  unreachable\n");
+            for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) {
+                try w.print("k{d}:\n  switch i32 %member, label %none [", .{i});
+                for (m.accesses, 0..) |access, n| try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
+                try w.writeAll(" ]\n");
+                for (m.accesses, 0..) |access, n|
+                    try w.print("k{0d}.{1d}:\n  %r{0d}.{1d} = call {{ ptr, ptr }} @zjar_f{2d}(ptr %target, ptr %args) [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}.{1d}\n", .{ i, n, access.method });
+            };
+            try w.writeAll("}\n\n");
+        },
+        .nest => {
+            try w.print("@zjar_nests = private constant [{d} x i32] [", .{ir.class_objects.len});
+            for (ir.class_objects, 0..) |object, i| try w.print("{s}i32 {d}", .{ if (i == 0) "" else ", ", object.nest });
+            try w.print("]\ndefine internal {{ i32, ptr }} @zjar_f{d}(ptr %class) #0 {{\n  %at = getelementptr i8, ptr %class, i64 {d}\n  %number = load i32, ptr %at\n", .{ index, program.class_number_offset });
+            try w.writeAll("  %place = getelementptr i32, ptr @zjar_nests, i32 %number\n  %nest = load i32, ptr %place\n  %both = insertvalue { i32, ptr } zeroinitializer, i32 %nest, 0\n  ret { i32, ptr } %both\n}\n\n");
+        },
+        .caller => {
+            try w.print("@zjar_callers = private constant [{d} x ptr] [", .{ir.class_objects.len});
+            for (0..ir.class_objects.len) |i| try w.print("{s}ptr @zjar_k{d}", .{ if (i == 0) "" else ", ", i });
+            try w.print("]\ndefine internal {{ ptr, ptr }} @zjar_f{d}() #0 {{\n", .{index});
+            try w.writeAll("  %number = load i32, ptr @zjar_caller\n  %place = getelementptr ptr, ptr @zjar_callers, i32 %number\n  %class = load ptr, ptr %place\n  %both = insertvalue { ptr, ptr } zeroinitializer, ptr %class, 0\n  ret { ptr, ptr } %both\n}\n\n");
+        },
     }
 }
 

@@ -1,0 +1,13 @@
+methods all methods of java.lang.String
+declared all methods of java.util.ArrayList
+fields all fields of java.util.ArrayList
+constructors all constructors of java.util.ArrayList
+constant the field MAX_VALUE of java.lang.Integer
+method the method java.lang.CharSequence.methods()
+private the method java.util.ArrayList.grow()
+constructor the constructor java.lang.Thread.<init>(java.lang.StringBuilder)
+com.example.Main$Unnamed Class.forName of com.example.Main$Unnamed, because the program has the name in no string and no file of --reflect has it
+[Lcom.example.Main$Unnamed; Class.forName of [Lcom.example.Main$Unnamed;, because the program has the name in no string and no file of --reflect has it
+[J Class.forName of [J, because the program has the name in no string
+java.lang.Integer Class.forName of java.lang.Integer, which zjar does not have or the program has in no string
+javax.net.ssl.SSLSocket Class.forName of javax.net.ssl.SSLSocket, which zjar does not have or the program has in no string

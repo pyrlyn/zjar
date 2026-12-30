@@ -18,6 +18,7 @@ const lower = @import("lower.zig");
 const library = @import("library.zig");
 const bundles = @import("bundles.zig");
 const services = @import("services.zig");
+const reflection = @import("reflection.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
 const formatter = @import("formatter.zig");
@@ -33,12 +34,13 @@ pub const Policy = struct {
     /// `build` refuses the versions that `versionSupported` does not have.
     /// `inspect` leaves this false and reports them as notes.
     check_versions: bool = false,
-    ownership: ?Ownership = null,
+    ownership: ?Declarations = null,
+    reflect: ?Declarations = null,
 };
 
-/// The file with which the user answers possible cycles
-/// (docs/arc-weak-policy.md).
-pub const Ownership = struct {
+/// A file in which the user answers possible cycles (docs/arc-weak-policy.md),
+/// or names the classes that the program finds by name.
+pub const Declarations = struct {
     path: []const u8,
     text: []const u8,
 };
@@ -102,8 +104,8 @@ pub const VerifiedMethod = struct {
     native: ?library.Native = null,
     /// What a call that can only reach this method does instead.
     direct: ?library.Native = null,
-    /// Is `library.constants_of`, which llvm_emit.zig writes.
-    constants: bool = false,
+    /// llvm_emit.zig writes it.
+    written: ?library.Written = null,
     /// Whether it can run again before it returns.
     recursive: bool = false,
     /// Null if stack traces leave the method out.
@@ -166,6 +168,23 @@ pub const ClassObject = struct {
     /// Of an enum class whose constants the program can ask for: indices into
     /// `Program.inits` and `Program.methods`.
     constants: ?struct { init: ?usize, values: usize } = null,
+    /// What library/java/lang/reflect/Members.java asks for, if the program can.
+    members: ?Members = null,
+    /// Of a class whose initialization the program can ask for: index into
+    /// `Program.inits`, or null if it has nothing to do.
+    init: ?usize = null,
+    /// The same for all classes of a nest.
+    nest: usize = 0,
+};
+
+/// Indices into `Program.methods`.
+pub const Members = struct {
+    /// These make the arrays, in the order of `reflection.lists`. Null for one
+    /// that the program cannot ask for.
+    lists: [reflection.lists.len]?usize = @splat(null),
+    accesses: []const Access = &.{},
+
+    pub const Access = struct { number: i32, method: usize };
 };
 
 pub const ClassLinks = struct {
@@ -636,6 +655,7 @@ const Plan = struct {
                 p.class_objects.values()[i].links = links;
             }
         }
+        try p.finishMembers(gpa, diag, world);
         if (p.reaches(world, library.class, library.is_instance)) {
             for (p.class_objects.values()) |*object| {
                 if (object.instances == null and !library.isPrimitive(object.name)) object.instances = try p.addTest(object.name);
@@ -653,6 +673,45 @@ const Plan = struct {
             if (m.access_flags & wanted != wanted or m.code == null) continue;
             try initialize(gpa, diag, world, p, class);
             object.constants = .{ .init = world.list[class].init, .values = try p.addMethod(.{ .class_index = class, .method_index = method }) };
+        }
+    }
+
+    /// What the program can ask of the members of the classes whose objects it
+    /// can get.
+    fn finishMembers(p: *Plan, gpa: Allocator, diag: *Diag, world: *const Classes) !void {
+        if (p.reaches(world, library.members, @tagName(library.Written.initialize))) {
+            p.catches = true;
+            for (p.class_objects.values()) |*object| {
+                if (object.init != null) continue;
+                const class = world.find(object.name) orelse continue;
+                try initialize(gpa, diag, world, p, class);
+                object.init = world.list[class].init;
+            }
+        }
+        const calls = p.reaches(world, library.members, @tagName(library.Written.call));
+        var lists: [reflection.lists.len]bool = undefined;
+        for (reflection.lists, &lists) |name, *reached| reached.* = p.reaches(world, library.members, name);
+        if (!calls and std.mem.indexOfScalar(bool, &lists, true) == null) return;
+        p.catches = true;
+        for (p.class_objects.values()) |*object| {
+            const index = world.find(object.name) orelse continue;
+            object.nest = world.find(nestHost(world, &world.list[index].cf)).?;
+            const class = world.find(try reflection.className(p.arena, object.name)) orelse continue;
+            const methods = world.list[class].cf.methods;
+            var members: Members = object.members orelse .{};
+            for (methods, 0..) |*method, i| {
+                for (reflection.lists, lists, &members.lists) |name, reached, *list| {
+                    if (reached and std.mem.eql(u8, method.name, name)) list.* = try p.addMethod(.{ .class_index = class, .method_index = i });
+                }
+            }
+            if (calls and members.accesses.len == 0) {
+                var accesses: std.ArrayList(Members.Access) = .empty;
+                for (methods, 0..) |*method, i| if (reflection.accessNumber(method)) |number| {
+                    try accesses.append(p.arena, .{ .number = number, .method = try p.addMethod(.{ .class_index = class, .method_index = i }) });
+                };
+                members.accesses = accesses.items;
+            }
+            object.members = members;
         }
     }
 
@@ -896,14 +955,36 @@ fn parseClass(gpa: Allocator, arena: Allocator, data: []const u8, of: Loaded, di
 }
 
 /// Adds the classes of the other files of the class path that `main_path` or
-/// a class added before names, so the program can load no others.
-fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: *std.ArrayList(Loaded), main_path: []const u8, diag: *Diag) !void {
+/// a class added before names, or that a string or a line of `reflect` names, so
+/// the program can load no others.
+fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, classes: *std.ArrayList(Loaded), main_path: []const u8, reflect: ?Declarations, diag: *Diag) !void {
     if (path.elements.len == 1) return;
     var names: std.StringArrayHashMapUnmanaged(void) = .empty;
     try names.put(arena, main_path[0 .. main_path.len - ".class".len], {});
     var next_name: usize = 0;
     var next_class: usize = 0;
     var next_service: usize = 0;
+    var next_text: usize = 0;
+    var texts: std.StringArrayHashMapUnmanaged(void) = .empty;
+    if (reflect) |file| {
+        var lines = std.mem.splitScalar(u8, file.text, '\n');
+        while (lines.next()) |raw| {
+            const it = std.mem.trim(u8, raw, " \t\r");
+            if (it.len == 0 or it[0] == '#') continue;
+            if (!std.mem.endsWith(u8, it, ".*")) {
+                try addNamed(arena, &names, it);
+                continue;
+            }
+            const package = try arena.dupe(u8, it[0 .. it.len - ".*".len]);
+            std.mem.replaceScalar(u8, package, '.', '/');
+            var pdiag: classpath.Diag = .{};
+            const files = path.classFiles(&pdiag) catch |err| {
+                try publishFile(gpa, diag, pdiag.at, "");
+                return err;
+            };
+            for (files) |name| if (std.mem.eql(u8, modules.packageOf(name), package)) try names.put(arena, name[0 .. name.len - ".class".len], {});
+        }
+    }
     var has_bundles = path.graph != null;
     while (true) {
         while (next_name < names.count()) : (next_name += 1) {
@@ -920,6 +1001,11 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
         if (next_class == classes.items.len) {
+            if (next_text != texts.count() and usesNames(classes.items)) {
+                for (texts.keys()[next_text..]) |text| try addNamed(arena, &names, text);
+                next_text = texts.count();
+                continue;
+            }
             if (!has_bundles and usesBundles(classes.items)) {
                 has_bundles = true;
                 var pdiag: classpath.Diag = .{};
@@ -944,12 +1030,19 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
                 const name = cf.utf8(i);
                 if (name[0] == '[') try addNames(arena, &names, name) else try names.put(arena, name, {});
             },
+            .string => |i| try texts.put(arena, cf.utf8(i), {}),
             else => {},
         };
         // The member that a constant names has the same descriptor.
         for (cf.fields) |field| try addNames(arena, &names, field.descriptor);
         for (cf.methods) |method| try addNames(arena, &names, method.descriptor);
     }
+}
+
+/// Adds the class that a text names as `Class.forName` reads it, if it does.
+fn addNamed(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), text: []const u8) !void {
+    const name = try reflection.classIn(arena, text) orelse return;
+    if (name[0] == '[') try addNames(arena, names, name) else try names.put(arena, name, {});
 }
 
 fn namesClass(classes: []const Loaded, name: []const u8) bool {
@@ -977,6 +1070,111 @@ fn usesBundles(classes: []const Loaded) bool {
         };
     }
     return false;
+}
+
+/// Whether the classes can ask for a class with a name.
+fn usesNames(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesNames(constant)) return true;
+    return false;
+}
+
+/// Adds what reflection.zig makes: the members of each class, and the classes
+/// whose names the program has as strings or, already in `found`, in the file of
+/// `--reflect`.
+fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), in_path: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), diag: *Diag) !void {
+    var named: reflection.Named = .{};
+    for (world.list[0..in_path]) |*class| try named.add(arena, &class.cf);
+    if (usesNames(world.list[0..in_path])) {
+        var strings = named.strings.keyIterator();
+        while (strings.next()) |text| {
+            const name = try reflection.classIn(arena, text.*) orelse continue;
+            const element = if (name[0] == '[') bytecode.leafClass(name) else name;
+            if (element) |it| if (!world.has(it)) continue;
+            try found.put(arena, text.*, name);
+        }
+    }
+    for (found.values()) |name| try named.types.put(arena, name, {});
+    // The same order for each build.
+    const Order = struct {
+        keys: []const []const u8,
+        pub fn lessThan(order: @This(), a: usize, b: usize) bool {
+            return std.mem.lessThan(u8, order.keys[a], order.keys[b]);
+        }
+    };
+    found.sort(Order{ .keys = found.keys() });
+    const all = try arena.alloc(reflection.Found, found.count());
+    for (all, found.keys(), found.values()) |*it, name, class| it.* = .{ .name = name, .class = class };
+
+    var others: std.ArrayList(u8) = .empty;
+    try others.append(arena, ' ');
+    var pdiag: classpath.Diag = .{};
+    const files = path.classFiles(&pdiag) catch |err| {
+        try publishFile(gpa, diag, pdiag.at, "");
+        return err;
+    };
+    for (files) |file| {
+        const name = try arena.dupe(u8, file[0 .. file.len - ".class".len]);
+        if (isPlatform(name)) continue;
+        std.mem.replaceScalar(u8, name, '/', '.');
+        if (found.contains(name)) continue;
+        try others.appendSlice(arena, name);
+        try others.append(arena, ' ');
+    }
+    var module_names: std.ArrayList(u8) = .empty;
+    if (world.graph) |g| for (g.modules) |*m| {
+        try module_names.appendSlice(arena, m.name);
+        try module_names.append(arena, ' ');
+    };
+    const packages = try arena.dupe(u8, modules.platform_packages);
+    for (packages) |*c| c.* = switch (c.*) {
+        '/' => '.',
+        '\n' => ' ',
+        else => c.*,
+    };
+    var made: std.ArrayList(classfile.ClassFile) = .empty;
+    for (world.list, 0..) |*class, i| {
+        const name = class.cf.thisName();
+        if (world.find(name) != i or class.cf.host != null) continue;
+        errdefer publish(gpa, diag, .{ .class = class }) catch {};
+        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named));
+    }
+    // `world.list` is the list that these make longer.
+    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " })) });
+    for (made.items) |cf| try classes.append(arena, .{ .entry_name = "java.base", .cf = cf });
+}
+
+/// Reads the lines of a file for `--reflect`:
+///
+///     com.example.Plugin
+///     com.example.plugins.*
+///
+/// `line` is where it failed, from 1.
+fn declareReflection(arena: Allocator, world: *const Classes, text: []const u8, in_path: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), line: *usize) !void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        line.* += 1;
+        const it = std.mem.trim(u8, raw, " \t\r");
+        if (it.len == 0 or it[0] == '#') continue;
+        if (std.mem.endsWith(u8, it, ".*")) {
+            const package = try arena.dupe(u8, it[0 .. it.len - ".*".len]);
+            std.mem.replaceScalar(u8, package, '.', '/');
+            var any = false;
+            for (world.list[0..in_path], 0..) |*class, i| {
+                const name = class.cf.thisName();
+                if (world.find(name) != i or class.cf.host != null or !std.mem.eql(u8, modules.packageOf(name), package)) continue;
+                const shown = try arena.dupe(u8, name);
+                std.mem.replaceScalar(u8, shown, '/', '.');
+                try found.put(arena, shown, name);
+                any = true;
+            }
+            if (!any) return error.NoSuchClass;
+            continue;
+        }
+        const name = try reflection.classIn(arena, it) orelse return error.BadDeclaration;
+        const element = if (name[0] == '[') bytecode.leafClass(name) else name;
+        if (element) |of| if (!world.has(of)) return error.NoSuchClass;
+        try found.put(arena, it, name);
+    }
 }
 
 fn servicesOf(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, service: []const u8, diag: *Diag) !?[]const services.Named {
@@ -1229,7 +1427,7 @@ fn loadInner(
         try classes.append(arena, try parseClass(gpa, arena, data, .{ .entry_name = try arena.dupe(u8, e.name), .file = try arena.dupe(u8, file), .cf = undefined }, diag));
     }
     const main_path = classfile.entryForBinaryName(arena, main_binary_name) catch |err| return err;
-    try addReferenced(gpa, arena, path, &classes, main_path, diag);
+    try addReferenced(gpa, arena, path, &classes, main_path, policy.reflect, diag);
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
     try addDynamic(arena, &classes);
@@ -1252,10 +1450,27 @@ fn loadInner(
     }
     const has_services = namesClass(classes.items[0..in_path], services.loader);
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
-    if (has_services or has_bundles) {
+    const has_reflection = for (classes.items[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (reflection.uses(constant)) break true;
+        } else false) break true;
+    } else false;
+    // The lines are checked in a program without reflection too.
+    var found: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    if (policy.reflect) |file| {
+        var line: usize = 0;
+        declareReflection(arena, &world, file.text, in_path, &found, &line) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            diag.entry = try gpa.dupe(u8, file.path);
+            diag.ownership_line = line;
+            return err;
+        };
+    }
+    if (has_services or has_bundles or has_reflection) {
         const known = classes.items.len;
         if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
         if (has_bundles) try addBundles(arena, &world, &classes);
+        if (has_reflection) try addReflection(gpa, arena, path, &world, &classes, in_path, &found, diag);
         world.list = classes.items;
         // The answers so far do not have the new classes.
         for (world.list) |*class| class.supers = null;
@@ -1345,8 +1560,8 @@ fn loadInner(
         const method = &class.cf.methods[job.method_index];
         const native = nativeOf(&world, job);
         var spot: bytecode.Spot = .{};
-        const constants = class.library and std.mem.eql(u8, method.name, library.constants_of);
-        const insts: []bytecode.Inst = if (native != null or constants) &.{} else bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
+        const written = writtenOf(&world, job);
+        const insts: []bytecode.Inst = if (native != null or written != null) &.{} else bytecode.verify(arena, &world, &class.cf, method, &spot) catch |err| {
             try publish(gpa, diag, .{
                 .class = class,
                 .method_name = method.name,
@@ -1368,7 +1583,7 @@ fn loadInner(
             .library = class.library,
             .insts = insts,
             .native = native,
-            .constants = constants,
+            .written = written,
             .direct = if (class.library) library.direct(class.cf.thisName(), method.name, method.descriptor) orelse native else null,
             // Java hides the classes that it makes itself. The lines of its
             // library are not those of library.zig.
@@ -1554,6 +1769,10 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
             // What it finds depends on who asks.
             if (world.graph != null and found.class_index == world.find(library.class).? and std.mem.startsWith(u8, call.method_name, "getResource"))
                 call.caller = world.moduleNumber(user.class_index);
+            if (library.asksCaller(world.list[found.class_index].cf.thisName(), call.method_name) and !world.list[user.class_index].library) {
+                const caller = &world.list[user.class_index].cf;
+                call.caller = @intCast(try plan.addClassObject(world, caller.host orelse caller.thisName()));
+            }
             const flags = world.list[found.class_index].cf.methods[found.method_index].access_flags;
             const ran = switch (call.how) {
                 .static, .constructor => found,
@@ -1619,7 +1838,7 @@ fn resolveInst(world: *const Classes, plan: *Plan, user: Job, in: *bytecode.Inst
         .new_object => |new| {
             const index = world.find(new.class_name).?; // the verifier found it
             const cf = &world.list[index].cf;
-            if (!comesWithZjar(world, user.class_index) and !classAccessible(world, user.class_index, index)) return error.IllegalAccess;
+            if (!isTrusted(world, user.class_index) and !classAccessible(world, user.class_index, index)) return error.IllegalAccess;
             if (cf.access_flags & (classfile.acc.abstract | classfile.acc.interface) != 0) return error.AbstractClass;
             return .{ .class_index = index };
         },
@@ -2072,7 +2291,7 @@ fn initialValue(cf: *const classfile.ClassFile, field: *const classfile.Field) ?
 fn resolveField(world: *const Classes, user: Job, class_name: []const u8, name: []const u8, descriptor: []const u8, static: bool, put: bool) !FieldAt {
     const cf = &world.list[user.class_index].cf;
     const named = world.find(class_name) orelse return error.UnresolvedField;
-    const trusted = comesWithZjar(world, user.class_index);
+    const trusted = isTrusted(world, user.class_index);
     if (!trusted and !classAccessible(world, user.class_index, named)) return error.IllegalAccess;
     // Java has more of them than library.zig.
     const found = (try findField(world, named, name, descriptor)) orelse return if (world.list[named].library) error.UnsupportedField else error.UnresolvedField;
@@ -2110,7 +2329,16 @@ fn select(world: *const Classes, index: usize, method: Job) !?Job {
 }
 
 fn withCode(world: *const Classes, job: Job) ?Job {
-    return if (world.list[job.class_index].cf.methods[job.method_index].code != null or nativeOf(world, job) != null) job else null;
+    return if (world.list[job.class_index].cf.methods[job.method_index].code != null or nativeOf(world, job) != null or writtenOf(world, job) != null) job else null;
+}
+
+fn writtenOf(world: *const Classes, job: Job) ?library.Written {
+    const class = &world.list[job.class_index];
+    const method = &class.cf.methods[job.method_index];
+    if (!class.library) return null;
+    const written = library.written(class.cf.thisName(), method.name) orelse return null;
+    // One in library.zig has code that stands for it.
+    return if (written == .constants or method.code == null) written else null;
 }
 
 fn nativeOf(world: *const Classes, job: Job) ?library.Native {
@@ -2227,7 +2455,7 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
     const caller = &world.list[caller_index].cf;
     const class_index = world.find(call.class_name) orelse return error.UnresolvedMethod;
     const named = &world.list[class_index].cf;
-    const trusted = comesWithZjar(world, caller_index);
+    const trusted = isTrusted(world, caller_index);
     if (!trusted and !classAccessible(world, caller_index, class_index)) return error.IllegalAccess;
     if ((named.access_flags & classfile.acc.interface != 0) != call.interface) return error.BadMethodRef;
     const found = findMethod(world, class_index, call.method_name, call.descriptor) orelse found: {
@@ -2256,6 +2484,12 @@ fn resolve(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job
 pub fn comesWithZjar(world: *const Classes, index: usize) bool {
     const class = &world.list[index];
     return class.library or if (class.cf.host) |host| world.list[world.find(host).?].library else false;
+}
+
+/// Whether the class can use all that it names: Java checks for itself what a
+/// program does with the members that a class of reflection.zig uses.
+fn isTrusted(world: *const Classes, index: usize) bool {
+    return comesWithZjar(world, index) or reflection.isGenerated(world.list[index].cf.thisName());
 }
 
 fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
@@ -2289,6 +2523,7 @@ fn findField(world: *const Classes, start: usize, name: []const u8, descriptor: 
 fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
     const cf = &world.list[to].cf;
     if (samePackage(world.list[from].cf.thisName(), cf.thisName())) return true;
+    if (reflection.isGenerated(world.list[from].cf.thisName())) return true;
     // `ServiceLoader` can use all classes.
     if (world.list[from].cf.host) |host| if (std.mem.eql(u8, host, services.loader)) return true;
     if (cf.access_flags & classfile.acc.public == 0) return false;
@@ -2678,7 +2913,7 @@ fn fuzzLoad(_: void, smith: *std.testing.Smith) !void {
     var diag: Diag = .{};
     defer diag.deinit(t.allocator);
     var declaration = "acyclic com/example/Main\r\nacyclic [Lcom/example/Main;".*;
-    const ownership: Ownership = .{ .path = "ownership", .text = CT.mutate(smith, &declaration) };
+    const ownership: Declarations = .{ .path = "ownership", .text = CT.mutate(smith, &declaration) };
     if (loadJar(bytes, "com.example.Main", .{ .check_versions = true, .ownership = ownership }, &diag)) |program| {
         var p = program;
         defer p.deinit();
