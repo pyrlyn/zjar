@@ -492,15 +492,15 @@ test "entry-point problems are reported as notes" {
 }
 
 test "milestone 1 refusals are reported as notes" {
-    const old = try testClass("a/Old", 50, 0, null);
-    defer t.allocator.free(old);
+    const new = try testClass("a/New", 62, 0, null);
+    defer t.allocator.free(new);
     const preview = try testClass("a/Preview", 61, 0xffff, null);
     defer t.allocator.free(preview);
     const misnamed = try testClass("a/Other", 61, 0, null);
     defer t.allocator.free(misnamed);
     const bytes = try zip.testing.build(t.allocator, &.{
         .{ .name = "META-INF/MANIFEST.MF", .data = "Main-Class: a.Missing\n" },
-        .{ .name = "a/Old.class", .data = old },
+        .{ .name = "a/New.class", .data = new },
         .{ .name = "a/Preview.class", .data = preview },
         .{ .name = "a/Misnamed.class", .data = misnamed },
     }, "");
@@ -509,7 +509,7 @@ test "milestone 1 refusals are reported as notes" {
     const report = try inspectToString(bytes, .{}, &diag);
     defer t.allocator.free(report);
     try t.expect(std.mem.indexOf(u8, report, "Main-Class a.Missing has no entry a/Missing.class") != null);
-    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 50.0 (build accepts 51.0 to 61.0)\n") != null);
+    try t.expect(std.mem.indexOf(u8, report, "  - class-file version 62.0 (build accepts 45.0 to 61.0)\n") != null);
     try t.expect(std.mem.indexOf(u8, report, "preview class files") != null);
     try t.expect(std.mem.indexOf(u8, report, "a/Misnamed.class declares class a/Other") != null);
 }

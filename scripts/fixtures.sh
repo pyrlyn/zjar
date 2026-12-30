@@ -89,7 +89,10 @@ fixture_jar() {
         java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$1/Gen.java" "$2/classes"
     fi
     # shellcheck disable=SC2046
-    javac --release "$release" -Xlint:-options -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    javac --release "$((release < 7 ? 7 : release))" -Xlint:-options -encoding UTF-8 -cp "$2/classes" -d "$2/classes" $(find "$1/src" -name '*.java' | sort)
+    if [ "$release" -lt 7 ]; then
+        java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/Older.java" "$2/classes" "$((release + 44))"
+    fi
     jar --create --file "$2/$3.jar" --date "$jar_date" \
         --main-class com.example.Main -C "$2/classes" .
 }
@@ -669,20 +672,18 @@ refuse_build 2 no-frames "$neg/no-frames.jar" 'malformed input: MissingStackMap'
 damaged_jar ancient 'substr($_, 7, 1) = "\x2c"'
 expect_failure 3 inspect "$neg/ancient.jar"
 grep -qF 'UnsupportedClassVersion' "$neg/stderr" || fail "inspect did not report the unsupported version"
-# Minor version 65535 marks preview features; major 50 is Java 6.
+# Minor version 65535 marks preview features.
 damaged_jar preview 'substr($_, 4, 2) = "\xff\xff"'
 refuse_build 3 preview "$neg/preview.jar" 'incompatible class-file version: UnsupportedClassVersion'
 damaged_jar minor 'substr($_, 4, 4) = "\x00\x01\x00\x38"'
 refuse_build 3 minor "$neg/minor.jar" 'incompatible class-file version: UnsupportedClassVersion'
 damaged_jar java-18 'substr($_, 7, 1) = "\x3e"'
-refuse_build 3 java-18 "$neg/java-18.jar" 'incompatible class-file version: UnsupportedClassVersion'
-damaged_jar java-6 'substr($_, 7, 1) = "\x32"'
-bounded "$zjar" inspect "$neg/java-6.jar" >"$neg/stdout" 2>"$neg/stderr" \
-    || fail "inspect failed on Java 6: $(cat "$neg/stderr")"
-[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 6 note to stderr"
-grep -qxF '  - class-file version 50.0 (build accepts 51.0 to 61.0)' "$neg/stdout" \
-    || fail "inspect did not explain the version of Java 6: $(cat "$neg/stdout")"
-refuse_build 3 java-6 "$neg/java-6.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version'
+refuse_build 3 java-18 "$neg/java-18.jar" 'com/example/Main.class: com/example/Main: class-file offset 6: incompatible class-file version: UnsupportedClassVersion'
+bounded "$zjar" inspect "$neg/java-18.jar" >"$neg/stdout" 2>"$neg/stderr" \
+    || fail "inspect failed on Java 18: $(cat "$neg/stderr")"
+[ ! -s "$neg/stderr" ] || fail "inspect wrote a Java 18 note to stderr"
+grep -qxF '  - class-file version 62.0 (build accepts 45.0 to 61.0)' "$neg/stdout" \
+    || fail "inspect did not explain the version of Java 18: $(cat "$neg/stdout")"
 
 # Changes the version of Main.class in the fixture versions/$1.
 older_jar() {

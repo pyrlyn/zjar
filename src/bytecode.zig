@@ -86,7 +86,12 @@ pub const Ty = union(enum) {
     /// Another class or array, which only a frame can name. The compiled
     /// program has no such object.
     foreign: []const u8,
+    /// An object of one of these classes and arrays, where paths of a method
+    /// without frames meet. None of them fits another one.
+    either: []const []const u8,
     null,
+    /// The null at this offset, which stands for the address of a `jsr`.
+    address: u16,
     /// `this` in a constructor that has not called another one yet.
     uninit_this,
     /// What the `new` at this offset made, before its constructor was called.
@@ -96,7 +101,7 @@ pub const Ty = union(enum) {
     /// holds.
     pub fn isReference(ty: Ty) bool {
         return switch (ty) {
-            .null, .object, .uninit_this, .uninit => true,
+            .null, .object, .either, .uninit_this, .uninit => true,
             else => false,
         };
     }
@@ -729,7 +734,7 @@ test "a constant is narrowed as putstatic narrows a value" {
     try eq(@as(i32, 0), Narrow.boolean.of(2));
 }
 
-const Raw = struct {
+pub const Raw = struct {
     at: u16,
     op: u8,
     len: u16,
@@ -761,6 +766,11 @@ const Budget = struct {
     }
 };
 
+/// From this version on a class file has the types that the verifier needs
+/// (JVMS 4.10). For older ones it infers them (JVMS 4.10.2), as Java does when
+/// what a class file of version 50 says is wrong or missing.
+const first_with_frames: u16 = 51;
+
 const MapFrame = struct {
     at: u16,
     locals: []const Ty,
@@ -778,7 +788,11 @@ pub fn verify(
         spot.bytecode_offset = 0;
         return error.FallOffCode;
     };
-    const raw, const starts = try decode(arena, code.code, code.code_offset, spot);
+    const raw, const starts = try decode(arena, code.code, code.code_offset, cf.major < first_with_frames, spot);
+    if (cf.major < first_with_frames) for (raw) |in| {
+        // subroutines.zig has left them, because of a rule or their size.
+        if (in.op == 0xa8 or in.op == 0xa9 or in.op == 0xc9) return mark(spot, code, in, error.UnsupportedOpcode);
+    };
     try checkVariableRanges(code, starts, spot);
     const prefix = try argumentPrefix(arena, world, cf, method, code.code_offset, spot);
     const prefix_slots = try slotsOf(arena, prefix);
@@ -788,7 +802,8 @@ pub fn verify(
         return error.BadLocalIndex;
     }
     var budget: Budget = .{};
-    const frames = parseStackMap(arena, world, cf, code, prefix, &budget, spot) catch |err| {
+    const infers = cf.major < first_with_frames;
+    const frames = if (infers) &.{} else parseStackMap(arena, world, cf, code, prefix, &budget, spot) catch |err| {
         if (err == error.MethodTooLarge) spot.bytecode_offset = 0;
         return err;
     };
@@ -820,6 +835,7 @@ pub fn verify(
     const ops = try arena.alloc(?InstOp, raw.len);
     @memset(ops, null);
     var flow: Flow = .{
+        .waits = if (infers) try arena.alloc(bool, raw.len) else null,
         .arena = arena,
         .world = world,
         .spot = spot,
@@ -831,6 +847,18 @@ pub fn verify(
         .covers = covers,
         .entry = entry,
     };
+    if (flow.waits) |waits| {
+        @memset(waits, false);
+        // Paths can meet at what a jump or an exception leads to.
+        for (raw) |in| {
+            if (in.target) |to| frame_at[to] = 0;
+            if (in.@"switch") |s| {
+                frame_at[s.default] = 0;
+                for (s.targets) |to| frame_at[to] = 0;
+            }
+        }
+        for (code.exception_table) |handler| frame_at[handler.handler_pc] = 0;
+    }
     try flow.enter(0, .{ .locals = try padLocals(arena, prefix_slots, code.max_locals), .stack = &.{}, .this_uninit = prefix.len != 0 and prefix[0] == .uninit_this }, .fall);
 
     const walk: Walk = .{
@@ -842,8 +870,14 @@ pub fn verify(
         .stack = try arena.alloc(Ty, code.max_stack),
     };
     var done: usize = 0;
-    while (done < flow.queue.items.len) : (done += 1) try walk.block(&flow, flow.queue.items[done], ops);
-    try checkDeadCode(&flow, walk);
+    while (done < flow.queue.items.len) : (done += 1) {
+        // One that is entered again with other types is checked again, and
+        // what the last time gives counts.
+        if (flow.waits) |waits| waits[flow.queue.items[done]] = false;
+        try walk.block(&flow, flow.queue.items[done], ops);
+    }
+    // Java does not look at dead code when it infers types.
+    if (!infers) try checkDeadCode(&flow, walk);
 
     var out: std.ArrayList(Inst) = .empty;
     for (raw, ops, entry, covers) |in, maybe_op, state, handlers| {
@@ -1066,7 +1100,7 @@ fn checkVariableRanges(code: classfile.Code, starts: []const bool, spot: *Spot) 
     }
 }
 
-fn neverFallsThrough(op: u8) bool {
+pub fn neverFallsThrough(op: u8) bool {
     return switch (op) {
         // goto, tableswitch, lookupswitch, the returns, athrow and goto_w
         0xa7, 0xaa, 0xab, 0xac...0xb1, 0xbf, 0xc8 => true,
@@ -1088,13 +1122,22 @@ const Flow = struct {
     /// Types on entry, for instructions that start a block.
     entry: []?State,
     queue: std.ArrayList(u32) = .empty,
+    /// Null if the class file has frames. Otherwise `frame_at` only says where
+    /// paths may meet, and this says which blocks wait in the queue.
+    waits: ?[]bool,
 
     /// Control reaches the block at `target` with the types `now`.
     fn enter(f: *Flow, target: u16, now: State, how: enum { fall, jump }) VerifyError!void {
         // `decode` has checked that every target is an instruction.
         const idx = f.insn_at[target].?;
         f.budget.charge(now.locals.len + now.stack.len) catch |err| return f.fail(target, err);
-        if (f.frame_at[target]) |fi| {
+        if (f.waits) |waits| {
+            if (f.entry[idx]) |*before| {
+                if (!try f.meet(target, before, now)) return;
+            } else f.entry[idx] = .{ .locals = try f.arena.dupe(Ty, now.locals), .stack = try f.arena.dupe(Ty, now.stack), .this_uninit = now.this_uninit };
+            if (waits[idx]) return;
+            waits[idx] = true;
+        } else if (f.frame_at[target]) |fi| {
             const want: State = f.entry[idx] orelse blk: {
                 const frame = f.frames[fi];
                 break :blk .{ .locals = try padLocals(f.arena, frame.locals, f.code.max_locals), .stack = frame.stack, .this_uninit = holdsUninitThis(frame) };
@@ -1116,10 +1159,38 @@ const Flow = struct {
         try f.queue.append(f.arena, idx);
     }
 
+    /// Makes the types what they are on either path, and says whether that
+    /// changes them. Each change takes some away, so there is an end.
+    fn meet(f: *Flow, target: u16, before: *State, now: State) VerifyError!bool {
+        if (before.stack.len != now.stack.len) return f.fail(target, error.BadStack);
+        var changed = now.this_uninit and !before.this_uninit;
+        before.this_uninit = before.this_uninit or now.this_uninit;
+        for ([_]*[]const Ty{ &before.locals, &before.stack }, [_][]const Ty{ now.locals, now.stack }) |all, others| {
+            var own: ?[]Ty = null;
+            for (all.*, others, 0..) |ty, other, i| {
+                if (try fits(f.world, other, ty) == .yes) continue;
+                const both = try common(f.arena, f.world, ty, other);
+                // A local that has something else on each path is lost.
+                if (both == .top and all == &before.stack) return f.fail(target, error.BadStack);
+                const list = own orelse list: {
+                    f.budget.charge(all.len) catch |err| return f.fail(target, err);
+                    break :list try f.arena.dupe(Ty, all.*);
+                };
+                list[i] = both;
+                own = list;
+            }
+            if (own) |list| {
+                all.* = list;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     fn fail(f: *Flow, at: u16, err: VerifyError) VerifyError {
         f.spot.bytecode_offset = at;
         f.spot.class_file_offset = f.code.code_offset + at;
-        f.spot.opcode_name = if (err == error.MethodTooLarge) null else "StackMapTable";
+        f.spot.opcode_name = if (err == error.MethodTooLarge or f.waits != null) null else "StackMapTable";
         return err;
     }
 };
@@ -1152,7 +1223,12 @@ fn exec(
     switch (in.op) {
         0x00 => return .nop,
         0x01 => {
-            try w.push(.null);
+            const stands_for = if (code.subroutines) |subroutines| std.mem.indexOfScalar(u16, subroutines.addresses, in.at) != null else false;
+            // Nor through one on the stack.
+            if (stands_for) for (stack[0..depth.*]) |*ty| if (ty.* == .uninit) {
+                ty.* = .top;
+            };
+            try w.push(if (stands_for) .{ .address = in.at } else .null);
             return .null;
         },
         0x02...0x08 => {
@@ -1175,6 +1251,8 @@ fn exec(
                 return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
             }
             if (classNameAt(cf, index)) |name| {
+                // Before Java 5 the constant was only for other instructions.
+                if (cf.major < 49) return mark(spot, code, in, error.BadConstant);
                 if (classTy(world, name) == .foreign) return mark(spot, code, in, error.UnsupportedType);
                 try w.push(.{ .object = library.class });
                 return .{ .class = .{ .class_name = name } };
@@ -1231,7 +1309,8 @@ fn exec(
             return .{ .load = .{ .slot = slot, .ty = .ref } };
         },
         0x3a, 0x4b...0x4e => {
-            const ty = try w.popReference();
+            const ty = try w.pop();
+            if (ty != .address) try w.needReference(ty);
             const slot = try w.localSlot(.ref);
             w.overwrite(slot);
             locals[slot] = ty;
@@ -1298,6 +1377,7 @@ fn exec(
         0xbe => {
             const elem: Elem = switch (try w.pop()) {
                 .null => .int,
+                .either => |names| try w.elemOfEach(names),
                 .object => |name| Elem.ofArray(name) orelse return mark(spot, code, in, error.BadStack),
                 .foreign => |name| return mark(spot, code, in, if (name[0] == '[') error.UnsupportedType else error.BadStack),
                 else => return mark(spot, code, in, error.BadStack),
@@ -1442,7 +1522,20 @@ fn exec(
             }
             return .{ .branch = .{ .cond = cond, .target = in.target orelse return mark(spot, code, in, error.BadBranchTarget) } };
         },
-        0xa7, 0xc8 => return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) },
+        0xa7, 0xc8 => {
+            if (code.subroutines) |subroutines| for (subroutines.returns) |back| {
+                if (back.at != in.at) continue;
+                // The address must be the one of the call that this copy is for.
+                if (back.local >= locals.len) return mark(spot, code, in, error.BadLocalIndex);
+                if (!std.meta.eql(locals[back.local], Ty{ .address = back.address })) return mark(spot, code, in, error.UnsupportedOpcode);
+                // Java does not follow an object without its constructor out of
+                // the subroutine that made it.
+                for (locals) |*ty| if (ty.* == .uninit and ty.uninit >= back.start) {
+                    ty.* = .top;
+                };
+            };
+            return .{ .goto = in.target orelse return mark(spot, code, in, error.BadBranchTarget) };
+        },
         0xaa, 0xab => {
             try w.popInt();
             return .{ .@"switch" = in.@"switch" orelse return mark(spot, code, in, error.BadSwitch) };
@@ -1825,6 +1918,13 @@ const Work = struct {
             const elem = Elem.ofArray(ty.object);
             if (elem == named or (named == .byte and elem == .boolean)) return elem.?;
         }
+        // Only `byte[]` and `boolean[]` have the same instructions.
+        if (ty == .either) {
+            for (ty.either) |name| {
+                const elem = Elem.ofArray(name);
+                if (elem != named and (named != .byte or elem != .boolean)) break;
+            } else return w.elemOfEach(ty.either);
+        }
         return mark(w.spot, w.code, w.in, error.BadStack);
     }
 
@@ -1834,7 +1934,24 @@ const Work = struct {
         if (ty == .null) return .null;
         if (ty == .foreign and ty.foreign[0] == '[') return mark(w.spot, w.code, w.in, error.UnsupportedType);
         if (ty == .object) if (Elem.ofArray(ty.object) == .ref) return .{ .object = componentOf(ty.object) };
+        if (ty == .either) {
+            var held: Ty = .null;
+            for (ty.either) |name| {
+                if (Elem.ofArray(name) != .ref) break;
+                held = try common(w.arena, w.world, held, .{ .object = componentOf(name) });
+            } else return held;
+        }
         return mark(w.spot, w.code, w.in, error.BadStack);
+    }
+
+    /// What arrays of these classes hold, which decides on the machine code.
+    fn elemOfEach(w: Work, names: []const []const u8) VerifyError!Elem {
+        const first = Elem.ofArray(names[0]) orelse return mark(w.spot, w.code, w.in, error.BadStack);
+        for (names[1..]) |name| {
+            const elem = Elem.ofArray(name) orelse return mark(w.spot, w.code, w.in, error.BadStack);
+            if (elem != first) return mark(w.spot, w.code, w.in, error.UnsupportedType);
+        }
+        return first;
     }
 
     /// The local this instruction names, when the whole value fits.
@@ -2003,6 +2120,20 @@ fn mark(spot: *Spot, code: classfile.Code, in: Raw, err: VerifyError) VerifyErro
 pub const Fit = enum { yes, no, unknown };
 
 pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory}!Fit {
+    if (have == .either) {
+        var all: Fit = .yes;
+        for (have.either) |name| switch (try fits(world, .{ .object = name }, want)) {
+            .yes => {},
+            .no => return .no,
+            .unknown => all = .unknown,
+        };
+        return all;
+    }
+    if (want == .either) {
+        if (have == .null) return .yes;
+        for (want.either) |name| if (try fits(world, have, .{ .object = name }) == .yes) return .yes;
+        return .unknown;
+    }
     const want_name = switch (want) {
         .top => return .yes,
         .object, .foreign => |name| name,
@@ -2033,6 +2164,33 @@ pub fn fits(world: *const program.Classes, have: Ty, want: Ty) error{OutOfMemory
         return if (world.has(w)) .no else .unknown;
     }
     return world.fits(h, w);
+}
+
+/// What a value is that has one of two types. The JVM takes the nearest common
+/// superclass and lets everything pass as an interface (JVMS 4.10.2.2). Here
+/// all classes are kept, so that nothing passes which would fail later.
+fn common(arena: Allocator, world: *const program.Classes, a: Ty, b: Ty) error{OutOfMemory}!Ty {
+    if (try fits(world, a, b) == .yes) return b;
+    if (try fits(world, b, a) == .yes) return a;
+    var names: std.ArrayList([]const u8) = .empty;
+    for ([_]Ty{ a, b }) |ty| {
+        const alone: [1][]const u8 = .{if (ty == .object) ty.object else ""};
+        const all: []const []const u8 = switch (ty) {
+            .object => &alone,
+            .either => |all| all,
+            else => return .top,
+        };
+        next: for (all) |name| {
+            var i: usize = 0;
+            while (i < names.items.len) {
+                const other = names.items[i];
+                if (try fits(world, .{ .object = name }, .{ .object = other }) == .yes) continue :next;
+                if (try fits(world, .{ .object = other }, .{ .object = name }) == .yes) _ = names.orderedRemove(i) else i += 1;
+            }
+            try names.append(arena, name);
+        }
+    }
+    return .{ .either = try names.toOwnedSlice(arena) };
 }
 
 /// For types other than classes, which need no `Classes`.
@@ -2307,7 +2465,7 @@ const Cur = struct {
 
 /// The instructions, and for each offset up to the end whether one starts or
 /// the code ends there.
-fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) VerifyError!struct { []Raw, []const bool } {
+pub fn decode(arena: Allocator, code: []const u8, code_offset: usize, old: bool, spot: *Spot) VerifyError!struct { []Raw, []const bool } {
     var raw: std.ArrayList(Raw) = .empty;
     var at: usize = 0;
     while (at < code.len) {
@@ -2348,7 +2506,7 @@ fn decode(arena: Allocator, code: []const u8, code_offset: usize, spot: *Spot) V
         }
         // JVMS 4.9.1: jsr, ret and jsr_w are not in a class file of version
         // 51.0 or later.
-        if (item.op == 0xa8 or item.op == 0xa9 or item.op == 0xc9) {
+        if (!old and (item.op == 0xa8 or item.op == 0xa9 or item.op == 0xc9)) {
             spot.bytecode_offset = @intCast(start);
             spot.class_file_offset = code_offset + start;
             spot.opcode_name = opcode.describe(item.op).name;
@@ -3104,6 +3262,40 @@ test "jsr and ret are not in Java 17 bytecode" {
     try expectFail(error.BadOpcode, "()V", "\xa9\x00", 0, 1, null, 0);
     try expectFail(error.BadOpcode, "()V", "\xc4\xa9\x00\x00", 0, 1, null, 0);
     try expectFail(error.BadOpcode, "()V", "\xb1\xc9\x00\x00\x00\x05\xb1", 1, 0, null, 1);
+}
+
+/// Verifies the code as that of a class file of Java 6.
+fn runOld(comptime desc: []const u8, code: []const u8, max_stack: u16, max_locals: u16) !struct { insts: []Inst, arena: std.heap.ArenaAllocator } {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    errdefer arena.deinit();
+    var cf = try buildClass(&arena, desc, code, max_stack, max_locals, null);
+    cf.major = 50;
+    var spot: Spot = .{};
+    return .{ .insts = try verify(arena.allocator(), &no_classes, &cf, &cf.methods[0], &spot), .arena = arena };
+}
+
+test "a class file of Java 6 needs no frames" {
+    // L0: iinc 0 -1; iload_0; ifgt L0; iload_0; ireturn
+    const loop = try runOld("(I)I", "\x84\x00\xff\x1a\x9d\xff\xfc\x1a\xac", 1, 1);
+    defer loop.arena.deinit();
+    try t.expect(loop.insts[0].leader);
+    // iconst_0; istore_1; L2: aconst_null; astore_1; goto L2: the int is lost
+    // where the paths meet, which nothing reads.
+    const lost = try runOld("()V", "\x03\x3c\x01\x4c\xa7\xff\xfe", 1, 2);
+    defer lost.arena.deinit();
+    // return; iadd: dead code needs no frame.
+    const dead = try runOld("()V", "\xb1\x60", 1, 0);
+    defer dead.arena.deinit();
+    try t.expectEqual(@as(usize, 1), dead.insts.len);
+}
+
+test "paths that do not meet well are malformed in Java 6 too" {
+    // iload_0; ifeq L5; iconst_0; L5: return, with one value or none
+    try t.expectError(error.BadStack, runOld("(I)V", "\x1a\x99\x00\x04\x03\xb1", 1, 1));
+    // iload_0; ifeq L6; iconst_0; istore_1; L6: iload_1; ireturn
+    try t.expectError(error.BadStack, runOld("(I)I", "\x1a\x99\x00\x05\x03\x3c\x1b\xac", 1, 2));
+    // iload_0; ifeq L9; aconst_null; goto L10; nop; L9: iconst_0; L10: areturn
+    try t.expectError(error.BadStack, runOld("(I)Ljava/lang/Object;", "\x1a\x99\x00\x08\x01\xa7\x00\x05\x00\x03\xb0", 1, 1));
 }
 
 test "a loop head at offset 0 needs its frame too" {

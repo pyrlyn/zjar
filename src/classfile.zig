@@ -114,6 +114,17 @@ pub const Attribute = struct {
 
 pub const ExceptionHandler = struct { start_pc: u16, end_pc: u16, handler_pc: u16, catch_type: u16 };
 
+/// Where the code has what the addresses of `jsr` were for.
+pub const Subroutines = struct {
+    /// Each `aconst_null` that stands for an address.
+    addresses: []const u16,
+    returns: []const Return,
+};
+
+/// The `goto` at `at` was a `ret` for the address in this local, from the
+/// subroutine whose copy starts at `start`.
+pub const Return = struct { at: u16, local: u16, address: u16, start: u16 };
+
 pub const Code = struct {
     max_stack: u16,
     max_locals: u16,
@@ -124,6 +135,8 @@ pub const Code = struct {
     attributes: []const Attribute,
     /// Raw `StackMapTable` contents, decoded by the verifier.
     stack_map_table: ?[]const u8,
+    /// Set if subroutines.zig wrote the code.
+    subroutines: ?Subroutines = null,
 
     /// The line of the instruction at `pc`, found as HotSpot does: entries may
     /// be in any order and in several attributes (JVMS 4.7.12). Its packed table
@@ -736,9 +749,8 @@ const Parser = struct {
                     const name = try r.int(u16);
                     if (name != 0) _ = try p.utf8At(name);
                     var flags = try r.int(u16) & ~acc.module;
-                    // Compilers before Java 6 left ACC_ABSTRACT out.
                     if (p.major < 50 and flags & acc.interface != 0) flags |= acc.abstract;
-                    try checkClassFlags(flags);
+                    try p.checkClassFlags(flags);
                 },
                 .LineNumberTable => {
                     if (try r.int(u16) >= place.code.len) return error.BadAttribute;
@@ -869,14 +881,15 @@ const Parser = struct {
         return out;
     }
 
-    fn checkClassFlags(f: u16) FormatError!void {
+    fn checkClassFlags(p: *const Parser, f: u16) FormatError!void {
         if (f & acc.module != 0) {
             if (f != acc.module) return error.BadAccessFlags;
         } else if (f & acc.interface != 0) {
             if (f & acc.abstract == 0) return error.BadAccessFlags;
-            if (f & (acc.final | acc.super | acc.@"enum") != 0) return error.BadAccessFlags;
+            if (f & acc.final != 0) return error.BadAccessFlags;
+            if (p.major >= 49 and f & (acc.super | acc.@"enum") != 0) return error.BadAccessFlags;
         } else {
-            if (f & acc.annotation != 0) return error.BadAccessFlags;
+            if (p.major >= 49 and f & acc.annotation != 0) return error.BadAccessFlags;
             if (f & acc.final != 0 and f & acc.abstract != 0) return error.BadAccessFlags;
         }
     }
@@ -894,7 +907,8 @@ const Parser = struct {
         if (p.access_flags & acc.interface != 0) {
             const need = acc.public | acc.static | acc.final;
             if (f & need != need) return error.BadAccessFlags;
-            if (f & ~(need | acc.synthetic) != 0) return error.BadAccessFlags;
+            const newer: u16 = if (p.major < 49) acc.@"enum" else 0;
+            if (f & ~(need | acc.synthetic | newer) != 0) return error.BadAccessFlags;
         }
     }
 
@@ -904,11 +918,12 @@ const Parser = struct {
             acc.synchronized | acc.bridge | acc.varargs | acc.native | acc.abstract | acc.strict | acc.synthetic);
         if (!atMostOneVisibility(f)) return error.BadAccessFlags;
         const in_interface = p.access_flags & acc.interface != 0;
-        // ACC_STRICT is meaningless from version 61 on (JVMS 4.6).
-        const strict: u16 = if (p.major >= 46 and p.major < 61) acc.strict else 0;
+        // ACC_STRICT is meaningless from version 61 on (JVMS 4.6). Before
+        // version 49 Java lets an abstract method have these two.
+        const newer: u16 = if (p.major < 49) 0 else if (p.major < 61) acc.strict | acc.synchronized else acc.synchronized;
         if (std.mem.eql(u8, name, "<init>")) {
             if (in_interface) return error.BadMemberName;
-            const allowed = acc.public | acc.private | acc.protected | acc.varargs | acc.strict | acc.synthetic;
+            const allowed = acc.public | acc.private | acc.protected | acc.varargs | acc.strict | acc.synthetic | (if (p.major < 49) acc.bridge else 0);
             if (f & ~allowed != 0) return error.BadAccessFlags;
             return;
         }
@@ -922,7 +937,7 @@ const Parser = struct {
             }
         }
         if (f & acc.abstract != 0) {
-            if (f & (acc.private | acc.static | acc.final | acc.synchronized | acc.native | strict) != 0)
+            if (f & (acc.private | acc.static | acc.final | acc.native | newer) != 0)
                 return error.BadAccessFlags;
         }
     }
@@ -948,7 +963,7 @@ const Parser = struct {
         p.mark(start);
         p.diag.member_name = null;
         p.diag.member_descriptor = null;
-        const flags = try r.int(u16);
+        var flags = try r.int(u16);
         const name = try p.utf8At(try r.int(u16));
         const descriptor = try p.utf8At(try r.int(u16));
         p.diag.member_name = name;
@@ -964,6 +979,8 @@ const Parser = struct {
             if (flags & acc.static == 0) return error.BadAccessFlags;
             if (!std.mem.eql(u8, descriptor, "()V")) return error.BadMethodDescriptor;
         }
+        // Before that it is static without saying so.
+        if (is_clinit and p.major < 51) flags = acc.static;
         // For <clinit> only ACC_STATIC and ACC_STRICT count (JVMS 4.6).
         if (!is_clinit) try p.checkMethodFlags(flags, name);
         const arg_slots = slots + @intFromBool(flags & acc.static == 0);
@@ -1022,9 +1039,11 @@ const Parser = struct {
 
         p.mark(r.pos);
         p.access_flags = try r.int(u16);
+        // Compilers before Java 6 left ACC_ABSTRACT out.
+        if (p.major < 50 and p.access_flags & acc.interface != 0) p.access_flags |= acc.abstract;
         const this_class = try r.int(u16);
         const super_class = try r.int(u16);
-        try checkClassFlags(p.access_flags);
+        try p.checkClassFlags(p.access_flags);
         const this_name = try p.classAt(this_class);
         if (this_name.len > 0 and this_name[0] == '[') return error.BadClassName;
         if (p.access_flags & acc.module != 0 and !std.mem.eql(u8, this_name, "module-info"))
@@ -1800,6 +1819,27 @@ test "strictfp does not go with abstract below version 61" {
         s.major = major;
         try expectSpecError(error.BadAccessFlags, s);
     }
+}
+
+test "before Java 6 an interface need not be abstract, and before Java 5 it can be super" {
+    const f = try Fixture.create();
+    defer f.destroy();
+    var s = f.spec();
+    s.methods = &.{};
+    s.fields = &.{};
+    s.access = acc.interface | acc.super;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: Diagnostic = .{};
+    s.major = 48;
+    const cf = try parseSpec(&arena, s, &diag);
+    try t.expect(cf.access_flags & acc.abstract != 0);
+    s.major = 49;
+    try expectSpecError(error.BadAccessFlags, s);
+    s.access = acc.interface;
+    _ = try parseSpec(&arena, s, &diag);
+    s.major = 50;
+    try expectSpecError(error.BadAccessFlags, s);
 }
 
 test "an interface entry must name a class, not an array" {

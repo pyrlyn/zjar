@@ -283,6 +283,7 @@ test {
     _ = @import("classfile.zig");
     _ = @import("opcode.zig");
     _ = @import("bytecode.zig");
+    _ = @import("subroutines.zig");
     _ = @import("program.zig");
     _ = @import("library.zig");
     _ = @import("dynamic.zig");

@@ -81,9 +81,16 @@ supported set with the tables in [[support#Instructions]].
 
 [src/bytecode.zig](../src/bytecode.zig) decodes and verifies one method. `verify` checks
 instruction bounds, branch targets, local indexes and the operand stack, compares the inferred
-state with the `StackMapTable` frames, and returns typed instructions (`Inst`). `acceptsDescriptor`
+state with the `StackMapTable` frames or merges it for old class files, and returns typed instructions (`Inst`). `acceptsDescriptor`
 decides which method signatures are in the subset. It depends on `classfile.zig`, `npe.zig` and
 `opcode.zig`.
+
+### subroutines.zig
+
+[src/subroutines.zig](../src/subroutines.zig) replaces `jsr` and `ret` in the code of old class files
+([[support#Class files before Java 7]]). `expand` gives each call its own copy of the subroutine, with its handlers,
+lines and names of locals. `program.zig` calls it for each method that it parses, so no other module knows
+subroutines, except that the verifier checks the addresses. It depends on `bytecode.zig` and `classfile.zig`.
 
 ### npe.zig
 

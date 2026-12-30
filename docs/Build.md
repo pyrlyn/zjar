@@ -75,9 +75,10 @@ OpenJDK ([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)).
 | `mise run bench` | `scripts/bench.sh` | [[Benchmarks]] against the reference JVM. Not in CI, whose computers are shared |
 
 `scripts/fixtures.sh` uses the executable at `zig-out/bin/zjar`. It compiles each fixture with
-`javac --release 17`, packs a repeatable JAR and records the stdout, stderr and exit status of
+`javac --release 17`, or the release in its file `release`, packs a repeatable JAR and records the stdout, stderr and exit status of
 the JVM. It then builds a native binary at `--opt none` and `--opt speed` and runs each with an
-empty environment in a sandbox that hides the JDK. The three results must match the JVM. Each
+empty environment in a sandbox that hides the JDK. The three results must match the JVM. For a
+release before 7, which `javac` 17 does not know, `scripts/Older.java` changes the version of the class files. Each
 process it runs under test has a 30 second limit. Output goes to
 `build/fixtures/<suite>/<name>/`, or `build/integers/` for the extended run.
 
