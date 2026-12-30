@@ -4235,7 +4235,8 @@ int32_t zjar_socket_option(int32_t file, int32_t option) {
     struct linger linger;
     socklen_t size = name == SO_LINGER ? sizeof linger : sizeof value;
     if (getsockopt(file, level, name, name == SO_LINGER ? (void *)&linger : &value, &size) != 0) return -errno;
-    if (name == SO_LINGER) return linger.l_onoff ? linger.l_linger + 1 : 0;
+    // macOS 15 keeps 16 bits and gives 65535 back as -1.
+    if (name == SO_LINGER) return linger.l_onoff ? (linger.l_linger & 0xFFFF) + 1 : 0;
     // The system has its own number for what is on.
     return option == 1 || option == 2 || option == 6 ? value : value != 0;
 }
