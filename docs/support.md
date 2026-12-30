@@ -375,13 +375,13 @@ Which NaN an operation produces is not specified here. No supported instruction 
 
 ### Static fields and initialization
 
-Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, `volatile` ones as others because there is one thread. A field of another type, as `Process`, is refused (`UnsupportedField`).
+Static fields of the eight primitive types, of [`String`](#strings), of [classes in the JAR](#objects), of the [wrapper classes](#wrapper-classes) and of [arrays](#arrays) of all of these work, also `volatile` ones: no [thread](#threads) sees a write late. A field of another type, as `Process`, is refused (`UnsupportedField`).
 
 - A field is resolved as in JVMS 5.4.3.2: in the named class, then in its interfaces, then in its superclass. Access is checked as for methods (JVMS 5.4.4). A field that is not there is `UnresolvedField`, one that zjar does not have in a class of the JDK is `UnsupportedField`, and an instance field is malformed input (`BadFieldRef`).
 - `putstatic` narrows a value for a `byte`, `char`, `short` or `boolean` field. Only the initializer of its own class can set a `final` field (JVMS 6.5).
 - A `ConstantValue` attribute gives the first value, a number narrowed in the same way or a string, also of a field that is not `final`. Every other field starts as zero or null.
 
-A class is initialized when `new` first makes an object of it, when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is.
+A class is initialized when `new` first makes an object of it, when `getstatic`, `putstatic` or `invokestatic` first uses a member that it declares, and the class with the entry point before `main` (JVMS 5.5). Reading a member through a subclass does not initialize the subclass, and constants that `javac` copied into the code initialize nothing. The superclass comes first, then the interfaces that declare a method which is neither abstract nor static, then `<clinit>`. Other interfaces wait until one of their own fields is used. While a class is being initialized, code that its initializer reaches sees it as it is, and another [thread](#threads) waits.
 
 The native program keeps one mark for each class that has something to run. zjar leaves the check out where the class must have started already: in its own methods and in those of its subclasses.
 
@@ -526,7 +526,7 @@ The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-call
 
 `hashCode` of `Object` comes from the address of the object, which never changes. As in Java, the number is another one in each run and never negative, and `toString` has it in hexadecimal after the name of the class: `com.example.Main@1b2c3d4`. A program must not depend on it, or on two objects having different ones.
 
-`getClass` returns a [class object](#class-objects). `clone` of an object that is no [array](#arrays), `finalize`, `notify`, `notifyAll` and `wait` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
+`getClass` returns a [class object](#class-objects). `notify`, `notifyAll` and `wait` are described with the [monitors](#monitors). `clone` of an object that is no [array](#arrays) and `finalize` are refused (`UnsupportedInvoke`). Nothing calls a `finalize` that a class declares. Java does not promise that either.
 
 The tests are the fixtures [`object-methods`](../fixtures/objects/object-methods/src/com/example/Main.java), [`interface-object-method`](../fixtures/objects/interface-object-method/src/com/example/Main.java) and [`strings/objects`](../fixtures/strings/objects/src/com/example/Main.java).
 
@@ -572,7 +572,7 @@ The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, 
 - A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
 - A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
 
-These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable`, `java/util/concurrent/Callable` and `java/util/Comparator`, and [`Collections.reverseOrder`](#collections). The JAR can have others.
+These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable` and `java/util/Comparator`, and [`Collections.reverseOrder`](#collections). The JAR can have others.
 
 A lambda in a field can hold the object that has the field, when it uses `this` or a variable that leads there. That is a possible cycle, refused as `PossibleCycle` unless the [fields are set once](#fields-that-are-set-once) or the [ownership file](#ownership-file) answers it. The classes of lambdas have no names there, so the answer is a `weak` field of the JAR or, when no object of that interface ever leads back to itself, a line as `acyclic java/lang/Runnable`.
 
@@ -697,13 +697,13 @@ The tests are the library fixtures `big-integer`, `big-decimal` and `format-big`
 
 `java/util/TreeMap` and `java/util/TreeSet` have all their methods of Java 17 but `clone`, and so have `SortedMap`, `NavigableMap`, `SortedSet` and `NavigableSet`. The views of a part, as `subMap` and `headSet`, and those in the other direction work as in Java. The tree has the shape of Java's, so a comparator gets the same questions in the same order.
 
-`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. There is one thread, so their `synchronized` methods wait for nobody.
+`java/util/EnumMap` and `java/util/EnumSet` have all their methods of Java 17 but `clone`, and go through the constants in their order. `java/util/Vector` and `java/util/Stack` have them too, also the capacity that a program can ask for. Their `synchronized` methods lock them.
 
 `java/util/BitSet` has all its methods of Java 17 but `clone` and `valueOf` of a `java.nio` buffer. All but `clone` have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
 
 `java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. It cannot write: `store`, `save`, `storeToXML` and `loadFromXML` are refused.
 
-`java/util/concurrent/ConcurrentHashMap` and `ConcurrentMap` have all their methods of Java 17, also `reduce`, `search` and `forEach` with a threshold. The entries come in the order of Java. An iterator sees the changes that it sees in Java, and a function that changes the map while it computes a value for it gets the same `IllegalStateException: Recursive update`. There is one thread, so nothing works in parallel and nobody waits.
+`java/util/concurrent/ConcurrentHashMap` and `ConcurrentMap` have all their methods of Java 17, also `reduce`, `search` and `forEach` with a threshold. The entries come in the order of Java. An iterator sees the changes that it sees in Java, and a function that changes the map while it computes a value for it gets the same `IllegalStateException: Recursive update`. Two threads never compute a value for the same key at the same time. A `reduce`, `search` or `forEach` does all its work in the thread that calls it.
 
 `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, `Map.copyOf` and `Map.entry` have no `null` and refuse every change. Their order is another one in each run of Java. In zjar it follows from the hash codes.
 
@@ -735,7 +735,7 @@ The tests are the fixtures [`collections/optional`](../fixtures/collections/opti
 
 ### Atomic values
 
-`java/util/concurrent/atomic` has `AtomicInteger`, `AtomicLong`, `AtomicBoolean` and `AtomicReference` with all their methods of Java 17. There is one thread, so each works like a field, and a weak comparison never fails without a reason. They are what a lambda can count with. All others of the package are refused.
+`java/util/concurrent/atomic` has all its classes of Java 17 with all their methods, but not the three field updaters. Only one [thread](#threads) runs at a time, so a weak comparison never fails without a reason. The simple ones are also what a lambda can count with.
 
 An `AtomicReference` that can hold an object that leads back to it needs an answer for `java/util/concurrent/atomic/AtomicReference.value` in the [ownership file](#ownership-file).
 
@@ -749,7 +749,7 @@ An element goes through the operations at the same time as in Java, so what `pee
 
 These things differ from Java:
 
-- A parallel stream works in one thread and in the order of its elements. Java promises no order there, only that the result is the same.
+- A parallel stream works in the thread that calls it and in the order of its elements. Java promises no order there, only that the result is the same.
 - `trySplit` returns null for more spliterators: those of the maps and sets, and those of a stream with operations.
 - The classes behind the interfaces have other names.
 
@@ -766,7 +766,7 @@ The tests are the fixtures in [fixtures/streams](../fixtures/streams/).
 - For arrays of each primitive type: `toString`, `hashCode`, `equals`, `mismatch`, `compare`, `fill`, `copyOf` and `copyOfRange`. For all but `boolean[]` also `sort`, `parallelSort` and `binarySearch`, for `byte[]`, `short[]`, `int[]` and `long[]` also `compareUnsigned`, and for `int[]`, `long[]` and `double[]` also `setAll` and `parallelSetAll`.
 - For arrays of objects: `toString`, `hashCode`, `equals`, `fill`, `copyOf`, `copyOfRange`, `sort`, `parallelSort` and `binarySearch` with and without a `Comparator`, `setAll`, `parallelSetAll`, `deepToString`, `deepHashCode` and `deepEquals`.
 
-The methods whose names begin with `parallel` do their work in one thread. Java allows that.
+The methods whose names begin with `parallel` do their work in the thread that calls them. Java allows that.
 
 Sorting objects is stable. Up to 31 elements, it compares the same elements in the same order as Java, so a comparator that prints or throws does so at the same time. With 32 or more, zjar sorts both halves and merges them, where Java looks for parts that are already sorted. The result is the same if the comparator keeps to its contract. These things can differ from Java then:
 
@@ -827,9 +827,9 @@ A compiled program has no Java around it, so it has only these properties:
 
 Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
 
-`Runtime` has `getRuntime`, `exit`, `halt`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these.
+`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these.
 
-Every other method of the two, as `System.console`, `System.getLogger`, `Runtime.addShutdownHook`, `Runtime.exec` and `Runtime.version`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+Every other method of the two, as `System.console`, `System.getLogger`, `Runtime.exec` and `Runtime.version`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
 
 The tests are the fixture [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java) and the refusals `system-method` and `runtime-version`.
 
@@ -844,17 +844,55 @@ The tests are `fixtures/library/markers`, `fixtures/negative/marker-cycle` and `
 
 ### Monitors
 
-A program has one thread, so a `synchronized` block or method never waits.
-
-- `monitorenter` and `monitorexit` throw a `NullPointerException` for null, with the message of Java 17.
+- `monitorenter` waits until no other thread has locked the object, and so does a `synchronized` method for its object or its class. Both throw a `NullPointerException` for null, with the message of Java 17.
 - `monitorexit` throws an `IllegalMonitorStateException` for an object that the thread has not locked. An object can be locked more than once (JVMS 6.5).
 - A locked object is not freed.
-- A `synchronized` method runs like any other.
 - The rules for structured locking (JVMS 2.11.10) are not enforced, which the specification allows. Java 17 throws an `IllegalMonitorStateException` when a method returns and has not unlocked an object, or unlocks one that its caller has locked. `javac` never produces such code.
+- `wait`, `notify` and `notifyAll` work as in Java, also with a time and with an interrupt.
 
-`synchronized (Main.class)` locks the [class object](#class-objects). `wait` and `notify` are refused.
+`synchronized (Main.class)` locks the [class object](#class-objects).
 
-The tests are the fixtures [`monitors`](../fixtures/exceptions/monitors/src/com/example/Main.java) and [`monitor-pairs`](../fixtures/exceptions/monitor-pairs/Gen.java).
+The tests are the fixtures [`monitors`](../fixtures/exceptions/monitors/src/com/example/Main.java), [`monitor-pairs`](../fixtures/exceptions/monitor-pairs/Gen.java) and [`threads`](../fixtures/threads/threads/src/com/example/Main.java).
+
+### Threads
+
+Each `java/lang/Thread` is a thread of the system, but only one of them runs code of the program at a time. It has the turn until it waits, sleeps or reads and writes, or until another one has waited for 5 to 10 milliseconds. Then it gives the turn away at the next round of a loop or the next call of a recursive method. So a program with threads is not faster than one without, but threads that wait for something do not hold up the others.
+
+That keeps the [counts of references](arc-weak-policy.md) as simple as in one thread, and no thread sees the writes of another one late or in another order. This is more than the memory model of Java asks for (JLS 17.4). A program with a data race can so behave better than in Java, never worse. A program without `Thread` has no trace of all this.
+
+These work with all their methods of Java 17 but those named below:
+
+- `Thread` with names, priorities, groups, daemons, `join`, `interrupt`, states, stack traces of other threads, `getAllStackTraces` and handlers for uncaught exceptions; `ThreadGroup`, `ThreadLocal`, `InheritableThreadLocal`, and `Runtime.addShutdownHook`. The program ends when the last thread that is no daemon does.
+- `java/util/concurrent/locks`: `ReentrantLock`, `ReentrantReadWriteLock`, `StampedLock`, `LockSupport`, `Condition`, `AbstractQueuedSynchronizer`
+- `java/util/concurrent/atomic`: [atomic values](#atomic-values), arrays of them, adders and accumulators
+- Queues: `ArrayBlockingQueue`, `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`, `DelayQueue`, `SynchronousQueue`, `LinkedTransferQueue`, `ConcurrentLinkedQueue`, `ConcurrentLinkedDeque`
+- Other collections: `ConcurrentHashMap`, `ConcurrentSkipListMap`, `ConcurrentSkipListSet`, `CopyOnWriteArrayList`, `CopyOnWriteArraySet`
+- `Semaphore`, `CountDownLatch`, `CyclicBarrier`, `Phaser`, `Exchanger`
+- `ThreadPoolExecutor`, `ScheduledThreadPoolExecutor`, `ForkJoinPool` with `RecursiveTask`, `RecursiveAction` and `CountedCompleter`, `Executors`, `ExecutorCompletionService`, `FutureTask`, `CompletableFuture`, `Flow`, `ThreadLocalRandom`, `TimeUnit`
+- `java/util/Timer` and `TimerTask`
+
+They are written in Java, like the [collections](#collections), and locks and queues wait in the order in which the threads came.
+
+These can keep objects until the program ends, because [nothing looks for circles](arc-weak-policy.md). In Java they would be freed:
+
+- A thread that is made but never started, if what it works for refers to it.
+- A pool that is never shut down, a timer that is never cancelled, and a future that nobody completes, if their tasks refer to them.
+- What a `ThreadLocal` holds, until the thread ends or calls `remove`.
+
+A field that leads from a class of the program to a thread and back is a possible cycle and needs an answer in the [ownership file](#ownership-file), as any other. In the library a field does not count for that if it is emptied when the thread, task, lock or pool is done with it.
+
+These things differ from Java:
+
+- Which thread comes next is another choice than Java's. Neither promises one.
+- `ConcurrentSkipListMap` is a tree with a lock. Its iterators see changes as Java's do.
+- A `ForkJoinTask` that failed in another thread throws the same exception from `join`. Java often makes a second one of the same class, with the first as its cause.
+- A `Reader` or `Writer` of the program that sets `lock` still locks itself in the methods that it inherits.
+- The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
+- An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
+
+These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames` and class loaders of threads, the methods of `ThreadGroup` that count, list or stop groups, `AbstractQueuedLongSynchronizer`, `SubmissionPublisher`, the field updaters of `java/util/concurrent/atomic`, which find a field by its name, the constructor of `ForkJoinPool` with ten arguments, the methods of `Executors` for access control, and all that take a `java/util/Date` or a `java/time/Duration`.
+
+The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle`, `thread-stop`, `field-updater` and `timer-date`.
 
 ### Strings
 
@@ -914,7 +952,7 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 `Charset.forName`, `isSupported`, `aliases` and `contains` find and compare the six charsets by the names and aliases that Java has, in upper or lower case. So do `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner` with a name. A name that Java does not have gives the exception of Java.
 
-Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Encoders, decoders, buffers and `availableCharsets` are refused when it is compiled.
+Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. Buffers and `availableCharsets` are refused when it is compiled. Decoders and encoders are only for [readers](#readers) and [writers](#writers-and-print-streams).
 
 The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset-names` and [`limits`](../fixtures/limits/src/com/example/Main.java), which has what is refused at run time, and the refusals `charset-*`.
 
@@ -927,7 +965,7 @@ The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset
 - `length`, `isEmpty`, `charAt`, `getChars`, `substring`, `subSequence`, `indexOf`, `lastIndexOf`, `compareTo` and `toString`
 - `capacity`, `ensureCapacity` and `trimToSize`. The capacity grows by the same steps as in Java
 
-They implement `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`). The methods of `StringBuffer` are `synchronized` in Java, which changes nothing here: there is one thread.
+They implement `CharSequence` and `Comparable`. `chars` and `codePoints` are refused, because they make a stream (`UnsupportedSignature`). The methods of `StringBuffer` lock the buffer, as in Java.
 
 These things differ:
 
@@ -975,22 +1013,61 @@ They call the methods that a subclass can override as Java does: as often, in th
 
 A class of the program can extend each of the classes.
 
-`System.in` is a `BufferedInputStream` for the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
+`System.in` is a `BufferedInputStream` for the [file](#files) `FileDescriptor.in`, the standard input, unless `System.setIn` puts another stream there. `available` gives the rest of a file and what is there of a pipe or a terminal, and `skip` in a pipe fails with `Illegal seek` if the buffer is empty, unless there is a mark. The messages of an `IOException` are those of the system. When the program starts without a standard input (`<&-`), each call fails with `Bad file descriptor`. Java gives the number to a file of its own then, and the program reads that.
 
 The object that a `FilterInputStream` reads from is a [field that can form a cycle](#objects) only if the program changes `in` later, and so is `out` of a `FilterOutputStream`. `close` of a `BufferedInputStream` sets it to null, which does not count.
 
 These are refused:
 
 - `InputStream.nullInputStream`, `OutputStream.nullOutputStream`, and `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
-- Every other class of `java.io`, as `FileInputStream` and `ObjectInputStream`, apart from [readers](#readers) and [writers](#writers-and-print-streams).
+- Every other class of `java.io`, as `RandomAccessFile` and `ObjectInputStream`, apart from [readers](#readers), [writers](#writers-and-print-streams) and [files](#files).
 
 The tests are the library fixtures `streams`, `stream-sequences`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Files
+
+`java/io/File`, `FileInputStream`, `FileOutputStream`, `FileReader`, `FileWriter`, `FileDescriptor`, `FileFilter`, `FilenameFilter`, `FileNotFoundException` and `SyncFailedException` work as in Java 17 on macOS. They are written in Java ([[Build#Library JAR]]), by zjar's own code, over calls of the system in `src/runtime.c`. JVMS does not describe them, so the tests compare with Java 17 what a program sees: paths and their parts, results, and exceptions with their messages, which are those of the system, as `none (No such file or directory)`.
+
+- `PrintStream`, `PrintWriter`, `Formatter` and [`Scanner`](#scanner) have their constructors with a `File` or the name of one.
+- Names of files are UTF-8. A path with the character U+0000 is `Invalid file path`.
+- A relative path begins at the directory where the program starts. A later change of the property `user.dir` changes nothing, as in Java.
+- `FileDescriptor.in`, `out` and `err` are the standard input, output and error. What goes to a `FileOutputStream` for one of them is written at once.
+- `deleteOnExit` deletes when the program ends, also after an uncaught exception, but not when a signal ends it.
+
+One thing differs: a stream that the program does not close keeps its file open until the program ends. Java closes it when it collects the stream.
+
+These are refused:
+
+- `getChannel`, `toURI`, `toURL`, `listRoots`, `getTotalSpace`, `getFreeSpace` and `getUsableSpace`.
+
+The tests are the library fixtures `files`, `file-streams`, `scanner-files` and `strict-decoder`, and the refusal `file-channel`.
+
+#### Paths
+
+`java.nio.file` has `Path`, `Paths`, `Files`, `FileSystems.getDefault()` with its `FileSystem`, `PathMatcher` for `glob:` and `regex:`, `DirectoryStream`, `FileVisitor`, the options and the exceptions. `java.nio.file.attribute` has `BasicFileAttributes`, `PosixFileAttributes`, `PosixFilePermission`, `PosixFilePermissions`, `FileAttribute` and `FileTime`. They work as in Java 17 on macOS, and are written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe them, so the tests compare with Java 17 what a program sees: results, what is in the files and directories after each call, and exceptions with their messages.
+
+- `Files` creates, deletes, copies and moves files, directories and links, also to another volume, reads and writes them whole, as lines or as streams, and walks through trees of them.
+- A directory gives its files in the order of the system, as in Java.
+- Names of files that are not ASCII go to the system with letters and marks apart, and come back with both in one, as Java does on macOS. zjar loads CoreFoundation for that, and only then.
+- Texts are read and written strictly. What is no text, or what the charset does not have, throws a `CharacterCodingException`. For `readString` it gives the lengths that Java gives there, which are not those of its decoder.
+- A stream that the program does not close keeps its file open until the program ends, as for [`File`](#files).
+
+These are refused:
+
+- Channels, as `newByteChannel`, and `WatchService`.
+- `toUri`, `FileStore`, owners and groups of files, attribute views, and attributes by name, as `Files.getAttribute`.
+- Other file systems, as one for a ZIP file.
+- `FileTime.toInstant` and `from(Instant)`, as there is no `java.time` yet.
+
+The tests are the library fixtures `paths` for names and matchers, `file-times`, `nio-files`, `nio-walk`, `nio-copy` with 784 copies and moves, `nio-options` with each pair of options, `nio-malformed` for bytes that are no text, and `nio-streams`, and the refusals `byte-channel`, `path-uri` and `file-attribute`.
 
 #### Readers
 
 `java/io/Reader` and `java/io/Writer`, which a class of the program can extend, `InputStreamReader`, `BufferedReader` and `StringReader` work as in Java 17. As for the streams of bytes, that includes which methods they call, how often and with which arrays and lengths, what a mark keeps, and the messages of their exceptions.
 
 `InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
+
+A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. The decoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
 
 `java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
 
@@ -1004,11 +1081,11 @@ The tests are the library fixtures `readers`, `reader-buffers`, `reader-sequence
 
 #### Scanner
 
-`java/util/Scanner` reads a `String`, an `InputStream` or a `Reader`. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
+`java/util/Scanner` reads a `String`, an `InputStream`, a `Reader`, a [`File`](#files) or a [`Path`](#paths). In a `File`, bytes that are no character end the input, and `ioException` gives the `MalformedInputException`, as in Java. It has the methods of Java 17: tokens, lines, numbers in each radix, `findInLine`, `findWithinHorizon`, `skip`, delimiters that are [patterns](#patterns), `match`, and the streams `tokens` and `findAll`. It is written in Java ([[Build#Library JAR]]), by zjar's own code. JVMS does not describe it, so the tests compare with Java 17 what each call gives and leaves: the result or the exception with its message, the match, the delimiter, and with which lengths the source is read.
 
 These are refused:
 
-- The constructors for a `File`, a `Path` or a channel (`UnsupportedInvoke`).
+- The constructor for a channel.
 
 These things differ from Java:
 
@@ -1027,14 +1104,15 @@ The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 
 
 `OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
 
+A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. The encoder has no methods with buffers (`UnsupportedInvoke`), and the program cannot extend it.
+
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
 These are refused:
 
-- The constructors with the name of a file or with a `File` (`UnsupportedInvoke`).
 - The field `lock` and `Writer.nullWriter`, as for [readers](#readers).
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `stream-constructor`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-*`, `charset-encoder`, `stream-method` and `system-err`.
 
 #### Formats
 
@@ -1044,9 +1122,8 @@ Numbers have the digits of Java 17, which are not always those of the exact valu
 
 - `%t` and `%T` have only what Java does without a date: the text for null and the exceptions. For a `Long`, which Java takes as a time, the program stops with exit status 70 and a message on stderr, ``zjar: `format` with %tY is not supported``.
 - A format without a locale is made for [`Locale.ROOT`](#characters), which `Formatter.locale` gives then too. Java takes the locale of the system. The locales that zjar has all write `1,234.5`.
-- `new Formatter` with the name of a file or with a `File` is refused (`UnsupportedInvoke`).
 
-The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls, and the refusal `formatter-file`.
+The tests are the library fixtures `format` for each conversion and each kind of wrong format, `format-random` with 30,000 random formats, `format-big` for big numbers, and `formatter` for the calls.
 
 ### Exceptions
 

@@ -181,8 +181,8 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
 [src/runtime.c](../src/runtime.c), the C code of every executable, to a scratch directory, with
-[src/fdlibm.c](../src/fdlibm.c) and
-[src/characters.c](../src/characters.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
+[src/fdlibm.c](../src/fdlibm.c),
+[src/characters.c](../src/characters.c) and [src/threads.c](../src/threads.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.

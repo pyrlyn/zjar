@@ -74,6 +74,11 @@ const encoding: Entry = .{
                 a(0),                          a(1),                                                                                    a(2),
                 library.charsetOf("ofStream"), special(encoding_name, "<init>", "(" ++ O ++ C ++ ")V"),                                 @"return",
             })),
+            code("<init>", "(" ++ O ++ E ++ ")V", flat(.{
+                a(0),                                                                                  a(1),                special(streams.writer_name, "<init>", "(Ljava/lang/Object;)V"),
+                set(chosen, [_]Op{ a(2), static(encoders, "charsetOf", "(" ++ E ++ ")" ++ C), kind }), set(coded_to, a(1)), set(charset, flat(.{ load(chosen), a(2), static(encoders, "action", "(" ++ E ++ ")I"), ior })),
+                start,                                                                                 @"return",
+            })),
             code("getEncoding", "()" ++ S, flat(.{ load(bytes), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(chosen), library.old_name, areturn })),
             // Of a `PrintStream`, which encodes for itself.
             private("<init>", "(" ++ C ++ "Z)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(charset, [_]Op{ a(1), kind }), start, @"return" })),
@@ -93,16 +98,16 @@ const encoding: Entry = .{
             // already. The field has it without the bit that says so, for what
             // comes after a write that fails.
             with(&.{ "J", "I" }, code("-code", "([CIIZ)V", flat(.{
-                lconst_0,                                                       lstore(5),       load(high),          istore(7),
-                target(0),                                                      a(1),            i(2),                i(3),
-                load(bytes),                                                    load(at),        load(limit),         load(charset),
-                i(7),                                                           i(4),            some,                lstore(5),
-                i(2),                                                           part(0),         iadd,                istore(2),
-                set(at, part(16)),                                              part(32),        istore(7),           set(charset, part(48)),
-                set(high, [_]Op{ i(7), sipush, slot(0xFB), slot(0xFF), iand }), i(2),            i(3),                branch(if_icmplt, 1),
-                i(4),                                                           branch(ifeq, 2), i(7),                branch(ifeq, 2),
-                target(1),                                                      a(0),            own("-send", "()V"), branch(goto, 0),
-                target(2),                                                      @"return",
+                lconst_0,                                                       lstore(5),            load(high),                        istore(7),
+                target(0),                                                      a(1),                 i(2),                              i(3),
+                load(bytes),                                                    load(at),             load(limit),                       load(charset),
+                i(7),                                                           i(4),                 some,                              lstore(5),
+                i(2),                                                           part(0),              iadd,                              istore(2),
+                set(at, part(16)),                                              part(32),             istore(7),                         set(charset, flat(.{ part(48), sipush, slot(0x0F), slot(0xFF), iand })),
+                set(high, [_]Op{ i(7), sipush, slot(0xFB), slot(0xFF), iand }), part(48),             static(encoders, "check", "(I)V"), i(2),
+                i(3),                                                           branch(if_icmplt, 1), i(4),                              branch(ifeq, 2),
+                i(7),                                                           branch(ifeq, 2),      target(1),                         a(0),
+                own("-send", "()V"),                                            branch(goto, 0),      target(2),                         @"return",
             }))),
             native("-some", "([CII[BIIIIZ)J", "zjar_encode_some"),
             // What a write that fails had to do is lost, and there is only so much
@@ -141,6 +146,8 @@ const limit = library.hidden("-limit", "I");
 const high = library.hidden("-high", "I");
 const charset = library.hidden("-charset", "I");
 const chosen = library.hidden("-chosen", "I");
+const encoders = "java/nio/charset/StandardEncoder";
+const E = "Ljava/nio/charset/CharsetEncoder;";
 const kind = virtual("java/nio/charset/Charset", "-kind", "()I");
 const some = static(encoding_name, "-some", "([CII[BIIIIZ)J");
 const close_after = static(encoding_name, "-close", "(" ++ throwable ++ "Ljava/io/Closeable;)V");
@@ -273,6 +280,7 @@ const print_writer: Entry = .{
                 a(1),      is(stream_name),                                                                                   branch(ifeq, 0), set(above_stream, [_]Op{ a(1), as(stream_name) }),
                 target(0), @"return",
             })),
+        } ++ filesOf(print_writer_name) ++ [_]Method{
             code("write", "(I)V", quiet(flat(.{ load(out), i(1), virtual(streams.writer_name, "write", "(I)V") }))),
             code("write", chars_range, quiet(flat(.{ load(out), a(1), i(2), i(3), virtual(streams.writer_name, "write", chars_range) }))),
             code("write", "([C)V", needed(1, "buf") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, own("write", chars_range), @"return" }),
@@ -465,6 +473,7 @@ pub const print_stream: Entry = .{
                 a(0),                                                     a(1),                                                                              special(filter_name, "<init>", "(" ++ O ++ ")V"), set(flushes, i(2)),
                 set(how, new(ordinary_name, "(" ++ C ++ ")V", &.{a(3)})), set(exact, [_]Op{ a(0), static(stream_name, "-exact", "(Ljava/lang/Object;)Z") }), @"return",
             })),
+        } ++ filesOf(stream_name) ++ [_]Method{
             private("<init>", "(Z)V", flat(.{ a(0), aconst_null, special(filter_name, "<init>", "(" ++ O ++ ")V"), set(how, new(standard_name, "(Z)V", &.{i(1)})), set(exact, iconst_1), @"return" })),
             .{ .flags = acc.public | acc.static, .name = "-standard", .descriptor = "(Z)" ++ P, .body = .{ .code = new(stream_name, "(Z)V", &.{i(0)}) ++ [_]Op{areturn} } },
             native("-exact", "(Ljava/lang/Object;)Z", "zjar_is_print_stream"),
@@ -765,6 +774,7 @@ const isub = streams.isub;
 const lshr = streams.lshr;
 const i2c = streams.i2c;
 const iand = streams.iand;
+const ior = streams.ior;
 const iinc = streams.iinc;
 const by_1 = streams.by_1;
 const l2i = streams.l2i;
@@ -789,3 +799,24 @@ const if_icmple = streams.if_icmple;
 const goto = streams.goto;
 const ifnull = streams.ifnull;
 const ifnonnull = streams.ifnonnull;
+
+/// The constructors with a file or its name. The charset is found, or refused,
+/// before there is a file.
+fn filesOf(comptime name: []const u8) [6]Method {
+    const last = special(name, "<init>", "(" ++ O ++ "Z" ++ C ++ ")V");
+    var methods: []const Method = &.{};
+    for ([_][]const u8{ S, "Ljava/io/File;" }) |of| {
+        const made = fileOf(of);
+        methods = methods ++ [_]Method{
+            code("<init>", "(" ++ of ++ ")V", flat(.{ a(0), made, iconst_0, utf_8, last, @"return" })),
+            with(&.{C}, code("<init>", "(" ++ of ++ S ++ ")V", flat(.{ a(2), library.charsetOf("ofStream"), astore(3), a(0), made, iconst_0, a(3), last, @"return" }))),
+            code("<init>", "(" ++ of ++ C ++ ")V", flat(.{ a(2), @as(Op, .{ .string = "charset" }), there, pop, a(0), made, iconst_0, a(2), last, @"return" })),
+        };
+    }
+    return methods[0..6].*;
+}
+
+/// A new stream for the file that is the first argument.
+pub fn fileOf(comptime descriptor: []const u8) []const Op {
+    return new("java/io/FileOutputStream", "(" ++ descriptor ++ ")V", &.{a(1)});
+}

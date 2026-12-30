@@ -253,6 +253,8 @@ pub const Func = struct {
     /// Released before the first block, whose frame drops them.
     unused_params: []const Value = &.{},
     trace: ?program.VerifiedMethod.Trace = null,
+    /// What it locks while it runs, if there are threads.
+    locks: @FieldType(program.VerifiedMethod, "locks") = .nothing,
 };
 
 pub const Ir = struct {
@@ -277,6 +279,7 @@ pub const Ir = struct {
     /// Functions return an exception next to their result.
     catches: bool = false,
     report: ?usize = null,
+    threads: ?program.Threads = null,
 };
 
 /// What `lowerFunc` needs to know about the rest of the program.
@@ -287,6 +290,7 @@ const Context = struct {
     /// Whether each method and each of `Program.inits` can throw.
     throwing: []const bool = &.{},
     inits: []const bool = &.{},
+    threads: bool = false,
 
     /// Whether the initialization still has to run or may have failed.
     fn needs(c: Context, init: ?bytecode.Init) ?usize {
@@ -338,7 +342,7 @@ fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Contex
     const inits = try arena.alloc(bool, loaded.inits.len);
     for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.constants or m.recursive;
     @memset(inits, false);
-    const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits };
+    const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits, .threads = loaded.threads != null };
     var changed = true;
     while (changed) {
         changed = false;
@@ -386,6 +390,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
         .thrown = loaded.thrown,
         .catches = loaded.catches,
         .report = loaded.report,
+        .threads = loaded.threads,
     };
 }
 
@@ -447,6 +452,17 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             try preds[s].append(arena, bi);
         }
     }
+
+    // Those that a later block, or the block itself, goes back to.
+    const looping = try arena.alloc(bool, blocks_n);
+    for (preds, looping, 0..) |from, *is, bi| {
+        is.* = for (from.items) |pred| {
+            if (pred != entry_pred and pred >= bi) break true;
+        } else false;
+    }
+    for (insts) |in| for (in.handlers) |handler| {
+        if (handler.target <= in.at) looping[try blockStarting(insts, starts.items, handler.target)] = true;
+    };
 
     var vals: std.ArrayList(Val) = .empty;
     var phis = try arena.alloc(std.ArrayList(Phi), blocks_n);
@@ -512,6 +528,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
             try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.check_stack, .result = null, .types = &.{}, .args = &.{} } });
             try ways.exit(&.{});
         }
+        // Where another thread can have its turn: in each round of a loop, and
+        // in each call of a method by itself.
+        if (context.threads and !library.isAtomic(method.class_name) and
+            ((bi == 0 and method.recursive) or looping[bi]))
+            try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.poll, .result = null, .types = &.{}, .args = &.{} } });
         var stopped = false;
         var line: i32 = -1;
         var numbers: std.ArrayList(i32) = .empty;
@@ -781,6 +802,8 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     }
                     if (c.caller) |caller| try effects[bi].append(arena, .{ .caller = caller });
                     if (native) |it| {
+                        if (context.threads and context.methods[target.func].locks == .this)
+                            try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = library.await_unlocked, .result = null, .types = types[0..1], .args = args[0..1] } });
                         try effects[bi].append(arena, .{ .native = .{ .dst = dst, .native = it, .result = result, .types = types, .args = args } });
                         if (it.fails != null) try ways.exit(popped);
                         for (popped) |slot| try counts.drop(slot);
@@ -846,6 +869,11 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
                     try effects[bi].append(arena, .{ .check_null = .{ .object = object.v.?, .message = messages.items.len } });
                     try ways.exit(&.{});
                     try messages.append(arena, monitor.message);
+                    // The library has its locks only for other threads.
+                    if (method.library and !context.threads) {
+                        try counts.drop(object);
+                        continue;
+                    }
                     const native = if (monitor.enter) library.lock else library.unlock;
                     try effects[bi].append(arena, .{ .native = .{ .dst = null, .native = native, .result = null, .types = &.{.ref}, .args = try arena.dupe(Value, &.{object.v.?}) } });
                     if (native.fails != null) try ways.exit(&.{object});
@@ -1000,6 +1028,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .messages = messages.items,
         .unused_params = unused_params.items,
         .trace = method.trace,
+        .locks = method.locks,
     };
 }
 

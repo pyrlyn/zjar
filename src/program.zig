@@ -84,6 +84,9 @@ pub const Diag = struct {
     }
 };
 
+/// Indices into `Program.methods`, as `Plan.addThreads` says.
+pub const Threads = struct { enter: usize, finish: usize };
+
 pub const VerifiedMethod = struct {
     entry_name: []const u8,
     class_name: []const u8,
@@ -102,6 +105,9 @@ pub const VerifiedMethod = struct {
     recursive: bool = false,
     /// Null if stack traces leave the method out.
     trace: ?Trace = null,
+    library: bool = false,
+    /// What a `synchronized` method locks.
+    locks: enum { nothing, this, class } = .nothing,
 
     pub const Trace = struct { code: *const classfile.Code, file: ?[]const u8 };
 };
@@ -247,6 +253,7 @@ pub const Program = struct {
     /// Index into `methods` of what prints an exception that nothing caught,
     /// if that calls methods of the program.
     report: ?usize = null,
+    threads: ?Threads = null,
     /// The entry class has a version that `build` refuses, so the subset was not checked.
     skipped: bool = false,
 
@@ -465,6 +472,7 @@ const Plan = struct {
     catches: bool = false,
     /// As in `Program`.
     report: ?usize = null,
+    threads: ?Threads = null,
 
     /// Lays out what the runtime throws. The program sees these objects only
     /// if it catches any.
@@ -658,7 +666,21 @@ const Plan = struct {
     /// causes that end.
     fn addReport(p: *Plan, world: *const Classes) !void {
         p.catches = true;
+        if (p.threads != null) return;
         p.report = try p.addMethod(findMethod(world, world.find(library.throwable).?, library.report, "(Ljava/lang/Throwable;)V").?);
+    }
+
+    /// The program uses a method of `Thread`. So where it begins a thread, ends
+    /// one, or ends itself, the runtime calls these.
+    fn addThreads(p: *Plan, world: *const Classes) !void {
+        if (p.threads != null) return;
+        p.catches = true;
+        const thread = world.find(library.thread).?;
+        p.report = try p.addMethod(findMethod(world, thread, "failed", "(Ljava/lang/Throwable;)V").?);
+        p.threads = .{
+            .enter = try p.addMethod(findMethod(world, thread, "enter", "(Ljava/lang/Thread;)V").?),
+            .finish = try p.addMethod(findMethod(world, thread, "finish", "()V").?),
+        };
     }
 
     fn addField(p: *Plan, world: *const Classes, at: FieldAt) !usize {
@@ -765,6 +787,7 @@ pub fn load(
             .thrown = result.thrown,
             .catches = result.catches,
             .report = result.report,
+            .threads = result.threads,
             .skipped = result.skipped,
         };
     } else |err| {
@@ -919,6 +942,7 @@ const Inner = struct {
     thrown: Thrown = @splat(null),
     catches: bool = false,
     report: ?usize = null,
+    threads: ?Threads = null,
     skipped: bool = false,
 };
 
@@ -1033,6 +1057,9 @@ fn loadInner(
         if (ji == plan.jobs.items.len) {
             // The program may call methods of these.
             thrown = try plan.addThrown(&world);
+            if (plan.threads != null) for (methods.items) |method| {
+                if (method.locks == .class) _ = try plan.addClassObject(&world, method.class_name);
+            };
             try plan.finishClassObjects(gpa, diag, &world);
             if (ji == plan.jobs.items.len) break;
         }
@@ -1059,6 +1086,8 @@ fn loadInner(
             .method_name = method.name,
             .descriptor = method.descriptor,
             .receiver = method.access_flags & classfile.acc.static == 0,
+            .locks = if (method.access_flags & classfile.acc.synchronized == 0) .nothing else if (method.access_flags & classfile.acc.static == 0) .this else .class,
+            .library = class.library,
             .insts = insts,
             .native = native,
             .constants = constants,
@@ -1071,6 +1100,7 @@ fn loadInner(
             },
         });
         if (class.library and library.changesReport(class.cf.thisName(), method.name)) try plan.addReport(&world);
+        if (class.library and std.mem.eql(u8, class.cf.thisName(), library.thread)) try plan.addThreads(&world);
         for (insts) |*in| {
             if (in.handlers.len != 0) plan.catches = true;
             for (in.handlers) |handler| {
@@ -1161,6 +1191,7 @@ fn loadInner(
         .thrown = thrown,
         .catches = plan.catches,
         .report = plan.report,
+        .threads = plan.threads,
     };
 }
 
@@ -1578,6 +1609,7 @@ fn nameCycle(world: *const Classes, entry: usize, objects: flow.Flow, component:
 fn counts(world: *const Classes, held: flow.Flow.Held) bool {
     const at = held.field orelse return true;
     const class = &world.list[at.class_index];
+    if (class.library and library.endsWithThread(class.cf.thisName(), class.cf.fields[at.field_index].name)) return false;
     return !class.isWeak(at.field_index) and (!class.library or library.holds(class.cf.thisName()));
 }
 

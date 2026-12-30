@@ -323,6 +323,10 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("; {f}.{f}\n@zjar_s{d} = internal global ", .{ safe(f.class_name), safe(f.name), i });
         if (f.string) |string| try w.print("ptr @zjar_l{d}\n", .{string}) else if (f.ty == .ref) try w.writeAll("ptr null\n") else try w.print("i{d} {d}\n", .{ @as(u32, 32) * f.ty.slots(), f.bits });
     }
+    if (ir.threads) |threads| {
+        try w.writeAll(poll_code);
+        try w.print("define ptr @zjar_thread_enter(ptr %thread) #0 {{\n  %thrown = call ptr @zjar_f{d}(ptr %thread) [ \"deopt\"() ]\n  ret ptr %thrown\n}}\n\n", .{threads.enter});
+    }
     try emitRoots(ir, w);
     try w.writeAll(object_code);
     try emitTypes(ir, w);
@@ -342,11 +346,11 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
             try w.writeAll("declare ptr @zjar_failed(ptr, ptr) nounwind cold\ndeclare ptr @zjar_throw_no_class(ptr, ptr) nounwind cold\n");
         } else try w.writeAll("@zjar_initializing = external global i32\n");
     }
-    for (ir.inits, 0..) |init, i| if (ir.catches) try emitCatchingInit(w, i, init) else try emitInit(w, i, init);
+    for (ir.inits, 0..) |init, i| if (ir.threads != null) try emitSharedInit(w, i, init) else if (ir.catches) try emitCatchingInit(w, i, init) else try emitInit(w, i, init);
     try emitFrames(ir, w);
     var frames: usize = 0;
     for (ir.funcs, 0..) |f, i| if (f.constants) try emitConstants(ir, w, i) else {
-        try emitFunc(w, ir.funcs, i, ir.catches, if (f.trace == null) null else frames);
+        try emitFunc(w, ir, i, if (f.trace == null) null else frames);
         frames += @intFromBool(f.trace != null);
     };
     // `main` has no result.
@@ -361,11 +365,34 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
             try w.print("\n  %failure = call ptr @zjar_f{d}(ptr %exception) [ \"deopt\"() ]\n  call void @zjar_reported(ptr %failure)", .{func})
         else
             try w.writeAll("\n  call void @zjar_uncaught(ptr %exception)");
-        return w.writeAll("\n  unreachable\ndone:\n  ret void\n}\n");
+        try w.writeAll("\n  unreachable\ndone:\n");
+        if (ir.threads) |threads| try w.print("  %ending = call ptr @zjar_f{d}() [ \"deopt\"() ]\n  %broken = icmp ne ptr %ending, null\n  br i1 %broken, label %late, label %ended\nlate:\n  call void @zjar_uncaught(ptr %ending)\n  unreachable\nended:\n", .{threads.finish});
+        return w.writeAll("  ret void\n}\n");
     }
     if (ir.main_init) |init| try w.print("  call void @zjar_init{d}() [ \"deopt\"() ]\n", .{init});
     try w.print("  call void @zjar_f0({s}) [ \"deopt\"() ]\n  ret void\n}}\n", .{args});
 }
+
+const poll_code =
+    \\declare i32 @zjar_init_begin(ptr) nounwind
+    \\declare void @zjar_init_end(ptr) nounwind
+    \\declare void @zjar_switch() nounwind cold
+    \\declare void @zjar_await_unlocked(ptr) nounwind
+    \\@zjar_yield = external global i32
+    \\define internal void @zjar_poll() {
+    \\  %wanted = load atomic i32, ptr @zjar_yield monotonic, align 4
+    \\  %is = icmp ne i32 %wanted, 0
+    \\  br i1 %is, label %switch, label %on, !prof !1
+    \\switch:
+    \\  call void @zjar_switch()
+    \\  br label %on
+    \\on:
+    \\  ret void
+    \\}
+    \\!1 = !{!"branch_weights", i32 1, i32 100000}
+    \\
+    \\
+;
 
 /// The static fields that hold objects. At `--opt none` the runtime looks
 /// from them for objects that were not freed and cannot be reached.
@@ -611,15 +638,9 @@ fn emitCatchingInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) st
         \\
     , .{ index, index, index, index, index });
     const steps = init.before.len + @intFromBool(init.clinit != null);
-    for (0..steps) |i| {
-        try w.print("r{d}:\n  %x{d} = call ptr @zjar_", .{ i, i });
-        if (i < init.before.len) try w.print("init{d}", .{init.before[i]}) else try w.print("f{d}", .{init.clinit.?});
-        try w.print("() [ \"deopt\"() ]\n  %fails{d} = icmp ne ptr %x{d}, null\n  br i1 %fails{d}, label %failed, label %r{d}\n", .{ i, i, i, i + 1 });
-    }
+    try emitSteps(w, init, steps);
     try w.print("r{d}:\n  br label %done\nfailed:\n", .{steps});
-    try w.writeAll("  %x = phi ptr");
-    for (0..steps) |i| try w.print("{s} [ %x{d}, %r{d} ]", .{ if (i == 0) "" else ",", i, i });
-    try w.writeAll("\n");
+    try emitFailure(w, steps);
     try w.print(
         \\  store i1 false, ptr @zjar_ready{d}
         \\  %thrown = call ptr @zjar_failed(ptr %x, ptr @zjar_failure{d}) [ "deopt"() ]
@@ -630,6 +651,73 @@ fn emitCatchingInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) st
         \\
         \\
     , .{ index, index });
+}
+
+/// The same if there are threads. The class is ready only after all of it, and
+/// other threads wait for that. Until then `@zjar_ownerN` is the thread that
+/// initializes it, for which the class is as good as ready.
+fn emitSharedInit(w: *std.Io.Writer, index: usize, init: program.ClassInit) std.Io.Writer.Error!void {
+    try w.print("; initializes {f}\n@zjar_in{d} = private constant [{d} x i8] ", .{ safe(init.class_name), index, init.class_name.len + 1 });
+    try writeText(w, init.class_name);
+    try w.print(
+        \\@zjar_ready{0d} = internal global i1 false
+        \\@zjar_failure{0d} = internal global ptr null
+        \\@zjar_owner{0d} = internal global ptr null
+        \\define internal ptr @zjar_init{0d}() #0 {{
+        \\entry:
+        \\  br label %look
+        \\look:
+        \\  %ready = load i1, ptr @zjar_ready{0d}
+        \\  br i1 %ready, label %done, label %first
+        \\first:
+        \\  %failure = load ptr, ptr @zjar_failure{0d}
+        \\  %again = icmp ne ptr %failure, null
+        \\  br i1 %again, label %refuse, label %begin
+        \\refuse:
+        \\  %refused = call ptr @zjar_throw_no_class(ptr @zjar_in{0d}, ptr %failure) [ "deopt"() ]
+        \\  ret ptr %refused
+        \\begin:
+        \\  %state = call i32 @zjar_init_begin(ptr @zjar_owner{0d})
+        \\  switch i32 %state, label %look [ i32 0, label %r0 i32 1, label %done ]
+        \\
+    , .{index});
+    const steps = init.before.len + @intFromBool(init.clinit != null);
+    try emitSteps(w, init, steps);
+    try w.print(
+        \\r{1d}:
+        \\  store i1 true, ptr @zjar_ready{0d}
+        \\  call void @zjar_init_end(ptr @zjar_owner{0d})
+        \\  br label %done
+        \\
+    , .{ index, steps });
+    if (steps != 0) {
+        try w.writeAll("failed:\n");
+        try emitFailure(w, steps);
+        try w.print(
+            \\  %thrown = call ptr @zjar_failed(ptr %x, ptr @zjar_failure{0d}) [ "deopt"() ]
+            \\  call void @zjar_init_end(ptr @zjar_owner{0d})
+            \\  ret ptr %thrown
+            \\
+        , .{index});
+    }
+    try w.writeAll("done:\n  ret ptr null\n}\n\n");
+}
+
+/// Initializes the classes before this one and runs its `<clinit>`, in the
+/// blocks from `r0` on.
+fn emitSteps(w: *std.Io.Writer, init: program.ClassInit, steps: usize) std.Io.Writer.Error!void {
+    for (0..steps) |i| {
+        try w.print("r{d}:\n  %x{d} = call ptr @zjar_", .{ i, i });
+        if (i < init.before.len) try w.print("init{d}", .{init.before[i]}) else try w.print("f{d}", .{init.clinit.?});
+        try w.print("() [ \"deopt\"() ]\n  %fails{d} = icmp ne ptr %x{d}, null\n  br i1 %fails{d}, label %failed, label %r{d}\n", .{ i, i, i, i + 1 });
+    }
+}
+
+/// What one of them threw.
+fn emitFailure(w: *std.Io.Writer, steps: usize) std.Io.Writer.Error!void {
+    try w.writeAll("  %x = phi ptr");
+    for (0..steps) |i| try w.print("{s} [ %x{d}, %r{d} ]", .{ if (i == 0) "" else ",", i, i });
+    try w.writeAll("\n");
 }
 
 fn tyName(ty: ?bytecode.Prim) []const u8 {
@@ -768,7 +856,33 @@ const Checks = struct {
     }
 };
 
-fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches: bool, frame: ?usize) std.Io.Writer.Error!void {
+/// A `synchronized` method: locks the object or the class, runs the method and
+/// unlocks (JVMS 2.11.10).
+fn emitLocking(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, returns: Returns) std.Io.Writer.Error!void {
+    const f = ir.funcs[index];
+    try w.print("define internal {f} @zjar_f{d}(", .{ returns, index });
+    for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
+    try w.writeAll(") #0 {\n");
+    var buffer: [32]u8 = undefined;
+    const locked = if (f.locks == .this) "%a0" else for (ir.class_objects, 0..) |object, i| {
+        if (std.mem.eql(u8, object.name, f.class_name)) break std.fmt.bufPrint(&buffer, "@zjar_k{d}", .{i}) catch unreachable;
+    } else unreachable;
+    // The method releases its parameters.
+    if (f.locks == .this) try w.writeAll("  call void @zjar_retain(ptr %a0)\n");
+    try w.print("  call void @zjar_lock(ptr {s})\n  ", .{locked});
+    const nothing = !returns.catches and returns.result == null;
+    if (!nothing) try w.writeAll("%result = ");
+    try w.print("call {f} @zjar_f{d}_locked(", .{ returns, index });
+    for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
+    try w.print(") [ \"deopt\"() ]\n  call void @zjar_unlock(ptr {s})\n", .{locked});
+    if (f.locks == .this) try w.writeAll("  call void @zjar_release(ptr %a0)\n");
+    if (nothing) return w.writeAll("  ret void\n}\n");
+    try w.print("  ret {f} %result\n}}\n", .{returns});
+}
+
+fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize) std.Io.Writer.Error!void {
+    const funcs = ir.funcs;
+    const catches = ir.catches;
     const f = funcs[index];
     // Escaped: a line break in a name would end the comment.
     try w.print("; {f}.{f}{f}\n", .{ safe(f.class_name), safe(f.method_name), safe(f.descriptor) });
@@ -784,7 +898,9 @@ fn emitFunc(w: *std.Io.Writer, funcs: []const lower.Func, index: usize, catches:
         return w.writeAll(") nounwind\n\n");
     }
     const returns: Returns = .{ .result = f.result, .catches = catches };
-    try w.print("define internal {f} @zjar_f{d}(", .{ returns, index });
+    const locks = ir.threads != null and f.locks != .nothing;
+    if (locks) try emitLocking(w, ir, index, returns);
+    try w.print("define internal {f} @zjar_f{d}{s}(", .{ returns, index, if (locks) "_locked" else "" });
     for (f.params, 0..) |ty, p| {
         if (p != 0) try w.writeAll(", ");
         try w.print("{s} %a{d}", .{ tyName(ty), p });

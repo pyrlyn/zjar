@@ -4,7 +4,7 @@ import java.io.Serializable;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 
-/** For the one thread that there is. */
+/** No method here can lose the turn (`isAtomic` in library.zig), unless it calls the program. */
 public class AtomicInteger extends Number implements Serializable {
     private static final long serialVersionUID = 1;
 

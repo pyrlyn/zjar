@@ -16,7 +16,7 @@ const input_name = "java/io/InputStream";
 pub const output_name = "java/io/OutputStream";
 const filter_name = "java/io/FilterInputStream";
 const buffered_name = "java/io/BufferedInputStream";
-const file_name = "java/io/FileInputStream";
+const descriptor_name = "Ljava/io/FileDescriptor;";
 const bytes_name = "java/io/ByteArrayOutputStream";
 const from_bytes_name = "java/io/ByteArrayInputStream";
 const reader_name = "java/io/Reader";
@@ -406,28 +406,6 @@ const to_bytes: Entry = .{
     },
 };
 
-/// The standard input. In Java it is a file like others, but here the program
-/// cannot make one.
-const file: Entry = .{
-    .name = file_name,
-    .super = input_name,
-    .methods = &.{
-        constructorOf(input_name, "()V", "(Z)V", 0, &.{}, &.{}),
-        with(&.{"[B"}, code("read", "()I", &.{ iconst_1, newarray, byte, astore(1), a(0), a(1), iconst_0, iconst_1, virtual(file_name, "read", range), iconst_m1, branch(if_icmpne, 0), iconst_m1, ireturn, target(0), a(1), iconst_0, baload, sipush, slot(0), slot(255), iand, ireturn })),
-        code("read", range, &.{ a(1), i(2), i(3), static(file_name, "-read", range), static(file_name, "-done", "(I)I"), ireturn }),
-        code("available", "()I", &.{ static(file_name, "-available", "()I"), static(file_name, "-done", "(I)I"), ireturn }),
-        with(&.{"J"}, code("skip", "(J)J", &.{ l(1), static(file_name, "-skip", "(J)J"), lstore(3), l(3), lconst_0, lcmp, branch(ifge, 0), bipush, slot(0xfe), static(file_name, "-done", "(I)I"), pop, target(0), l(3), lreturn })),
-        code("close", "()V", &.{ static(file_name, "-close", "()V"), @"return" }),
-        // -2 for an error of the system.
-        .{ .flags = acc.private | acc.static, .name = "-done", .descriptor = "(I)I", .body = .{ .code = [_]Op{ i(0), iconst_m1, branch(if_icmplt, 0), i(0), ireturn, target(0) } ++ new(io_exception, "(" ++ S ++ ")V", &.{static(file_name, "-error", "()" ++ S)}) ++ [_]Op{athrow} } },
-        native("-read", range, "zjar_read"),
-        native("-available", "()I", "zjar_available"),
-        native("-skip", "(J)J", "zjar_skip"),
-        native("-close", "()V", "zjar_close_input"),
-        native("-error", "()" ++ S, "zjar_error_text"),
-    },
-};
-
 /// What `Class.getResourceAsStream` gives, which is in the executable. For a
 /// file from a directory the program gets it with a buffer around it, as
 /// Java's `FileInputStream`. The fields are those of `resource_stream` in
@@ -462,9 +440,9 @@ fn resourceOf(comptime name: []const u8, comptime super: []const u8, comptime ab
             target(2), new("java/lang/IndexOutOfBoundsException", "()V", &.{}), athrow,
         }))),
         with(&.{"I"}, code("skip", "(J)J", flat(.{
-            a(0),      l(1),                 static(resource_name, "-problem", "(Ljava/io/InputStream;J)I"), istore(3),                                                   i(3),                                                                            branch(ifeq, 2),
-            i(3),      iconst_1,             branch(if_icmpne, 0),                                           throw(io_exception, closed),                                 target(0),                                                                       i(3),
-            iconst_2,  branch(if_icmpne, 1), throw(illegal, "negative skip length"),                         target(1),                                                   new(io_exception, "(" ++ S ++ ")V", &.{static(file_name, "-error", "()" ++ S)}), athrow,
+            a(0),      l(1),                 static(resource_name, "-problem", "(Ljava/io/InputStream;J)I"), istore(3),                                                   i(3),                                                                                branch(ifeq, 2),
+            i(3),      iconst_1,             branch(if_icmpne, 0),                                           throw(io_exception, closed),                                 target(0),                                                                           i(3),
+            iconst_2,  branch(if_icmpne, 1), throw(illegal, "negative skip length"),                         target(1),                                                   new(io_exception, "(" ++ S ++ ")V", &.{static(resource_name, "-error", "()" ++ S)}), athrow,
             target(2), a(0),                 l(1),                                                           static(resource_name, "-skip", "(Ljava/io/InputStream;J)J"), lreturn,
         }))),
         code("available", "()I", &.{ a(0), static(resource_name, "-available", "(Ljava/io/InputStream;)I"), ireturn }),
@@ -494,13 +472,14 @@ const resource_helpers = [_]Method{
     native("-skip", "(Ljava/io/InputStream;J)J", "zjar_skip_resource"),
     native("-available", "(Ljava/io/InputStream;)I", "zjar_resource_available"),
     native("-close", "(Ljava/io/InputStream;)V", "zjar_close_resource"),
+    native("-error", "()" ++ S, "zjar_error_text"),
 };
 pub const open_resource = static(resource_name, "-open", "(" ++ S ++ "I)" ++ I);
 
 /// `System` inherits `in` from this interface, which Java does not have. So
 /// only a program that reads it has the code.
 pub const system_in: Entry = .{ .name = system_name, .fields = &.{standard}, .flags = acc.interface | acc.abstract, .methods = &.{
-    .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = new(buffered_name, "(" ++ I ++ ")V", new(file_name, "(Z)V", &.{iconst_0})) ++ [_]Op{ .{ .field = .{ .opcode = 0xb3, .name = standard.name, .descriptor = I } }, @"return" } } },
+    .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = new(buffered_name, "(" ++ I ++ ")V", new("java/io/FileInputStream", "(" ++ descriptor_name ++ ")V", &.{.{ .field = .{ .opcode = 0xb2, .class = "java/io/FileDescriptor", .name = "in", .descriptor = descriptor_name } }})) ++ [_]Op{ .{ .field = .{ .opcode = 0xb3, .name = standard.name, .descriptor = I } }, @"return" } } },
 } };
 const standard: classfile.Field = .{ .access_flags = acc.public | acc.static | acc.final, .name = "in", .descriptor = I, .attributes = &.{} };
 
@@ -557,8 +536,9 @@ const decoding: Entry = .{
     .super = reader_name,
     // The bytes, how many of them are used and there, the character that `read()`
     // has read too much or -1, the charset, and the one that the mark for the
-    // order of the bytes has made of it.
-    .fields = &.{ from, bytes, used, filled_to, extra, coded, coded_now },
+    // order of the bytes has made of it. The decoder is null if the program gave
+    // none.
+    .fields = &.{ from, bytes, used, filled_to, extra, coded, coded_now, decoder },
     .methods = methods: {
         const its = struct {
             fn load(comptime field: classfile.Field) [2]Op {
@@ -588,6 +568,10 @@ const decoding: Entry = .{
                 a(1),                          static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), pop,
                 a(0),                          a(1),                                                                                    a(2),
                 library.charsetOf("ofStream"), special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"),                                 @"return",
+            })),
+            code("<init>", "(" ++ I ++ decoder.descriptor ++ ")V", flat(.{
+                a(0), a(1), a(2),           static(decoders, "charsetOf", "(" ++ decoder.descriptor ++ ")" ++ C), special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"),
+                a(0), a(2), store(decoder), @"return",
             })),
             code("getEncoding", "()" ++ S, flat(.{ load(from), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(coded), library.old_name, areturn })),
             private("-open", "()V", flat(.{ load(from), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
@@ -631,27 +615,30 @@ const decoding: Entry = .{
             // From `start` up to `end`. The locals: the place, 1 after the last byte,
             // what `zjar_decode_some` says.
             with(&.{ "I", "I", "J" }, private("-decode", char_range, flat(.{
-                i(2),                 istore(4),           iconst_0,             istore(5),
-                lconst_0,             lstore(6),           target(0),            load(bytes),
-                load(used),           load(filled_to),     a(1),                 i(4),
-                i(3),                 load(coded_now),     i(5),                 static(decoding_name, "-some", "([BII[CIIII)J"),
-                lstore(6),            a(0),                load(used),           l(6),
-                bipush,               slot(32),            lshr,                 l2i,
-                i2c,                  iadd,                store(used),          a(0),
-                l(6),                 bipush,              slot(48),             lshr,
-                l2i,                  store(coded_now),    i(4),                 l(6),
-                l2i,                  largest,             iand,                 iadd,
-                istore(4),            l(6),                l2i,                  branch(iflt, 2),
-                i(5),                 branch(ifne, 2),     i(4),                 i(3),
-                branch(if_icmpge, 2), i(4),                i(2),                 branch(if_icmple, 1),
-                a(0),                 own("-more", "()Z"), branch(ifeq, 2),      target(1),
-                a(0),                 own("-fill", "()I"), branch(ifge, 0),      iconst_1,
-                istore(5),            i(4),                i(2),                 branch(if_icmpne, 0),
-                load(used),           load(filled_to),     branch(if_icmplt, 0), target(2),
-                i(5),                 branch(ifeq, 3),     a(0),                 load(coded),
-                store(coded_now),     i(4),                i(2),                 branch(if_icmpne, 3),
-                iconst_m1,            ireturn,             target(3),            i(4),
-                i(2),                 isub,                ireturn,
+                i(2),                 istore(4),            iconst_0,                                        istore(5),
+                lconst_0,             lstore(6),            target(0),                                       load(bytes),
+                load(used),           load(filled_to),      a(1),                                            i(4),
+                i(3),                 load(coded_now),      load(decoder),                                   static(decoders, "action", "(" ++ decoder.descriptor ++ ")I"),
+                ior,                  i(5),                 static(decoding_name, "-some", "([BII[CIIII)J"), lstore(6),
+                a(0),                 load(used),           l(6),                                            bipush,
+                slot(32),             lshr,                 l2i,                                             i2c,
+                iadd,                 store(used),          a(0),                                            l(6),
+                bipush,               slot(48),             lshr,                                            l2i,
+                i2b,                  store(coded_now),     l(6),                                            bipush,
+                slot(48),             lshr,                 l2i,                                             static(decoders, "check", "(I)V"),
+                i(4),                 l(6),                 l2i,                                             largest,
+                iand,                 iadd,                 istore(4),                                       l(6),
+                l2i,                  branch(iflt, 2),      i(5),                                            branch(ifne, 2),
+                i(4),                 i(3),                 branch(if_icmpge, 2),                            i(4),
+                i(2),                 branch(if_icmple, 1), a(0),                                            own("-more", "()Z"),
+                branch(ifeq, 2),      target(1),            a(0),                                            own("-fill", "()I"),
+                branch(ifge, 0),      iconst_1,             istore(5),                                       i(4),
+                i(2),                 branch(if_icmpne, 0), load(used),                                      load(filled_to),
+                branch(if_icmplt, 0), target(2),            i(5),                                            branch(ifeq, 3),
+                a(0),                 load(coded),          store(coded_now),                                i(4),
+                i(2),                 branch(if_icmpne, 3), iconst_m1,                                       ireturn,
+                target(3),            i(4),                 i(2),                                            isub,
+                ireturn,
             }))),
             native("-some", "([BII[CIIII)J", "zjar_decode_some"),
             // Reads after the bytes that are left. Negative at the end.
@@ -682,6 +669,8 @@ const used = library.hidden("-used", "I");
 const filled_to = library.hidden("-to", "I");
 const extra = library.hidden("-extra", "I");
 const coded = library.hidden("-charset", "I");
+const decoder = library.hidden("-decoder", "Ljava/nio/charset/CharsetDecoder;");
+const decoders = "java/nio/charset/StandardDecoder";
 const coded_now = library.hidden("-charset-now", "I");
 const utf_8: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = C } };
 const not_negative = flat(.{ l(1), lconst_0, lcmp, branch(ifge, 0), throw(illegal, "skip value is negative"), target(0) });
@@ -888,7 +877,7 @@ const writer: Entry = .{
     } ++ library.appendable(writer_name)),
 };
 
-pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes, file } ++ resources ++ [_]Entry{ system_in, reader, writer, decoding, lines, from_string };
+pub const entries = [_]Entry{ input, filter, buffered, from_bytes, to_bytes } ++ resources ++ [_]Entry{ system_in, reader, writer, decoding, lines, from_string };
 
 const read_all_of_it = needed(1, "b") ++ [_]Op{ a(0), a(1), iconst_0, a(1), arraylength, virtual(input_name, "read", range), ireturn };
 
@@ -1025,7 +1014,8 @@ const ineg: Op = .{ .byte = 0x74 };
 pub const i2c: Op = .{ .byte = 0x92 };
 const iushr: Op = .{ .byte = 0x7c };
 pub const iand = arrays.iand;
-const ior: Op = .{ .byte = 0x80 };
+pub const ior: Op = .{ .byte = 0x80 };
+const i2b: Op = .{ .byte = 0x91 };
 pub const iinc = arrays.iinc;
 pub const by_1 = arrays.by_1;
 const i2l: Op = .{ .byte = 0x85 };

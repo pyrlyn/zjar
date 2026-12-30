@@ -100,6 +100,11 @@ find the methods of a [[support#Stack traces|stack trace]], and that report an u
 [src/characters.c](../src/characters.c) has the classes and cases of characters, with the tables in
 [src/character_tables.h](../src/character_tables.h), for the programs that ask for them
 ([[support#Characters]]).
+[src/threads.c](../src/threads.c) has the threads and the locks, for the programs that use
+`java/lang/Thread` ([[support#Threads]]). One thread at a time has the turn. At each round of a loop
+and at the start of each recursive method the emitted code looks at one number, whether another
+thread wants the turn; the methods of `java/util/concurrent` do not (`isAtomic` in `library.zig`), so
+nothing interrupts them unless they wait or call the program.
 Counting references and checking an array access are small functions in the emitted LLVM IR, so
 that LLVM can inline them. The fixture tests check that the executable links only `libSystem`.
 
