@@ -1023,7 +1023,7 @@ The tests are the library fixtures `ciphers`, `macs` and `crypto-stops`.
 
 #### Signatures and pairs of keys
 
-`java/security` has `Signature`, `KeyPairGenerator` and `KeyFactory` for RSA and for EC on the curves P-256, P-384 and P-521. Security.framework, a part of macOS, does the work with private keys and makes the pairs. The forms around it are zjar's own: PKCS #1, PSS, the encoding of keys and signatures.
+`java/security` has `Signature`, `KeyPairGenerator` and `KeyFactory` for RSA and for EC on the curves P-256, P-384 and P-521. Security.framework, a part of macOS, does the work with private keys and makes the pairs. zjar makes those of RSA itself that macOS cannot make: with another exponent than 65537, or below 1024 or above 4096 bits. The forms around it are zjar's own: PKCS #1, PSS, the encoding of keys and signatures.
 
 - `Signature` knows `withRSA` with MD2, MD5, SHA-1, SHA-2 and SHA-3, `withECDSA` and `withECDSAinP1363Format` with SHA-1, SHA-2 and SHA-3, `NONEwith` of each, and `RSASSA-PSS` with its parameters, also by numbers. It takes arrays and buffers. A class of the program can extend it.
 - `KeyPairGenerator` makes pairs by size, exponent or name of the curve.
