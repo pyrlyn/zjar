@@ -88,7 +88,13 @@ public final class Channels {
 
         public synchronized int read(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
-            return len == 0 ? 0 : ch.read(ByteBuffer.wrap(b, off, len));
+            if (len == 0) return 0;
+            if (!(ch instanceof SelectableChannel)) return ch.read(ByteBuffer.wrap(b, off, len));
+            SelectableChannel its = (SelectableChannel) ch;
+            synchronized (its.blockingLock()) {
+                if (!its.isBlocking()) throw new IllegalBlockingModeException();
+                return ch.read(ByteBuffer.wrap(b, off, len));
+            }
         }
 
         public int available() throws IOException {
@@ -125,7 +131,18 @@ public final class Channels {
         public synchronized void write(byte[] b, int off, int len) throws IOException {
             if (off < 0 || len < 0 || len > b.length - off) throw new IndexOutOfBoundsException();
             if (len == 0) return;
-            ByteBuffer all = ByteBuffer.wrap(b, off, len);
+            if (!(ch instanceof SelectableChannel)) {
+                writeAll(ByteBuffer.wrap(b, off, len));
+                return;
+            }
+            SelectableChannel its = (SelectableChannel) ch;
+            synchronized (its.blockingLock()) {
+                if (!its.isBlocking()) throw new IllegalBlockingModeException();
+                writeAll(ByteBuffer.wrap(b, off, len));
+            }
+        }
+
+        private void writeAll(ByteBuffer all) throws IOException {
             while (all.hasRemaining()) {
                 if (ch.write(all) <= 0) throw new RuntimeException("no bytes written");
             }

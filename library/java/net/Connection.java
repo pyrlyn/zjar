@@ -1,13 +1,19 @@
 package java.net;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousCloseException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.UnresolvedAddressException;
+import java.nio.channels.UnsupportedAddressTypeException;
+import java.nio.channels.spi.AbstractSelectableChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-/** What a socket and its streams share. So the streams do not lead back to the socket. One for datagrams is here too. */
+/** What a socket and its streams share. So the streams do not lead back to the socket. One for datagrams, and that of a channel or an end of a pipe, is here too. */
 final class Connection {
     static final int KEEP_ALIVE = 0;
     static final int SEND_SIZE = 1;
@@ -27,11 +33,19 @@ final class Connection {
     static final int CLIENT = 0;
     static final int SERVER = 1;
     static final int DATAGRAMS = 2;
+    static final int PIPE = 3;
+
+    /** As many bytes as buffers that are taken together have at most. */
+    private static final int TOGETHER = 1 << 20;
 
     private static final int NONE = -1;
     private static final int GONE = -2;
 
     private final int kind;
+    /** Whether it is that of a channel, which has other options and addresses. */
+    private boolean ofChannel;
+    /** Whether it is for IPv4 only. */
+    private boolean four;
     /** The program closed it. If it only failed to connect, it is `GONE` and not closed. */
     boolean closed;
     boolean inputShut;
@@ -51,6 +65,22 @@ final class Connection {
         this.file = file;
     }
 
+    /** With a file for what is there already, or `NONE`. */
+    static Connection ofChannel(int kind, int file, boolean four) throws IOException {
+        Connection one = new Connection(kind, file);
+        one.ofChannel = true;
+        one.four = four;
+        one.file();
+        return one;
+    }
+
+    /** Two, for a pipe. */
+    static Connection[] pipe() throws IOException {
+        int[] ends = new int[2];
+        checked(SocketCalls.pipe(ends));
+        return new Connection[] {ofChannel(PIPE, ends[0], false), ofChannel(PIPE, ends[1], false)};
+    }
+
     private static SocketException problem(int error) {
         String text = SocketCalls.problem(error);
         return switch (error) {
@@ -61,14 +91,14 @@ final class Connection {
         };
     }
 
-    private static int checked(int result) throws SocketException {
+    static int checked(int result) throws SocketException {
         if (result >= 0) return result;
         throw result == SocketCalls.CLOSED ? new SocketException("Socket closed") : problem(-result);
     }
 
-    private int file() throws SocketException {
+    int file() throws SocketException {
         if (file == GONE) throw new SocketException("Socket closed");
-        if (file == NONE) file = checked(SocketCalls.open(kind));
+        if (file == NONE) file = checked(SocketCalls.open(kind, four));
         return file;
     }
 
@@ -88,8 +118,178 @@ final class Connection {
     }
 
     void bind(InetSocketAddress to) throws IOException {
+        checked(SocketCalls.bind(file(), to.getAddress().getAddress(), to.getAddress().scope(), to.getPort()));
+    }
+
+    /** What a channel can use as an address. */
+    InetSocketAddress place(SocketAddress address) {
+        Objects.requireNonNull(address);
+        if (!(address instanceof InetSocketAddress place)) throw new UnsupportedAddressTypeException();
+        if (place.isUnresolved()) throw new UnresolvedAddressException();
+        if (four && place.getAddress() instanceof Inet6Address) throw new UnsupportedAddressTypeException();
+        return place;
+    }
+
+    /** Where a channel is bound without an address. */
+    InetSocketAddress anywhere() {
+        return new InetSocketAddress(four ? InetSocketAddress.any() : new Inet6Address(null, new byte[16], -1, null), 0);
+    }
+
+    /** What interrupts do to a channel that waits. */
+    static void needQuiet(AbstractSelectableChannel channel) throws IOException {
+        if (!channel.isBlocking() || !Thread.currentThread().isInterrupted()) return;
+        channel.close();
+        throw new ClosedByInterruptException();
+    }
+
+    /** Waits for something to read, or room to write. Says whether there was time enough. */
+    boolean await(AbstractSelectableChannel channel, boolean output, int millis) throws IOException {
+        int result = SocketCalls.await(file(), output, millis);
+        if (result == SocketCalls.CLOSED) throw new AsynchronousCloseException();
+        needQuiet(channel);
+        if (result != SocketCalls.LATE) checked(result);
+        return result != SocketCalls.LATE;
+    }
+
+    /** Begins to connect. Returns whether that is all. */
+    boolean begin(InetAddress address, int port) throws IOException {
+        int result = SocketCalls.connect(file(), address.getAddress(), address.scope(), port, SocketCalls.AT_ONCE);
+        if (result != SocketCalls.LATE) checked(result);
+        return result != SocketCalls.LATE;
+    }
+
+    boolean finish() throws IOException {
+        int result = SocketCalls.finish(file());
+        if (result != SocketCalls.LATE) checked(result);
+        return result != SocketCalls.LATE;
+    }
+
+    /** Null if there is none. */
+    Connection acceptNow() throws IOException {
+        int result = SocketCalls.accept(file(), SocketCalls.AT_ONCE);
+        return result == SocketCalls.LATE ? null : ofChannel(CLIENT, checked(result), four);
+    }
+
+    private int counted(int result) throws IOException {
+        if (result >= 0) return result;
+        if (result == -61 && kind == DATAGRAMS) throw new PortUnreachableException(); // ECONNREFUSED
+        reset |= result == -54 && kind == CLIENT; // ECONNRESET
+        if (reset) throw new SocketException("Connection reset");
+        throw new IOException(SocketCalls.problem(-result));
+    }
+
+    /** Sends one datagram for a channel, or none if there is no room and it does not wait. */
+    int send(AbstractSelectableChannel channel, ByteBuffer from, InetSocketAddress to) throws IOException {
+        needQuiet(channel);
+        int length = from.remaining();
+        boolean direct = from.hasArray();
+        byte[] bytes = direct ? from.array() : new byte[length];
+        if (!direct) from.duplicate().get(bytes);
+        int at = direct ? from.arrayOffset() + from.position() : 0;
         InetAddress address = to.getAddress();
-        checked(SocketCalls.bind(file(), address.getAddress(), address.scope(), to.getPort()));
+        while (true) {
+            int count = SocketCalls.send(file(), bytes, at, length, address.getAddress(), address.scope(), to.getPort(), SocketCalls.AT_ONCE);
+            if (count == SocketCalls.LATE) {
+                if (!channel.isBlocking()) return 0;
+                await(channel, true, 0);
+                continue;
+            }
+            if (count == -61) counted(count);
+            checked(count);
+            from.position(from.position() + length);
+            return length;
+        }
+    }
+
+    /** Reads for a channel. Returns -1 at the end, and `LATE` if there was not enough time. Without `from` it takes no datagram that it has no room for. */
+    int read(AbstractSelectableChannel channel, ByteBuffer to, InetSocketAddress[] from, int millis) throws IOException {
+        needQuiet(channel);
+        if (reset) counted(-54);
+        int length = to.remaining();
+        if (length == 0 && from == null) return 0;
+        boolean direct = to.hasArray();
+        byte[] bytes = direct ? to.array() : new byte[kind == DATAGRAMS ? Math.min(length, 0xFFFF) : length];
+        int at = direct ? to.arrayOffset() + to.position() : 0;
+        byte[] found = kind == DATAGRAMS ? new byte[25] : null;
+        while (true) {
+            int count = kind == DATAGRAMS ? SocketCalls.receive(file(), bytes, at, direct ? length : bytes.length, found, SocketCalls.AT_ONCE) : SocketCalls.read(file(), bytes, at, length, SocketCalls.AT_ONCE);
+            if (count == SocketCalls.LATE) {
+                if (!channel.isBlocking() || !await(channel, false, millis)) return SocketCalls.LATE;
+                continue;
+            }
+            if (counted(count) == 0 && kind != DATAGRAMS) return -1;
+            if (direct) to.position(to.position() + count);
+            else to.put(bytes, 0, count);
+            if (from != null) from[0] = place(found);
+            return count;
+        }
+    }
+
+    long read(AbstractSelectableChannel channel, ByteBuffer[] to, int offset, int length) throws IOException {
+        long room = 0;
+        for (int i = offset; i < offset + length; i++) {
+            if (to[i].isReadOnly()) throw new IllegalArgumentException("Read-only buffer");
+            room += to[i].remaining();
+        }
+        ByteBuffer all = ByteBuffer.allocate((int) Math.min(room, TOGETHER));
+        int count = read(channel, all, null, 0);
+        all.flip();
+        for (int i = offset; i < offset + length && all.hasRemaining(); i++) {
+            all.limit(all.position() + Math.min(to[i].remaining(), count - all.position()));
+            to[i].put(all);
+            all.limit(count);
+        }
+        return count;
+    }
+
+    /** All of it if the channel waits. */
+    int write(AbstractSelectableChannel channel, ByteBuffer from) throws IOException {
+        needQuiet(channel);
+        int length = from.remaining();
+        boolean direct = from.hasArray();
+        byte[] bytes = direct ? from.array() : new byte[length];
+        if (!direct) from.duplicate().get(bytes);
+        int at = direct ? from.arrayOffset() + from.position() : 0;
+        int start = from.position();
+        int done = 0;
+        while (done < length) {
+            int count = SocketCalls.put(file(), bytes, at + done, length - done);
+            if (count == SocketCalls.LATE) {
+                if (!channel.isBlocking()) break;
+                await(channel, true, 0);
+                continue;
+            }
+            if (count < 0 && kind != DATAGRAMS) throw new IOException(SocketCalls.problem(-count));
+            done += counted(count);
+            from.position(start + done);
+        }
+        return done;
+    }
+
+    long write(AbstractSelectableChannel channel, ByteBuffer[] from, int offset, int length) throws IOException {
+        long rest = 0;
+        for (int i = offset; i < offset + length; i++) rest += from[i].remaining();
+        long done = 0;
+        do {
+            ByteBuffer all = ByteBuffer.allocate((int) Math.min(rest, TOGETHER));
+            for (int i = offset; i < offset + length && all.hasRemaining(); i++) {
+                ByteBuffer one = from[i].duplicate();
+                one.limit(one.position() + Math.min(one.remaining(), all.remaining()));
+                all.put(one);
+            }
+            all.flip();
+            int count = write(channel, all);
+            int left = count;
+            for (int i = offset; i < offset + length && left > 0; i++) {
+                int taken = Math.min(from[i].remaining(), left);
+                from[i].position(from[i].position() + taken);
+                left -= taken;
+            }
+            done += count;
+            rest -= count;
+            if (all.hasRemaining()) break;
+        } while (rest > 0);
+        return done;
     }
 
     void listen(int backlog) throws IOException {
@@ -122,7 +322,7 @@ final class Connection {
         found[0] = (byte) (other ? 1 : 0);
         checked(SocketCalls.address(file(), found));
         InetSocketAddress place = place(found);
-        return place.getAddress().isAnyLocalAddress() && kind != DATAGRAMS ? new InetSocketAddress(place.getPort()) : place;
+        return place.getAddress().isAnyLocalAddress() && kind != DATAGRAMS && !ofChannel ? new InetSocketAddress(place.getPort()) : place;
     }
 
     private static InetSocketAddress place(byte[] found) {
@@ -174,7 +374,7 @@ final class Connection {
     }
 
     void send(byte[] b, int off, int len, InetAddress address, int port) throws IOException {
-        int result = address == null ? SocketCalls.send(file(), b, off, len, null, 0, 0) : SocketCalls.send(file(), b, off, len, address.getAddress(), address.scope(), port);
+        int result = address == null ? SocketCalls.send(file(), b, off, len, null, 0, 0, 0) : SocketCalls.send(file(), b, off, len, address.getAddress(), address.scope(), port, 0);
         if (result == -61) throw new PortUnreachableException(); // ECONNREFUSED
         checked(result);
     }
@@ -197,22 +397,43 @@ final class Connection {
         while (SocketCalls.receive(file(), new byte[0], 0, 0, new byte[25], SocketCalls.AT_ONCE) >= 0) continue;
     }
 
-    /** Takes back what `connect` did. */
-    void disconnect(InetSocketAddress own) throws IOException {
-        InetAddress address = own.getAddress();
-        if (checked(SocketCalls.disconnect(file(), address.getAddress(), address.scope(), own.getPort())) == 0) return;
-        for (Group one : groups) checked(SocketCalls.group(file(), one.address.getAddress(), one.number, true));
+    /** For datagrams: the address on this side and that it is connected to, or null. */
+    InetSocketAddress own;
+    InetSocketAddress remote;
+
+    /** That of the system, which `connect` can change. */
+    InetSocketAddress current() {
+        try {
+            return own == null ? null : address(false);
+        } catch (IOException e) {
+            return own;
+        }
     }
 
-    private record Group(InetAddress address, int number) {}
+    /** Takes back what `connect` did. */
+    synchronized void disconnect() throws IOException {
+        if (closed || remote == null) return;
+        remote = null;
+        InetAddress address = own.getAddress();
+        if (checked(SocketCalls.disconnect(file(), address.getAddress(), address.scope(), own.getPort())) == 0) return;
+        for (Group one : groups) checked(SocketCalls.group(file(), one.address.getAddress(), one.from(), one.number, true));
+    }
 
-    void group(InetAddress group, int number, boolean join) throws IOException {
-        int result = SocketCalls.group(file(), group.getAddress(), number, join);
+    private record Group(InetAddress address, InetAddress source, int number) {
+        byte[] from() {
+            return source == null ? null : source.getAddress();
+        }
+    }
+
+    /** With a source, or null for whatever is sent to the group. */
+    void group(InetAddress address, InetAddress source, int number, boolean join) throws IOException {
+        Group group = new Group(address, source, number);
+        int result = SocketCalls.group(file(), address.getAddress(), group.from(), number, join);
         if (result == -48) throw new SocketException("Already a member of group"); // EADDRINUSE
         if (result == -49 && !join) throw new SocketException("Not a member of group"); // EADDRNOTAVAIL
         checked(result);
-        if (join) groups.add(new Group(group, number));
-        else groups.remove(new Group(group, number));
+        if (join) groups.add(group);
+        else groups.remove(group);
     }
 
     void shutdown(boolean output) throws IOException {
@@ -235,7 +456,7 @@ final class Connection {
 
     private int optionOf(SocketOption<?> name) throws SocketException {
         Objects.requireNonNull(name);
-        if (kind != DATAGRAMS) needOpen();
+        if (kind != DATAGRAMS && !ofChannel) needOpen();
         if (!names().contains(name)) throw new UnsupportedOperationException("'" + name + "' not supported");
         return switch (name.name()) {
             case "SO_KEEPALIVE" -> KEEP_ALIVE;
@@ -256,7 +477,7 @@ final class Connection {
     /** Java also has the TCP_KEEP options of `jdk.net`. */
     Set<SocketOption<?>> names() {
         return switch (kind) {
-            case SERVER -> Set.of(StandardSocketOptions.SO_RCVBUF, StandardSocketOptions.SO_REUSEADDR, StandardSocketOptions.SO_REUSEPORT, StandardSocketOptions.IP_TOS);
+            case SERVER -> ofChannel ? Set.of(StandardSocketOptions.SO_RCVBUF, StandardSocketOptions.SO_REUSEADDR, StandardSocketOptions.SO_REUSEPORT) : Set.of(StandardSocketOptions.SO_RCVBUF, StandardSocketOptions.SO_REUSEADDR, StandardSocketOptions.SO_REUSEPORT, StandardSocketOptions.IP_TOS);
             case DATAGRAMS -> Set.of(StandardSocketOptions.SO_SNDBUF, StandardSocketOptions.SO_RCVBUF, StandardSocketOptions.SO_REUSEADDR, StandardSocketOptions.SO_REUSEPORT, StandardSocketOptions.SO_BROADCAST, StandardSocketOptions.IP_TOS, StandardSocketOptions.IP_MULTICAST_IF, StandardSocketOptions.IP_MULTICAST_TTL, StandardSocketOptions.IP_MULTICAST_LOOP);
             default -> Set.of(StandardSocketOptions.SO_KEEPALIVE, StandardSocketOptions.SO_SNDBUF, StandardSocketOptions.SO_RCVBUF, StandardSocketOptions.SO_REUSEADDR, StandardSocketOptions.SO_REUSEPORT, StandardSocketOptions.SO_LINGER, StandardSocketOptions.IP_TOS, StandardSocketOptions.TCP_NODELAY);
         };

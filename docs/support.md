@@ -43,7 +43,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets) and [datagrams](#datagrams-and-network-interfaces) | Channels of sockets, HTTP |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets) | HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -847,7 +847,6 @@ The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-
 These are refused when zjar builds:
 
 - `ProxySelector` and `HttpURLConnection`
-- Channels of sockets, so `getChannel` too
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
 - TLS (`javax.net.ssl`) and `java.net.http`
 
@@ -864,9 +863,30 @@ The tests are the library fixtures `sockets`, with every method in each state of
 - `NetworkInterface` lists the interfaces that have addresses, in the order of Java. macOS has none inside of others, so `getSubInterfaces` is empty and `getParent` is null.
 - macOS hides the addresses of devices from programs that it does not trust. In a program that zjar builds, `getHardwareAddress` of a real device then returns `02:00:00:00:00:00`, where Java returns the real one.
 
-`DatagramSocketImpl`, its factory and `getChannel` are refused.
+`DatagramSocketImpl` and its factory are refused.
 
 The tests are the library fixtures `datagrams`, `multicasts` and `network-interfaces`. They only use the interface of the computer itself.
+
+#### Channels of sockets
+
+`SocketChannel`, `ServerSocketChannel`, `DatagramChannel` with `MembershipKey`, `Pipe`, `Selector` and `SelectionKey` have their methods of Java 17, with the same results, exceptions and messages. So have the sockets that `socket()` of a channel returns, and the classes of `java.nio.channels.spi`.
+
+- With and without waiting, and with a selector, which waits with `kqueue`. `Selector.wakeup`, a time limit and an interrupt end its waiting.
+- If another thread closes a channel that waits, it throws an `AsynchronousCloseException`. If another thread interrupts it, the channel is closed and it throws a `ClosedByInterruptException`.
+- `DatagramChannel.join` with a sender works on a channel of `StandardProtocolFamily.INET`, and is an `UnsupportedOperationException` on others, as in Java on macOS. So is `MembershipKey.block`.
+- A key holds its channel and a selector holds its keys, but a key does not hold its selector. So a selector that the program no longer refers to is gone, and `key.selector()` then returns null.
+- An attachment that leads back to its key, or to the selector, is a cycle. If the program does that, name the field `weak` in the [ownership file](arc-weak-policy.md).
+
+These differ:
+
+- `StandardProtocolFamily.UNIX` ends the program with exit status 70 and a message that says what is missing.
+- A channel that has a key is closed at once by `close`. Java waits for the next `select`.
+- `supportedOptions` does not have the options of `jdk.net`, nor `SO_OOBINLINE` and `IP_DONTFRAGMENT`.
+- `getClass` of a channel gives the name of a class of zjar, not one of `sun.nio.ch`.
+
+`AbstractInterruptibleChannel.begin` and `end` are refused, for channels that the program writes itself. So are asynchronous channels.
+
+The tests are the library fixtures `socket-channels`, `datagram-channels`, `pipes`, `selectors` and `channel-threads`.
 
 ### Checksums, digests and compressed files
 
@@ -1339,7 +1359,7 @@ The tests are the library fixtures `buffers`, `charset-buffers` and `buffer-user
 
 #### Channels
 
-`java.nio.channels` has `FileChannel`, `Channels`, the interfaces for channels of bytes and their exceptions. A channel comes from `FileChannel.open`, `Files.newByteChannel` or `getChannel` of a `FileInputStream`, a `FileOutputStream` or a `RandomAccessFile`. It has the place in the file in common with that stream, and closing one closes the other. `Channels` makes channels from streams, and streams, readers and writers from channels.
+`java.nio.channels` has `FileChannel`, `Channels`, the interfaces for channels of bytes and their exceptions. A channel comes from `FileChannel.open`, `Files.newByteChannel` or `getChannel` of a `FileInputStream`, a `FileOutputStream` or a `RandomAccessFile`. It has the place in the file in common with that stream, and closing one closes the other. `Channels` makes channels from streams, and streams, readers and writers from channels. [Sockets have channels too](#channels-of-sockets), and what follows is about those of files.
 
 - A thread that is interrupted before it reads or writes gets a `ClosedByInterruptException`, and the channel is closed, as in Java.
 - A call that the system lets wait, as a read from an empty pipe, does not end when another thread interrupts it or closes the channel. In Java it does.
@@ -1349,7 +1369,7 @@ The tests are the library fixtures `buffers`, `charset-buffers` and `buffer-user
 These are refused:
 
 - `map`
-- Asynchronous channels, sockets, selectors and pipes
+- Asynchronous channels
 
 The tests are the library fixtures `channels`, with each set of options and random calls on six channels for two files, `file-locks` and `buffer-users`, and the refusals `file-channel` and `mapped-file`.
 

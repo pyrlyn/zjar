@@ -6,16 +6,17 @@ import java.io.UncheckedIOException;
 import java.nio.channels.AlreadyBoundException;
 import java.nio.channels.AsynchronousCloseException;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.IllegalBlockingModeException;
 import java.nio.channels.UnresolvedAddressException;
 import java.nio.channels.UnsupportedAddressTypeException;
 import java.util.Objects;
 import java.util.Set;
 
 public class DatagramSocket implements Closeable {
-    private final Connection connection = new Connection(Connection.DATAGRAMS);
-    /** The address on this side, or null. */
-    private InetSocketAddress own;
-    private InetSocketAddress remote;
+    private final Connection connection;
+    /** That it is the socket of, or null. */
+    private final DatagramChannelImpl channel;
     /** The address that `setInterface` got, and the interface that is for. */
     private InetAddress chosen;
     private NetworkInterface chosenFor;
@@ -28,14 +29,21 @@ public class DatagramSocket implements Closeable {
         this(bindaddr, false);
     }
 
+    DatagramSocket(DatagramChannelImpl channel) {
+        connection = channel.connection;
+        this.channel = channel;
+    }
+
     DatagramSocket(SocketAddress bindaddr, boolean shared) throws SocketException {
+        connection = new Connection(Connection.DATAGRAMS);
+        channel = null;
         connection.setOption(Connection.BROADCAST, 1);
         if (shared) connection.setOption(Connection.REUSE_ADDRESS, 1);
         if (bindaddr == null) return;
         try {
             bind(bindaddr);
         } finally {
-            if (own == null) connection.close();
+            if (connection.own == null) connection.close();
         }
     }
 
@@ -69,33 +77,39 @@ public class DatagramSocket implements Closeable {
         return place;
     }
 
-    public synchronized void bind(SocketAddress addr) throws SocketException {
+    public void bind(SocketAddress addr) throws SocketException {
         InetSocketAddress place = addr == null ? new InetSocketAddress(0) : checked(addr);
-        open();
-        if (own != null) throw with(new SocketException("Already bound"), new AlreadyBoundException());
-        try {
-            connection.bind(place);
-            own = connection.address(false);
-        } catch (IOException e) {
-            throw asSocket(e);
+        synchronized (connection) {
+            open();
+            if (connection.own != null) throw with(new SocketException("Already bound"), new AlreadyBoundException());
+            try {
+                connection.bind(place);
+                connection.own = connection.address(false);
+            } catch (IOException e) {
+                throw asSocket(e);
+            }
         }
     }
 
     /** The first use gives it a port. */
-    private synchronized void needBound() throws SocketException {
-        if (own == null) bind(null);
+    private void needBound() throws SocketException {
+        synchronized (connection) {
+            if (connection.own == null) bind(null);
+        }
     }
 
-    private synchronized void connectTo(InetSocketAddress to) throws SocketException {
-        if (connection.closed) return;
-        if (to.getPort() == 0) throw new SocketException("Can't connect to port 0");
-        needBound();
-        try {
-            connection.connect(to);
-        } catch (IOException e) {
-            throw asSocket(e);
+    private void connectTo(InetSocketAddress to) throws SocketException {
+        synchronized (connection) {
+            if (connection.closed) return;
+            if (to.getPort() == 0) throw new SocketException("Can't connect to port 0");
+            needBound();
+            try {
+                connection.connect(to);
+            } catch (IOException e) {
+                throw asSocket(e);
+            }
+            connection.remote = to;
         }
-        remote = to;
     }
 
     public void connect(InetAddress address, int port) {
@@ -112,34 +126,37 @@ public class DatagramSocket implements Closeable {
         connectTo(checked(addr));
     }
 
-    public synchronized void disconnect() {
-        if (connection.closed || remote == null) return;
+    public void disconnect() {
         try {
-            connection.disconnect(own);
+            connection.disconnect();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        remote = null;
+    }
+
+    /** Only one of a channel has it. */
+    public DatagramChannel getChannel() {
+        return channel;
     }
 
     public boolean isBound() {
-        return own != null;
+        return connection.own != null;
     }
 
     public boolean isConnected() {
-        return remote != null;
+        return connection.remote != null;
     }
 
     public InetAddress getInetAddress() {
-        return remote == null ? null : remote.getAddress();
+        return connection.remote == null ? null : connection.remote.getAddress();
     }
 
     public int getPort() {
-        return remote == null ? -1 : remote.getPort();
+        return connection.remote == null ? -1 : connection.remote.getPort();
     }
 
     public SocketAddress getRemoteSocketAddress() {
-        return remote;
+        return connection.remote;
     }
 
     public SocketAddress getLocalSocketAddress() {
@@ -150,7 +167,7 @@ public class DatagramSocket implements Closeable {
         synchronized (p) {
             InetAddress address = p.getAddress();
             int port = p.getPort();
-            InetSocketAddress to = remote;
+            InetSocketAddress to = connection.remote;
             if (to == null) {
                 if (address == null) throw new IllegalArgumentException("Address not set");
                 if (port == 0) throw new SocketException("Can't send to port 0");
@@ -160,6 +177,7 @@ public class DatagramSocket implements Closeable {
                 throw new IllegalArgumentException("Connected and packet address differ");
             }
             if (connection.closed) throw with(new SocketException("Socket closed"), new ClosedChannelException());
+            if (channel != null && !channel.isBlocking()) throw new IllegalBlockingModeException();
             needBound();
             try {
                 connection.send(p.getData(), p.getOffset(), p.getLength(), to == null ? address : null, port);
@@ -172,11 +190,15 @@ public class DatagramSocket implements Closeable {
     public void receive(DatagramPacket p) throws IOException {
         synchronized (p) {
             if (connection.closed) throw with(new SocketException("Socket closed"), new ClosedChannelException());
+            if (channel != null && !channel.isBlocking()) throw new IllegalBlockingModeException();
             needBound();
             InetSocketAddress[] from = new InetSocketAddress[1];
             try {
+                if (channel != null && !connection.await(channel, false, connection.timeout)) throw new SocketTimeoutException("Receive timed out");
                 int count = connection.receive(p.getData(), p.getOffset(), p.room(), from);
                 p.received(count, from[0]);
+            } catch (ClosedChannelException e) {
+                throw with(new SocketException("Socket closed"), e);
             } catch (SocketException e) {
                 throw connection.closed ? with(e, new AsynchronousCloseException()) : e;
             }
@@ -188,23 +210,14 @@ public class DatagramSocket implements Closeable {
         return new Inet4Address("0.0.0.0", new byte[4]);
     }
 
-    /** That of the system, which `connect` can change. */
-    private InetSocketAddress current() {
-        try {
-            return connection.address(false);
-        } catch (IOException e) {
-            return own;
-        }
-    }
-
     public InetAddress getLocalAddress() {
         if (isClosed()) return null;
-        return isBound() ? current().getAddress() : none();
+        return isBound() ? connection.current().getAddress() : none();
     }
 
     public int getLocalPort() {
         if (isClosed()) return -1;
-        return isBound() ? current().getPort() : 0;
+        return isBound() ? connection.current().getPort() : 0;
     }
 
     public void setSoTimeout(int timeout) throws SocketException {
@@ -263,7 +276,16 @@ public class DatagramSocket implements Closeable {
     }
 
     public void close() {
-        if (!connection.closed) connection.close();
+        if (connection.closed) return;
+        if (channel == null) {
+            connection.close();
+            return;
+        }
+        try {
+            channel.close();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     public boolean isClosed() {
@@ -289,7 +311,7 @@ public class DatagramSocket implements Closeable {
         if (group == null) throw new SocketException("Unresolved address");
         if (!group.isMulticastAddress()) throw new SocketException("Not a multicast address");
         connection.needOpen();
-        connection.group(group, on != null ? on.getIndex() : connection.option(Connection.GROUP_INTERFACE), join);
+        connection.group(group, null, on != null ? on.getIndex() : connection.option(Connection.GROUP_INTERFACE), join);
     }
 
     public void joinGroup(SocketAddress mcastaddr, NetworkInterface netIf) throws IOException {
