@@ -429,7 +429,11 @@ public class Main {
         }
         show("gone", () -> {
             try {
-                for (int i = 0; i < 100; i++) other.getOutputStream().write(new byte[1000]);
+                // The answer that nobody is there takes a moment.
+                for (int i = 0; i < 100; i++) {
+                    other.getOutputStream().write(new byte[1000]);
+                    Thread.sleep(1);
+                }
             } catch (SocketException e) {
                 return "one of two messages";
             }
