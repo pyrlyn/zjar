@@ -57,7 +57,7 @@ public abstract class Signature extends SignatureSpi {
             name = name.toUpperCase(Locale.ENGLISH);
         }
         if (name.equals("RSASSA-PSS") || name.equals("PSS")) return "RSASSA-PSS";
-        int with = name.indexOf("WITH");
+        int with = name.equals("DSAWITHSHA1") ? -1 : name.indexOf("WITH");
         if (with > 0) {
             String digest = name.substring(0, with);
             boolean isUsual = digest.equals("NONE") || DIGESTS.contains(digest);

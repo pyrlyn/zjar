@@ -37,10 +37,10 @@ public class KeyFactory {
         return switch (algorithm.toUpperCase(Locale.ENGLISH)) {
             case "RSA", "1.2.840.113549.1.1", "OID.1.2.840.113549.1.1", "1.2.840.113549.1.1.1" -> "SunRsaSign";
             case "EC", "ELLIPTICCURVE" -> "SunEC";
-            case "DSA", "1.2.840.10040.4.1", "OID.1.2.840.10040.4.1", "1.3.14.3.2.12", "DH", "DIFFIEHELLMAN", "1.2.840.113549.1.3.1", "OID.1.2.840.113549.1.3.1",
-                "EDDSA", "ED25519", "ED448", "1.3.101.112", "1.3.101.113", "OID.1.3.101.112", "OID.1.3.101.113", "XDH", "X25519", "X448", "1.3.101.110", "1.3.101.111", "OID.1.3.101.110", "OID.1.3.101.111",
-                "RSASSA-PSS", "PSS", "1.2.840.113549.1.1.10", "OID.1.2.840.113549.1.1.10" -> throw Der.stop("a KeyFactory for " + algorithm);
-            default -> null;
+            default -> {
+                if (Providers.isOtherKey(algorithm)) throw Der.stop("a KeyFactory for " + algorithm);
+                yield null;
+            }
         };
     }
 

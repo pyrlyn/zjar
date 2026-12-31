@@ -52,7 +52,7 @@ public class Main {
     }
 
     public static void main(String[] args) throws Exception {
-        String[] names = {"MD5", "SHA", "SHA-1", "SHA1", "sha-224", "SHA-256", "Sha-384", "SHA-512", "SHA-512/224", "SHA-512/256", "SHA3-224", "SHA3-256", "SHA3-384",
+        String[] names = {"MD2", "MD5", "SHA", "SHA-1", "SHA1", "sha-224", "SHA-256", "Sha-384", "SHA-512", "SHA-512/224", "SHA-512/256", "SHA3-224", "SHA3-256", "SHA3-384",
                 "SHA3-512", "SHAKE128", "SHAKE256", "shake128-256", "2.16.840.1.101.3.4.2.11", "2.16.840.1.101.3.4.2.12"};
         for (String n : names) {
             MessageDigest m = MessageDigest.getInstance(n);

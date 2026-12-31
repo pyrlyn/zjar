@@ -1,0 +1,13 @@
+signature:MD5andSHA1withRSA the Signature MD5andSHA1withRSA
+signature:SHA256withDSA the Signature SHA256withDSA
+signature:DSAWithSHA1 the Signature DSAWithSHA1
+signature:Ed25519 the Signature Ed25519
+signature:ML-DSA-65 the Signature ML-DSA-65
+pairs:DSA a KeyPairGenerator for DSA
+pairs:X25519 a KeyPairGenerator for X25519
+pairs:RSASSA-PSS a KeyPairGenerator for RSASSA-PSS
+factory:DiffieHellman a KeyFactory for DiffieHellman
+factory:ML-KEM a KeyFactory for ML-KEM
+curve:brainpoolP256r1 the curve brainpoolP256r1 (1.3.36.3.3.2.8.1.1.7)
+random: random numbers of the program for keys and signatures
+zero: a signature with a key that is 0

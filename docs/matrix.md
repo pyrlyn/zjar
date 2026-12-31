@@ -131,7 +131,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `java.text.Bidi` | tested | [[support#Formats of java.text]] |
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
-| `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
+| `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No providers |
 | `ServiceLoader` | tested | [[support#Services]]. No module layers |
 | `ClassLoader` | tested | [[support#Class loaders]]. Finds resources and services, and loads no classes |
 | `URI`, `URLEncoder`, `URLDecoder`, `URL`, `InetAddress` | tested | [[support#Addresses]] |
@@ -143,7 +143,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
 | `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]] |
 | `HttpsURLConnection`, `SSLSocketFactory`, `SSLSocket`, `SSLContext` | tested | [[support#HTTPS and TLS]]. Clients with TLS 1.2, also with certificates of their own. Trust and key managers of the program |
-| `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, private keys of RSA and EC | tested | [[support#Key stores and trust]]. Reads JKS and PKCS12. No `store`, no `Signature` |
+| `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, private keys of RSA and EC | tested | [[support#Key stores and trust]]. Reads JKS and PKCS12. No `store` |
+| `Signature`, `KeyPairGenerator`, `KeyFactory` | tested | [[support#Signatures and pairs of keys]]. RSA, and EC on P-256, P-384 and P-521. No DSA, no EdDSA, no other providers |
 | `Cipher`, `Mac`, `SecretKeyFactory`, `KeyGenerator` | tested | [[support#Ciphers and keys]]. AES with ECB, CBC, CTR and GCM, HMAC, PBKDF2. No RSA, no other providers |
 | `X509Certificate`, `CertificateFactory`, `X500Principal`, public keys of RSA and EC | tested | [[support#Certificates]]. No `CertPath`, no `CRL` |
 | `java.net.http` | tested | [[support#java.net.http]]. HTTP/1.1. No `WebSocket` |

@@ -9,6 +9,11 @@ import java.util.Locale;
 public final class Providers {
     private static final List<String> OTHERS = List.of("SUN", "SunRsaSign", "SunEC", "SunJSSE", "SunJGSS", "SunSASL", "XMLDSig", "SunPCSC", "JdkLDAP", "JdkSASL", "Apple", "SunPKCS11");
 
+    private static final List<String> OTHER_KEYS = List.of("DSA", "1.2.840.10040.4.1", "1.3.14.3.2.12", "DH", "DIFFIEHELLMAN", "1.2.840.113549.1.3.1",
+        "EDDSA", "ED25519", "ED448", "1.3.101.112", "1.3.101.113", "XDH", "X25519", "X448", "1.3.101.110", "1.3.101.111", "RSASSA-PSS", "PSS", "1.2.840.113549.1.1.10",
+        "ML-DSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19",
+        "ML-KEM", "ML-KEM-512", "ML-KEM-768", "ML-KEM-1024", "2.16.840.1.101.3.4.4.1", "2.16.840.1.101.3.4.4.2", "2.16.840.1.101.3.4.4.3");
+
     private Providers() {
     }
 
@@ -36,6 +41,12 @@ public final class Providers {
     public static boolean isPassword(String name) {
         if (name.startsWith("OID.")) name = name.substring(4);
         return name.startsWith("PBE") || name.startsWith("1.2.840.113549.1.12.1.") || name.equals("1.2.840.113549.1.5.3");
+    }
+
+    /** Whether Java has a `KeyFactory` and a `KeyPairGenerator` of that name, but for RSA and EC, and zjar has not. */
+    public static boolean isOtherKey(String algorithm) {
+        String name = algorithm.toUpperCase(Locale.ENGLISH);
+        return OTHER_KEYS.contains(name.startsWith("OID.") && !name.equals("OID.1.3.14.3.2.12") ? name.substring(4) : name) && !name.matches("OID\\.[A-Z].*");
     }
 
     /** The digest of an HMAC, "SHA-256" for "HmacSHA256", or null. */
