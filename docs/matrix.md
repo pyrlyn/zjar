@@ -126,7 +126,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `java/util/Locale` | tested | [[support#Locales]]. A program that asks for words that are not English stops |
 | `java.text.Normalizer` | tested | [[support#Formats of java.text]] |
 | `java.text.CompactNumberFormat` | tested | [[support#Formats of java.text]]. All locales |
-| `java.text`: `Collator`, `BreakIterator`, `Bidi` | unsupported | plan.md section 3.5 |
+| `java.text`: `Collator`, `RuleBasedCollator`, `CollationKey`, `CollationElementIterator` | tested | [[support#Formats of java.text]]. All locales |
+| `java.text`: `BreakIterator`, `Bidi` | unsupported | plan.md section 3.5 |
 | `Random`, `RandomGenerator`, `SplittableRandom`, `SecureRandom` | tested | [[support#Random numbers]]. The numbers of Java for each seed, and streams of them |
 | `java.util.zip` | tested | [[support#Checksums, digests and compressed files]]. The compressed bytes of Java |
 | `Base64`, `HexFormat`, `UUID`, `MessageDigest` | tested | [[support#Checksums, digests and compressed files]]. No MD2 and no providers |
