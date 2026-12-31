@@ -7,7 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 
-/** Finds the charsets of `StandardCharsets` by a name, which `Charset` and what takes a name use. */
+/** Finds the charsets by a name, which `Charset` and what takes a name use. */
 final class CharsetNames {
     /** The other names of each charset, in the order that `aliases` has in Java. */
     private static final String[][] ALIASES = {
@@ -29,6 +29,10 @@ final class CharsetNames {
     private CharsetNames() {
     }
 
+    static void check(String s) {
+        if (s.length() == 0 || !isLegal(s)) throw new IllegalCharsetNameException(s);
+    }
+
     private static boolean isLegal(String name) {
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
@@ -44,10 +48,7 @@ final class CharsetNames {
             if (CHARSETS[i].name().equalsIgnoreCase(name)) return CHARSETS[i];
             for (String alias : ALIASES[i]) if (alias.equalsIgnoreCase(name)) return CHARSETS[i];
         }
-        char[] small = name.toCharArray();
-        for (int i = 0; i < small.length; i++) if (small[i] >= 'A' && small[i] <= 'Z') small[i] += 'a' - 'A';
-        if (!OtherCharsets.NAMES.contains(" " + new String(small) + " ")) return null;
-        throw new UnsupportedOperationException("zjar does not have the charset " + name);
+        return OtherCharsets.find(name);
     }
 
     private static Charset checked(String name) {
@@ -87,10 +88,20 @@ final class CharsetNames {
     /** Whether the charset has all characters of the other one. */
     static boolean contains(int kind, Charset cs) {
         if (kind < 2) return cs == CHARSETS[0] || cs == CHARSETS[kind];
-        return cs.name() != null;
+        for (Charset each : CHARSETS) if (cs == each) return true;
+        return OtherCharsets.contains(CHARSETS[kind].name(), cs);
+    }
+
+    static boolean isRegistered(String name) {
+        return !name.startsWith("x-") && !name.startsWith("X-");
     }
 
     static String oldName(int kind) {
         return OLD[kind];
+    }
+
+    static String oldName(Charset charset) {
+        for (int i = 0; i < CHARSETS.length; i++) if (charset == CHARSETS[i]) return OLD[i];
+        return OtherCharsets.oldName(charset);
     }
 }

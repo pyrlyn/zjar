@@ -8,11 +8,19 @@ public abstract class CharsetDecoder {
     private CodingErrorAction malformedInputAction = CodingErrorAction.REPORT;
     private CodingErrorAction unmappableCharacterAction = CodingErrorAction.REPORT;
 
+    private final float averageCharsPerByte;
+    private final float maxCharsPerByte;
     private String replacement = "\uFFFD";
     private int state;
 
-    CharsetDecoder(Charset charset) {
-        this.charset = charset;
+    protected CharsetDecoder(Charset cs, float averageCharsPerByte, float maxCharsPerByte) {
+        if (!(averageCharsPerByte > 0)) throw new IllegalArgumentException("Non-positive averageCharsPerByte");
+        if (!(maxCharsPerByte > 0)) throw new IllegalArgumentException("Non-positive maxCharsPerByte");
+        if (averageCharsPerByte > maxCharsPerByte) throw new IllegalArgumentException("averageCharsPerByte exceeds maxCharsPerByte");
+        if (maxCharsPerByte < 1) throw new IllegalArgumentException("Replacement too long");
+        charset = cs;
+        this.averageCharsPerByte = averageCharsPerByte;
+        this.maxCharsPerByte = maxCharsPerByte;
     }
 
     public final Charset charset() {
@@ -28,8 +36,11 @@ public abstract class CharsetDecoder {
         if (newReplacement.length() == 0) throw new IllegalArgumentException("Empty replacement");
         if (newReplacement.length() > maxCharsPerByte()) throw new IllegalArgumentException("Replacement too long");
         replacement = newReplacement;
+        implReplaceWith(newReplacement);
         return this;
     }
+
+    protected void implReplaceWith(String newReplacement) {}
 
     public CodingErrorAction malformedInputAction() {
         return malformedInputAction;
@@ -38,8 +49,11 @@ public abstract class CharsetDecoder {
     public final CharsetDecoder onMalformedInput(CodingErrorAction newAction) {
         if (newAction == null) throw new IllegalArgumentException("Null action");
         malformedInputAction = newAction;
+        implOnMalformedInput(newAction);
         return this;
     }
+
+    protected void implOnMalformedInput(CodingErrorAction newAction) {}
 
     public CodingErrorAction unmappableCharacterAction() {
         return unmappableCharacterAction;
@@ -48,21 +62,29 @@ public abstract class CharsetDecoder {
     public final CharsetDecoder onUnmappableCharacter(CodingErrorAction newAction) {
         if (newAction == null) throw new IllegalArgumentException("Null action");
         unmappableCharacterAction = newAction;
+        implOnUnmappableCharacter(newAction);
         return this;
     }
 
+    protected void implOnUnmappableCharacter(CodingErrorAction newAction) {}
+
     public final float averageCharsPerByte() {
-        return charset.name().startsWith("UTF-16") ? 0.5f : 1;
+        return averageCharsPerByte;
     }
 
     public final float maxCharsPerByte() {
-        return 1;
+        return maxCharsPerByte;
     }
 
     public final CoderResult decode(ByteBuffer in, CharBuffer out, boolean endOfInput) {
         state = CoderState.coding(state, endOfInput);
         for (;;) {
-            CoderResult result = decodeLoop(in, out);
+            CoderResult result;
+            try {
+                result = decodeLoop(in, out);
+            } catch (RuntimeException e) {
+                throw new CoderMalfunctionError(e);
+            }
             if (result.isOverflow()) return result;
             if (result.isUnderflow()) {
                 if (!endOfInput || !in.hasRemaining()) return result;
@@ -78,16 +100,17 @@ public abstract class CharsetDecoder {
         }
     }
 
-    abstract CoderResult decodeLoop(ByteBuffer in, CharBuffer out);
-
-    void implReset() {}
+    protected abstract CoderResult decodeLoop(ByteBuffer in, CharBuffer out);
 
     public final CoderResult flush(CharBuffer out) {
-        if (state == CoderState.END) {
-            state = CoderState.FLUSHED;
-        } else if (state != CoderState.FLUSHED) {
-            throw CoderState.wrong(state, CoderState.FLUSHED);
-        }
+        if (state == CoderState.FLUSHED) return CoderResult.UNDERFLOW;
+        if (state != CoderState.END) throw CoderState.wrong(state, CoderState.FLUSHED);
+        CoderResult result = implFlush(out);
+        if (result.isUnderflow()) state = CoderState.FLUSHED;
+        return result;
+    }
+
+    protected CoderResult implFlush(CharBuffer out) {
         return CoderResult.UNDERFLOW;
     }
 
@@ -96,6 +119,8 @@ public abstract class CharsetDecoder {
         state = CoderState.RESET;
         return this;
     }
+
+    protected void implReset() {}
 
     public final CharBuffer decode(ByteBuffer in) throws CharacterCodingException {
         int size = (int) (in.remaining() * averageCharsPerByte());

@@ -1421,7 +1421,7 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 #### Bytes and charsets
 
-`getBytes` and the constructors of `String` from a `byte[]` take one of the six constants of `java/nio/charset/StandardCharsets`, or no charset. Without one they use UTF-8, as Java 17 does on macOS unless the locale or `file.encoding` says otherwise. The results are those of Java 17 also for what is not valid:
+`getBytes` and the constructors of `String` from a `byte[]` take a `Charset`, the name of one, or neither. Without one they use UTF-8, as Java 17 does on macOS unless the locale or `file.encoding` says otherwise. The results are those of Java 17 also for what is not valid:
 
 - Half of a surrogate pair, and a character that the charset does not have, become `?`, or U+FFFD in the three forms of UTF-16. A whole pair becomes one `?`.
 - Bytes that are not valid give U+FFFD, once or more often as in Java.
@@ -1429,11 +1429,16 @@ The tests are the fixtures `strings/patterns` and `regex-syntax`, `regex-matchin
 
 `java/nio/charset/Charset` has `name`, `displayName`, `toString`, `hashCode`, `equals`, `compareTo`, `canEncode`, `isRegistered` and `defaultCharset`.
 
-`Charset.forName`, `isSupported`, `aliases` and `contains` find and compare the six charsets by the names and aliases that Java has, in upper or lower case. So do `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner` with a name. A name that Java does not have gives the exception of Java.
+`Charset.forName`, `isSupported`, `aliases` and `contains` find and compare charsets by the names and aliases that Java has, in upper or lower case, and `availableCharsets` has all of them. Names work also in `getBytes(String)`, `new String(byte[], String)`, and the constructors of readers, writers, `PrintStream`, `Formatter` and `Scanner`. A name that Java does not have gives the exception of Java.
 
-Java 17 has 167 more charsets, as `windows-1252` and `KOI8-R`. zjar knows their names and refuses them with an `UnsupportedOperationException` when the program runs. `availableCharsets` is refused when it is compiled. Decoders and encoders work with [buffers](#buffers), [readers](#readers) and [writers](#writers-and-print-streams).
+All 173 charsets of Java 17 on macOS are there, as `windows-1252`, `KOI8-R`, `GB18030`, `Shift_JIS`, the `ISO-2022` family, those of EBCDIC and `x-JISAutoDetect`. Their tables are made from the answers of Java by `scripts/CharsetTables.java`. A program that takes a charset by its name contains all of them, which makes it about 1 MB larger. With the constants of `StandardCharsets` alone it does not. Decoders and encoders work with [buffers](#buffers), [readers](#readers) and [writers](#writers-and-print-streams).
 
-The tests are the fixtures `strings/bytes`, `strings/charsets`, `library/charset-names` and [`limits`](../fixtures/limits/src/com/example/Main.java), which has what is refused at run time, and the refusals `charset-*`.
+A program can have its own `Charset` with its own `CharsetDecoder` and `CharsetEncoder`, and use it wherever Java takes one. `forName` does not find it, as there is no `CharsetProvider`. Two things differ from Java:
+
+- `Charset.decode` and `encode` make a new decoder or encoder for each call. Java keeps the last ones of each thread, which a program can only see in a charset of its own.
+- `getClass` of a charset that is not in `StandardCharsets` is `java.nio.charset.OtherCharset`, not a class in `sun.nio.cs`.
+
+The tests are the fixtures `strings/bytes`, `strings/charsets` and, of the library, `charset-names`, `named-charsets` with every charset, `charset-states` with wrong escape sequences and little room, `charset-users` with the classes that take a charset, and `own-charset`, and the refusal `charset-class`.
 
 #### StringBuilder
 
@@ -1499,7 +1504,7 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 
 These are refused:
 
-- `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
+- `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a [charset](#bytes-and-charsets) or its name it works.
 - `ObjectInputFilter`, `SerializablePermission`, `Console`, and `FilePermission`.
 
 The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
@@ -1576,10 +1581,10 @@ The tests are the library fixtures `paths` for names and matchers, `file-times`,
 `java.nio` has `ByteBuffer`, `CharBuffer`, `ShortBuffer`, `IntBuffer`, `LongBuffer`, `FloatBuffer`, `DoubleBuffer`, `Buffer`, `ByteOrder` and their exceptions, with all their methods of Java 17: buffers on the heap, of arrays and of text, slices, duplicates, views of bytes as other types, read-only ones, and both orders. They are written in Java ([[Build#Library JAR]]), by zjar's own code. `scripts/Buffers.java` writes the classes for the seven types from one template. JVMS does not describe them, so the tests compare with Java 17 what random calls give and leave, with the exceptions and their messages.
 
 - `allocateDirect` gives a buffer that says that it is direct. Its bytes are in an array that the program cannot see, so it is not faster for files. `toString` names the class that Java has.
-- `CharsetDecoder` and `CharsetEncoder` have their methods with buffers, with `CoderResult`, for [the six charsets](#bytes-and-charsets), and `Charset` has `decode` and `encode`. A program cannot extend the two classes (`UnsupportedInvoke`).
+- `CharsetDecoder` and `CharsetEncoder` have their methods with buffers, with `CoderResult`, for each [charset](#bytes-and-charsets), and `Charset` has `decode` and `encode`. A program can extend the two classes.
 - `MappedByteBuffer` is refused.
 
-The tests are the library fixtures `buffers`, `charset-buffers` and `buffer-users`, and the refusal `charset-encoder`.
+The tests are the library fixtures `buffers`, `charset-buffers`, `own-charset` and `buffer-users`.
 
 #### Channels
 
@@ -1601,9 +1606,9 @@ The tests are the library fixtures `channels`, with each set of options and rand
 
 `java/io/Reader` and `java/io/Writer`, which a class of the program can extend, `InputStreamReader`, `BufferedReader` and `StringReader` work as in Java 17. As for the streams of bytes, that includes which methods they call, how often and with which arrays and lengths, what a mark keeps, and the messages of their exceptions.
 
-`InputStreamReader` decodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
+`InputStreamReader` decodes with any [charset](#bytes-and-charsets), UTF-8 if the program names none. It asks for up to 8192 bytes at a time, so a second reader for the same stream misses what the first one has. Bytes that are no character give U+FFFD, and a character whose bytes come in parts waits for the rest.
 
-A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. It has its methods with [buffers](#buffers) too, but the program cannot extend it. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
+A `CharsetDecoder` from `Charset.newDecoder` tells an `InputStreamReader` what else to do with bytes that are no character: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException`, and `IGNORE` leaves them out. It has its methods with [buffers](#buffers) too, and the program can have its own. When the input ends inside a character, each later call throws the same exception. In Java it is an `IllegalStateException` then.
 
 `java/lang/Appendable` has its three methods. `Writer`, `StringBuilder`, `StringBuffer` and `PrintStream` implement it.
 
@@ -1631,13 +1636,13 @@ The tests are the fixtures `scanner`, `scanner-calls` (1,500 random programs of 
 
 `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter` and `PrintStream` have the public and protected methods and fields of Java 17, apart from what is listed below. A class of the program can extend them. What was said of the [streams of bytes](#streams-of-bytes) is true here too: a stream or writer of the program gets the same calls in the same order, with the same arrays, offsets and lengths, also after one of its methods throws an exception, and `checkError` gives the same answers.
 
-`OutputStreamWriter` encodes with [the six charsets](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
+`OutputStreamWriter` encodes with any [charset](#bytes-and-charsets), UTF-8 if the program names none, and keeps up to 8192 bytes. The first half of a surrogate pair waits for the next call, and becomes what stands for a missing character at `close`. The mark for the order of the bytes comes before the first character of `UTF_16`.
 
-A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. It has its methods with [buffers](#buffers) too, but the program cannot extend it. An `OutputStreamWriter` refuses an encoder whose replacement the program changed, with an `UnsupportedOperationException`.
+A `CharsetEncoder` from `Charset.newEncoder` tells an `OutputStreamWriter` what else to do with half of a pair and with characters that the charset does not have: `CodingErrorAction.REPORT`, which it has at first, throws a `MalformedInputException` or an `UnmappableCharacterException`, and `IGNORE` leaves them out. `canEncode` says beforehand whether there are any. It has its methods with [buffers](#buffers) too, and the program can have its own.
 
 A writer or stream that nobody flushes loses what it still has at the end of the program, as in Java.
 
-The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-cycle`, `charset-encoder`, `stream-method` and `system-err`.
+The tests are the library fixtures `writers`, which prints each call that a stream or writer gets, `writer-sequences` with 2,000 sequences of calls on writers over each other, `charset-encoders`, `standard-output` for `setOut` and `setIn`, and `standard-output-errors` for wrong arguments and closed streams, also with both streams in one file, and the refusals `writer-cycle`, `stream-method` and `system-err`.
 
 #### Logs
 

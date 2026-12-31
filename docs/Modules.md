@@ -271,7 +271,8 @@ location and an error in the form both commands use.
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
 | [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
 | [scripts/Buffers.java](../scripts/Buffers.java) | Writes the 14 classes of `library/java/nio` for the buffers of seven types from its templates. `library.sh` compares the two |
-| [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/OtherCharsets.java`: the names of the charsets that Java has and zjar has not. `library.sh` compares the two |
+| [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/CharsetList.java`: the names of all charsets that Java has. `library.sh` compares the two |
+| [scripts/CharsetTables.java](../scripts/CharsetTables.java) | Prints `library/java/nio/charset/CharsetTables.java`: the characters of each charset, from what the decoders and encoders of the pinned Java say. `library.sh` compares the two |
 | [scripts/CharacterTables.java](../scripts/CharacterTables.java) | Prints `src/character_tables.h` from the answers of the pinned Java: `mise exec -- java scripts/CharacterTables.java > src/character_tables.h` |
 | [scripts/CompactTable.java](../scripts/CompactTable.java) | Prints `library/sun/util/resources/CompactTable.java`: how each locale writes short numbers, from the patterns that `NumberFormat.getCompactNumberInstance` of the pinned Java has. `library.sh` compares the two |
 | [scripts/NormalizerTable.java](../scripts/NormalizerTable.java) | Prints `library/java/text/NormalizerTable.java`: what the characters are made of, from what `Normalizer` of the pinned Java says. `library.sh` compares the two |

@@ -1,9 +1,10 @@
 package java.nio.charset;
 
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 
-/** The decoder of each charset, and what src/streams.zig and src/library.zig need of it. */
+/** The decoder of each charset of `StandardCharsets` and x-UTF-16LE-BOM, and what src/streams.zig and src/library.zig need of it. */
 final class StandardDecoder extends CharsetDecoder {
     private final String name;
     /** Of UTF-16, when it is known. */
@@ -11,7 +12,7 @@ final class StandardDecoder extends CharsetDecoder {
     private boolean isLittle;
 
     private StandardDecoder(Charset charset) {
-        super(charset);
+        super(charset, charset.name().contains("UTF-16") ? 0.5f : 1, 1);
         name = charset.name();
         implReset();
     }
@@ -25,22 +26,29 @@ final class StandardDecoder extends CharsetDecoder {
         return decoder.charset();
     }
 
+    /** For a reader with this decoder: null if `zjar_decode_some` does what it does. */
+    static StreamDecoding streamOf(CharsetDecoder decoder, InputStream in) {
+        return decoder instanceof StandardDecoder && !(decoder.charset() instanceof OtherCharset) ? null : new StreamDecoding(decoder, in);
+    }
+
     /** For `Charset.decode`. */
     static CharBuffer decode(Charset charset, ByteBuffer bytes) {
         try {
-            return of(charset).onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(bytes);
+            return charset.newDecoder().reset().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(bytes);
         } catch (CharacterCodingException e) {
             throw new Error(e);
         }
     }
 
-    void implReset() {
-        isLittle = name.equals("UTF-16LE");
-        isKnown = !name.equals("UTF-16");
+    @Override
+    protected void implReset() {
+        isLittle = name.contains("LE");
+        isKnown = !name.equals("UTF-16") && !name.endsWith("BOM");
     }
 
-    CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
-        return name.startsWith("UTF-16") ? decodeUtf16(in, out) : decodeBytes(in, out, name.equals("UTF-8"), name.equals("US-ASCII"));
+    @Override
+    protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+        return name.contains("UTF-16") ? decodeUtf16(in, out) : decodeBytes(in, out, name.equals("UTF-8"), name.equals("US-ASCII"));
     }
 
     private static CoderResult decodeBytes(ByteBuffer in, CharBuffer out, boolean utf8, boolean ascii) {
@@ -106,8 +114,8 @@ final class StandardDecoder extends CharsetDecoder {
             char c = unit(in, at);
             if (!isKnown) {
                 isKnown = true;
-                isLittle = c == 0xFFFE;
                 if (c == 0xFEFF || c == 0xFFFE) {
+                    if (c == 0xFFFE) isLittle = !isLittle;
                     in.position(at + 2);
                     continue;
                 }

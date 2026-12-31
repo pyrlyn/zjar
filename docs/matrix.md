@@ -95,9 +95,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `StringBuilder`, `StringBuffer` | tested | [[support#StringBuilder]] |
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
-| `String` from and to `byte[]`, the constants of `StandardCharsets` | tested | [[support#Bytes and charsets]] |
+| `String` from and to `byte[]` with a charset | tested | [[support#Bytes and charsets]] |
 | `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are refused when the program runs |
-| `Charset.forName`, `isSupported`, `aliases`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. Six charsets. The other 167 of Java are refused when the program runs |
+| `Charset.forName`, `isSupported`, `aliases`, `availableCharsets`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. All 173 charsets of Java, and those of the program. No `CharsetProvider` |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
@@ -170,7 +170,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
-| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]]. Six charsets |
+| `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]] |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. Numbers in all locales, the words of dates in English |
 | Any other JDK method | unsupported | |

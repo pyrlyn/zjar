@@ -15,9 +15,14 @@ cmp "$work/Scripts.java" library/java/util/regex/Scripts.java || {
     echo "library: library/java/util/regex/Scripts.java is not what scripts/PatternTables.java prints" >&2
     exit 1
 }
-java scripts/CharsetNames.java >"$work/OtherCharsets.java"
-cmp "$work/OtherCharsets.java" library/java/nio/charset/OtherCharsets.java || {
-    echo "library: library/java/nio/charset/OtherCharsets.java is not what scripts/CharsetNames.java prints" >&2
+java scripts/CharsetNames.java >"$work/CharsetList.java"
+cmp "$work/CharsetList.java" library/java/nio/charset/CharsetList.java || {
+    echo "library: library/java/nio/charset/CharsetList.java is not what scripts/CharsetNames.java prints" >&2
+    exit 1
+}
+java scripts/CharsetTables.java >"$work/CharsetTables.java"
+cmp "$work/CharsetTables.java" library/java/nio/charset/CharsetTables.java || {
+    echo "library: library/java/nio/charset/CharsetTables.java is not what scripts/CharsetTables.java prints" >&2
     exit 1
 }
 java scripts/NormalizerTable.java >"$work/NormalizerTable.java"
