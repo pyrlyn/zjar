@@ -1,5 +1,7 @@
 package java.util.concurrent.locks;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.concurrent.TimeUnit;
 
@@ -12,7 +14,7 @@ public class StampedLock implements Serializable {
     private static final long WRITE = 128, READERS = WRITE - 1, FIRST = 2 * WRITE;
     private static final int MOST = 126;
 
-    private final Sync sync = new Sync();
+    private transient Sync sync = new Sync();
 
     private static final class Sync extends AbstractQueuedSynchronizer {
         private static final long serialVersionUID = 1;
@@ -264,5 +266,11 @@ public class StampedLock implements Serializable {
         public Condition newCondition() {
             throw new UnsupportedOperationException();
         }
+    }
+
+    /** Nobody has the lock that comes from a stream. */
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        sync = new Sync();
     }
 }

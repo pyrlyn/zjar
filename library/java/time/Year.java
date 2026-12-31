@@ -3,6 +3,8 @@ package java.time;
 import static java.time.temporal.ChronoField.*;
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.Chronology;
 import java.time.chrono.IsoChronology;
@@ -255,5 +257,13 @@ public final class Year implements Temporal, TemporalAdjuster, Comparable<Year>,
 
     public String toString() {
         return Integer.toString(year);
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.YEAR, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

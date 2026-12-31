@@ -1,5 +1,7 @@
 package java.time;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.TextStyle;
@@ -141,5 +143,13 @@ public abstract class ZoneId implements Serializable {
 
     public String toString() {
         return getId();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.ZONE_REGION, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

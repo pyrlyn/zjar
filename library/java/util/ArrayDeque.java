@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -349,5 +352,18 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (int i = 0; i < size; i++) s.writeObject(at(i));
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        int count = s.readInt();
+        elements = new Object[Math.max(count, 1)];
+        for (size = 0; size < count; size++) elements[size] = s.readObject();
     }
 }

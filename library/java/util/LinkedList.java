@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.Consumer;
 
@@ -440,5 +443,21 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (int at = after[0]; at != 0; at = after[at]) s.writeObject(items[at]);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        items = new Object[8];
+        before = new int[8];
+        after = new int[8];
+        int count = s.readInt();
+        for (int i = 0; i < count; i++) link(0, (E) s.readObject());
     }
 }

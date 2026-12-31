@@ -1,6 +1,11 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
@@ -153,5 +158,20 @@ public class Random implements RandomGenerator, Serializable {
 
     public DoubleStream doubles(double randomNumberOrigin, double randomNumberBound) {
         return RandomNumbers.doubles(this, Long.MAX_VALUE, randomNumberOrigin, randomNumberBound);
+    }
+
+    private synchronized void writeObject(ObjectOutputStream s) throws IOException {
+        if (this instanceof ThreadLocalRandom) {
+            // That one has its seed elsewhere.
+            s.putFields();
+            s.writeFields();
+            return;
+        }
+        s.defaultWriteObject();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (seed < 0) throw new StreamCorruptedException("Random: invalid seed");
     }
 }

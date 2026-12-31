@@ -1,5 +1,7 @@
 package java.time.zone;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
@@ -101,5 +103,13 @@ public final class ZoneOffsetTransition implements Comparable<ZoneOffsetTransiti
 
     public String toString() {
         return "Transition[" + (isGap() ? "Gap" : "Overlap") + " at " + transition + offsetBefore + " to " + offsetAfter + ']';
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.TRANSITION, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

@@ -30,11 +30,13 @@ final class Members {
     static native void initialize(Class<?> of);
 
     /**
-     * Uses the member of the class with this number. The target and the arguments
-     * have been checked. For a field {@code args} is null to read it, or else has
-     * the new value.
+     * Calls the method or the constructor of the class with this number. The
+     * target and the arguments have been checked.
      */
     static native Object call(Class<?> of, int number, Object target, Object[] args) throws Throwable;
+
+    /** Reads the field with this number if {@code value} is null, or else writes what the array has. */
+    static native Object field(Class<?> of, int number, Object target, Object[] value);
 
     /** The same number for all classes of a nest. */
     private static native int nest(Class<?> of);
@@ -81,7 +83,7 @@ final class Members {
             // The others of Java do not know the program.
             if (found.getClassLoader() != null && (loader == null || loader == ClassLoader.getPlatformClassLoader())) throw new ClassNotFoundException(loader == null ? internal(name) : name);
         } else {
-            if (isWrong(Objects.requireNonNull(name))) throw new ClassNotFoundException(internal(name));
+            if (name.indexOf('/') >= 0 || isWrong(name)) throw new ClassNotFoundException(internal(name));
             found = loader.loadClass(name);
             if (found == null || !found.getName().equals(name)) throw new ClassNotFoundException(internal(name));
         }
@@ -96,12 +98,13 @@ final class Members {
 
     /** No class can have such a name. */
     private static boolean isWrong(String name) {
-        return name.indexOf(';') >= 0 || name.indexOf('[') >= 0 || name.startsWith(".") || name.endsWith(".") || name.contains("..");
+        return name.indexOf(';') >= 0 || name.indexOf('[') >= 0 || name.startsWith(".") || name.contains("..") || name.endsWith("\0") || name.contains("\0.");
     }
 
     static Class<?> find(String name) throws ClassNotFoundException {
         Class<?> found = Names.find(Objects.requireNonNull(name));
         if (found != null) return found;
+        if (name.indexOf('/') >= 0) throw new ClassNotFoundException(name);
         String of = name;
         if (name.startsWith("[")) {
             int start = name.lastIndexOf('[') + 1;
@@ -109,6 +112,7 @@ final class Members {
             if (held.length() == 1 && "BCDFIJSZ".contains(held)) throw stop("Class.forName of " + name + ", because the program has the name in no string");
             if (!held.startsWith("L") || !held.endsWith(";")) throw new ClassNotFoundException(internal(name));
             of = held.substring(1, held.length() - 1);
+            if (of.isEmpty()) throw new ClassNotFoundException(name);
         }
         if (isWrong(of)) throw new ClassNotFoundException(internal(name));
         int dot = of.lastIndexOf('.');

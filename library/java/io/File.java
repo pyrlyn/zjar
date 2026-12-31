@@ -19,7 +19,7 @@ public class File implements Serializable, Comparable<File> {
     private static final String temporary = System.getProperty("java.io.tmpdir");
 
     /** Without two slashes in a row, and without one at the end. */
-    private final String path;
+    private String path;
 
     public File(String pathname) {
         if (pathname == null) throw new NullPointerException();
@@ -344,5 +344,15 @@ public class File implements Serializable, Comparable<File> {
 
     public String toString() {
         return path;
+    }
+
+    private synchronized void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeChar(separatorChar);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        path = normal(path.replace(s.readChar(), separatorChar));
     }
 }

@@ -1,26 +1,30 @@
 package java.lang.reflect;
 
-/** Its target is the cause that `Throwable` keeps. */
 public class InvocationTargetException extends ReflectiveOperationException {
     private static final long serialVersionUID = 4085088731926701167L;
 
+    /** `Throwable` has no cause then, and the streams have this. */
+    private final Throwable target;
+
     protected InvocationTargetException() {
         super((Throwable) null);
+        target = null;
     }
 
     public InvocationTargetException(Throwable target) {
-        super(null, target);
+        this(target, null);
     }
 
     public InvocationTargetException(Throwable target, String s) {
-        super(s, target);
+        super(s, null);
+        this.target = target;
     }
 
     public Throwable getTargetException() {
-        return super.getCause();
+        return target;
     }
 
     public Throwable getCause() {
-        return super.getCause();
+        return target;
     }
 }

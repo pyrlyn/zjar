@@ -3,23 +3,26 @@ package java.net;
 public final class Inet4Address extends InetAddress {
     private static final long serialVersionUID = 3286316764910316507L;
 
-    private final int address;
-
     Inet4Address(String name, byte[] bytes) {
         super(name);
-        address = (bytes[0] & 0xFF) << 24 | (bytes[1] & 0xFF) << 16 | (bytes[2] & 0xFF) << 8 | bytes[3] & 0xFF;
+        number = (bytes[0] & 0xFF) << 24 | (bytes[1] & 0xFF) << 16 | (bytes[2] & 0xFF) << 8 | bytes[3] & 0xFF;
+    }
+
+    Inet4Address(String name, int number) {
+        super(name);
+        this.number = number;
     }
 
     private int part(int index) {
-        return address >>> 24 - 8 * index & 0xFF;
+        return number >>> 24 - 8 * index & 0xFF;
     }
 
     public boolean isMulticastAddress() {
-        return address >>> 28 == 14;
+        return number >>> 28 == 14;
     }
 
     public boolean isAnyLocalAddress() {
-        return address == 0;
+        return number == 0;
     }
 
     public boolean isLoopbackAddress() {
@@ -27,11 +30,11 @@ public final class Inet4Address extends InetAddress {
     }
 
     public boolean isLinkLocalAddress() {
-        return address >>> 16 == 0xA9FE;
+        return number >>> 16 == 0xA9FE;
     }
 
     public boolean isSiteLocalAddress() {
-        return part(0) == 10 || address >>> 20 == 0xAC1 || address >>> 16 == 0xC0A8;
+        return part(0) == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8;
     }
 
     public boolean isMCGlobal() {
@@ -43,15 +46,15 @@ public final class Inet4Address extends InetAddress {
     }
 
     public boolean isMCLinkLocal() {
-        return address >>> 8 == 0xE00000;
+        return number >>> 8 == 0xE00000;
     }
 
     public boolean isMCSiteLocal() {
-        return address >>> 16 == 0xEFFF;
+        return number >>> 16 == 0xEFFF;
     }
 
     public boolean isMCOrgLocal() {
-        return address >>> 18 == 0xEFC0 >>> 2;
+        return number >>> 18 == 0xEFC0 >>> 2;
     }
 
     public byte[] getAddress() {
@@ -63,10 +66,16 @@ public final class Inet4Address extends InetAddress {
     }
 
     public int hashCode() {
-        return address;
+        return number;
     }
 
     public boolean equals(Object obj) {
-        return obj instanceof Inet4Address other && other.address == address;
+        return obj instanceof Inet4Address other && other.number == number;
+    }
+
+    private Object writeReplace() {
+        InetAddress plain = new InetAddress(knownName());
+        plain.number = number;
+        return plain;
     }
 }

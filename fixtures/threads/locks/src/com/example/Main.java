@@ -235,6 +235,25 @@ public class Main {
         } catch (UnsupportedOperationException e) {
             System.out.println(e);
         }
+        // Who waits gives back what it has to read, too.
+        Condition written = rw.writeLock().newCondition();
+        rw.writeLock().lock();
+        rw.writeLock().lock();
+        rw.readLock().lock();
+        Thread writer = new Thread(() -> {
+            rw.writeLock().lock();
+            System.out.println(s(rw));
+            written.signal();
+            rw.writeLock().unlock();
+        });
+        writer.start();
+        written.await();
+        System.out.println(s(rw) + rw.getReadHoldCount() + rw.getWriteHoldCount());
+        writer.join();
+        rw.readLock().unlock();
+        rw.writeLock().unlock();
+        rw.writeLock().unlock();
+        System.out.println(s(rw));
         Mutex m = new Mutex();
         m.acquire(1);
         System.out.println(s(m));

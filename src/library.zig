@@ -301,14 +301,17 @@ const name_from_root = &[_]Op{
 
 pub const class_links = "java/lang/ClassLinks";
 pub const members = "java/lang/reflect/Members";
+/// Finds what serial.zig makes.
+pub const forms = "java/io/Forms";
 
 /// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
-/// all classes of the program: `constants_of`, and the others of
-/// Members.java.
-pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller, proxy, annotations, signature, nested, array };
+/// all classes of the program: `constants_of`, the last two of Forms.java, and the
+/// others of Members.java.
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, field, nest, caller, proxy, annotations, signature, nested, array, form, known };
 
 pub fn written(class_name: []const u8, name: []const u8) ?Written {
     if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;
+    if (std.mem.eql(u8, class_name, forms)) return if (std.mem.eql(u8, name, "form")) .form else if (std.mem.eql(u8, name, "known")) .known else null;
     if (!std.mem.eql(u8, class_name, members)) return null;
     // Others of the same name have bodies.
     return for (std.enums.values(Written)) |it| {
@@ -972,6 +975,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ members, "end", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
+    .{ "java/io/Forms", "begin", "()V", "zjar_stream_begins" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },
@@ -1213,6 +1217,21 @@ const throwable_methods = [_]Method{
         aload_0, static("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;"), areturn,
     } } },
     helper("-count", "(Ljava/lang/Throwable;)I", .{ .symbol = "zjar_suppressed_count" }),
+    // What `read` of Failures.java gives. The local: the index of the next
+    // suppressed exception.
+    .{ .flags = acc.private | acc.static, .name = refill, .descriptor = "(Ljava/lang/Throwable;[Ljava/lang/Object;)V", .locals = &.{"I"}, .body = .{ .code = [_]Op{
+        aload_0,                      aload_1,                 iconst_0, aaload,                     as(string),              field(0xb5, message),
+        aload_0,                      aload_1,                 iconst_1, aaload,                     as(throwable),           field(0xb5, cause),
+        aload_0,                      aload_1,                 iconst_2, aaload,                     as("java/lang/Boolean"), is_true,
+        field(0xb5, has_cause),       aload_0,                 aload_1,  iconst_3,                   aaload,                  as(traces.array_name),
+        field(0xb5, traces.elements), aload_0,                 aload_1,  iconst_4,                   aaload,                  as("java/lang/Boolean"),
+        is_true,                      field(0xb5, untraced),   aload_0,  aload_1,                    bipush,                  .{ .byte = 6 },
+        aaload,                       as("java/lang/Boolean"), is_true,  field(0xb5, unsuppressing), iconst_0,                istore_2,
+        target(0),                    iload_2,                 aload_1,  iconst_5,                   aaload,                  as("[Ljava/lang/Throwable;"),
+        arraylength,                  branch(if_icmpge, 1),    aload_0,
+    } ++ new(suppressed, "(Ljava/lang/Throwable;)V", &.{ aload_1, iconst_5, aaload, as("[Ljava/lang/Throwable;"), iload_2, aaload }) ++ [_]Op{
+        static("-link", "(Ljava/lang/Throwable;L" ++ suppressed ++ ";)V"), iload_2, iconst_1, iadd, istore_2, branch(goto, 0), target(1), @"return",
+    } } },
     helper("-listed", "([Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Throwable;", .{ .symbol = "zjar_suppressed" }),
 } ++ traces.methods;
 pub const standard_error: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/lang/System", .name = "err", .descriptor = "L" ++ print_stream ++ ";" } };
@@ -1221,7 +1240,10 @@ const text_of: Op = .{ .call = .{ .opcode = 0xb8, .class = string, .name = "valu
 pub const get_cause: Op = .{ .call = .{ .opcode = 0xb6, .name = "getCause", .descriptor = "()Ljava/lang/Throwable;" } };
 const fill: [3]Op = .{ aload_0, .{ .call = .{ .opcode = 0xb6, .name = "fillInStackTrace", .descriptor = "()Ljava/lang/Throwable;" } }, pop };
 
-/// A method of `Throwable`.
+const is_true: Op = virtualOf("java/lang/Boolean", "booleanValue", "()Z");
+
+/// The methods of `Throwable` that fill one from a stream, and that report one.
+pub const refill = "-refill";
 pub const report = "-report";
 const report_descriptor = "(Ljava/lang/Throwable;)V";
 
@@ -1288,6 +1310,8 @@ const iconst_1: Op = .{ .byte = 0x04 };
 const lconst_0: Op = .{ .byte = 0x09 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
+const iconst_4: Op = .{ .byte = 0x07 };
+const iconst_5: Op = .{ .byte = 0x08 };
 const lmul: Op = .{ .byte = 0x69 };
 const imul: Op = .{ .byte = 0x68 };
 const lload_0: Op = .{ .byte = 0x1e };
@@ -2673,6 +2697,9 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     // shorter name. A program that makes a circle with `setParent` keeps it.
     if (std.mem.eql(u8, class_name, "java/util/ResourceBundle")) return std.mem.eql(u8, name, "parent");
     if (std.mem.eql(u8, class_name, "java/util/logging/Logger")) return std.mem.eql(u8, name, "parent");
+    // The cause under another name, and a circle of causes is allowed.
+    if (std.mem.eql(u8, class_name, "java/io/WriteAbortedException")) return std.mem.eql(u8, name, "detail");
+    if (std.mem.eql(u8, class_name, "java/lang/reflect/InvocationTargetException")) return std.mem.eql(u8, name, "target");
     // An annotation has texts, numbers, classes, constants and other annotations,
     // and all of those were there before it.
     if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Handler")) return std.mem.eql(u8, name, "values");
@@ -2781,10 +2808,16 @@ pub fn links(name: []const u8, descriptor: []const u8) bool {
     return linksLate(name) or std.mem.eql(u8, name, "<init>") and std.mem.indexOf(u8, descriptor, throwable) != null;
 }
 
-/// The same for one that others know already. So exceptions can hold each
-/// other.
+/// Whether this method of `Throwable` can do the same later. For one that others know
+/// already that lets exceptions hold each other.
 pub fn linksLate(name: []const u8) bool {
     return std.mem.eql(u8, name, "initCause") or std.mem.eql(u8, name, "addSuppressed");
+}
+
+/// Whether this static method only gives a new exception its trace. That is
+/// `fillInStackTrace`, which the program can have for its own.
+pub fn fillsTrace(class_name: []const u8, name: []const u8) bool {
+    return std.mem.eql(u8, class_name, throwable) and std.mem.eql(u8, name, "-fill");
 }
 
 /// Whether this copies elements from its first argument into the third.
@@ -2847,7 +2880,8 @@ test "no table of methods holds a native method" {
 test "only the methods in links make an exception hold another one" {
     for (entries) |entry| {
         for (entry.methods) |m| {
-            if (m.body != .code) continue;
+            // What fills one from a stream is the affair of flow.zig.
+            if (m.body != .code or std.mem.eql(u8, m.name, refill)) continue;
             for (m.body.code) |op| {
                 if (op == .field and op.field.opcode == 0xb5 and std.mem.eql(u8, op.field.name, cause.name)) try std.testing.expect(links(m.name, m.descriptor));
                 if (op == .call and std.mem.eql(u8, op.call.name, "-link")) try std.testing.expect(links(m.name, m.descriptor));

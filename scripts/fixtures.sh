@@ -255,7 +255,7 @@ bounded java "$root/fixtures/Generate.java" "$out/seeded" "$seed" "$extra" \
 set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-dense/ "$out"/seeded/long-sparse/
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
-    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/ "$root"/fixtures/reflect/*/
+    set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/ "$root"/fixtures/reflect/*/ "$root"/fixtures/serial/*/
 fi
 # Every positive fixture is in one of the two parts. The first has those that a later stage uses, so
 # the ones with coverage or stops and the ones that this script names, and it alone has the later stages.
@@ -526,8 +526,8 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
-# What zjar does not know about a locale, a JAR, a policy or a member. A program never gets a wrong answer.
-for name in library/locale-stops library/jar-stops library/security-stops library/address-stops library/logging-stops reflect/stops; do
+# What zjar does not know about a locale, a JAR, a policy, a member or an object in a stream. A program never gets a wrong answer.
+for name in library/locale-stops library/jar-stops library/security-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
     work="$out/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -539,7 +539,7 @@ for name in library/locale-stops library/jar-stops library/security-stops librar
         done
     done <"$root/fixtures/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address, a class for logs or a member stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address, a class for logs, a member or an object in a stream stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"

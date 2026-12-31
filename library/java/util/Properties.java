@@ -2,9 +2,12 @@ package java.util;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.Reader;
+import java.io.StreamCorruptedException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -409,5 +412,30 @@ public class Properties extends Hashtable<Object, Object> {
         Properties copy = (Properties) copy();
         copy.map = new ConcurrentHashMap<>(map);
         return copy;
+    }
+
+    /** As a Hashtable without buckets. */
+    void writeTable(ObjectOutputStream s) throws IOException {
+        int length = room(map.size(), 0.75f, map.size() / 20);
+        setTable(length);
+        s.defaultWriteObject();
+        s.writeInt(length);
+        s.writeInt(map.size());
+        for (Map.Entry<Object, Object> entry : map.entrySet()) {
+            s.writeObject(entry.getKey());
+            s.writeObject(entry.getValue());
+        }
+    }
+
+    void readTable(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        s.readInt();
+        int size = s.readInt();
+        if (size < 0) throw new StreamCorruptedException("Illegal # of Elements: " + size);
+        map = new ConcurrentHashMap<>(Math.max(size, 8));
+        for (int i = 0; i < size; i++) {
+            Object key = s.readObject();
+            map.put(key, s.readObject());
+        }
     }
 }

@@ -1,5 +1,7 @@
 package java.time;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.time.zone.ZoneRules;
 import java.time.zone.ZoneRulesException;
 import java.time.zone.ZoneRulesProvider;
@@ -38,5 +40,13 @@ final class ZoneRegion extends ZoneId {
 
     public ZoneRules getRules() {
         return rules == null ? ZoneRulesProvider.getRules(id, false) : rules;
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.ZONE_REGION, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

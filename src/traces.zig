@@ -14,6 +14,7 @@ const Method = library.Method;
 const Op = library.Op;
 
 const element_name = "java/lang/StackTraceElement";
+pub const array_name = "[" ++ E;
 const E = "L" ++ element_name ++ ";";
 const T = "L" ++ library.throwable ++ ";";
 /// A list of exceptions, for those that a trace showed already.
@@ -181,35 +182,38 @@ fn wrapped(comptime name: []const u8, comptime of: []const u8) Entry {
     } };
 }
 
-const loader = library.hidden("-loader", S);
-const module = library.hidden("-module", S);
-const version = library.hidden("-version", S);
-const class = library.hidden("-class", S);
-const method = library.hidden("-method", S);
-const file = library.hidden("-file", S);
-const line = library.hidden("-line", "I");
-/// Java shows the name of a class loader only if it is not one of its own.
-const builtin = library.hidden("-builtin", "Z");
+// Named as in a stream of objects.
+const loader = library.hidden("classLoaderName", S);
+const module = library.hidden("moduleName", S);
+const version = library.hidden("moduleVersion", S);
+const class = library.hidden("declaringClass", S);
+const method = library.hidden("methodName", S);
+const file = library.hidden("fileName", S);
+const line = library.hidden("lineNumber", "I");
+/// What `toString` leaves out: 1 for the name of a class loader that is Java's,
+/// 2 for the version of a module that is.
+const format = library.hidden("format", "B");
 
 const element: Entry = .{
     .name = element_name,
     .flags = acc.public | acc.super | acc.final,
     .interfaces = &.{library.serializable},
-    .fields = &.{ loader, module, version, class, method, file, line, builtin },
+    .fields = &.{ loader, module, version, class, method, file, line, format },
     .methods = &.{
         // For the exception with this index into its trace.
         streams.constructorOf(library.object, "()V", "(" ++ T ++ "I)V", 0, &.{}, flat(.{
-            set(loader, &.{.{ .string = "app" }}),
+            set(loader, &.{ a(1), i(2), iconst_5, name_of }),
             set(module, &.{ a(1), i(2), iconst_3, name_of }),
             set(version, &.{ a(1), i(2), iconst_4, name_of }),
             set(class, &.{ a(1), i(2), iconst_0, name_of }),
             set(method, &.{ a(1), i(2), iconst_1, name_of }),
             set(file, &.{ a(1), i(2), iconst_2, name_of }),
             set(line, &.{ a(1), i(2), static(element_name, "-line", "(" ++ T ++ "I)I") }),
-            set(builtin, &.{iconst_1}),
+            set(format, &.{ a(1), i(2), static(element_name, "-format", "(" ++ T ++ "I)I") }),
         })),
         native("-name", "(" ++ T ++ "II)" ++ S, "zjar_trace_name"),
         native("-line", "(" ++ T ++ "I)I", "zjar_trace_line"),
+        native("-format", "(" ++ T ++ "I)I", "zjar_trace_format"),
         code("<init>", four, &.{ a(0), aconst_null, aconst_null, aconst_null, a(1), a(2), a(3), i(4), special(element_name, "<init>", all), @"return" }),
         streams.constructor(all, acc.public, flat(.{
             set(loader, &.{a(1)}),
@@ -230,31 +234,34 @@ const element: Entry = .{
         code("isNativeMethod", "()Z", &.{ a(0), take(element_name, line), bipush, native_line, branch(if_icmpne, 0), iconst_1, ireturn, target(0), iconst_0, ireturn }),
         // The local: what goes before the method.
         with(&.{S}, code("toString", "()" ++ S, &.{
-            .{ .string = "" },                                    astore(1),
-            a(0),                                                 take(element_name, builtin),
-            branch(ifne, 0),                                      a(0),
-            take(element_name, loader),                           has,
-            branch(ifeq, 0),                                      a(0),
-            take(element_name, loader),                           text("\x01/", S),
-            astore(1),                                            target(0),
-            a(0),                                                 take(element_name, module),
-            has,                                                  branch(ifeq, 1),
-            a(1),                                                 a(0),
-            take(element_name, module),                           text("\x01\x01", S ++ S),
-            astore(1),                                            a(0),
-            take(element_name, version),                          has,
-            branch(ifeq, 1),                                      a(1),
-            a(0),                                                 take(element_name, version),
-            text("\x01@\x01", S ++ S),                            astore(1),
-            target(1),                                            a(1),
-            virtual(library.string, "isEmpty", "()Z"),            branch(ifne, 2),
-            a(1),                                                 text("\x01/", S),
-            astore(1),                                            target(2),
-            a(1),                                                 a(0),
-            take(element_name, class),                            a(0),
-            take(element_name, method),                           a(0),
-            static(element_name, "-place", "(" ++ E ++ ")" ++ S), text("\x01\x01.\x01(\x01)", S ++ S ++ S ++ S),
-            areturn,
+            .{ .string = "" },                             astore(1),
+            a(0),                                          take(element_name, format),
+            iconst_1,                                      iand,
+            branch(ifne, 0),                               a(0),
+            take(element_name, loader),                    has,
+            branch(ifeq, 0),                               a(0),
+            take(element_name, loader),                    text("\x01/", S),
+            astore(1),                                     target(0),
+            a(0),                                          take(element_name, module),
+            has,                                           branch(ifeq, 1),
+            a(1),                                          a(0),
+            take(element_name, module),                    text("\x01\x01", S ++ S),
+            astore(1),                                     a(0),
+            take(element_name, format),                    iconst_2,
+            iand,                                          branch(ifne, 1),
+            a(0),                                          take(element_name, version),
+            has,                                           branch(ifeq, 1),
+            a(1),                                          a(0),
+            take(element_name, version),                   text("\x01@\x01", S ++ S),
+            astore(1),                                     target(1),
+            a(1),                                          virtual(library.string, "isEmpty", "()Z"),
+            branch(ifne, 2),                               a(1),
+            text("\x01/", S),                              astore(1),
+            target(2),                                     a(1),
+            a(0),                                          take(element_name, class),
+            a(0),                                          take(element_name, method),
+            a(0),                                          static(element_name, "-place", "(" ++ E ++ ")" ++ S),
+            text("\x01\x01.\x01(\x01)", S ++ S ++ S ++ S), areturn,
         })),
         helper(&.{}, "-has", "(" ++ S ++ ")Z", &.{ a(0), branch(ifnull, 0), a(0), virtual(library.string, "isEmpty", "()Z"), branch(ifne, 0), iconst_1, ireturn, target(0), iconst_0, ireturn }),
         helper(&.{}, "-place", "(" ++ E ++ ")" ++ S, &.{
@@ -286,6 +293,8 @@ const imul: Op = .{ .byte = 0x68 };
 const iconst_2: Op = .{ .byte = 0x05 };
 const iconst_3: Op = .{ .byte = 0x06 };
 const iconst_4: Op = .{ .byte = 0x07 };
+const iconst_5: Op = .{ .byte = 0x08 };
+const iand: Op = .{ .byte = 0x7e };
 const if_acmpne = 0xa6;
 
 fn set(comptime field: classfile.Field, comptime value: []const Op) []const Op {

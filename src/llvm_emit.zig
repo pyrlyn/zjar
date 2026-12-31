@@ -56,6 +56,7 @@ const object_code =
     \\declare noalias nonnull ptr @zjar_new_object(ptr) nounwind
     \\declare noalias nonnull ptr @zjar_arguments(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
+    \\declare void @zjar_no_circle(ptr, ptr) nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
     \\declare ptr @zjar_load_referent(ptr) nounwind
@@ -589,7 +590,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
     switch (written) {
         .constants => try emitConstants(ir, w, index),
         .fields, .methods, .constructors => {
-            const kind = @intFromEnum(written) - @intFromEnum(library.Written.fields);
+            const kind = @backingInt(written) - @backingInt(library.Written.fields);
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.lists[kind] != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
@@ -605,15 +606,16 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
                 try w.print("k{0d}:\n  %x{0d} = call ptr @zjar_init{1d}() [ \"deopt\"() ]\n  ret ptr %x{0d}\n", .{ i, init });
             try w.writeAll("}\n\n");
         },
-        .call => {
+        .call, .field => {
+            const of_fields = written == .field;
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %member, ptr %target, ptr %args");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  unreachable\n");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) {
                 try w.print("k{d}:\n  switch i32 %member, label %none [", .{i});
-                for (m.accesses, 0..) |access, n| try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
+                for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields) try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
                 try w.writeAll(" ]\n");
-                for (m.accesses, 0..) |access, n|
+                for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields)
                     try w.print("k{0d}.{1d}:\n  %r{0d}.{1d} = call {{ ptr, ptr }} @zjar_f{2d}(ptr %target, ptr %args) [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}.{1d}\n", .{ i, n, access.method });
             };
             try w.writeAll("}\n\n");
@@ -627,7 +629,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             try w.writeAll("}\n\n");
         },
         .annotations, .signature, .nested => {
-            const kind = @intFromEnum(written) - @intFromEnum(library.Written.annotations);
+            const kind = @backingInt(written) - @backingInt(library.Written.annotations);
             try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class, i32 %of");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.answers[kind].len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
@@ -647,6 +649,20 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             for (ir.class_objects, 0..) |object, i| if (object.array) |array|
                 try w.print("k{0d}:\n  %a{0d} = call ptr @zjar_new_array(ptr @zjar_t{1d}, i32 %length)\n  %r{0d} = insertvalue {{ ptr, ptr }} zeroinitializer, ptr %a{0d}, 0\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, array });
             try w.writeAll("}\n\n");
+        },
+        .form => {
+            try emitSwitch(w, index, "{ ptr, ptr }", "ptr %class");
+            for (ir.class_objects, 0..) |object, i| if (object.form != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
+            try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
+            for (ir.class_objects, 0..) |object, i| if (object.form) |func|
+                try w.print("k{0d}:\n  %r{0d} = call {{ ptr, ptr }} @zjar_f{1d}() [ \"deopt\"() ]\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, func });
+            try w.writeAll("}\n\n");
+        },
+        .known => {
+            try w.print("@zjar_known = private constant [{d} x ptr] [", .{ir.class_objects.len + 1});
+            for (0..ir.class_objects.len) |i| try w.print("ptr @zjar_k{d}, ", .{i});
+            try w.print("ptr null]\ndefine internal {{ ptr, ptr }} @zjar_f{d}(i32 %at) #0 {{\n", .{index});
+            try w.writeAll("  %place = getelementptr ptr, ptr @zjar_known, i32 %at\n  %class = load ptr, ptr %place\n  %both = insertvalue { ptr, ptr } zeroinitializer, ptr %class, 0\n  ret { ptr, ptr } %both\n}\n\n");
         },
         .nest => {
             try w.print("@zjar_nests = private constant [{d} x i32] [", .{ir.class_objects.len});
@@ -1305,6 +1321,13 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                 .field_store => |a| {
                     try checks.field(checks.of(ei), index, a);
                     try emitStore(w, f, a);
+                },
+                .no_circle => |a| {
+                    try w.writeAll("  call void @zjar_no_circle(ptr ");
+                    try writeVal(w, f, a.object);
+                    try w.writeAll(", ptr ");
+                    try writeVal(w, f, a.arg);
+                    try w.writeAll(")\n");
                 },
                 .weak_load => |a| {
                     try checks.field(checks.of(ei), index, a);

@@ -2,6 +2,8 @@ package java.time.chrono;
 
 import static java.time.temporal.ChronoField.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -145,5 +147,13 @@ public final class IsoChronology extends AbstractChronology implements Serializa
 
     public Period period(int years, int months, int days) {
         return Period.of(years, months, days);
+    }
+
+    Object writeReplace() {
+        return new Ser(this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

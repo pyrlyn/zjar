@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.time.Instant;
 import java.time.format.TextStyle;
@@ -31,7 +34,7 @@ public class Date implements Serializable, Cloneable, Comparable<Date> {
     private static final int OFFSET = 9;
     private static final int SUMMER = 10;
 
-    private long time;
+    private transient long time;
 
     public Date() {
         this(System.currentTimeMillis());
@@ -376,5 +379,15 @@ public class Date implements Serializable, Cloneable, Comparable<Date> {
 
     public Instant toInstant() {
         return Instant.ofEpochMilli(time);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        s.writeLong(time);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        time = s.readLong();
     }
 }

@@ -1,5 +1,7 @@
 package java.util.concurrent.atomic;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 
 public class LongAdder extends Striped64 implements Serializable {
@@ -53,5 +55,29 @@ public class LongAdder extends Striped64 implements Serializable {
 
     public double doubleValue() {
         return value;
+    }
+
+    private static class SerializationProxy implements Serializable {
+        private static final long serialVersionUID = 1;
+
+        private final long value;
+
+        SerializationProxy(LongAdder of) {
+            value = of.value;
+        }
+
+        private Object readResolve() {
+            LongAdder made = new LongAdder();
+            made.value = value;
+            return made;
+        }
+    }
+
+    private Object writeReplace() {
+        return new SerializationProxy(this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Proxy required");
     }
 }

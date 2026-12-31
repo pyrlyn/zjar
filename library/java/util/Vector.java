@@ -1,6 +1,10 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.io.StreamCorruptedException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -480,5 +484,24 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        synchronized (this) {
+            fields.put("capacityIncrement", capacityIncrement);
+            fields.put("elementCount", elementCount);
+            fields.put("elementData", elementData.clone());
+        }
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        int count = fields.get("elementCount", 0);
+        Object[] data = (Object[]) fields.get("elementData", null);
+        if (count < 0 || data == null || count > data.length) throw new StreamCorruptedException("Inconsistent vector internals");
+        elementCount = count;
+        elementData = data.clone();
     }
 }

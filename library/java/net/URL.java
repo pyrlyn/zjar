@@ -2,6 +2,11 @@ package java.net;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamException;
+import java.io.ObjectStreamField;
 import java.io.Serializable;
 import java.util.Hashtable;
 import java.util.Locale;
@@ -30,7 +35,7 @@ public final class URL implements Serializable {
     /** The address of `host`, after someone asked for it. */
     private InetAddress address;
     private boolean asked;
-    final URLStreamHandler handler;
+    URLStreamHandler handler;
 
     public URL(String protocol, String host, int port, String file) throws MalformedURLException {
         this(protocol, host, port, file, null);
@@ -271,6 +276,58 @@ public final class URL implements Serializable {
             if (factory != null) throw new Error("factory already defined");
             handlers.clear();
             factory = fac;
+        }
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("protocol", String.class), new ObjectStreamField("host", String.class), new ObjectStreamField("port", int.class),
+        new ObjectStreamField("authority", String.class), new ObjectStreamField("file", String.class), new ObjectStreamField("ref", String.class),
+        new ObjectStreamField("hashCode", int.class)
+    };
+
+    private synchronized void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("protocol", protocol);
+        fields.put("host", host);
+        fields.put("port", port);
+        fields.put("authority", authority);
+        fields.put("file", file);
+        fields.put("ref", ref);
+        fields.put("hashCode", hashed ? hash : -1);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        protocol = (String) fields.get("protocol", null);
+        try {
+            handler = found(protocol);
+        } catch (MalformedURLException e) {
+            throw new IOException(e.getMessage());
+        }
+        host = (String) fields.get("host", null);
+        port = fields.get("port", -1);
+        authority = (String) fields.get("authority", null);
+        file = (String) fields.get("file", null);
+        ref = (String) fields.get("ref", null);
+        hash = fields.get("hashCode", -1);
+        hashed = hash != -1;
+        // The streams of old versions do not have it.
+        if (authority == null && host != null && !host.isEmpty()) authority = port == -1 ? host : host + ":" + port;
+    }
+
+    /** The handler makes the parts that are not in the stream. */
+    private Object readResolve() throws ObjectStreamException {
+        String text = protocol + ":" + (authority == null || authority.isEmpty() ? "" : "//" + authority) + (file == null ? "" : file) + (ref == null ? "" : "#" + ref);
+        try {
+            URL url = new URL(text);
+            url.hash = hash;
+            url.hashed = hashed;
+            return url;
+        } catch (MalformedURLException e) {
+            InvalidObjectException problem = new InvalidObjectException("Malformed URL:  " + text);
+            problem.initCause(e);
+            throw problem;
         }
     }
 }

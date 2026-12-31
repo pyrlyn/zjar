@@ -1652,7 +1652,10 @@ fn exec(
                     break :made cf.thisName();
                 },
                 .uninit => |at| made: {
-                    if (!std.mem.eql(u8, m.class_name, classNameAt(cf, std.mem.readInt(u16, code.code[at + 1 ..][0..2], .big)) orelse ""))
+                    const wanted = classNameAt(cf, std.mem.readInt(u16, code.code[at + 1 ..][0..2], .big)) orelse "";
+                    // As for an object from a stream, which only the part above gets started.
+                    if (cf.is_trusted and world.has(wanted)) break :made wanted;
+                    if (!std.mem.eql(u8, m.class_name, wanted))
                         return mark(spot, code, in, error.BadStack);
                     if (world.onlyByOwn(cf, m.class_name, m.descriptor)) return mark(spot, code, in, error.IllegalAccess);
                     break :made m.class_name;

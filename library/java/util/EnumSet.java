@@ -1,5 +1,7 @@
 package java.util;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 
 /** Constants of one enum, with a bit for each. */
@@ -107,5 +109,36 @@ public abstract class EnumSet<E extends Enum<E>> extends AbstractSet<E> implemen
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    /** What a stream has for each set. */
+    private static final class SerializationProxy<E extends Enum<E>> implements Serializable {
+        private static final long serialVersionUID = 362491234563181265L;
+        private final Class<E> elementType;
+        private final Enum<?>[] elements;
+
+        SerializationProxy(EnumSet<E> set) {
+            elementType = set.elementType;
+            elements = set.toArray(new Enum<?>[0]);
+        }
+
+        @SuppressWarnings("unchecked")
+        private Object readResolve() {
+            EnumSet<E> result = noneOf(elementType);
+            for (Enum<?> e : elements) result.add((E) e);
+            return result;
+        }
+    }
+
+    Object writeReplace() {
+        return new SerializationProxy<>(this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Proxy required");
+    }
+
+    private void readObjectNoData() throws InvalidObjectException {
+        throw new InvalidObjectException("Proxy required");
     }
 }

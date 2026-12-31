@@ -5,21 +5,21 @@ import java.io.IOException;
 public class HttpRetryException extends IOException {
     private static final long serialVersionUID = -9186022286469111381L;
 
-    private final int code;
-    private String to;
+    private final int responseCode;
+    private String location;
 
-    public HttpRetryException(String detail, int code) {
+    public HttpRetryException(String detail, int responseCode) {
         super(detail);
-        this.code = code;
+        this.responseCode = responseCode;
     }
 
-    public HttpRetryException(String detail, int code, String location) {
-        this(detail, code);
-        to = location;
+    public HttpRetryException(String detail, int responseCode, String location) {
+        this(detail, responseCode);
+        this.location = location;
     }
 
     public int responseCode() {
-        return code;
+        return responseCode;
     }
 
     public String getReason() {
@@ -27,6 +27,6 @@ public class HttpRetryException extends IOException {
     }
 
     public String getLocation() {
-        return to;
+        return location;
     }
 }

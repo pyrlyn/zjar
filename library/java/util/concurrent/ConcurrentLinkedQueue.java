@@ -1,5 +1,8 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.AbstractQueue;
 import java.util.Collection;
@@ -13,7 +16,7 @@ import java.util.function.Predicate;
 public class ConcurrentLinkedQueue<E> extends AbstractQueue<E> implements Queue<E>, Serializable {
     private static final long serialVersionUID = 196745693267521676L;
 
-    private final transient Line<E> line = new Line<>();
+    private transient Line<E> line = new Line<>();
 
     public ConcurrentLinkedQueue() {}
 
@@ -102,5 +105,18 @@ public class ConcurrentLinkedQueue<E> extends AbstractQueue<E> implements Queue<
 
     public boolean retainAll(Collection<?> c) {
         return line.removeAll(c, false, true);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        for (E e : this) s.writeObject(e);
+        s.writeObject(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        line = new Line<>();
+        for (E e; (e = (E) s.readObject()) != null; ) line.addLast(e);
     }
 }

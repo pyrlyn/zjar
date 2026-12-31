@@ -61,7 +61,7 @@ public abstract class ClassLoader {
             if (name.startsWith("[")) throw new ClassNotFoundException(name);
             try {
                 // The file of a class with the wrong name is there.
-                if (name.indexOf('/') >= 0 && Class.forName(name.replace('/', '.'), false, this).getClassLoader() != null) throw new NoClassDefFoundError("IllegalName: " + name);
+                if (name.indexOf('/') >= 0 && !name.startsWith("java/") && Class.forName(name.replace('/', '.'), false, this).getClassLoader() != null) throw new NoClassDefFoundError("IllegalName: " + name);
                 return Class.forName(name, false, this);
             } catch (ClassNotFoundException e) {
                 throw new ClassNotFoundException(name);

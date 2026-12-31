@@ -1,5 +1,9 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -13,7 +17,7 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
      * What is behind the last element is null. No two lists ever share an array, not even an empty
      * one: zjar would take the elements of one list for those of the other.
      */
-    private Object[] elements;
+    private transient Object[] elements;
     private int size;
 
     public ArrayList(int initialCapacity) {
@@ -509,5 +513,22 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
         } catch (CloneNotSupportedException e) {
             throw new Error(e);
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        int expected = modCount;
+        s.defaultWriteObject();
+        s.writeInt(size);
+        for (int i = 0; i < size; i++) s.writeObject(elements[i]);
+        if (modCount != expected) throw new ConcurrentModificationException();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        // What it had room for.
+        s.readInt();
+        if (size < 0) throw new InvalidObjectException("Invalid size: " + size);
+        elements = new Object[size];
+        for (int i = 0; i < size; i++) elements[i] = s.readObject();
     }
 }

@@ -953,6 +953,54 @@ static void clear_references(struct object *object) {
 }
 #endif
 
+// Whether objects can come from a stream.
+static bool streaming;
+
+void zjar_stream_begins(void) {
+    streaming = true;
+}
+
+#ifdef ZJAR_CIRCLES
+// What was seen, each with this in its count, which only one thread uses at a
+// time. The runtime goes through it to the end.
+enum { seen_bit = 60 };
+static struct object **seen;
+static size_t seen_count, seen_size;
+
+static void see(struct object *object) {
+    if (object == NULL || object->count >> seen_bit != 0) return;
+    // Nothing goes on from there.
+    if (object->type->reference_count == 0 && object->type->holds == NULL) return;
+    if (seen_count == seen_size) {
+        seen_size = seen_size == 0 ? 256 : 2 * seen_size;
+        seen = realloc(seen, seen_size * sizeof *seen);
+        if (seen == NULL) out_of_memory();
+    }
+    object->count += (int64_t)1 << seen_bit;
+    seen[seen_count++] = object;
+}
+
+// The compiler cannot tell whether objects from a stream get into a circle, which
+// would keep them forever. So whatever could close one asks here: whether `into`
+// is in what these lead to.
+static void no_circle(struct object *into, struct object *const *objects, int32_t count) {
+    if (!streaming || into == NULL) return;
+    for (int32_t i = 0; i < count; i++) see(objects[i]);
+    if (seen_count == 0) return;
+    for (size_t i = 0; i < seen_count && into->count >> seen_bit == 0; i++) each_reference(seen[i], see);
+    bool found = into->count >> seen_bit != 0;
+    while (seen_count != 0) seen[--seen_count]->count -= (int64_t)1 << seen_bit;
+    if (!found) return;
+    fflush(stdout);
+    fputs("zjar: not supported: a circle with objects from a stream\n", stderr);
+    exit(70);
+}
+
+void zjar_no_circle(struct object *into, struct object *object) {
+    no_circle(into, &object, 1);
+}
+#endif
+
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
 #ifdef ZJAR_REFERENCES
@@ -1302,8 +1350,15 @@ static const char *module_of(const char *name) {
     return NULL;
 }
 
-// The name of the class, the method or the file, or the name or the version of
-// the module. As in Java, equal ones are one string.
+// What Java's `toString` leaves out for it: 2 is the version of a module of Java,
+// 1 the name of the class loader of all others.
+int32_t zjar_trace_format(const struct throwable *exception, int32_t index) {
+    const char *module = module_of(zjar_frames[frame_at(exception->trace, index) >> 32].class_name);
+    return module != NULL && strncmp(module, "java.", strlen("java.")) == 0 ? 2 : 1;
+}
+
+// The name of the class, the method or the file, the name or the version of the
+// module, or the name of the class loader. As in Java, equal ones are one string.
 struct array *zjar_trace_name(const struct throwable *exception, int32_t index, int32_t which) {
     const struct frame *frame = &zjar_frames[frame_at(exception->trace, index) >> 32];
     struct text text = {0};
@@ -1312,6 +1367,11 @@ struct array *zjar_trace_name(const struct throwable *exception, int32_t index, 
     else if (which == 2) {
         if (frame->file == NULL) return NULL;
         put_text(&text, frame->file);
+    } else if (which == 5 || (which == 4 && zjar_trace_format(exception, index) == 2)) {
+        const bool own = zjar_trace_format(exception, index) == 2;
+        if (own && which == 5) return NULL;
+        // The value of `java.version` in SystemValues.java.
+        put_text(&text, own ? "17" : "app");
     } else {
         // No name has an `@`.
         const char *module = module_of(frame->class_name), *version = module == NULL ? NULL : strchr(module, '@');
@@ -3185,6 +3245,9 @@ void zjar_array_copy(const struct array *from, int32_t at, struct array *to, int
     if (holds_references(from)) {
         struct object **read = (struct object **)from->elements + at;
         struct object **write = (struct object **)to->elements + put;
+#ifdef ZJAR_CIRCLES
+        if (from != to) no_circle(&to->object, read, count);
+#endif
         for (int32_t i = 0; i < count; i++) retain(read[i]);
         for (int32_t i = 0; i < count; i++) {
             if (write[i] != NULL && --write[i]->count == 0) zjar_free(write[i]);

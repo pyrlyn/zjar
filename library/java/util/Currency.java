@@ -11,14 +11,19 @@ public final class Currency implements Serializable {
     private static final HashMap<String, Currency> ALL = new HashMap<>(512);
 
     static {
-        for (String line : Currencies.ALL.split("\n")) ALL.put(line.substring(0, 3), new Currency(line));
+        for (String line : Currencies.ALL.split("\n")) {
+            Currency one = new Currency(line);
+            ALL.put(one.currencyCode, one);
+        }
     }
 
     /** The code, a digit for the fraction, three for the number, and the names. */
-    private final String line;
+    private final transient String line;
+    private final String currencyCode;
 
     private Currency(String line) {
         this.line = line;
+        currencyCode = line.substring(0, 3);
     }
 
     public static Currency getInstance(String currencyCode) {
@@ -83,5 +88,9 @@ public final class Currency implements Serializable {
 
     public String toString() {
         return getCurrencyCode();
+    }
+
+    private Object readResolve() {
+        return getInstance(currencyCode);
     }
 }

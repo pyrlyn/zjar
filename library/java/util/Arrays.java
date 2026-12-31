@@ -120,32 +120,33 @@ public class Arrays {
     private static class ArrayList<E> extends AbstractList<E> implements RandomAccess, Serializable {
         private static final long serialVersionUID = 1L;
 
-        private final transient E[] elements;
+        @SuppressWarnings("serial")
+        private final E[] a;
 
         ArrayList(E[] elements) {
-            this.elements = Objects.requireNonNull(elements);
+            a = Objects.requireNonNull(elements);
         }
 
         @Override
         public int size() {
-            return elements.length;
+            return a.length;
         }
 
         @Override
         public E get(int index) {
-            return elements[index];
+            return a[index];
         }
 
         @Override
         public E set(int index, E element) {
-            E old = elements[index];
-            elements[index] = element;
+            E old = a[index];
+            a[index] = element;
             return old;
         }
 
         @Override
         public int indexOf(Object o) {
-            for (int i = 0; i < elements.length; i++) if (o == null ? elements[i] == null : o.equals(elements[i])) return i;
+            for (int i = 0; i < a.length; i++) if (o == null ? a[i] == null : o.equals(a[i])) return i;
             return -1;
         }
 
@@ -156,17 +157,17 @@ public class Arrays {
 
         @Override
         public Object[] toArray() {
-            Object[] copy = new Object[elements.length];
-            System.arraycopy(elements, 0, copy, 0, copy.length);
+            Object[] copy = new Object[a.length];
+            System.arraycopy(a, 0, copy, 0, copy.length);
             return copy;
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            int size = elements.length;
+            int size = this.a.length;
             T[] array = a.length < size ? copyOf(a, size) : a;
-            System.arraycopy(elements, 0, array, 0, size);
+            System.arraycopy(this.a, 0, array, 0, size);
             if (array.length > size) array[size] = null;
             return array;
         }
@@ -174,28 +175,28 @@ public class Arrays {
         @Override
         public void forEach(Consumer<? super E> action) {
             Objects.requireNonNull(action);
-            for (E element : elements) action.accept(element);
+            for (E element : a) action.accept(element);
         }
 
         @Override
         public void replaceAll(UnaryOperator<E> operator) {
             Objects.requireNonNull(operator);
-            for (int i = 0; i < elements.length; i++) elements[i] = operator.apply(elements[i]);
+            for (int i = 0; i < a.length; i++) a[i] = operator.apply(a[i]);
         }
 
         @Override
         public void sort(Comparator<? super E> c) {
-            Arrays.sort(elements, c);
+            Arrays.sort(a, c);
         }
 
         @Override
         public Iterator<E> iterator() {
-            return new ArrayItr<>(elements);
+            return new ArrayItr<>(a);
         }
 
         @Override
         public Spliterator<E> spliterator() {
-            return Spliterators.spliterator(elements, Spliterator.ORDERED);
+            return Spliterators.spliterator(a, Spliterator.ORDERED);
         }
     }
 

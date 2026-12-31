@@ -1,8 +1,13 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.io.Serializable;
 import java.util.AbstractCollection;
 import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
@@ -12,6 +17,7 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -37,6 +43,19 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     private static final int LAST_CAPACITY = 1 << 30;
     private static final int LONG_BUCKET = 8;
     private static final int ENOUGH_BUCKETS = 64;
+    // The form is that of Java 7, which had a lock for each segment.
+    private static final int SEGMENTS = 16;
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("segments", Segment[].class),
+        new ObjectStreamField("segmentMask", int.class),
+        new ObjectStreamField("segmentShift", int.class),
+    };
+
+    static class Segment<K, V> extends ReentrantLock implements Serializable {
+        private static final long serialVersionUID = 1;
+        final float loadFactor = 0.75f;
+    }
+
     /** There is none before the first entry. */
     private transient Table<K, V> table;
     private transient int free;
@@ -104,8 +123,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
     public ConcurrentHashMap(int initialCapacity, float loadFactor, int concurrencyLevel) {
         if (!(loadFactor > 0) || initialCapacity < 0 || concurrencyLevel <= 0) throw new IllegalArgumentException();
-        long needed = (long) (1 + Math.max(initialCapacity, concurrencyLevel) / loadFactor);
-        threshold = needed >= LAST_CAPACITY ? LAST_CAPACITY : powerOfTwo((int) needed);
+        threshold = capacity(Math.max(initialCapacity, concurrencyLevel), loadFactor);
+    }
+
+    private static int capacity(int size, float loadFactor) {
+        long needed = (long) (1 + size / loadFactor);
+        return needed >= LAST_CAPACITY ? LAST_CAPACITY : powerOfTwo((int) needed);
     }
 
     /** The smallest one that is not less. */
@@ -1299,5 +1322,50 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
             result = reducer.applyAsInt(result, transformer.applyAsInt(new MapEntry<>(node.key, node.value, this)));
         }
         return result;
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        Segment<?, ?>[] segments = new Segment<?, ?>[SEGMENTS];
+        for (int i = 0; i < SEGMENTS; i++) segments[i] = new Segment<>();
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("segments", segments);
+        fields.put("segmentMask", SEGMENTS - 1);
+        fields.put("segmentShift", 28);
+        s.writeFields();
+        Each<K, V> each = new Each<>(this);
+        while (each.more()) {
+            Node<K, V> node = each.take();
+            s.writeObject(node.key);
+            s.writeObject(node.value);
+        }
+        s.writeObject(null);
+        s.writeObject(null);
+    }
+
+    /** The entries of a bucket keep their order, and of those with the same key the last one counts. */
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        ArrayList<Object> all = new ArrayList<>();
+        for (;;) {
+            Object key = s.readObject();
+            Object value = s.readObject();
+            if (key == null || value == null) break;
+            all.add(key);
+            all.add(value);
+        }
+        int size = all.size() >> 1;
+        if (size == 0) return;
+        put(new Table<>(capacity(size, 0.75f)));
+        for (int i = size; i-- > 0; ) {
+            K key = (K) all.get(2 * i);
+            if (find(key) != null) continue;
+            int hash = spread(key.hashCode());
+            int at = place(hash, key, (V) all.get(2 * i + 1));
+            int bucket = hash & table.buckets.length - 1;
+            table.next[at] = table.buckets[bucket];
+            table.buckets[bucket] = at;
+            count++;
+        }
     }
 }

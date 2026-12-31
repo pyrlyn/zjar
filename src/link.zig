@@ -97,6 +97,8 @@ pub fn link(
         try cwd.writeFile(io, .{ .sub_path = path, .data = bytes });
     }
     const with_resources: []const u8 = if (resources != null) "-DZJAR_RESOURCES" else "-UZJAR_RESOURCES";
+    // Something has to look for circles through objects from streams.
+    const circles: []const u8 = if (std.mem.indexOf(u8, ir, "call void @zjar_no_circle(") != null) "-DZJAR_CIRCLES" else "-UZJAR_CIRCLES";
     // `Thread` has reached the program.
     const threads: []const u8 = if (std.mem.indexOf(u8, ir, "@zjar_thread_enter") != null) "-DZJAR_THREADS" else "-UZJAR_THREADS";
     if (std.mem.eql(u8, threads, "-DZJAR_THREADS")) {
@@ -111,7 +113,7 @@ pub fn link(
         try cwd.writeFile(io, .{ .sub_path = path, .data = @embedFile("tls.c") });
     }
     const compile = [_][]const u8{
-        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "-fno-omit-frame-pointer", leaks, weak, refers, classes, with_resources, threads, tls, "runtime.c", "program.o", "-o", "linked",
+        zig_exe, "cc", "-target", llvm_emit.zig_target, opt, "-g0", "-fno-omit-frame-pointer", leaks, weak, refers, classes, with_resources, circles, threads, tls, "runtime.c", "program.o", "-o", "linked",
     };
     // Only a program that uses one of its functions gets fdlibm.
     if (std.mem.indexOf(u8, ir, "@fdlibm_") != null) {

@@ -2,6 +2,8 @@ package java.time;
 
 import static java.time.temporal.ChronoField.NANO_OF_SECOND;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.ChronoLocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -412,5 +414,13 @@ public final class LocalDateTime implements Temporal, TemporalAdjuster, ChronoLo
 
     public String toString() {
         return date.toString() + 'T' + time.toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.LOCAL_DATE_TIME, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

@@ -1,5 +1,8 @@
 package java.util.concurrent.atomic;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.function.BinaryOperator;
 import java.util.function.UnaryOperator;
@@ -8,7 +11,7 @@ import java.util.function.UnaryOperator;
 public class AtomicReferenceArray<E> implements Serializable {
     private static final long serialVersionUID = 1;
 
-    private final Object[] array;
+    private Object[] array;
 
     public AtomicReferenceArray(int length) {
         array = new Object[length];
@@ -150,5 +153,12 @@ public class AtomicReferenceArray<E> implements Serializable {
 
     public final boolean weakCompareAndSetRelease(int i, E expectedValue, E newValue) {
         return compareAndSet(i, expectedValue, newValue);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        Object[] all = (Object[]) s.readFields().get("array", null);
+        if (all == null) throw new InvalidObjectException("Not array type");
+        array = new Object[all.length];
+        System.arraycopy(all, 0, array, 0, all.length);
     }
 }

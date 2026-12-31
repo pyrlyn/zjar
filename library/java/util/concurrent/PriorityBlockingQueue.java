@@ -1,5 +1,8 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.AbstractQueue;
 import java.util.Collection;
@@ -20,7 +23,7 @@ public class PriorityBlockingQueue<E> extends AbstractQueue<E> implements Blocki
 
     private final PriorityQueue<E> q;
     private final ReentrantLock lock = new ReentrantLock();
-    private final transient Condition notEmpty = lock.newCondition();
+    private final Condition notEmpty = lock.newCondition();
 
     public PriorityBlockingQueue() {
         q = new PriorityQueue<>();
@@ -280,5 +283,18 @@ public class PriorityBlockingQueue<E> extends AbstractQueue<E> implements Blocki
 
     public Spliterator<E> spliterator() {
         return Spliterators.spliterator(toArray(), Spliterator.NONNULL);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        lock.lock();
+        try {
+            s.defaultWriteObject();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
     }
 }

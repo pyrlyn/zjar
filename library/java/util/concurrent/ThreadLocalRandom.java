@@ -1,5 +1,8 @@
 package java.util.concurrent;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.util.Random;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
@@ -9,9 +12,14 @@ import java.util.stream.LongStream;
 public class ThreadLocalRandom extends Random {
     private static final long serialVersionUID = 1;
 
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("rnd", long.class),
+        new ObjectStreamField("initialized", boolean.class),
+    };
+
     private static final ThreadLocalRandom all = new ThreadLocalRandom();
 
-    private final boolean made;
+    private final transient boolean made;
 
     private ThreadLocalRandom() {
         made = true;
@@ -128,5 +136,16 @@ public class ThreadLocalRandom extends Random {
 
     public DoubleStream doubles(double randomNumberOrigin, double randomNumberBound) {
         return super.doubles(randomNumberOrigin, randomNumberBound);
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("rnd", super.nextLong());
+        fields.put("initialized", true);
+        s.writeFields();
+    }
+
+    private Object readResolve() {
+        return all;
     }
 }

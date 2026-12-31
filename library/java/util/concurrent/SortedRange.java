@@ -20,20 +20,27 @@ import java.util.TreeMap;
  * the tree while it works there, and an iterator only knows its key. So nobody sees a change half done, and an iterator
  * goes on from its key whatever has changed.
  */
-final class SortedRange<K, V> extends AbstractMap<K, V> implements ConcurrentNavigableMap<K, V> {
-    private final TreeMap<K, V> tree;
+class SortedRange<K, V> extends AbstractMap<K, V> implements ConcurrentNavigableMap<K, V> {
+    TreeMap<K, V> tree;
     // Null without an end.
-    private final K low;
-    private final K high;
-    private final boolean withLow;
-    private final boolean withHigh;
-    private final boolean down;
+    K low;
+    K high;
+    boolean withLow;
+    boolean withHigh;
+    boolean down;
+
+    SortedRange() {}
 
     SortedRange(TreeMap<K, V> tree) {
         this(tree, null, false, null, false, false);
     }
 
-    private SortedRange(TreeMap<K, V> tree, K low, boolean withLow, K high, boolean withHigh, boolean down) {
+    /** Another part of the same tree. */
+    SortedRange<K, V> range(K low, boolean withLow, K high, boolean withHigh, boolean down) {
+        return new SortedRange<>(tree, low, withLow, high, withHigh, down);
+    }
+
+    SortedRange(TreeMap<K, V> tree, K low, boolean withLow, K high, boolean withHigh, boolean down) {
         this.tree = tree;
         this.low = low;
         this.withLow = withLow;
@@ -304,7 +311,7 @@ final class SortedRange<K, V> extends AbstractMap<K, V> implements ConcurrentNav
             if (c > 0 || c == 0 && !this.withHigh && withHigh) throw new IllegalArgumentException("key out of range");
         }
         if (low != null && high != null && compare(low, high) > 0) throw new IllegalArgumentException("inconsistent range");
-        return new SortedRange<>(tree, low, withLow, high, withHigh, down);
+        return range(low, withLow, high, withHigh, down);
     }
 
     public SortedRange<K, V> subMap(K fromKey, boolean fromInclusive, K toKey, boolean toInclusive) {
@@ -336,7 +343,7 @@ final class SortedRange<K, V> extends AbstractMap<K, V> implements ConcurrentNav
     }
 
     public SortedRange<K, V> descendingMap() {
-        return new SortedRange<>(tree, low, withLow, high, withHigh, !down);
+        return range(low, withLow, high, withHigh, !down);
     }
 
     public NavigableSet<K> navigableKeySet() {

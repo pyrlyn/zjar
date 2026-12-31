@@ -1,0 +1,2 @@
+# The list of names that `add` of `List` fills through reflection.
+acyclic java/util/ArrayList

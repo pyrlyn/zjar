@@ -2,6 +2,8 @@ package java.time;
 
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.ChronoLocalDate;
 import java.time.chrono.ChronoPeriod;
@@ -255,5 +257,13 @@ public final class Period implements ChronoPeriod, Serializable {
         if (months != 0) text.append(months).append('M');
         if (days != 0) text.append(days).append('D');
         return text.toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.PERIOD, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

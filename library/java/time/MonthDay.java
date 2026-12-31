@@ -2,6 +2,8 @@ package java.time;
 
 import static java.time.temporal.ChronoField.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.IsoChronology;
 import java.time.format.DateTimeFormatter;
@@ -167,5 +169,13 @@ public final class MonthDay implements TemporalAccessor, TemporalAdjuster, Compa
 
     public String toString() {
         return new StringBuilder(10).append(month < 10 ? "--0" : "--").append(month).append(day < 10 ? "-0" : "-").append(day).toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.MONTH_DAY, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

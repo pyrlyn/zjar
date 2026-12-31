@@ -1,6 +1,8 @@
 package java.nio.file;
 
 import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.util.ConcurrentModificationException;
 
 public final class DirectoryIteratorException extends ConcurrentModificationException {
@@ -12,5 +14,10 @@ public final class DirectoryIteratorException extends ConcurrentModificationExce
 
     public IOException getCause() {
         return (IOException) super.getCause();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (!(super.getCause() instanceof IOException)) throw new InvalidObjectException("Cause must be an IOException");
     }
 }

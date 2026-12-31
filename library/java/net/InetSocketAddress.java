@@ -1,14 +1,19 @@
 package java.net;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.util.Locale;
 
 public class InetSocketAddress extends SocketAddress {
     private static final long serialVersionUID = 5076001401234631237L;
 
     /** Only of one that has no address. */
-    private final String host;
-    private final InetAddress address;
-    private final int port;
+    private transient String host;
+    private transient InetAddress address;
+    private transient int port;
 
     private InetSocketAddress(String host, InetAddress address, int port) {
         this.host = host;
@@ -66,11 +71,11 @@ public class InetSocketAddress extends SocketAddress {
     }
 
     public final String getHostName() {
-        return address == null ? host : address.getHostName();
+        return host != null ? host : address.getHostName();
     }
 
     public final String getHostString() {
-        if (address == null) return host;
+        if (host != null) return host;
         String known = address.knownName();
         return known != null ? known : address.getHostAddress();
     }
@@ -99,5 +104,25 @@ public class InetSocketAddress extends SocketAddress {
 
     public final int hashCode() {
         return (address != null ? address.hashCode() : host.toLowerCase(Locale.getDefault()).hashCode()) + port;
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("hostname", String.class), new ObjectStreamField("addr", InetAddress.class), new ObjectStreamField("port", int.class)
+    };
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("hostname", host);
+        fields.put("addr", address);
+        fields.put("port", port);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        host = (String) fields.get("hostname", null);
+        address = (InetAddress) fields.get("addr", null);
+        port = checked(fields.get("port", -1));
+        if (host == null && address == null) throw new InvalidObjectException("hostname and addr can't both be null");
     }
 }

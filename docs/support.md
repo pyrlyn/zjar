@@ -602,7 +602,7 @@ The tests are `fixtures/objects/records`, `fixtures/objects/record-attributes`, 
 - A lambda that captures nothing is one object, made when the instruction first runs. Any other is a new object each time, counted [like others](#objects). Instructions of a class that share one constant share the class and that object. The specification leaves the identity of these objects open (JLS 15.27.4).
 - `getName` gives `com.example.Main$$Lambda.0`, with the number of the constant's class in `Main`, where Java puts other numbers that can change with each run. `isSynthetic` is true and `getCanonicalName` null. An error in the code of such a class names it, as `com/example/Main$$Lambda.0.apply`.
 - A `NullPointerException` for the object of `object::method` has no message where Java gives none.
-- A lambda can be `Serializable`. Nothing [writes or reads objects](#arrays-and-marker-interfaces), so its `writeReplace` is not there.
+- A lambda can be `Serializable`, but a [stream of objects](#streams-of-objects) stops the program at one.
 - A method reference to a method that zjar does not have is refused (`UnsupportedInvoke`), as `Integer::decode`.
 
 These interfaces are there with all their methods: the 43 of `java/util/function`, `Runnable` and `java/util/Comparator`, and [`Collections.reverseOrder`](#collections). The JAR can have others.
@@ -641,6 +641,7 @@ zjar: not supported: Class.forName of com.example.Plugin, because the program ha
 - `Method.invoke`, `Constructor.newInstance`, `Class.newInstance` and the methods of `Field` that read and write do what they do in Java: they unpack and widen the arguments, look for the method that overrides, initialize the class, check who calls (JLS 6.6) and pack what a method throws in an `InvocationTargetException`. The messages of the exceptions are those of Java 17. `setAccessible`, `trySetAccessible` and `canAccess` work.
 - A final field of an object can be written after `setAccessible`, as in Java. Code that has read it before can go on with the old value.
 - A class of Java has a member here only if zjar has it, and it can be used only if the program has its name in a string and names the classes of its parameters, as `getMethod("substring", int.class)` does. Of `Object`, `Record`, `Comparable`, `Iterable`, `Runnable`, `Callable`, the common functions of `java/util/function` and a few others all public members are listed. For the other classes of Java the methods that return all of them stop the program, and so does one that zjar does not have.
+- What `Field.set`, `Method.invoke`, `newInstance` and a proxy give to a field, a method or a handler counts for the search for [cycles](#objects), as if each could get what any of them gives. So `list.getClass().getMethod("add", Object.class)` can need `acyclic java/util/ArrayList` in the [ownership file](#ownership-file). The tests are `fixtures/negative/field-cycle` and `fixtures/reflect/members`.
 - In a program with [modules](#modules) a class can use the members of its own module and of the classes of Java. Those of another module stop the program.
 
 **Names.** `Class.forName` and `loadClass` find a class or an array whose name is a string constant of the program, wherever the string is. `com.example.Main$Inner` and `[Lcom.example.Main;` are such names. Names that the program puts together or reads need a file with the names of the classes, for `zjar build --reflect <file>` and `inspect`:
@@ -1219,9 +1220,8 @@ The tests are the library fixtures `processes`, `process-builders`, `process-err
 `java/io/Serializable` and `java/lang/Cloneable` have no methods. The classes of [the library](#math-and-objects) that implement them in Java 17 do so here, and so does every array (JLS 10.7; JVMS 4.10.1.2 and 6.5, `checkcast`, `instanceof`, `aastore`).
 
 - An array can be held where one of the two is wanted, and `int[][]` is also a `Serializable[]` and a `Cloneable[]`. So the elements of a `Serializable[]` can lead back to it: if they change [late](#fields-that-are-set-once), the array needs an answer in the [ownership file](#ownership-file) (`PossibleCycle`).
-- Nothing writes or reads objects. `ObjectOutputStream` and `ObjectInputStream` are refused as any other class that is not there.
 
-The tests are `fixtures/library/markers`, `fixtures/negative/marker-cycle` and `fixtures/negative/serialization`.
+The tests are `fixtures/library/markers` and `fixtures/negative/marker-cycle`.
 
 ### Monitors
 
@@ -1401,9 +1401,23 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 These are refused:
 
 - `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a charset or its name it works for [the six charsets](#bytes-and-charsets).
-- `ObjectInputStream`, `ObjectOutputStream` and what belongs to them, `Console`, and `FilePermission`.
+- `ObjectInputFilter`, `SerializablePermission`, `Console`, and `FilePermission`.
 
 The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
+
+#### Streams of objects
+
+`ObjectOutputStream` writes the bytes that Java writes, and `ObjectInputStream` reads what either of them has written (Java Object Serialization Specification, protocol versions 1 and 2). `ObjectStreamClass`, `ObjectStreamField`, `Externalizable`, `ObjectInputValidation` and the exceptions are there too.
+
+- All of a program's own classes can be in a stream: classes with fields of all types, enums, records, arrays, and those with `writeObject`, `readObject`, `readObjectNoData`, `writeReplace`, `readResolve`, `serialPersistentFields` or `Externalizable`. A class without a `serialVersionUID` gets the number that Java computes from its members.
+- A class of the library has the fields of Java in the stream, also where zjar keeps other ones: the collections, big numbers, dates and times, exceptions with their causes, suppressed ones and stack traces, addresses, locks, atomic values and most others. The program stops at an object whose form zjar does not know, with exit code 70: `zjar: not supported: an object of java.text.SimpleDateFormat in a stream of objects`. Those are the lambdas, proxies, `ArrayBlockingQueue`, the tasks of a `ForkJoinPool`, the formats of `java.text`, calendars, `SecureRandom`, and the classes of other modules than `java.base`.
+- `annotateClass`, `replaceObject`, `resolveClass`, `resolveObject`, `writeClassDescriptor`, `readClassDescriptor`, the headers, `reset`, unshared objects, `PutField`, `GetField` and `registerValidation` work as in Java.
+- A stream that is damaged or ends too early gives the exception of Java, with its message and cause. If it names a class that Java may have and zjar has not, the program stops, as with [`Class.forName`](#reflection). A stream that asks for a huge array ends in an `OutOfMemoryError` in Java, but here in what comes after the length, as an `EOFException`.
+- A `ConcurrentHashMap` with many keys in one place of its table can have them in another order after it was read. The order of Java depends on the trees that it makes of them.
+
+An object from a stream can refer to any other one, so nothing in the program says whether a [circle](#objects) is possible. The program is compiled as if there were none, and looks for one itself: once it has opened a stream to read from, each instruction that could close a circle with such an object follows the references of the value first. If they lead back, the program stops: `zjar: not supported: a circle with objects from a stream`. An object that refers to itself through others in the stream stops it as well (`a circle of objects in a stream of objects`). So nothing leaks unseen, but such a store takes as long as there are objects behind the value.
+
+The tests are in [fixtures/serial](../fixtures/serial): `objects`, `values`, `collections`, `concurrent`, `times`, `exceptions`, `streams`, `damaged` with thousands of wrong streams, and `stops`.
 
 #### Other streams
 

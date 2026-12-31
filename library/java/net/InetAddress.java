@@ -1,11 +1,17 @@
 package java.net;
 
 import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.io.Serializable;
 
 public class InetAddress implements Serializable {
     private static final long serialVersionUID = 3286316764910316507L;
 
+    /** The number of one with four bytes. */
+    transient int number;
     private String name;
     private String fullName;
 
@@ -256,5 +262,30 @@ public class InetAddress implements Serializable {
             problem.initCause(e);
             throw problem;
         }
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("hostName", String.class), new ObjectStreamField("address", int.class), new ObjectStreamField("family", int.class)
+    };
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("hostName", name);
+        fields.put("address", number);
+        fields.put("family", 2);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        name = (String) fields.get("hostName", null);
+        number = fields.get("address", 0);
+        int family = fields.get("family", 0);
+        if (family != 1 && family != 2) throw new InvalidObjectException("invalid address family type: " + family);
+    }
+
+    /** The stream has no class for one with four bytes. */
+    private Object readResolve() {
+        return new Inet4Address(name, number);
     }
 }

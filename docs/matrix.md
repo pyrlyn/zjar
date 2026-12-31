@@ -145,7 +145,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
-| `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |
+| `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]] |
+| `ObjectOutputStream` and `ObjectInputStream`, with `Externalizable` and `ObjectStreamClass` | tested | [[support#Streams of objects]]. Stops at lambdas, proxies, circles and some classes of the library; no `ObjectInputFilter` |
 | `Path`, `Files`, `FileSystem`, `FileTime` and the rest of `java.nio.file` | tested | [[support#Paths]]. No watching, owners, attribute views or other file systems |
 | `ByteBuffer`, `CharBuffer` and the other buffers, `ByteOrder`, `CharsetDecoder` and `CharsetEncoder` with buffers | tested | [[support#Buffers]]. No mapped files |
 | `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` |
@@ -158,7 +159,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `finalize` | unsupported | plan.md section 3.6 |
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
-| Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but no serialization |
+| Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but not in a stream of objects |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
 | `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |

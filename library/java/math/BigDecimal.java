@@ -1,5 +1,11 @@
 package java.math;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
+import java.io.StreamCorruptedException;
+
 /** The number {@code unscaled} divided by 10 to the power of {@code scale}. */
 public class BigDecimal extends Number implements Comparable<BigDecimal> {
     private static final long serialVersionUID = 6108874887143696463L;
@@ -30,8 +36,8 @@ public class BigDecimal extends Number implements Comparable<BigDecimal> {
     @Deprecated(since = "9")
     public static final int ROUND_UNNECESSARY = 7;
 
-    private final BigInteger unscaled;
-    private final int scale;
+    private BigInteger unscaled;
+    private int scale;
     /** 0 as long as nobody asked. */
     private int precision;
 
@@ -713,5 +719,21 @@ public class BigDecimal extends Number implements Comparable<BigDecimal> {
 
     public double doubleValue() {
         return Double.parseDouble(toString());
+    }
+
+    private static final ObjectStreamField[] serialPersistentFields = {new ObjectStreamField("intVal", BigInteger.class), new ObjectStreamField("scale", int.class)};
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        ObjectOutputStream.PutField fields = s.putFields();
+        fields.put("intVal", unscaled);
+        fields.put("scale", scale);
+        s.writeFields();
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = s.readFields();
+        unscaled = (BigInteger) fields.get("intVal", null);
+        if (unscaled == null) throw new StreamCorruptedException("Null or missing intVal in BigDecimal stream");
+        scale = fields.get("scale", 0);
     }
 }

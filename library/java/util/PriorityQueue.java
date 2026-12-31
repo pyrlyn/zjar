@@ -1,5 +1,8 @@
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -305,5 +308,20 @@ public class PriorityQueue<E> extends AbstractQueue<E> implements Serializable {
         Spliterators.Places<E> again() {
             return new Each();
         }
+    }
+
+    private void writeObject(ObjectOutputStream s) throws IOException {
+        s.defaultWriteObject();
+        // The room that an old Java needed.
+        s.writeInt(Math.max(2, size + 1));
+        for (int i = 0; i < size; i++) s.writeObject(queue[i]);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        s.readInt();
+        queue = new Object[size == 0 ? 1 : size];
+        for (int i = 0; i < size; i++) queue[i] = s.readObject();
+        heapify();
     }
 }

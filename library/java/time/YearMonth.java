@@ -3,6 +3,8 @@ package java.time;
 import static java.time.temporal.ChronoField.*;
 import static java.time.temporal.ChronoUnit.*;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.IsoChronology;
 import java.time.format.DateTimeFormatter;
@@ -307,5 +309,13 @@ public final class YearMonth implements Temporal, TemporalAdjuster, Comparable<Y
         StringBuilder text = LocalDate.year(new StringBuilder(9), year).append(month < 10 ? "-0" : "-").append(month);
         // As in Java, unlike the one of a date.
         return year > 9999 ? text.substring(1) : text.toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.YEAR_MONTH, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

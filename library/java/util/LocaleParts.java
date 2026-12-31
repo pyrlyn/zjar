@@ -97,9 +97,9 @@ final class LocaleParts {
         return isLetter(key);
     }
 
-    private static String title(String text) {
+    static String title(String text) {
         String small = lowerAscii(text);
-        return upper(small.substring(0, 1)) + small.substring(1);
+        return small.isEmpty() ? small : upper(small.substring(0, 1)) + small.substring(1);
     }
 
     void clear() {
@@ -268,6 +268,25 @@ final class LocaleParts {
         keywords.putAll(its.keywords);
     }
 
+    private void addExtensions(Tag parts) {
+        while (parts.is() && isSingleton(parts.part)) {
+            char key = Character.toLowerCase(parts.part.charAt(0));
+            String value = parts.value('e');
+            if (value == null) break;
+            if (key == 'u') {
+                if (attributes.isEmpty() && keywords.isEmpty()) setUnicode(value);
+            } else {
+                extensions.putIfAbsent(key, value);
+            }
+        }
+    }
+
+    private void addOwn(Tag parts) {
+        if (!parts.is() || !parts.part.equalsIgnoreCase("x")) return;
+        String value = parts.value('x');
+        if (value != null) extensions.put('x', value);
+    }
+
     /** Takes the parts of a tag until one that is wrong, or fails there. */
     void parse(String tag, boolean strict) {
         length(tag);
@@ -299,25 +318,23 @@ final class LocaleParts {
                 variant += variant.isEmpty() ? parts.part : '_' + parts.part;
                 parts.next();
             }
-            while (parts.is() && isSingleton(parts.part)) {
-                char key = Character.toLowerCase(parts.part.charAt(0));
-                String value = parts.value('e');
-                if (value == null) break;
-                if (key == 'u') {
-                    if (attributes.isEmpty() && keywords.isEmpty()) setUnicode(value);
-                } else {
-                    extensions.putIfAbsent(key, value);
-                }
-            }
+            addExtensions(parts);
         }
-        if (parts.is() && parts.part.equalsIgnoreCase("x")) {
-            String value = parts.value('x');
-            if (value != null) extensions.put('x', value);
-        }
+        addOwn(parts);
         if (language.equalsIgnoreCase("und")) language = "";
         if (!strict || parts.isDone()) return;
         clear();
         throw new IllformedLocaleException(parts.wrong != null ? parts.wrong : parts.part.isEmpty() ? "Empty subtag" : "Invalid subtag: " + parts.part, parts.at);
+    }
+
+    /** From the text that {@code LocaleExtensions} makes. */
+    static LocaleExtensions extensions(String text) {
+        LocaleParts all = new LocaleParts();
+        Tag parts = new Tag(text);
+        all.addExtensions(parts);
+        all.addOwn(parts);
+        if (!parts.isDone()) throw new IllformedLocaleException("Ill-formed extension subtags:" + text.substring(parts.at));
+        return all.make().extensions;
     }
 
     private static final class Tag {

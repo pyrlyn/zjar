@@ -3,6 +3,8 @@ package java.time;
 import static java.time.temporal.ChronoField.*;
 import static java.time.temporal.ChronoUnit.NANOS;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.chrono.IsoChronology;
 import java.time.format.DateTimeFormatter;
@@ -399,5 +401,13 @@ public final class OffsetDateTime implements Temporal, TemporalAdjuster, Compara
 
     public String toString() {
         return dateTime.toString() + offset.toString();
+    }
+
+    private Object writeReplace() {
+        return new Ser(Ser.OFFSET_DATE_TIME, this);
+    }
+
+    private void readObject(ObjectInputStream s) throws InvalidObjectException {
+        throw new InvalidObjectException("Deserialization via serialization delegate");
     }
 }

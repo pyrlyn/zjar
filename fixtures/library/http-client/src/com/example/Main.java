@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -35,7 +36,8 @@ public final class Main {
     }
 
     static String problem(Throwable e) {
-        return e.getCause() == null || e.getCause() == e ? e.toString() : e + " from " + problem(e.getCause());
+        // Java's request that took too long now and then also names the connection that it closed for this.
+        return e.getCause() == null || e.getCause() == e || e.getClass() == HttpTimeoutException.class ? e.toString() : e + " from " + problem(e.getCause());
     }
 
     static HttpRequest.Builder to(String path) {

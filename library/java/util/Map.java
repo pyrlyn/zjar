@@ -140,7 +140,7 @@ public interface Map<K, V> {
     }
 
     static <K, V> Map<K, V> of(K k1, V v1) {
-        return new ImmutableCollections.MapN<>(k1, v1);
+        return new ImmutableCollections.Map1<>(k1, v1);
     }
 
     static <K, V> Map<K, V> of(K k1, V v1, K k2, V v2) {
@@ -188,7 +188,7 @@ public interface Map<K, V> {
             all[i * 2] = entry.getKey();
             all[i * 2 + 1] = entry.getValue();
         }
-        return new ImmutableCollections.MapN<>(all);
+        return ImmutableCollections.mapOf(all);
     }
 
     static <K, V> Entry<K, V> entry(K k, V v) {

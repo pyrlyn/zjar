@@ -9,14 +9,15 @@ public class Semaphore implements Serializable {
 
     private final Sync sync;
 
-    private static final class Sync extends AbstractQueuedSynchronizer {
+    private abstract static class Sync extends AbstractQueuedSynchronizer {
         private static final long serialVersionUID = 1192457210091910933L;
 
-        final boolean fair;
-
-        Sync(int permits, boolean fair) {
+        Sync(int permits) {
             setState(permits);
-            this.fair = fair;
+        }
+
+        final boolean isFair() {
+            return this instanceof FairSync;
         }
 
         int take(int permits, boolean first) {
@@ -27,7 +28,7 @@ public class Semaphore implements Serializable {
         }
 
         protected int tryAcquireShared(int arg) {
-            return take(arg, fair);
+            return take(arg, isFair());
         }
 
         protected boolean tryReleaseShared(int arg) {
@@ -54,12 +55,28 @@ public class Semaphore implements Serializable {
         }
     }
 
+    private static final class NonfairSync extends Sync {
+        private static final long serialVersionUID = 1;
+
+        NonfairSync(int permits) {
+            super(permits);
+        }
+    }
+
+    private static final class FairSync extends Sync {
+        private static final long serialVersionUID = 1;
+
+        FairSync(int permits) {
+            super(permits);
+        }
+    }
+
     public Semaphore(int permits) {
         this(permits, false);
     }
 
     public Semaphore(int permits, boolean fair) {
-        sync = new Sync(permits, fair);
+        sync = fair ? new FairSync(permits) : new NonfairSync(permits);
     }
 
     private static int checked(int permits) {
@@ -120,7 +137,7 @@ public class Semaphore implements Serializable {
     }
 
     public boolean isFair() {
-        return sync.fair;
+        return sync.isFair();
     }
 
     public final boolean hasQueuedThreads() {

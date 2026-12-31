@@ -1,5 +1,7 @@
 package java.util;
 
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -295,6 +297,14 @@ class ImmutableCollections {
             this.second = Objects.requireNonNull(second);
         }
 
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return second == null ? new CollSer(CollSer.LIST, first) : new CollSer(CollSer.LIST, first, second);
+        }
+
         public E get(int index) {
             if (index == 0) return first;
             if (index == 1 && second != null) return second;
@@ -335,6 +345,14 @@ class ImmutableCollections {
             this.allowsNull = allowsNull;
         }
 
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return new CollSer(allowsNull ? CollSer.LIST_WITH_NULLS : CollSer.LIST, elements);
+        }
+
         boolean allowsNull() {
             return allowsNull;
         }
@@ -349,7 +367,30 @@ class ImmutableCollections {
     }
 
     /** The order of the elements is no more than what their hash codes make it. In Java it is another one in each run. */
-    static final class SetN<E> extends AbstractImmutableCollection<E> implements Set<E>, Serializable {
+    static <E> Set<E> setOf(E[] elements) {
+        return elements.length == 1 || elements.length == 2 ? new Set12<>(elements) : new SetN<>(elements);
+    }
+
+    /** Java has one of its own for one or two elements. */
+    static final class Set12<E> extends SetN<E> {
+        private static final long serialVersionUID = 1L;
+
+        @SafeVarargs
+        @SuppressWarnings("varargs")
+        Set12(E... elements) {
+            super(elements);
+        }
+
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return proxy();
+        }
+    }
+
+    static class SetN<E> extends AbstractImmutableCollection<E> implements Set<E>, Serializable {
         private static final long serialVersionUID = 1L;
 
         private final transient Object[] table;
@@ -371,6 +412,18 @@ class ImmutableCollections {
                 if (table[at] != null) throw new IllegalArgumentException("duplicate element: " + element);
                 table[at] = element;
             }
+        }
+
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return proxy();
+        }
+
+        final CollSer proxy() {
+            return new CollSer(CollSer.SET, toArray());
         }
 
         public int size() {
@@ -445,8 +498,29 @@ class ImmutableCollections {
         }
     }
 
+    static <K, V> Map<K, V> mapOf(Object[] entries) {
+        return entries.length == 2 ? new Map1<>(entries) : new MapN<>(entries);
+    }
+
+    /** Java has one of its own for one entry. */
+    static final class Map1<K, V> extends MapN<K, V> {
+        private static final long serialVersionUID = 1L;
+
+        Map1(Object... entry) {
+            super(entry);
+        }
+
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return proxy();
+        }
+    }
+
     /** A key and its value are next to each other in the table. */
-    static final class MapN<K, V> extends AbstractMap<K, V> implements Serializable {
+    static class MapN<K, V> extends AbstractMap<K, V> implements Serializable {
         private static final long serialVersionUID = 1L;
 
         private final transient Object[] table;
@@ -463,6 +537,25 @@ class ImmutableCollections {
                 table[at] = key;
                 table[at + 1] = value;
             }
+        }
+
+        private void readObject(ObjectInputStream s) throws InvalidObjectException {
+            throw new InvalidObjectException("not serial proxy");
+        }
+
+        private Object writeReplace() {
+            return proxy();
+        }
+
+        final CollSer proxy() {
+            Object[] all = new Object[size * 2];
+            int count = 0;
+            for (int i = 0; i < table.length; i += 2) {
+                if (table[i] == null) continue;
+                all[count++] = table[i];
+                all[count++] = table[i + 1];
+            }
+            return new CollSer(CollSer.MAP, all);
         }
 
         public int size() {

@@ -1,5 +1,7 @@
 package java.util.concurrent.locks;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.concurrent.TimeUnit;
@@ -10,13 +12,17 @@ public class ReentrantLock implements Lock, Serializable {
     private final Sync sync;
 
     /** The state is how often the owner has locked it. */
-    private static final class Sync extends AbstractQueuedSynchronizer {
+    private abstract static class Sync extends AbstractQueuedSynchronizer {
         private static final long serialVersionUID = 1;
 
-        final boolean fair;
+        final boolean isFair() {
+            return this instanceof FairSync;
+        }
 
-        Sync(boolean fair) {
-            this.fair = fair;
+        /** Nobody has the lock that comes from a stream. */
+        private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+            s.defaultReadObject();
+            setState(0);
         }
 
         /** With {@code first}, others can have to go before. */
@@ -35,8 +41,8 @@ public class ReentrantLock implements Lock, Serializable {
 
         /** After a wait for a condition it gets back all that it had. */
         protected boolean tryAcquire(int arg) {
-            if (arg == 1) return take(fair);
-            if (getState() != 0 || fair && hasQueuedPredecessors()) return false;
+            if (arg == 1) return take(isFair());
+            if (getState() != 0 || isFair() && hasQueuedPredecessors()) return false;
             setExclusiveOwnerThread(Thread.currentThread());
             setState(arg);
             return true;
@@ -67,12 +73,20 @@ public class ReentrantLock implements Lock, Serializable {
         }
     }
 
+    private static final class NonfairSync extends Sync {
+        private static final long serialVersionUID = 1;
+    }
+
+    private static final class FairSync extends Sync {
+        private static final long serialVersionUID = 1;
+    }
+
     public ReentrantLock() {
         this(false);
     }
 
     public ReentrantLock(boolean fair) {
-        sync = new Sync(fair);
+        sync = fair ? new FairSync() : new NonfairSync();
     }
 
     public void lock() {
@@ -112,7 +126,7 @@ public class ReentrantLock implements Lock, Serializable {
     }
 
     public final boolean isFair() {
-        return sync.fair;
+        return sync.isFair();
     }
 
     protected Thread getOwner() {

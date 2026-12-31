@@ -1,5 +1,8 @@
 package java.time.temporal;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.time.DateTimeException;
 
@@ -95,5 +98,12 @@ public final class ValueRange implements Serializable {
     public String toString() {
         String min = minSmallest == minLargest ? "" + minSmallest : minSmallest + "/" + minLargest;
         return min + " - " + (maxSmallest == maxLargest ? "" + maxSmallest : maxSmallest + "/" + maxLargest);
+    }
+
+    private void readObject(ObjectInputStream s) throws IOException, ClassNotFoundException {
+        s.defaultReadObject();
+        if (minSmallest > minLargest) throw new InvalidObjectException("Smallest minimum value must be less than largest minimum value");
+        if (maxSmallest > maxLargest) throw new InvalidObjectException("Smallest maximum value must be less than largest maximum value");
+        if (minLargest > maxLargest) throw new InvalidObjectException("Minimum value must be less than maximum value");
     }
 }
