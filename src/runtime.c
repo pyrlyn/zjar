@@ -4837,6 +4837,10 @@ int main(int argc, char **argv) {
 #include "characters.c"
 #endif
 
+#ifdef ZJAR_TLS
+#include "tls.c"
+#endif
+
 #ifdef ZJAR_RESOURCES
 // What classpath.zig wrote: the number of names, the names in order, and the
 // bytes. All places count from the start.

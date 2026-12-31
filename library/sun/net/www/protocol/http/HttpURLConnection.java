@@ -26,6 +26,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSession;
 import sun.net.www.Fields;
 
 public class HttpURLConnection extends java.net.HttpURLConnection {
@@ -46,6 +49,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private Fields answer = new Fields();
     /** Until the data of an answer has it. */
     private Link link;
+    private SSLSession session;
     private Upload upload;
     private Body body;
     private InputStream error;
@@ -54,7 +58,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private Passwords proxyWords;
     private int again;
 
-    HttpURLConnection(URL u, Proxy p) throws IOException {
+    protected HttpURLConnection(URL u, Proxy p) throws IOException {
         super(u);
         if (u.toString().indexOf('\n') >= 0) throw new MalformedURLException("Illegal character in URL");
         given = p;
@@ -63,6 +67,16 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private static String agent() {
         String agent = System.getProperty("http.agent");
         return (agent == null ? "" : agent + " ") + "Java/" + System.getProperty("java.version");
+    }
+
+    /** Null for plain HTTP. */
+    protected Layer layer() {
+        return null;
+    }
+
+    protected final SSLSession session() {
+        if (session == null || body != null && body.isClosed()) throw new IllegalStateException("connection not yet open");
+        return session;
     }
 
     // What the program asks for
@@ -161,6 +175,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
             }
         }
         connected = true;
+        session = link.session;
         link.timeout(getReadTimeout());
     }
 
@@ -188,9 +203,10 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
 
     private Link to(Proxy proxy, boolean kept) throws IOException {
         if (proxy.type() == Proxy.Type.SOCKS) sun.net.www.Handlers.stop("a connection through a proxy");
-        if (proxy.type() == Proxy.Type.DIRECT) return Link.to("", url.getHost(), port(url), getConnectTimeout(), kept);
+        if (proxy.type() == Proxy.Type.DIRECT) return Link.to("", url.getHost(), port(url), getConnectTimeout(), getReadTimeout(), kept, layer());
+        if (layer() != null) sun.net.www.Handlers.stop("HTTPS through a proxy");
         InetSocketAddress address = (InetSocketAddress) proxy.address();
-        return Link.to("proxy ", address.getHostString(), address.getPort(), getConnectTimeout(), kept);
+        return Link.to("proxy ", address.getHostString(), address.getPort(), getConnectTimeout(), getReadTimeout(), kept, null);
     }
 
     public synchronized void connect() throws IOException {
@@ -198,6 +214,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     }
 
     public synchronized void disconnect() {
+        session = null;
         if (body != null) body.abandon();
         else drop();
     }
@@ -526,6 +543,8 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
             case "java.net.SocketException" -> new SocketException(text);
             case "java.net.SocketTimeoutException" -> new SocketTimeoutException(text);
             case "java.net.UnknownHostException" -> new UnknownHostException(text);
+            case "javax.net.ssl.SSLException" -> new SSLException(text);
+            case "javax.net.ssl.SSLHandshakeException" -> new SSLHandshakeException(text);
             default -> null;
         };
         if (same == null) return (IOException) problem;

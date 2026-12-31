@@ -11,7 +11,7 @@ public final class Handlers {
             case "file" -> new sun.net.www.protocol.file.Handler();
             case "jar" -> new sun.net.www.protocol.jar.Handler();
             case "http" -> new sun.net.www.protocol.http.Handler();
-            case "https" -> new OtherHandler(443);
+            case "https" -> new sun.net.www.protocol.https.Handler();
             case "ftp" -> new OtherHandler(21);
             case "jmod", "jrt" -> new OtherHandler(-1);
             case "mailto" -> new MailHandler();
