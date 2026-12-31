@@ -1,5 +1,7 @@
 package java.lang.reflect;
 
+import java.lang.annotation.Annotation;
+
 public final class Field extends AccessibleObject implements Member {
     private final Class<?> declaring;
     private final String name;
@@ -183,5 +185,35 @@ public final class Field extends AccessibleObject implements Member {
 
     public void setDouble(Object obj, double d) throws IllegalArgumentException, IllegalAccessException {
         write(Members.caller(), obj, d, double.class);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        return (T) Annotations.declared(declaring, number, annotationClass);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Annotation> T[] getAnnotationsByType(Class<T> annotationClass) {
+        return (T[]) Annotations.byType(declaring, number, annotationClass);
+    }
+
+    @Override
+    public Annotation[] getDeclaredAnnotations() {
+        return Annotations.declared(declaring, number);
+    }
+
+    public Type getGenericType() {
+        return GenericTypes.field(this, number);
+    }
+
+    public String toGenericString() {
+        return Members.modifiers(modifiers & Modifier.fieldModifiers(), false) + getGenericType().getTypeName() + " " + declaring.getTypeName() + "." + name;
+    }
+
+    /** Of the component of a record. */
+    int component() {
+        return Annotations.OF_COMPONENT - 2 - number;
     }
 }

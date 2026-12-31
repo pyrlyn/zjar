@@ -1,5 +1,6 @@
 package java.lang.reflect;
 
+import java.lang.annotation.Annotation;
 import java.util.Arrays;
 
 public final class Method extends Executable {
@@ -91,12 +92,58 @@ public final class Method extends Executable {
         if (!open) Members.check(caller, declaring, isStatic ? null : obj.getClass(), modifiers);
         if (!isStatic && !declaring.isAssignableFrom(obj.getClass())) throw new IllegalArgumentException("object is not an instance of declaring class");
         Object[] all = checked(args);
-        if (number == Members.NO_ACCESS) throw Members.stop("a call of " + this + "");
+        if (number < 0) throw Members.stop("a call of " + this + "");
         if (isStatic) Members.initialize(declaring);
         try {
             return Members.call(declaring, number, isStatic ? null : obj, all);
         } catch (Throwable e) {
             throw new InvocationTargetException(e);
         }
+    }
+
+    @Override
+    public Annotation[] getDeclaredAnnotations() {
+        return super.getDeclaredAnnotations();
+    }
+
+    @Override
+    public <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        return super.getAnnotation(annotationClass);
+    }
+
+    @Override
+    public Annotation[][] getParameterAnnotations() {
+        return Annotations.ofParameters(this, null);
+    }
+
+    @Override
+    public Type[] getGenericParameterTypes() {
+        return super.getGenericParameterTypes();
+    }
+
+    @Override
+    public Type[] getGenericExceptionTypes() {
+        return super.getGenericExceptionTypes();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public TypeVariable<Method>[] getTypeParameters() {
+        return (TypeVariable<Method>[]) GenericTypes.parameters(this);
+    }
+
+    public Type getGenericReturnType() {
+        return GenericTypes.result(this);
+    }
+
+    public Object getDefaultValue() {
+        return Annotations.defaultValue(this);
+    }
+
+    @Override
+    public String toGenericString() {
+        String of = GenericTypes.parametersOf(this);
+        return Members.modifiers(modifiers & Modifier.methodModifiers(), isDefault()) + (of.isEmpty() ? "" : of + " ") + getGenericReturnType().getTypeName() + " "
+            + declaring.getTypeName() + "." + name + GenericTypes.signatureOf(this);
     }
 }

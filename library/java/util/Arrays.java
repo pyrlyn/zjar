@@ -35,6 +35,28 @@ public class Arrays {
 
     public static native int hashCode(long[] a);
 
+    public static native int hashCode(int[] a);
+
+    public static native int hashCode(byte[] a);
+
+    public static native int hashCode(char[] a);
+
+    public static native int hashCode(short[] a);
+
+    public static native int hashCode(boolean[] a);
+
+    public static native int hashCode(float[] a);
+
+    public static native int hashCode(double[] a);
+
+    public static native boolean equals(char[] a, char[] a2);
+
+    public static native boolean equals(short[] a, short[] a2);
+
+    public static native boolean equals(boolean[] a, boolean[] a2);
+
+    public static native boolean equals(float[] a, float[] a2);
+
     private Arrays() {}
 
     public static native int[] copyOf(int[] original, int newLength);

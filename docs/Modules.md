@@ -62,7 +62,9 @@ the program names `ServiceLoader`.
 [src/reflection.zig](../src/reflection.zig) writes what a program with reflection needs ([[support#Reflection]]).
 `membersClass` writes for each class one that lists its fields, methods and constructors and uses each of them by a
 number, and `namesClass` the one in which `Class.forName` looks. `program.zig` adds them when the program names a method
-or a class of reflection, and reads the file of `--reflect`. The rest is Java, in `library/java/lang/reflect`.
+or a class of reflection, and reads the file of `--reflect`. The class with the members also gives the annotations, as values,
+and the generic types, as the text of the class file. [src/signatures.txt](../src/signatures.txt) has the generic types
+of the classes in `library.zig`, which have no class file. The rest is Java, in `library/java/lang/reflect`.
 
 ### bundles.zig
 

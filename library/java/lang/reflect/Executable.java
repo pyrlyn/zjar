@@ -1,12 +1,14 @@
 package java.lang.reflect;
 
-public abstract class Executable extends AccessibleObject implements Member, GenericDeclaration {
+import java.lang.annotation.Annotation;
+
+public abstract sealed class Executable extends AccessibleObject implements Member, GenericDeclaration permits Constructor, Method {
     final Class<?> declaring;
     final String name;
     final int modifiers;
     final Class<?>[] parameters;
     final Class<?>[] exceptions;
-    /** For {@link Members#call}. */
+    /** For {@link Members#call}. Below zero for one that can only be looked at. */
     final int number;
     /** For each parameter its modifiers, a space and its name, if the class file says them. */
     private final String[] named;
@@ -81,5 +83,54 @@ public abstract class Executable extends AccessibleObject implements Member, Gen
             }
         }
         return all;
+    }
+
+    /** Among what the class file declares. */
+    int index() {
+        return number < 0 ? ~number : number;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        return (T) Annotations.declared(declaring, index(), annotationClass);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Annotation> T[] getAnnotationsByType(Class<T> annotationClass) {
+        return (T[]) Annotations.byType(declaring, index(), annotationClass);
+    }
+
+    @Override
+    public Annotation[] getDeclaredAnnotations() {
+        return Annotations.declared(declaring, index());
+    }
+
+    public abstract Annotation[][] getParameterAnnotations();
+
+    public abstract TypeVariable<?>[] getTypeParameters();
+
+    public abstract String toGenericString();
+
+    public Type[] getGenericParameterTypes() {
+        return GenericTypes.parameterTypes(this);
+    }
+
+    public Type[] getGenericExceptionTypes() {
+        return GenericTypes.exceptions(this);
+    }
+
+    /** The signature does not count the parameters that the source does not have. */
+    Type genericParameter(int index) {
+        Type[] all = getGenericParameterTypes();
+        if (all.length == parameters.length) return all[index];
+        int at = 0;
+        Parameter[] known = getParameters();
+        for (Parameter one : known) if (!one.isSynthetic() && !one.isImplicit()) at++;
+        if (at != all.length || known[index].isSynthetic() || known[index].isImplicit()) return parameters[index];
+        at = 0;
+        for (int i = 0; i < index; i++) if (!known[i].isSynthetic() && !known[i].isImplicit()) at++;
+        return all[at];
     }
 }

@@ -77,6 +77,8 @@ pub const Op = union(enum) {
     local: struct { opcode: u8, slot: u8 },
     /// `ldc_w` of a string.
     string: []const u8,
+    /// `ldc_w` or `ldc2_w` of a number.
+    number: classfile.Constant,
     /// Of the class with this name, or of this one.
     field: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8 },
     class: struct { opcode: u8, name: []const u8 },
@@ -86,8 +88,9 @@ pub const Op = union(enum) {
     /// Of branches. No instruction.
     target: u8,
     /// A target where an exception of the class goes that is thrown between
-    /// the two others. It is on the stack there.
-    handler: struct { from: u8, to: u8, class: []const u8 },
+    /// the two others. It is on the stack there. Without `to`, the first
+    /// handler is the end.
+    handler: struct { from: u8, to: ?u8, class: []const u8 },
     /// Of the class with this name, or of this one.
     call: struct { opcode: u8, class: ?[]const u8 = null, name: []const u8, descriptor: []const u8, in_interface: bool = false },
     /// `invokeinterface`.
@@ -258,6 +261,24 @@ const class_methods = methods: {
         member("getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;"),
         member("getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;"),
         member("getRecordComponents", "()[Ljava/lang/reflect/RecordComponent;"),
+        member("getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;"),
+        member("isAnnotationPresent", "(Ljava/lang/Class;)Z"),
+        member("getAnnotations", "()[Ljava/lang/annotation/Annotation;"),
+        member("getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;"),
+        member("getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;"),
+        member("getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;"),
+        member("getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;"),
+        member("getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;"),
+        member("getGenericSuperclass", "()Ljava/lang/reflect/Type;"),
+        member("getGenericInterfaces", "()[Ljava/lang/reflect/Type;"),
+        member("toGenericString", "()Ljava/lang/String;"),
+        member("arrayType", "()Ljava/lang/Class;"),
+        member("getDeclaredClasses", "()[Ljava/lang/Class;"),
+        member("getClasses", "()[Ljava/lang/Class;"),
+        member("getEnclosingMethod", "()Ljava/lang/reflect/Method;"),
+        member("getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;"),
+        member("isSealed", "()Z"),
+        member("getPermittedSubclasses", "()[Ljava/lang/Class;"),
         .{ .name = "getEnumConstants", .descriptor = "()[Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, constants, areturn } } },
         .{ .flags = acc.static, .name = constants_of, .descriptor = "(Ljava/lang/Class;)[Ljava/lang/Enum;", .body = .{ .code = &.{ aconst_null, areturn } } },
     };
@@ -284,7 +305,7 @@ pub const members = "java/lang/reflect/Members";
 /// The methods whose bodies llvm_emit.zig writes, since only the compiler knows
 /// all classes of the program: `constants_of`, and the others of
 /// Members.java.
-pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller };
+pub const Written = enum { constants, fields, methods, constructors, initialize, call, nest, caller, proxy, annotations, signature, nested, array };
 
 pub fn written(class_name: []const u8, name: []const u8) ?Written {
     if (std.mem.eql(u8, class_name, class)) return if (std.mem.eql(u8, name, constants_of)) .constants else null;
@@ -310,11 +331,17 @@ fn linked(comptime name: []const u8, comptime descriptor: []const u8, comptime t
 /// The same for one that Members.java has.
 fn member(comptime name: []const u8, comptime descriptor: []const u8) Method {
     const slots = classfile.methodDescriptorSlots(descriptor).?;
-    return .{ .name = name, .descriptor = descriptor, .body = .{ .code = ([_]Op{ aload_0, aload_1, aload_2 })[0 .. 1 + slots] ++ [_]Op{ staticOf(members, name, "(Ljava/lang/Class;" ++ descriptor[1..]), areturn } } };
+    return .{ .name = name, .descriptor = descriptor, .body = .{ .code = ([_]Op{ aload_0, aload_1, aload_2 })[0 .. 1 + slots] ++ [_]Op{ staticOf(members, name, "(Ljava/lang/Class;" ++ descriptor[1..]), if (descriptor[descriptor.len - 1] == 'Z') ireturn else areturn } } };
 }
 
 fn found(comptime name: []const u8, comptime descriptor: []const u8, comptime args: []const Op) Method {
     return .{ .flags = acc.public | acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = args ++ [_]Op{ staticOf(members, name, descriptor), areturn } } };
+}
+
+/// The descriptor of an array of what `primitiveType` gives.
+pub fn arrayOfPrimitive(name: []const u8) ?[]const u8 {
+    inline for ("BCDFIJSZ") |c| if (std.mem.eql(u8, name, primitiveType(c))) return "[" ++ .{c};
+    return null;
 }
 
 /// What the name of a primitive type is among the names of classes. No class
@@ -2140,9 +2167,8 @@ const entries = [_]Entry{
     .{ .name = builder, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &builder_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
-    .{ .name = "java/lang/annotation/Annotation", .methods = &.{.{ .name = "annotationType", .descriptor = "()Ljava/lang/Class;", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.final },
+    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{ serializable, "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
@@ -2395,6 +2421,7 @@ const Writer = struct {
                     continue;
                 },
                 .string => |text| .{ 0x13, classfile.Constant{ .string = try w.add(.{ .utf8 = text }) } },
+                .number => |value| .{ if (value == .long or value == .double) @as(u8, 0x14) else 0x13, value },
                 .class => |c| .{ c.opcode, classfile.Constant{ .class = try w.add(.{ .utf8 = c.name }) } },
                 .branch => |b| {
                     try branches.append(w.arena, .{ .at = out.items.len, .to = b.to });
@@ -2422,7 +2449,8 @@ const Writer = struct {
                 .handler => |h| {
                     const at = out.items.len;
                     const caught = try w.class(h.class);
-                    try handlers.append(w.arena, .{ .start_pc = @intCast(targets[h.from]), .end_pc = @intCast(targets[h.to]), .handler_pc = @intCast(at), .catch_type = caught });
+                    const end = if (h.to) |to| targets[to] else if (handlers.items.len != 0) handlers.items[0].handler_pc else at;
+                    try handlers.append(w.arena, .{ .start_pc = @intCast(targets[h.from]), .end_pc = @intCast(end), .handler_pc = @intCast(at), .catch_type = caught });
                     // `same_locals_1_stack_item_frame_extended`, after the frame
                     // of the target `from`.
                     const delta: u16 = @intCast(at - after_frame);
@@ -2633,6 +2661,11 @@ pub fn endsWithThread(class_name: []const u8, name: []const u8) bool {
     // shorter name. A program that makes a circle with `setParent` keeps it.
     if (std.mem.eql(u8, class_name, "java/util/ResourceBundle")) return std.mem.eql(u8, name, "parent");
     if (std.mem.eql(u8, class_name, "java/util/logging/Logger")) return std.mem.eql(u8, name, "parent");
+    // An annotation has texts, numbers, classes, constants and other annotations,
+    // and all of those were there before it.
+    if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Handler")) return std.mem.eql(u8, name, "values");
+    if (std.mem.eql(u8, class_name, "java/lang/reflect/Annotations$Missing")) return std.mem.eql(u8, name, "type");
+    if (std.mem.eql(u8, class_name, "java/lang/reflect/GenericTypes")) return std.mem.eql(u8, name, "named");
     if (!std.mem.startsWith(u8, class_name, concurrent)) return false;
     for ([_][2][]const u8{
         .{ "CompletableFuture", "stack" },
@@ -2814,8 +2847,8 @@ fn inheritedBy(class_name: []const u8) usize {
 }
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
-    // It is in library/java.
-    if (std.mem.eql(u8, interface, "java/lang/Readable")) return 0;
+    // They are in library/java, and the classes here have all their methods.
+    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }) |name| if (std.mem.eql(u8, interface, name)) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;
     for (from.methods) |m| {

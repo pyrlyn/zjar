@@ -175,6 +175,9 @@ pub const ClassObject = struct {
     init: ?usize = null,
     /// The same for all classes of a nest.
     nest: usize = 0,
+    /// Of arrays of it, if the program can make one through the object: index
+    /// into `Program.arrays`.
+    array: ?usize = null,
 };
 
 /// Indices into `Program.methods`.
@@ -183,6 +186,9 @@ pub const Members = struct {
     /// that the program cannot ask for.
     lists: [reflection.lists.len]?usize = @splat(null),
     accesses: []const Access = &.{},
+    makes_proxy: ?usize = null,
+    /// In the order of `reflection.answers`.
+    answers: [reflection.answers.len][]const Access = @splat(&.{}),
 
     pub const Access = struct { number: i32, method: usize };
 };
@@ -515,7 +521,7 @@ const Plan = struct {
     arrays: std.ArrayList(Array) = .empty,
     /// Names of the weak fields, for `Program.weak`.
     weak: std.ArrayList([]const u8) = .empty,
-    array_at: std.StringHashMapUnmanaged(usize) = .empty,
+    array_at: std.StringArrayHashMapUnmanaged(usize) = .empty,
     string_at: std.StringArrayHashMapUnmanaged(void) = .empty,
     class_objects: std.StringArrayHashMapUnmanaged(ClassObject) = .empty,
     walks: usize = 0,
@@ -656,6 +662,25 @@ const Plan = struct {
             }
         }
         try p.finishMembers(gpa, diag, world);
+        if (p.reaches(world, library.members, @tagName(library.Written.array))) {
+            var i: usize = 0;
+            while (i < p.class_objects.count()) : (i += 1) {
+                const name = p.class_objects.keys()[i];
+                if (p.class_objects.values()[i].array != null) continue;
+                const array = if (name[0] == '.')
+                    library.arrayOfPrimitive(name) orelse continue
+                else if (name[0] == '[') of_array: {
+                    // There is one more of these for each, without end.
+                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys() }) |known| for (known) |deeper| {
+                        if (deeper.len > name.len and deeper[0] == '[' and std.mem.endsWith(u8, deeper, name)) break :of_array try std.mem.concat(p.arena, u8, &.{ "[", name });
+                    };
+                    continue;
+                } else try std.fmt.allocPrint(p.arena, "[L{s};", .{name});
+                const index = try p.addArray(array, 1);
+                p.class_objects.values()[i].array = index;
+                _ = try p.addClassObject(world, array);
+            }
+        }
         if (p.reaches(world, library.class, library.is_instance)) {
             for (p.class_objects.values()) |*object| {
                 if (object.instances == null and !library.isPrimitive(object.name)) object.instances = try p.addTest(object.name);
@@ -691,7 +716,10 @@ const Plan = struct {
         const calls = p.reaches(world, library.members, @tagName(library.Written.call));
         var lists: [reflection.lists.len]bool = undefined;
         for (reflection.lists, &lists) |name, *reached| reached.* = p.reaches(world, library.members, name);
-        if (!calls and std.mem.indexOfScalar(bool, &lists, true) == null) return;
+        const proxies = p.reaches(world, library.members, reflection.makes_proxy);
+        var answers: [reflection.answers.len]bool = undefined;
+        for (reflection.answers, &answers) |name, *reached| reached.* = p.reaches(world, library.members, name);
+        if (!calls and !proxies and std.mem.indexOfScalar(bool, &(lists ++ answers), true) == null) return;
         p.catches = true;
         for (p.class_objects.values()) |*object| {
             const index = world.find(object.name) orelse continue;
@@ -710,6 +738,17 @@ const Plan = struct {
                     try accesses.append(p.arena, .{ .number = number, .method = try p.addMethod(.{ .class_index = class, .method_index = i }) });
                 };
                 members.accesses = accesses.items;
+            }
+            if (proxies and members.makes_proxy == null) for (methods, 0..) |*method, i| {
+                if (std.mem.eql(u8, method.name, reflection.makes_proxy)) members.makes_proxy = try p.addMethod(.{ .class_index = class, .method_index = i });
+            };
+            for (answers, &members.answers, 0..) |reached, *list, kind| {
+                if (!reached or list.len != 0) continue;
+                var all: std.ArrayList(Members.Access) = .empty;
+                for (methods, 0..) |*method, i| if (reflection.answerNumber(method, kind)) |number| {
+                    try all.append(p.arena, .{ .number = number, .method = try p.addMethod(.{ .class_index = class, .method_index = i }) });
+                };
+                list.* = all.items;
             }
             object.members = members;
         }
@@ -964,6 +1003,8 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     var next_name: usize = 0;
     var next_class: usize = 0;
     var next_service: usize = 0;
+    // Of the classes whose annotations and generic types the program can get.
+    var next_asked: usize = 0;
     var next_text: usize = 0;
     var texts: std.StringArrayHashMapUnmanaged(void) = .empty;
     if (reflect) |file| {
@@ -1001,6 +1042,17 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             try classes.append(arena, try parseClass(gpa, arena, found.data, .{ .entry_name = found.name, .file = file, .container = at.container, .directory = at.directory, .element = found.element, .cf = undefined }, diag));
         }
         if (next_class == classes.items.len) {
+            if (next_asked != classes.items.len and usesReflection(classes.items)) {
+                const context: Named = .{ .arena = arena, .names = &names };
+                for (classes.items[next_asked..]) |*class| {
+                    const cf = &class.cf;
+                    try reflection.namedIn(cf, cf.attributes, context);
+                    for (cf.fields) |field| try reflection.namedIn(cf, field.attributes, context);
+                    for (cf.methods) |method| try reflection.namedIn(cf, method.attributes, context);
+                }
+                next_asked = classes.items.len;
+                continue;
+            }
             if (next_text != texts.count() and usesNames(classes.items)) {
                 for (texts.keys()[next_text..]) |text| try addNamed(arena, &names, text);
                 next_text = texts.count();
@@ -1039,6 +1091,15 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     }
 }
 
+const Named = struct {
+    arena: Allocator,
+    names: *std.StringArrayHashMapUnmanaged(void),
+
+    pub fn see(context: Named, name: []const u8) !void {
+        try context.names.put(context.arena, name, {});
+    }
+};
+
 /// Adds the class that a text names as `Class.forName` reads it, if it does.
 fn addNamed(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), text: []const u8) !void {
     const name = try reflection.classIn(arena, text) orelse return;
@@ -1069,6 +1130,11 @@ fn usesBundles(classes: []const Loaded) bool {
                 std.mem.eql(u8, text, "(Ljava/lang/String;Ljava/lang/String;)L" ++ logger ++ ";")) return true;
         };
     }
+    return false;
+}
+
+fn usesReflection(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.uses(constant)) return true;
     return false;
 }
 
@@ -1131,12 +1197,23 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         '\n' => ' ',
         else => c.*,
     };
+    var proxies: reflection.Proxies = .{ .arena = arena };
+    const uses_proxies = for (world.list[0..in_path]) |*class| {
+        if (reflection.Proxies.isUsed(&class.cf)) break true;
+    } else false;
+    for (world.list, 0..) |*class, i| {
+        if (world.find(class.cf.thisName()) != i) continue;
+        // Annotations are proxies.
+        if (class.cf.access_flags & classfile.acc.annotation != 0) try proxies.add(world, &.{class.cf.thisName()});
+        if (uses_proxies and i < in_path) try proxies.addFrom(world, &class.cf);
+    }
     var made: std.ArrayList(classfile.ClassFile) = .empty;
+    for (proxies.list.items) |of| if (try reflection.proxyClass(arena, world, of)) |cf| try made.append(arena, cf);
     for (world.list, 0..) |*class, i| {
         const name = class.cf.thisName();
         if (world.find(name) != i or class.cf.host != null) continue;
         errdefer publish(gpa, diag, .{ .class = class }) catch {};
-        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named));
+        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies));
     }
     // `world.list` is the list that these make longer.
     try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " })) });
@@ -2488,8 +2565,8 @@ pub fn comesWithZjar(world: *const Classes, index: usize) bool {
 
 /// Whether the class can use all that it names: Java checks for itself what a
 /// program does with the members that a class of reflection.zig uses.
-fn isTrusted(world: *const Classes, index: usize) bool {
-    return comesWithZjar(world, index) or reflection.isGenerated(world.list[index].cf.thisName());
+pub fn isTrusted(world: *const Classes, index: usize) bool {
+    return comesWithZjar(world, index) or world.list[index].cf.is_trusted;
 }
 
 fn missesMethods(world: *const Classes, index: usize, constructor: bool) bool {
@@ -2523,7 +2600,7 @@ fn findField(world: *const Classes, start: usize, name: []const u8, descriptor: 
 fn classAccessible(world: *const Classes, from: usize, to: usize) bool {
     const cf = &world.list[to].cf;
     if (samePackage(world.list[from].cf.thisName(), cf.thisName())) return true;
-    if (reflection.isGenerated(world.list[from].cf.thisName())) return true;
+    if (world.list[from].cf.is_trusted) return true;
     // `ServiceLoader` can use all classes.
     if (world.list[from].cf.host) |host| if (std.mem.eql(u8, host, services.loader)) return true;
     if (cf.access_flags & classfile.acc.public == 0) return false;

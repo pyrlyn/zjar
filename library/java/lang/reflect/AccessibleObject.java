@@ -1,5 +1,7 @@
 package java.lang.reflect;
 
+import java.lang.annotation.Annotation;
+
 public class AccessibleObject implements AnnotatedElement {
     boolean open;
 
@@ -41,5 +43,40 @@ public class AccessibleObject implements AnnotatedElement {
             throw new IllegalArgumentException("non-null object for " + this);
         }
         return open || Members.canAccess(caller, declaring, this instanceof Constructor ? declaring : obj == null ? null : obj.getClass(), member.getModifiers());
+    }
+
+    @Override
+    public <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        throw new UnsupportedOperationException("All subclasses should override this method");
+    }
+
+    @Override
+    public boolean isAnnotationPresent(Class<? extends Annotation> annotationClass) {
+        return AnnotatedElement.super.isAnnotationPresent(annotationClass);
+    }
+
+    @Override
+    public <T extends Annotation> T[] getAnnotationsByType(Class<T> annotationClass) {
+        throw new UnsupportedOperationException("All subclasses should override this method");
+    }
+
+    @Override
+    public Annotation[] getAnnotations() {
+        return getDeclaredAnnotations();
+    }
+
+    @Override
+    public <T extends Annotation> T getDeclaredAnnotation(Class<T> annotationClass) {
+        return getAnnotation(annotationClass);
+    }
+
+    @Override
+    public <T extends Annotation> T[] getDeclaredAnnotationsByType(Class<T> annotationClass) {
+        return getAnnotationsByType(annotationClass);
+    }
+
+    @Override
+    public Annotation[] getDeclaredAnnotations() {
+        throw new UnsupportedOperationException("All subclasses should override this method");
     }
 }

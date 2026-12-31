@@ -607,12 +607,12 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
-- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no other than `Serializable`.
+- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no `TypeDescriptor.OfField` either.
 - `getResource` and `getResourceAsStream` find [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
-- `forName`, `newInstance` and what finds fields, methods, constructors and the components of records are described in [reflection](#reflection).
-- Other methods are refused (`UnsupportedInvoke`): `getPackage`, `getModule`, `getClasses`, `getDeclaredClasses`, `getEnclosingMethod`, `toGenericString` and the ones that find annotations or generic types.
+- `forName`, `newInstance` and what finds members, annotations, generic types, the classes inside a class and those that a sealed one permits are described in [reflection](#reflection).
+- Other methods are refused (`UnsupportedInvoke`), as `getPackage`, `getModule` and those for annotated types.
 
 Two things differ from Java for class files that `javac` does not write. The names of a class do not need its outer class in the JAR, where Java throws a `NoClassDefFoundError`. No method checks that the outer class lists the inner one, where Java throws an `IncompatibleClassChangeError`.
 
@@ -644,7 +644,20 @@ com.example.plugins.*
 
 The last line stands for all classes of that package, without those of the packages below. A line that is no name, or that names no class, is an error with its number. The classes can be in the other files of the [class path](#class-path): a string or a line of the file is enough to make them part of the program. A name that no class has throws the `ClassNotFoundException` of Java. The second parameter of `forName` decides whether the class is initialized.
 
-Annotations, generic types, `Proxy` and `java.lang.reflect.Array` are missing, so zjar refuses to build a program that calls them. `defineClass` cannot be there, since it makes classes out of bytes while the program runs.
+**Annotations.** `getAnnotation`, `getAnnotations`, `getAnnotationsByType`, `isAnnotationPresent` and the same for declared ones work for classes, members, parameters and components of records, with `@Inherited`, containers of `@Repeatable` and default values. So do `getParameterAnnotations` and `getDefaultValue`. An annotation has the `equals`, `hashCode` and `toString` of Java 17. One whose class is not in the program is left out, as in Java.
+
+- Each call gives new objects, which are equal to those of the call before. Java keeps them.
+- The annotations of the classes of Java and of their members are not known, except those of annotation types. To ask for them stops the program, and so does asking for those of a type parameter.
+
+**Generic types.** `getTypeParameters`, `getGenericSuperclass`, `getGenericInterfaces`, `getGenericType`, `getGenericReturnType`, `getGenericParameterTypes`, `getGenericExceptionTypes` and `toGenericString` read the attribute `Signature` (JVMS 4.7.9.1) when they are called, with `ParameterizedType`, `TypeVariable`, `WildcardType` and `GenericArrayType`. One that is wrong throws a `GenericSignatureFormatError`. The public classes of Java that zjar has give those of Java.
+
+**Classes in classes.** `getClasses`, `getDeclaredClasses`, `getEnclosingMethod`, `getEnclosingConstructor`, `isSealed` and `getPermittedSubclasses` are there for the classes of the program.
+
+**Proxies.** `Proxy.newProxyInstance` makes an object for one interface of the program, for a list that some method writes as an array of class literals, and for the list of interfaces that a class of the program implements. Another list stops the program, and so does one without interfaces. The numbers in the names of the classes can differ from those of Java. `getProxyClass` and `InvocationHandler.invokeDefault` are missing.
+
+**Arrays.** `java.lang.reflect.Array` has all its methods. `newInstance` makes an array of a type that the program has somewhere, or of one that has fewer dimensions. Another one stops the program.
+
+Annotated types (`getAnnotatedType` and the others) are missing, so zjar refuses to build a program that calls them. `defineClass` cannot be there, since it makes classes out of bytes while the program runs.
 
 A program that never names these methods has no tables for them. The tests are `fixtures/reflect` and `fixtures/plugins`, whose plugins are in other files.
 

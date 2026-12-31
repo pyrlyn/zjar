@@ -605,11 +605,11 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return count;
     }
 
-    public static <T> KeySetView<T, Boolean> newKeySet() {
+    public static <K> KeySetView<K, Boolean> newKeySet() {
         return new KeySetView<>(new ConcurrentHashMap<>(), Boolean.TRUE);
     }
 
-    public static <T> KeySetView<T, Boolean> newKeySet(int initialCapacity) {
+    public static <K> KeySetView<K, Boolean> newKeySet(int initialCapacity) {
         return new KeySetView<>(new ConcurrentHashMap<>(initialCapacity), Boolean.TRUE);
     }
 
@@ -1214,7 +1214,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return result;
     }
 
-    public void forEachEntry(long parallelismThreshold, Consumer<Map.Entry<K, V>> action) {
+    public void forEachEntry(long parallelismThreshold, Consumer<? super Map.Entry<K, V>> action) {
         if (action == null) throw new NullPointerException();
         Each<K, V> each = new Each<>(this);
         while (each.more()) {

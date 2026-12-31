@@ -43,20 +43,20 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `InnerClasses` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `Synthetic` | checked | No effect at run time |
-| `Signature` | checked | The constant index is checked, the signature syntax is not. Read only by reflection |
+| `Signature` | checked | The constant index is checked, the signature syntax only when [[support#Reflection|reflection]] reads it |
 | `SourceFile` | used | The file in [[support#Stack traces|stack traces]] |
 | `SourceDebugExtension` | ignored | No meaning for the JVM (JVMS 4.7.11) |
 | `LineNumberTable` | used | The lines in [[support#Stack traces|stack traces]] |
 | `LocalVariableTable` | checked | For debuggers. The ranges are checked in reachable methods |
 | `LocalVariableTypeTable` | checked | For debuggers. That each entry matches one in `LocalVariableTable` is not checked |
 | `Deprecated` | checked | No effect at run time |
-| `RuntimeVisibleAnnotations` | ignored | Read only by reflection |
+| `RuntimeVisibleAnnotations` | tested | Read only by [[support#Reflection|reflection]] (JVMS 4.7.16) |
 | `RuntimeInvisibleAnnotations` | ignored | Not visible at run time |
-| `RuntimeVisibleParameterAnnotations` | ignored | Read only by reflection |
+| `RuntimeVisibleParameterAnnotations` | tested | Read only by [[support#Reflection|reflection]] (JVMS 4.7.18) |
 | `RuntimeInvisibleParameterAnnotations` | ignored | Not visible at run time |
-| `RuntimeVisibleTypeAnnotations` | ignored | Read only by reflection |
+| `RuntimeVisibleTypeAnnotations` | ignored | Read only by methods for annotated types, which zjar refuses |
 | `RuntimeInvisibleTypeAnnotations` | ignored | Not visible at run time |
-| `AnnotationDefault` | ignored | Read only by reflection |
+| `AnnotationDefault` | tested | Read only by [[support#Reflection|reflection]] (JVMS 4.7.22) |
 | `BootstrapMethods` | checked | The constants that use it are unsupported in reachable code |
 | `MethodParameters` | checked | Read for [[support#Reflection|reflection]] |
 | `Module` | tested | [[support#Modules]]. Ignored without `--module-path`, as in Java |
@@ -102,7 +102,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
 | `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods |
-| `Class.forName`, `loadClass`, fields, methods, constructors and components of records, `--reflect` | tested | [[support#Reflection]]. No annotations, generic types or `Proxy` |
+| `Class.forName`, `loadClass`, fields, methods, constructors and components of records, `--reflect` | tested | [[support#Reflection]] |
+| Annotations, generic types, `Proxy`, `java/lang/reflect/Array`, classes in classes, sealed classes | tested | [[support#Reflection]]. No annotated types |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
@@ -167,7 +168,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. One thread runs at a time, so they do not make a program faster |
 | `java/util/concurrent` with its locks, queues, pools and futures | tested | [[support#Threads]] lists what is there and what is not |
 | Virtual threads | unsupported | They are not part of Java 17 |
-| Annotations, generic types and proxies at run time, JNI | unsupported | plan.md section 3.6 |
+| JNI | unsupported | plan.md section 3.6 |
 
 ## Packaging
 

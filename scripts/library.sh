@@ -58,7 +58,7 @@ cd "$work/classes"
 rm java/util/Arrays.class java/lang/Resources.class
 find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
 jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
-java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar"
+java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar" "$root/src/signatures.txt"
 
 if [ "${1:-}" = "--check" ]; then
     cmp "$work/library.jar" "$jar" || {
