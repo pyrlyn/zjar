@@ -12,7 +12,7 @@ import jdk.internal.loader.BuiltinClassLoader;
 import jdk.internal.loader.ClassLoaders;
 import jdk.internal.loader.ResourceHandler;
 
-/** A program has all its classes from the start, so a loader only finds resources. */
+/** A program has all its classes from the start, so a loader makes none. */
 public abstract class ClassLoader {
     private final String name;
     private final ClassLoader parent;
@@ -50,6 +50,32 @@ public abstract class ClassLoader {
     /** That of a class of the module with this number. */
     static ClassLoader of(int module) {
         return module == 0 ? null : ClassLoaders.app;
+    }
+
+    public Class<?> loadClass(String name) throws ClassNotFoundException {
+        return loadClass(name, false);
+    }
+
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        if (this instanceof BuiltinClassLoader) {
+            if (name.startsWith("[")) throw new ClassNotFoundException(name);
+            try {
+                // The file of a class with the wrong name is there.
+                if (name.indexOf('/') >= 0 && Class.forName(name.replace('/', '.'), false, this).getClassLoader() != null) throw new NoClassDefFoundError("IllegalName: " + name);
+                return Class.forName(name, false, this);
+            } catch (ClassNotFoundException e) {
+                throw new ClassNotFoundException(name);
+            }
+        }
+        try {
+            return parent == null ? Class.forName(name, false, null) : parent.loadClass(name, false);
+        } catch (ClassNotFoundException e) {
+            return findClass(name);
+        }
+    }
+
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+        throw new ClassNotFoundException(name);
     }
 
     public final boolean isRegisteredAsParallelCapable() {

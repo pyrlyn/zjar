@@ -14,10 +14,11 @@ executable is `zig-out/bin/zjar`. It runs on macOS on Apple Silicon.
 
 ```text
 usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
+                    [--reflect <file>]
                     [--class-path <file>:...] [--module-path <file>:...]
        zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
                   [--class-path <file>:...] [--module-path <file>:...]
-                  [--opt none|speed]
+                  [--reflect <file>] [--opt none|speed]
        zjar --version
        zjar --help
 ```
@@ -60,6 +61,7 @@ status 0 and does not guarantee a successful build.
 | `-o <output>` | Path of the executable. Required. |
 | `--main-class <name>` | Entry class, overriding the manifest's `Main-Class`. |
 | `--ownership <file>` | Which fields are weak and which classes never form a cycle: [[support#Ownership file]]. |
+| `--reflect <file>` | Classes that the program finds by names that are no strings in it: [[support#Reflection]]. |
 | `--class-path <list>` | JARs and directories with the classes that the JAR needs, with `:` between them, in the order of `java -cp`. They come after those that `Class-Path` in the manifest names: [[support#Class path]]. |
 | `--module-path <list>` | Compile the JAR as a module, with the modules that it needs from these JARs and directories: [[support#Modules]]. |
 | `--opt none` | No optimization. This is the default. |

@@ -34,7 +34,8 @@ pub fn compile(
     io: Io,
     path: *const classpath.ClassPath,
     main_override: ?[]const u8,
-    ownership: ?program.Ownership,
+    ownership: ?program.Declarations,
+    reflect: ?program.Declarations,
     output_path: []const u8,
     level: link.Level,
     zig_exe: []const u8,
@@ -43,7 +44,7 @@ pub fn compile(
     // Before any work: on another host nothing below can succeed.
     if (!link.hostSupported(builtin.cpu.arch, builtin.os.tag)) return error.WrongHost;
     const main_name = main_override orelse path.mainClass() orelse return error.MainClassMissing;
-    var loaded = program.load(gpa, path, main_name, .{ .check_versions = true, .ownership = ownership }, &diag.program) catch |err| return err;
+    var loaded = program.load(gpa, path, main_name, .{ .check_versions = true, .ownership = ownership, .reflect = reflect }, &diag.program) catch |err| return err;
     defer loaded.deinit();
     if (loaded.skipped) return error.UnsupportedClassVersion;
 

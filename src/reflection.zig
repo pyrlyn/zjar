@@ -1,0 +1,552 @@
+//! Finds what the program has for `java.lang.reflect`. The JVM reads the class
+//! files while the program runs. Here each class gets another one with methods
+//! that make its `Field`, `Method` and `Constructor` objects, and one method
+//! for each member that uses it. program.zig adds those of the classes whose
+//! `Class` object the program can get.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const classfile = @import("classfile.zig");
+const library = @import("library.zig");
+const acc = classfile.acc;
+const Op = library.Op;
+
+const package = "java/lang/reflect/";
+/// llvm_emit.zig writes its methods in `library.Written`.
+pub const members = library.members;
+/// Its methods know the names of classes. In the library it finds nothing.
+pub const names = package ++ "Names";
+
+/// No class in a JAR has a dot in its name.
+const suffix = ".members";
+
+/// Whether the class can use all members that it names.
+pub fn isGenerated(name: []const u8) bool {
+    return std.mem.endsWith(u8, name, suffix) or std.mem.eql(u8, name, names);
+}
+
+pub fn className(arena: Allocator, of: []const u8) error{OutOfMemory}![]const u8 {
+    return std.mem.concat(arena, u8, &.{ of, suffix });
+}
+
+/// The methods that `Members` asks for the arrays.
+pub const lists = [_][]const u8{ "fields", "methods", "constructors" };
+
+/// Whether a class with this constant can ask for members or for a class with
+/// a name.
+pub fn uses(constant: classfile.Constant) bool {
+    if (constant != .utf8) return false;
+    const text = constant.utf8;
+    for ([_][]const u8{ "newInstance", "getRecordComponents" }) |name| if (std.mem.eql(u8, text, name)) return true;
+    if (usesNames(constant)) return true;
+    for ([_][]const u8{ package ++ "Modifier", package ++ "InvocationTargetException" }) |name| if (std.mem.eql(u8, text, name)) return false;
+    return std.mem.indexOf(u8, text, package) != null;
+}
+
+pub fn usesNames(constant: classfile.Constant) bool {
+    return constant == .utf8 and (std.mem.eql(u8, constant.utf8, "forName") or std.mem.eql(u8, constant.utf8, "loadClass"));
+}
+
+/// Classes of Java whose public members are all here.
+const whole = [_][]const u8{
+    library.object,
+    library.record,
+    "java/io/Closeable",
+    "java/io/Serializable",
+    "java/lang/AutoCloseable",
+    "java/lang/Cloneable",
+    "java/lang/Comparable",
+    "java/lang/Iterable",
+    "java/lang/Runnable",
+    "java/util/concurrent/Callable",
+    "java/util/function/BiConsumer",
+    "java/util/function/BiFunction",
+    "java/util/function/BinaryOperator",
+    "java/util/function/Consumer",
+    "java/util/function/Function",
+    "java/util/function/Predicate",
+    "java/util/function/Supplier",
+    "java/util/function/UnaryOperator",
+};
+
+/// What methods in library.zig throw in Java.
+const thrown = [_][3][]const u8{
+    .{ "java/io/Closeable", "close", "Ljava/io/IOException;" },
+    .{ "java/lang/AutoCloseable", "close", "Ljava/lang/Exception;" },
+};
+
+fn isWhole(name: []const u8) bool {
+    return for (whole) |it| {
+        if (std.mem.eql(u8, it, name)) break true;
+    } else false;
+}
+
+/// What the program names in its constants. A member of a class of Java is there
+/// only if the program has its name and the types of its parameters.
+pub const Named = struct {
+    strings: std.StringHashMapUnmanaged(void) = .empty,
+    types: std.StringHashMapUnmanaged(void) = .empty,
+
+    pub fn add(n: *Named, arena: Allocator, cf: *const classfile.ClassFile) !void {
+        for (cf.constants) |constant| switch (constant) {
+            .string => |at| try n.strings.put(arena, cf.utf8(at), {}),
+            .class => |at| try n.types.put(arena, cf.utf8(at), {}),
+            else => {},
+        };
+    }
+
+    fn hasParameters(n: *const Named, descriptor: []const u8) bool {
+        var it: Types = .{ .rest = descriptor[1..] };
+        while (it.next()) |of| {
+            const element = std.mem.trimStart(u8, of, "[");
+            if (classOf(element)) |name| if (!n.types.contains(of) and !n.types.contains(name)) return false;
+        }
+        return true;
+    }
+};
+
+/// The types of the parameters of a method, and then of its result.
+const Types = struct {
+    rest: []const u8,
+
+    fn next(it: *Types) ?[]const u8 {
+        if (it.rest[0] == ')') return null;
+        return it.take();
+    }
+
+    fn take(it: *Types) []const u8 {
+        var end: usize = 0;
+        while (it.rest[end] == '[') end += 1;
+        end = if (it.rest[end] == 'L') std.mem.indexOfScalarPos(u8, it.rest, end, ';').? + 1 else end + 1;
+        defer it.rest = it.rest[end..];
+        return it.rest[0..end];
+    }
+};
+
+/// The class or array of a descriptor. Null for a primitive type.
+fn classOf(descriptor: []const u8) ?[]const u8 {
+    return switch (descriptor[0]) {
+        'L' => descriptor[1 .. descriptor.len - 1],
+        '[' => descriptor,
+        else => null,
+    };
+}
+
+const Box = struct { type: u8, name: []const u8, unbox: []const u8 };
+const boxes = [_]Box{
+    .{ .type = 'Z', .name = "java/lang/Boolean", .unbox = "booleanValue" },
+    .{ .type = 'B', .name = "java/lang/Byte", .unbox = "byteValue" },
+    .{ .type = 'C', .name = "java/lang/Character", .unbox = "charValue" },
+    .{ .type = 'S', .name = "java/lang/Short", .unbox = "shortValue" },
+    .{ .type = 'I', .name = "java/lang/Integer", .unbox = "intValue" },
+    .{ .type = 'J', .name = "java/lang/Long", .unbox = "longValue" },
+    .{ .type = 'F', .name = "java/lang/Float", .unbox = "floatValue" },
+    .{ .type = 'D', .name = "java/lang/Double", .unbox = "doubleValue" },
+    .{ .type = 'V', .name = "java/lang/Void", .unbox = "" },
+};
+
+fn boxOf(descriptor: []const u8) ?Box {
+    return for (boxes) |box| {
+        if (box.type == descriptor[0]) break box;
+    } else null;
+}
+
+/// The number of a member for `Members.call`: a method has its index, and a
+/// field -2 minus its index.
+const no_access = -1;
+
+fn fieldNumber(index: usize) i16 {
+    return -2 - @as(i16, @intCast(index));
+}
+
+pub const access_descriptor = "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;";
+
+/// The number of a member if this is the method that uses it.
+pub fn accessNumber(method: *const classfile.Method) ?i32 {
+    if (!std.mem.eql(u8, method.descriptor, access_descriptor)) return null;
+    return std.fmt.parseInt(i32, method.name, 10) catch null;
+}
+
+const Writer = struct {
+    arena: Allocator,
+    cf: *const classfile.ClassFile,
+    /// The name of the new class.
+    name: []const u8,
+    ops: std.ArrayList(Op) = .empty,
+    methods: std.ArrayList(library.Method) = .empty,
+
+    fn add(w: *Writer, ops: []const Op) !void {
+        try w.ops.appendSlice(w.arena, ops);
+    }
+
+    fn finish(w: *Writer, name: []const u8, descriptor: []const u8) !void {
+        try w.methods.append(w.arena, .{ .flags = acc.static | acc.synthetic, .name = name, .descriptor = descriptor, .body = .{ .code = try w.ops.toOwnedSlice(w.arena) } });
+    }
+
+    fn number(w: *Writer, value: i16) !void {
+        const bits: u16 = @bitCast(value);
+        try w.add(&.{ .{ .byte = sipush }, .{ .byte = @intCast(bits >> 8) }, .{ .byte = @truncate(bits) } });
+    }
+
+    fn class(w: *Writer, descriptor: []const u8) !void {
+        try w.add(&.{if (classOf(descriptor)) |name|
+            .{ .class = .{ .opcode = ldc_w, .name = name } }
+        else
+            .{ .field = .{ .opcode = getstatic, .class = boxOf(descriptor).?.name, .name = "TYPE", .descriptor = "Ljava/lang/Class;" } }});
+    }
+
+    fn own(w: *Writer) !void {
+        try w.add(&.{.{ .class = .{ .opcode = ldc_w, .name = w.cf.thisName() } }});
+    }
+
+    /// Of the types that the descriptors name.
+    fn classes(w: *Writer, descriptors: []const []const u8) !void {
+        try w.number(@intCast(descriptors.len));
+        try w.add(&.{.{ .class = .{ .opcode = anewarray, .name = library.class } }});
+        for (descriptors, 0..) |descriptor, i| {
+            try w.add(&.{dup});
+            try w.number(@intCast(i));
+            try w.class(descriptor);
+            try w.add(&.{aastore});
+        }
+    }
+
+    /// A method with an array of what the makers with these numbers make, and null
+    /// at the end if there are more.
+    fn list(w: *Writer, name: []const u8, of: []const u8, numbers: []const usize, more: bool) !void {
+        const ty = try std.mem.concat(w.arena, u8, &.{ "()L", of, ";" });
+        try w.number(@intCast(numbers.len + @intFromBool(more)));
+        try w.add(&.{.{ .class = .{ .opcode = anewarray, .name = of } }});
+        for (numbers, 0..) |index, i| {
+            try w.add(&.{dup});
+            try w.number(@intCast(i));
+            try w.add(&.{ call(w.name, try makerName(w.arena, name, index), ty), aastore });
+        }
+        try w.add(&.{areturn});
+        try w.finish(name, try std.mem.concat(w.arena, u8, &.{ "()[L", of, ";" }));
+    }
+
+    /// Takes an object from the stack as one of this type.
+    fn unbox(w: *Writer, descriptor: []const u8) !void {
+        if (boxOf(descriptor)) |box| {
+            try w.add(&.{ cast(box.name), .{ .call = .{ .opcode = invokevirtual, .class = box.name, .name = box.unbox, .descriptor = try std.mem.concat(w.arena, u8, &.{ "()", descriptor }) } } });
+        } else if (!std.mem.eql(u8, classOf(descriptor).?, library.object)) try w.add(&.{cast(classOf(descriptor).?)});
+    }
+
+    fn box_(w: *Writer, descriptor: []const u8) !void {
+        const box = boxOf(descriptor) orelse return;
+        if (box.type == 'V') return w.add(&.{aconst_null});
+        try w.add(&.{call(box.name, "valueOf", try std.fmt.allocPrint(w.arena, "({s})L{s};", .{ descriptor, box.name }))});
+    }
+
+    fn target(w: *Writer) !void {
+        try w.add(&.{aload_0});
+        if (!std.mem.eql(u8, w.cf.thisName(), library.object)) try w.add(&.{cast(w.cf.thisName())});
+    }
+
+    fn argument(w: *Writer, index: usize, descriptor: []const u8) !void {
+        try w.add(&.{aload_1});
+        try w.number(@intCast(index));
+        try w.add(&.{aaload});
+        try w.unbox(descriptor);
+    }
+
+    fn field(w: *Writer, f: *const classfile.Field, index: usize) !void {
+        try w.add(&.{ .{ .class = .{ .opcode = new, .name = package ++ "Field" } }, dup });
+        try w.own();
+        try w.add(&.{.{ .string = f.name }});
+        try w.class(f.descriptor);
+        try w.number(@intCast(f.access_flags & 0x7fff));
+        try w.number(fieldNumber(index));
+        try w.add(&.{ constructor(package ++ "Field", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;II)V"), areturn });
+        try w.finish(try makerName(w.arena, "fields", index), "()L" ++ package ++ "Field;");
+
+        const is_static = f.access_flags & acc.static != 0;
+        try w.add(&.{ aload_1, branch(ifnonnull, 0) });
+        if (!is_static) try w.target();
+        try w.add(&.{.{ .field = .{ .opcode = if (is_static) getstatic else getfield, .class = w.cf.thisName(), .name = f.name, .descriptor = f.descriptor } }});
+        try w.box_(f.descriptor);
+        try w.add(&.{ areturn, .{ .target = 0 } });
+        // Java never changes these.
+        if (!is_static or f.access_flags & acc.final == 0) {
+            if (!is_static) try w.target();
+            try w.argument(0, f.descriptor);
+            try w.add(&.{.{ .field = .{ .opcode = if (is_static) putstatic else putfield, .class = w.cf.thisName(), .name = f.name, .descriptor = f.descriptor } }});
+        }
+        try w.add(&.{ aconst_null, areturn });
+        try w.finish(try std.fmt.allocPrint(w.arena, "{d}", .{fieldNumber(index)}), access_descriptor);
+    }
+
+    fn method(w: *Writer, m: *const classfile.Method, index: usize, as: Shown, has_access: bool) !void {
+        const is_constructor = std.mem.eql(u8, m.name, "<init>");
+        const of = if (is_constructor) package ++ "Constructor" else package ++ "Method";
+        var types: std.ArrayList([]const u8) = .empty;
+        var it: Types = .{ .rest = m.descriptor[1..] };
+        while (it.next()) |descriptor| try types.append(w.arena, descriptor);
+        const result = it.rest[1..];
+
+        try w.add(&.{ .{ .class = .{ .opcode = new, .name = of } }, dup });
+        try w.own();
+        if (!is_constructor) try w.add(&.{.{ .string = m.name }});
+        try w.number(@intCast(as.flags & 0x7fff));
+        try w.classes(types.items);
+        try w.classes(as.exceptions);
+        try w.number(if (has_access) @intCast(index) else no_access);
+        try w.parameterNames(m);
+        if (!is_constructor) try w.class(result);
+        try w.add(&.{ constructor(of, if (is_constructor)
+            "(Ljava/lang/Class;I[Ljava/lang/Class;[Ljava/lang/Class;I[Ljava/lang/String;)V"
+        else
+            "(Ljava/lang/Class;Ljava/lang/String;I[Ljava/lang/Class;[Ljava/lang/Class;I[Ljava/lang/String;Ljava/lang/Class;)V"), areturn });
+        try w.finish(try makerName(w.arena, if (is_constructor) "constructors" else "methods", index), if (is_constructor) "()L" ++ package ++ "Constructor;" else "()L" ++ package ++ "Method;");
+        if (!has_access) return;
+
+        const is_static = m.access_flags & acc.static != 0;
+        const in_interface = w.cf.access_flags & acc.interface != 0;
+        const class_name = w.cf.thisName();
+        if (is_constructor) try w.add(&.{ .{ .class = .{ .opcode = new, .name = class_name } }, dup }) else if (!is_static) try w.target();
+        for (types.items, 0..) |descriptor, i| try w.argument(i, descriptor);
+        try w.add(&.{if (is_constructor)
+            constructor(class_name, m.descriptor)
+        else if (is_static)
+            .{ .call = .{ .opcode = invokestatic, .class = class_name, .name = m.name, .descriptor = m.descriptor, .in_interface = in_interface } }
+        else if (in_interface)
+            .{ .interface = .{ .class = class_name, .name = m.name, .descriptor = m.descriptor } }
+        else
+            .{ .call = .{ .opcode = invokevirtual, .class = class_name, .name = m.name, .descriptor = m.descriptor } }});
+        if (!is_constructor) try w.box_(result);
+        try w.add(&.{areturn});
+        try w.finish(try std.fmt.allocPrint(w.arena, "{d}", .{index}), access_descriptor);
+    }
+
+    /// Their modifiers and names, or null if the class file has none.
+    fn parameterNames(w: *Writer, m: *const classfile.Method) !void {
+        const data = attributeOf(m, "MethodParameters") orelse return w.add(&.{aconst_null});
+        const count = data[0];
+        if (data.len < 1 + @as(usize, 4) * count) return error.BadAttribute;
+        try w.number(count);
+        try w.add(&.{.{ .class = .{ .opcode = anewarray, .name = library.string } }});
+        for (0..count) |i| {
+            const at = std.mem.readInt(u16, data[1 + 4 * i ..][0..2], .big);
+            const flags = std.mem.readInt(u16, data[3 + 4 * i ..][0..2], .big);
+            if (at != 0 and (at >= w.cf.constants.len or w.cf.constants[at] != .utf8)) return error.BadAttribute;
+            try w.add(&.{dup});
+            try w.number(@intCast(i));
+            try w.add(&.{ .{ .string = try std.fmt.allocPrint(w.arena, "{d} {s}", .{ flags, if (at == 0) "" else w.cf.utf8(at) }) }, aastore });
+        }
+    }
+};
+
+fn makerName(arena: Allocator, list: []const u8, index: usize) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}{d}", .{ list, index });
+}
+
+fn attributeOf(m: *const classfile.Method, name: []const u8) ?[]const u8 {
+    return for (m.attributes) |a| {
+        if (std.mem.eql(u8, a.name, name) and a.data.len != 0) break a.data;
+    } else null;
+}
+
+/// The flags and exceptions that Java shows for a method.
+const Shown = struct { flags: u16, exceptions: []const []const u8 };
+
+fn shown(arena: Allocator, cf: *const classfile.ClassFile, m: *const classfile.Method, of_library: bool) !Shown {
+    var out: Shown = .{ .flags = m.access_flags, .exceptions = &.{} };
+    if (of_library) {
+        // The library does not have the methods that are native in Java as such.
+        out.flags &= ~@as(u16, acc.native | acc.synchronized);
+        if (std.mem.eql(u8, cf.thisName(), library.object)) {
+            for ([_][]const u8{ "hashCode", "getClass", "notify", "notifyAll" }) |name| if (std.mem.eql(u8, m.name, name)) {
+                out.flags |= acc.native;
+            };
+            if (std.mem.eql(u8, m.name, "wait")) {
+                if (std.mem.eql(u8, m.descriptor, "(J)V")) out.flags |= acc.native;
+                out.exceptions = &.{"Ljava/lang/InterruptedException;"};
+            }
+        }
+    }
+    for (&thrown) |*it| if (of_library and std.mem.eql(u8, m.name, it[1]) and std.mem.eql(u8, cf.thisName(), it[0])) {
+        out.exceptions = it[2..];
+    };
+    const data = attributeOf(m, "Exceptions") orelse return out;
+    const count = if (data.len < 2) return error.BadAttribute else std.mem.readInt(u16, data[0..2], .big);
+    if (data.len < 2 + @as(usize, 2) * count) return error.BadAttribute;
+    const all = try arena.alloc([]const u8, count);
+    for (all, 0..) |*descriptor, i| {
+        const at = std.mem.readInt(u16, data[2 + 2 * i ..][0..2], .big);
+        if (at >= cf.constants.len or cf.constants[at] != .class) return error.BadAttribute;
+        descriptor.* = try std.fmt.allocPrint(arena, "L{s};", .{cf.className(at)});
+    }
+    out.exceptions = all;
+    return out;
+}
+
+/// The class with the members of this one. `world` knows which classes there
+/// are.
+pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.ClassFile, of_library: bool, named: *const Named) !classfile.ClassFile {
+    const all = !of_library or isWhole(cf.thisName());
+    var w: Writer = .{ .arena = arena, .cf = cf, .name = try className(arena, cf.thisName()) };
+    var numbers: [lists.len]std.ArrayList(usize) = @splat(.empty);
+    // The list of each kind ends with null if one is left out.
+    var more: [lists.len]bool = @splat(!all);
+    for (cf.fields, 0..) |*f, i| {
+        if (of_library) {
+            if (f.access_flags & acc.public == 0) continue;
+            if (!all and !named.strings.contains(f.name)) continue;
+        }
+        if (!hasType(world, f.descriptor)) {
+            more[0] = true;
+            continue;
+        }
+        try w.field(f, i);
+        try numbers[0].append(arena, i);
+    }
+    for (cf.methods, 0..) |*m, i| {
+        if (std.mem.eql(u8, m.name, "<clinit>")) continue;
+        const is_constructor = std.mem.eql(u8, m.name, "<init>");
+        const kind: usize = if (is_constructor) 2 else 1;
+        const is_named = is_constructor or named.strings.contains(m.name);
+        if (of_library) {
+            if (m.access_flags & acc.public == 0 or m.name[0] == '-') continue;
+            if (!all and !(is_named and named.hasParameters(m.descriptor))) continue;
+        }
+        const as = try shown(arena, cf, m, of_library);
+        const has_types = for (as.exceptions) |descriptor| {
+            if (!hasType(world, descriptor)) break false;
+        } else hasTypes(world, m.descriptor);
+        if (!has_types) {
+            more[kind] = true;
+            continue;
+        }
+        const has_access = if (of_library)
+            // These need threads.
+            is_named or !(std.mem.eql(u8, m.name, "wait") or std.mem.startsWith(u8, m.name, "notify"))
+        else
+            m.access_flags & acc.native == 0;
+        // Java makes no objects of these.
+        const is_made = !is_constructor or cf.access_flags & (acc.abstract | acc.@"enum") == 0;
+        try w.method(m, i, as, has_access and is_made);
+        try numbers[kind].append(arena, i);
+    }
+    // library.zig has no method for it, since it does nothing.
+    if (of_library and std.mem.eql(u8, cf.thisName(), library.object)) {
+        try w.method(&.{ .access_flags = acc.public, .name = "<init>", .descriptor = "()V", .arg_slots = 1, .attributes = &.{}, .code = null }, cf.methods.len, .{ .flags = acc.public, .exceptions = &.{} }, true);
+        try numbers[2].append(arena, cf.methods.len);
+    }
+    // No class has two of these with one name, but Java has them in the order of
+    // the file for fields, and says nothing for the others.
+    for (lists, [_][]const u8{ package ++ "Field", package ++ "Method", package ++ "Constructor" }, &numbers, more) |name, of, *known, rest| try w.list(name, of, known.items, rest);
+    var out = try library.classOf(arena, .{ .name = w.name, .flags = acc.super | acc.final | acc.synthetic, .methods = w.methods.items, .max_stack = 264 });
+    out.host = cf.thisName();
+    return out;
+}
+
+fn hasTypes(world: anytype, descriptor: []const u8) bool {
+    var it: Types = .{ .rest = descriptor[1..] };
+    while (it.next()) |of| if (!hasType(world, of)) return false;
+    return hasType(world, it.rest[1..]);
+}
+
+fn hasType(world: anytype, descriptor: []const u8) bool {
+    const element = std.mem.trimStart(u8, descriptor, "[");
+    return element[0] != 'L' or world.has(element[1 .. element.len - 1]);
+}
+
+/// A class that the program can find by its name: that name, and what `ldc` has.
+pub const Found = struct { name: []const u8, class: []const u8 };
+
+/// What a text names if it is the name of a class or an array, as `ldc` has it.
+/// The class may not exist.
+pub fn classIn(arena: Allocator, text: []const u8) error{OutOfMemory}!?[]const u8 {
+    if (text.len == 0 or std.mem.indexOfAny(u8, text, "/ ") != null) return null;
+    const name = try arena.dupe(u8, text);
+    std.mem.replaceScalar(u8, name, '.', '/');
+    if (name[0] == '[') return if (classfile.isFieldDescriptor(name)) name else null;
+    return if (std.mem.indexOfAny(u8, name, ";[") == null) name else null;
+}
+
+/// `Names` that finds these classes. The others and the packages have a space on
+/// both sides.
+pub fn namesClass(arena: Allocator, found: []const Found, others: []const u8, module_names: []const u8, packages: []const u8) !classfile.ClassFile {
+    const descriptor = "(Ljava/lang/String;)Ljava/lang/Class;";
+    // As many as one method can have targets.
+    const each = 8;
+    var methods: std.ArrayList(library.Method) = .empty;
+    var at: usize = 0;
+    while (true) {
+        const name = if (at == 0) "find" else try std.fmt.allocPrint(arena, "find{d}", .{at});
+        var ops: std.ArrayList(Op) = .empty;
+        const end = @min(found.len, at + each);
+        for (found[at..end], 0..) |it, i| try ops.appendSlice(arena, &.{
+            aload_0,                                              .{ .string = it.name },
+            .{ .call = .{ .opcode = invokevirtual, .class = library.string, .name = "equals", .descriptor = "(Ljava/lang/Object;)Z" } }, branch(ifeq, @intCast(i)),
+            .{ .class = .{ .opcode = ldc_w, .name = it.class } }, areturn,
+            .{ .target = @intCast(i) },
+        });
+        at = end;
+        const last = at == found.len;
+        if (last) try ops.append(arena, aconst_null) else try ops.appendSlice(arena, &.{ aload_0, call(names, try std.fmt.allocPrint(arena, "find{d}", .{at}), descriptor) });
+        try ops.append(arena, areturn);
+        try methods.append(arena, .{ .flags = acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = ops.items } });
+        if (last) break;
+    }
+    for ([_][]const u8{ "others", "modules", "packages" }, [_][]const u8{ others, module_names, packages }) |name, text|
+        try methods.append(arena, .{ .flags = acc.static, .name = name, .descriptor = "()Ljava/lang/String;", .body = .{ .code = try arena.dupe(Op, &.{ .{ .string = text }, areturn }) } });
+    return library.classOf(arena, .{ .name = names, .flags = acc.super | acc.final | acc.synthetic, .methods = methods.items });
+}
+
+fn call(class: []const u8, name: []const u8, descriptor: []const u8) Op {
+    return .{ .call = .{ .opcode = invokestatic, .class = class, .name = name, .descriptor = descriptor } };
+}
+
+fn constructor(class: []const u8, descriptor: []const u8) Op {
+    return .{ .call = .{ .opcode = invokespecial, .class = class, .name = "<init>", .descriptor = descriptor } };
+}
+
+fn cast(class: []const u8) Op {
+    return .{ .class = .{ .opcode = checkcast, .name = class } };
+}
+
+fn branch(opcode: u8, to: u8) Op {
+    return .{ .branch = .{ .opcode = opcode, .to = to } };
+}
+
+const sipush = 0x11;
+const ldc_w = 0x13;
+const ifeq = 0x99;
+const getstatic = 0xb2;
+const putstatic = 0xb3;
+const getfield = 0xb4;
+const putfield = 0xb5;
+const invokevirtual = 0xb6;
+const invokespecial = 0xb7;
+const invokestatic = 0xb8;
+const new = 0xbb;
+const anewarray = 0xbd;
+const checkcast = 0xc0;
+const ifnonnull = 0xc7;
+
+const aconst_null: Op = .{ .byte = 0x01 };
+const aload_0: Op = .{ .byte = 0x2a };
+const aload_1: Op = .{ .byte = 0x2b };
+const aaload: Op = .{ .byte = 0x32 };
+const aastore: Op = .{ .byte = 0x53 };
+const dup: Op = .{ .byte = 0x59 };
+const areturn: Op = .{ .byte = 0xb0 };
+
+test classIn {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("a/B$C", (try classIn(a, "a.B$C")).?);
+    try std.testing.expectEqualStrings("[[La/B;", (try classIn(a, "[[La.B;")).?);
+    try std.testing.expectEqualStrings("[I", (try classIn(a, "[I")).?);
+    for ([_][]const u8{ "", "a/B", "a b", "[", "[La.B", "La.B;" }) |text| try std.testing.expectEqual(null, try classIn(a, text));
+}
+
+test Types {
+    var it: Types = .{ .rest = "I[[JLa/B;[La/B;)V" };
+    for ([_][]const u8{ "I", "[[J", "La/B;", "[La/B;" }) |want| try std.testing.expectEqualStrings(want, it.next().?);
+    try std.testing.expectEqual(null, it.next());
+    try std.testing.expectEqualStrings("V", it.rest[1..]);
+}

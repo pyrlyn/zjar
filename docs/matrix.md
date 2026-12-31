@@ -39,7 +39,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ConstantValue` | used | The first value of a static field of a primitive type |
 | `Code` | used | With the [[support#Exceptions|exception table]] |
 | `StackMapTable` | used | Drives the verifier in reachable methods from version 51.0 on. In others it is not read |
-| `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
+| `Exceptions` | tested | Read only by [[support#Reflection|reflection]] (JVMS 4.7.5) |
 | `InnerClasses` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `Synthetic` | checked | No effect at run time |
@@ -58,7 +58,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `RuntimeInvisibleTypeAnnotations` | ignored | Not visible at run time |
 | `AnnotationDefault` | ignored | Read only by reflection |
 | `BootstrapMethods` | checked | The constants that use it are unsupported in reachable code |
-| `MethodParameters` | checked | Only the length. The entries are read only by reflection |
+| `MethodParameters` | checked | Read for [[support#Reflection|reflection]] |
 | `Module` | tested | [[support#Modules]]. Ignored without `--module-path`, as in Java |
 | `ModulePackages` | tested | As `Module` |
 | `ModuleMainClass` | tested | As `Module` |
@@ -101,7 +101,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
-| `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods. No reflection |
+| `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods |
+| `Class.forName`, `loadClass`, fields, methods, constructors and components of records, `--reflect` | tested | [[support#Reflection]]. No annotations, generic types or `Proxy` |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
 | `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
@@ -166,7 +167,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. One thread runs at a time, so they do not make a program faster |
 | `java/util/concurrent` with its locks, queues, pools and futures | tested | [[support#Threads]] lists what is there and what is not |
 | Virtual threads | unsupported | They are not part of Java 17 |
-| Reflection, JNI | unsupported | plan.md section 3.6 |
+| Annotations, generic types and proxies at run time, JNI | unsupported | plan.md section 3.6 |
 
 ## Packaging
 
@@ -179,7 +180,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
 | Nested JARs, resources | unsupported | They are read as other entries and have no effect |
-| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No reflection on modules, none of the `--add-*` options |
+| `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No reflection on another module, none of the `--add-*` options |
 
 ## Targets
 

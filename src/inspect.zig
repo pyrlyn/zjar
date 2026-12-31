@@ -40,7 +40,8 @@ pub const Options = struct {
     /// Entry class given on the command line (`--main-class`); overrides
     /// the manifest's `Main-Class`.
     main_class: ?[]const u8 = null,
-    ownership: ?program.Ownership = null,
+    ownership: ?program.Declarations = null,
+    reflect: ?program.Declarations = null,
     /// Why `build` refuses the class path. The report is then on the JAR only.
     refused: ?[]const u8 = null,
 };
@@ -151,7 +152,7 @@ pub fn run(
         const name = entry_name.?;
         var vdiag: program.Diag = .{};
         defer vdiag.deinit(gpa);
-        if (program.load(gpa, path, name, .{ .ownership = opts.ownership }, &vdiag)) |loaded| {
+        if (program.load(gpa, path, name, .{ .ownership = opts.ownership, .reflect = opts.reflect }, &vdiag)) |loaded| {
             var prog = loaded;
             defer prog.deinit();
             if (prog.skipped or prog.methods.len == 0) {

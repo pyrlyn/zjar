@@ -252,8 +252,8 @@ pub const Func = struct {
     /// None if nothing calls it like this, because it is `native`.
     blocks: []Block,
     native: ?library.Native = null,
-    /// Is `library.constants_of`, and has no blocks.
-    constants: bool = false,
+    /// llvm_emit.zig writes it, and it has no blocks.
+    written: ?library.Written = null,
     /// Of `NullPointerException`s.
     messages: []const []const u8 = &.{},
     /// Those that the method changes. They get a count at the entry.
@@ -349,7 +349,7 @@ fn contextOf(arena: Allocator, loaded: *const program.Program) LowerError!Contex
     if (!loaded.catches) return .{ .selectors = loaded.selectors, .methods = loaded.methods };
     const methods = try arena.alloc(bool, loaded.methods.len);
     const inits = try arena.alloc(bool, loaded.inits.len);
-    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.constants or m.recursive;
+    for (loaded.methods, methods) |m, *throws| throws.* = if (m.native) |native| native.fails != null else m.written != null or m.recursive;
     @memset(inits, false);
     const context: Context = .{ .selectors = loaded.selectors, .methods = loaded.methods, .catches = true, .throwing = methods, .inits = inits, .threads = loaded.threads != null };
     var changed = true;
@@ -405,7 +405,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
 
 fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context) LowerError!Func {
     const insts = method.insts;
-    if (method.native != null or method.constants) return .{
+    if (method.native != null or method.written != null) return .{
         .class_name = method.class_name,
         .method_name = method.method_name,
         .descriptor = method.descriptor,
@@ -414,7 +414,7 @@ fn lowerFunc(arena: Allocator, method: program.VerifiedMethod, context: Context)
         .vals = &.{},
         .blocks = &.{},
         .native = method.native,
-        .constants = method.constants,
+        .written = method.written,
     };
     if (insts.len == 0) return error.BadIr;
     const nlocals = insts[0].locals.len;

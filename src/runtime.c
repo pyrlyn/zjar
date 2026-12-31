@@ -1404,6 +1404,9 @@ struct class {
         int64_t modifiers;
         struct object *classes[];
     } *links;
+    // The answers of `class_questions` in library.zig, and then the module.
+    uint32_t flags;
+    int32_t number;
 };
 
 struct object *zjar_class_link(const struct class *class, int32_t place) {
@@ -1414,6 +1417,10 @@ struct object *zjar_class_link(const struct class *class, int32_t place) {
 
 int32_t zjar_class_modifiers(const struct class *class) {
     return (int32_t)class->links->modifiers;
+}
+
+int32_t zjar_class_module(const struct class *class) {
+    return (int32_t)(class->flags >> 10);
 }
 
 struct array *zjar_copy_range(const struct array *array, int32_t from, int32_t to);
