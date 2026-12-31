@@ -1,0 +1,2 @@
+# A turn forgets its subscriber at the end and when it is cancelled.
+acyclic com/example/Flows$Gives$Turn
