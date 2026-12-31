@@ -1,5 +1,6 @@
 package com.example;
 
+import java.text.Bidi;
 import java.text.BreakIterator;
 import java.text.Collator;
 import java.text.CompactNumberFormat;
@@ -56,6 +57,9 @@ public final class Main {
                 BreakIterator words = BreakIterator.getWordInstance(Locale.ROOT);
                 words.setText("a\ud840\udc00b");
                 return "" + words.following(2);
+            case "bidi-levels": return new Bidi("a\nb".toCharArray(), 0, new byte[] {2, 2, 2}, 0, 3, 0).toString();
+            case "bidi-run": return "" + new Bidi("\u05d0\na\n\u05d0", Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).createLineBidi(0, 5).getRunLevel(1);
+            case "bidi-text": return new Bidi("\u202e(a)", Bidi.DIRECTION_RIGHT_TO_LEFT).toString();
             default: return "nothing";
         }
     }

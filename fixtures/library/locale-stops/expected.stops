@@ -19,3 +19,6 @@ collator-pair a character above U+FFFF in the rules of a collator
 collator-part a collator for a CharacterIterator that begins at 1
 break-thai a BreakIterator for Thai words or lines
 break-within a break after a place within a surrogate pair
+bidi-levels embeddings in a Bidi for a text with control characters or several paragraphs
+bidi-run the level of a run in a line of several paragraphs
+bidi-text Bidi.toString for a bracket whose direction is overridden
