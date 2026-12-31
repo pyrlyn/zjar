@@ -10,7 +10,7 @@ public final class Handlers {
         return switch (protocol) {
             case "file" -> new sun.net.www.protocol.file.Handler();
             case "jar" -> new sun.net.www.protocol.jar.Handler();
-            case "http" -> new OtherHandler(80);
+            case "http" -> new sun.net.www.protocol.http.Handler();
             case "https" -> new OtherHandler(443);
             case "ftp" -> new OtherHandler(21);
             case "jmod", "jrt" -> new OtherHandler(-1);

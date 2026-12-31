@@ -9,6 +9,10 @@ public abstract class URLStreamHandler {
 
     protected abstract URLConnection openConnection(URL u) throws IOException;
 
+    protected URLConnection openConnection(URL u, Proxy p) throws IOException {
+        throw new UnsupportedOperationException("Method not implemented.");
+    }
+
     protected void parseURL(URL u, String spec, int start, int limit) {
         String authority = u.getAuthority();
         String user = u.getUserInfo();

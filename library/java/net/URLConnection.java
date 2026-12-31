@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import sun.net.www.Fields;
 
 public abstract class URLConnection {
     private static boolean defaultInteraction;
@@ -25,7 +26,7 @@ public abstract class URLConnection {
     protected boolean connected;
     private int connectTimeout;
     private int readTimeout;
-    private RequestFields requests;
+    private Fields requests;
 
     protected URLConnection(URL url) {
         this.url = url;
@@ -223,10 +224,10 @@ public abstract class URLConnection {
         return its != null ? its : defaultCaches;
     }
 
-    private RequestFields requests(String key) {
+    private Fields requests(String key) {
         needUnconnected();
         if (key == null) throw new NullPointerException("key is null");
-        if (requests == null) requests = new RequestFields();
+        if (requests == null) requests = new Fields();
         return requests;
     }
 

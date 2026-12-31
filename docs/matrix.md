@@ -135,7 +135,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No proxies, no TLS |
 | `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]] |
 | `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
-| The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
+| `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]]. No HTTPS |
+| The rest of `java.net`, `java.net.http`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]]. No `ObjectInputStream` and `ObjectOutputStream` |

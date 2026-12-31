@@ -43,7 +43,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
-| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets) | HTTP |
+| Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection` | HTTPS, `java.net.http` |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
@@ -825,11 +825,11 @@ Two things differ: the bytes of an escape in the address of a file that are no U
 
 `URL` takes addresses apart and puts them together as Java 17.0.21 does, with the handlers `file`, `jar`, `http`, `https`, `ftp`, `mailto`, `jrt` and `jmod`, and those that a program has itself (`URLStreamHandler`, `URLStreamHandlerFactory`). `equals` and `hashCode` look hosts up, as in Java.
 
-`openConnection` works for files and for JARs in files, with their header fields, dates and types, `JarURLConnection`, and `URLConnection` as a superclass for a program's own. The types by name and by first bytes are the ones of Java. A program that connects with something else ends with exit status 70 and a message on stderr, such as `zjar: not supported: a connection with http`. So does one that reads the list of a directory. A program that only has such an address goes on.
+`openConnection` works for [HTTP](#http), for files and for JARs in files, with their header fields, dates and types, `JarURLConnection`, and `URLConnection` as a superclass for a program's own. The types by name and by first bytes are the ones of Java. A program that connects with something else ends with exit status 70 and a message on stderr, such as `zjar: not supported: a connection with https`. So does one that reads the list of a directory. A program that only has such an address goes on.
 
 `InetAddress`, `Inet4Address` and `Inet6Address` read and write addresses, and find hosts by name and names by address with the functions of the system. A result is not kept, where Java keeps it for 30 seconds.
 
-The rest of `java.net` is refused, such as `HttpURLConnection`. [Sockets](#sockets) and [datagrams](#datagrams-and-network-interfaces) have their own sections.
+The rest of `java.net` is refused, such as `URLClassLoader`, `ResponseCache` and `IDN`. [Sockets](#sockets) and [datagrams](#datagrams-and-network-interfaces) have their own sections.
 
 `isReachable` does what Java does without the rights for ICMP: it tries the port of the echo service, and takes a refusal as an answer too.
 
@@ -846,7 +846,6 @@ The tests are the library fixtures `uris`, `url-encoding`, `urls` and `internet-
 
 These are refused when zjar builds:
 
-- `ProxySelector` and `HttpURLConnection`
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
 - TLS (`javax.net.ssl`) and `java.net.http`
 
@@ -854,7 +853,21 @@ Two things differ when the program runs. A `Socket` with a proxy other than `Pro
 
 The tests are the library fixtures `sockets`, with every method in each state of a connection, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
 
-#### Datagrams and network interfaces
+#### HTTP
+
+`URL.openConnection` and `openStream` connect to addresses with `http`, and `HttpURLConnection`, `Authenticator`, `PasswordAuthentication`, `CookieHandler`, `CookieManager`, `CookieStore`, `CookiePolicy`, `HttpCookie` and `ProxySelector` have their methods of Java 17. They are written in Java ([[Build#Library JAR]]) over [sockets](#sockets), by zjar's own code. A server gets the same bytes as from Java: the same fields in the same order, with `User-Agent: Java/17…`.
+
+- Connections stay open for the next request, five for each server, for 5 seconds. A request whose connection ends without an answer is sent once more.
+- Redirects are followed up to 20 times, within one protocol. Other servers do not get `Authorization` and `Cookie`.
+- Passwords are asked for with `Basic` and `Digest` (MD5 and SHA-256), for servers and proxies. Those that a server took are sent to the same directory without a question.
+- Data is sent at once, with a length (`setFixedLengthStreamingMode`), or in chunks (`setChunkedStreamingMode`), also after `Expect: 100-continue`.
+- A proxy comes from `openConnection(Proxy)` or the `ProxySelector`. The first selector reads the system properties `http.proxyHost`, `http.proxyPort`, `http.nonProxyHosts` and those like them, as in Java.
+
+Three things differ. `getPermission` is refused when zjar builds. A program that connects through a SOCKS proxy ends with exit status 70 and `zjar: not supported: a connection through a proxy`. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets.
+
+The tests are the library fixtures `http`, where a server in the program writes down every request, `proxy-properties` and `cookies`.
+
+### Datagrams and network interfaces
 
 `DatagramSocket`, `DatagramPacket`, `MulticastSocket`, `NetworkInterface` and `InterfaceAddress` have their methods of Java 17, with the same results, exceptions and messages. So have `Inet6Address.getScopedInterface` and `getByAddress` with an interface.
 

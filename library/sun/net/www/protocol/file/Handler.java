@@ -2,6 +2,7 @@ package sun.net.www.protocol.file;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Proxy;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
@@ -11,6 +12,10 @@ import sun.net.www.PathBytes;
 public class Handler extends URLStreamHandler {
     private static boolean isHere(String host) {
         return host == null || host.isEmpty() || host.equalsIgnoreCase("localhost");
+    }
+
+    public URLConnection openConnection(URL u, Proxy p) throws IOException {
+        return openConnection(u);
     }
 
     public URLConnection openConnection(URL u) throws IOException {
