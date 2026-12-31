@@ -42,6 +42,11 @@ static struct {
     bool (*SecTrustEvaluateWithError)(cf, cf *);
     cf (*SecKeyCreateWithData)(cf, cf, cf *);
     unsigned char (*SecKeyVerifySignature)(cf, cf, cf, cf, cf *);
+    cf (*SecKeyCreateSignature)(cf, cf, cf, cf *);
+    cf (*SecKeyCreateEncryptedData)(cf, cf, cf, cf *);
+    cf (*SecKeyCreateRandomKey)(cf, cf *);
+    cf (*SecKeyCopyExternalRepresentation)(cf, cf *);
+    cf (*CFNumberCreate)(cf, long, const void *);
     cf (*CFDictionaryCreate)(cf, const cf *, const cf *, long, cf, cf);
     cf (*CFDataCreate)(cf, const void *, long);
     const unsigned char *(*CFDataGetBytePtr)(cf);
@@ -54,7 +59,8 @@ static struct {
     long (*CFErrorGetCode)(cf);
     void (*CFRelease)(cf);
     cf kCFTypeArrayCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks;
-    cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic, kSecAttrKeyClassPrivate;
+    cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic, kSecAttrKeyClassPrivate, kSecAttrKeySizeInBits;
+    cf kSecKeyAlgorithmRSASignatureRaw, kSecKeyAlgorithmRSAEncryptionRaw, kSecKeyAlgorithmECDSASignatureDigestX962;
 } tls_calls;
 
 static bool find_tls(void) {
@@ -88,6 +94,11 @@ static bool find_tls(void) {
     FIND(SecTrustEvaluateWithError);
     FIND(SecKeyCreateWithData);
     FIND(SecKeyVerifySignature);
+    FIND(SecKeyCreateSignature);
+    FIND(SecKeyCreateEncryptedData);
+    FIND(SecKeyCreateRandomKey);
+    FIND(SecKeyCopyExternalRepresentation);
+    FIND(CFNumberCreate);
     FIND(CFDictionaryCreate);
     FIND(CFDataCreate);
     FIND(CFDataGetBytePtr);
@@ -108,6 +119,10 @@ static bool find_tls(void) {
     FIND(kSecAttrKeyClass);
     FIND(kSecAttrKeyClassPublic);
     FIND(kSecAttrKeyClassPrivate);
+    FIND(kSecAttrKeySizeInBits);
+    FIND(kSecKeyAlgorithmRSASignatureRaw);
+    FIND(kSecKeyAlgorithmRSAEncryptionRaw);
+    FIND(kSecKeyAlgorithmECDSASignatureDigestX962);
 #undef FIND
     found = 1;
     return true;
@@ -454,6 +469,64 @@ int32_t zjar_tls_verify(int32_t is_rsa, const struct array *key, const struct ar
     if (what != NULL) tls_calls.CFRelease(what);
     if (made != NULL) tls_calls.CFRelease(made);
     return result;
+}
+
+// Copies what the system made, and releases it. Returns its size, or -1 if
+// there is nothing or no room.
+static int32_t taken(cf data, struct array *to) {
+    if (data == NULL) return -1;
+    long size = tls_calls.CFDataGetLength(data);
+    if (size <= to->length) memcpy(to->elements, tls_calls.CFDataGetBytePtr(data), (size_t)size);
+    else size = -1;
+    tls_calls.CFRelease(data);
+    return (int32_t)size;
+}
+
+// The power of a block that is all of RSA. Both forms of a key are those of
+// PKCS #1. Returns the size, or -1 if the system does not take the key or the
+// block.
+int32_t zjar_tls_raw(int32_t is_private, const struct array *key, const struct array *block, struct array *result) {
+    if (!find_tls()) return -1;
+    cf made = key_of(key, true, is_private != 0), what = data_of(block), by = NULL;
+    if (made != NULL && what != NULL) {
+        by = is_private != 0 ? tls_calls.SecKeyCreateSignature(made, *(const cf *)tls_calls.kSecKeyAlgorithmRSASignatureRaw, what, NULL)
+                             : tls_calls.SecKeyCreateEncryptedData(made, *(const cf *)tls_calls.kSecKeyAlgorithmRSAEncryptionRaw, what, NULL);
+    }
+    if (what != NULL) tls_calls.CFRelease(what);
+    if (made != NULL) tls_calls.CFRelease(made);
+    return taken(by, result);
+}
+
+// Signs a digest with a key of a curve, which is a point and the number after
+// it. Returns the size of the signature, or -1 if the system does not take the
+// key.
+int32_t zjar_tls_sign(const struct array *key, const struct array *digest, struct array *signature) {
+    if (!find_tls()) return -1;
+    cf made = key_of(key, false, true), what = data_of(digest), by = NULL;
+    if (made != NULL && what != NULL) by = tls_calls.SecKeyCreateSignature(made, *(const cf *)tls_calls.kSecKeyAlgorithmECDSASignatureDigestX962, what, NULL);
+    if (what != NULL) tls_calls.CFRelease(what);
+    if (made != NULL) tls_calls.CFRelease(made);
+    return taken(by, signature);
+}
+
+// Makes a private key. Returns its size, or -1 if the system makes none of this
+// size.
+int32_t zjar_tls_make(int32_t is_rsa, int32_t bits, struct array *key) {
+    if (!find_tls()) return -1;
+    cf made = NULL, data = NULL, size = tls_calls.CFNumberCreate(NULL, 3, &bits); // An int32_t.
+    if (size == NULL) return -1;
+    const cf names[] = {*(const cf *)tls_calls.kSecAttrKeyType, *(const cf *)tls_calls.kSecAttrKeySizeInBits};
+    const cf values[] = {*(const cf *)(is_rsa != 0 ? tls_calls.kSecAttrKeyTypeRSA : tls_calls.kSecAttrKeyTypeECSECPrimeRandom), size};
+    cf attributes = tls_calls.CFDictionaryCreate(NULL, names, values, 2, tls_calls.kCFTypeDictionaryKeyCallBacks, tls_calls.kCFTypeDictionaryValueCallBacks);
+    // That of a long key takes seconds.
+    struct thread *self = leave_turn();
+    if (attributes != NULL) made = tls_calls.SecKeyCreateRandomKey(attributes, NULL);
+    if (made != NULL) data = tls_calls.SecKeyCopyExternalRepresentation(made, NULL);
+    enter_turn(self);
+    if (made != NULL) tls_calls.CFRelease(made);
+    if (attributes != NULL) tls_calls.CFRelease(attributes);
+    tls_calls.CFRelease(size);
+    return taken(data, key);
 }
 
 // CommonCrypto, which is in libSystem.

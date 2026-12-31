@@ -31,14 +31,22 @@ public final class Der {
     private final int start;
     private final int from;
     private final int end;
+    /** Whether a length has to be as short as it can be. */
+    private final boolean isStrict;
     private int at;
 
     /** The first value of these bytes. */
     public Der(byte[] data) throws IOException {
-        this(data, 0, data.length);
+        this(data, 0, data.length, false);
     }
 
-    private Der(byte[] all, int start, int limit) throws IOException {
+    /** The first value of these bytes, if each length in it is as short as it can be. */
+    public static Der strict(byte[] data) throws IOException {
+        return new Der(data, 0, data.length, true);
+    }
+
+    private Der(byte[] all, int start, int limit, boolean isStrict) throws IOException {
+        this.isStrict = isStrict;
         if (limit - start < 2) throw new IOException("Too short");
         this.all = all;
         this.start = start;
@@ -50,10 +58,13 @@ public final class Der {
             int count = size - 0x80;
             if (count > 4) throw new IOException("Invalid lenByte");
             if (count > limit - at) throw new IOException("Not enough length bytes");
+            if (isStrict && all[at] == 0) throw new IOException("Redundant length bytes found");
             size = 0;
             while (count-- > 0) size = size << 8 | all[at++] & 0xFF;
             if (size < 0) throw new IOException("Invalid length bytes");
+            if (isStrict && size < 0x80) throw new IOException("Should use short form for length");
         } else if (size == 0x80) {
+            if (isStrict) throw new IOException("Indefinite length encoding not supported with DER");
             if ((tag & 0x20) == 0) throw new IOException("Indefinite length encoding not supported with non-constructed data");
             throw stop("a value of ASN.1 without its length");
         }
@@ -63,21 +74,33 @@ public final class Der {
         this.at = at;
     }
 
-    /** The tag and the length of the whole file, with the errors of Java. */
-    public static void checkStart(byte[] all) throws IOException {
+    /** The value that a whole file is, with the errors of Java. They count the bytes from the first one of its content. */
+    public static Der ofFile(byte[] all) throws IOException {
         if (all.length == 0 || (all[0] & 0x1F) == 0x1F) throw new IOException("Tag number over 30 is not supported");
-        if (all.length == 1) throw new EOFException();
+        if (all.length == 1) throw new IOException("Short read of DER length");
         int size = all[1] & 0xFF;
         int at = 2;
+        if (size == 0x80) return new Der(all);
         if (size > 0x80) {
             int count = size & 0x7F;
             if (count > 4) throw new IOException("DerInputStream.getLength(): lengthTag=" + count + ", too big.");
-            if (all.length < 2 + count) throw new EOFException();
+            if (all.length > 2 && all[2] == 0) throw new IOException("DerInputStream.getLength(): Redundant length bytes found");
             size = 0;
-            while (count-- > 0) size = size << 8 | all[at++] & 0xFF;
+            // As in Java, a byte that is not there is 0xFF.
+            for (; count > 0; count--, at++) size = size << 8 | (at < all.length ? all[at] & 0xFF : 0xFF);
             if (size < 0) throw new IOException("DerInputStream.getLength(): Invalid length bytes");
+            if (size < 0x80) throw new IOException("DerInputStream.getLength(): Should use short form for length");
         }
         if (size > all.length - at) throw new EOFException();
+        return new Der(all[0] & 0xFF, Arrays.copyOfRange(all, at, at + size));
+    }
+
+    private Der(int tag, byte[] content) {
+        this.tag = tag;
+        all = content;
+        start = from = at = 0;
+        end = content.length;
+        isStrict = false;
     }
 
     public boolean hasMore() {
@@ -103,7 +126,7 @@ public final class Der {
 
     /** The next value in this one. */
     public Der next() throws IOException {
-        Der next = new Der(all, at, end);
+        Der next = new Der(all, at, end, isStrict);
         at = next.end;
         return next;
     }

@@ -7,7 +7,6 @@ import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.util.Arrays;
 import sun.security.util.Der;
-import sun.security.util.NamedCurve;
 import sun.security.x509.Algorithm;
 
 /** A private key and how files have it (RFC 5958). */
@@ -22,17 +21,12 @@ public abstract class PKCS8Key implements PrivateKey {
 
         public Content(byte[] encoded) throws InvalidKeyException {
             try {
-                Der.checkStart(encoded);
-                Der in = new Der(encoded);
+                Der in = Der.ofFile(encoded);
                 if (in.tag != Der.SEQUENCE) throw new InvalidKeyException("invalid key format");
                 int version = in.next().number();
                 if (version != 0 && version != 1) throw new InvalidKeyException("unknown version: " + version);
                 algorithm = Algorithm.of(in.next());
-                if (algorithm.parameters != null) {
-                    Der parameters = new Der(algorithm.parameters);
-                    if (algorithm.id.equals(Algorithm.EC)) NamedCurve.ofKey(parameters);
-                    else if (algorithm.id.equals("1.2.840.10046.2.1") && parameters.tag != Der.SEQUENCE) throw new IOException("DH params parsing error");
-                }
+                algorithm.checkForKey();
                 Der bytes = in.next();
                 if (bytes.tag != Der.BYTES) throw new IOException("DER input not an octet string");
                 key = bytes.content();

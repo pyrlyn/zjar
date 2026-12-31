@@ -17,11 +17,37 @@ public final class ECPrivateKeyImpl extends PKCS8Key implements ECPrivateKey {
 
     private final BigInteger s;
     private final NamedCurve curve;
+    /** That of the program, if it made the key of one. */
+    private final ECParameterSpec params;
 
-    private ECPrivateKeyImpl(Content content, BigInteger s, NamedCurve curve) throws InvalidKeyException {
-        super(content.algorithm, content.key);
+    private ECPrivateKeyImpl(Algorithm algorithm, byte[] key, BigInteger s, NamedCurve curve, ECParameterSpec params) throws InvalidKeyException {
+        super(algorithm, key);
         this.s = s;
         this.curve = curve;
+        this.params = params;
+    }
+
+    public static ECPrivateKeyImpl of(BigInteger s, ECParameterSpec params) throws InvalidKeyException {
+        NamedCurve curve = EcKeys.curve(params);
+        byte[] key = Der.encode(Der.SEQUENCE, Der.encode(Der.INTEGER, new byte[] {1}), Der.encode(Der.BYTES, bytes(s, curve)));
+        return new ECPrivateKeyImpl(Algorithm.key(Algorithm.EC, curve.encodedId), key, s, curve, params);
+    }
+
+    /** The end of the number, which is all that Java writes and signs with. */
+    private static byte[] bytes(BigInteger s, NamedCurve curve) {
+        byte[] bytes = s.toByteArray();
+        byte[] all = new byte[curve.size()];
+        int count = Math.min(bytes.length, all.length);
+        System.arraycopy(bytes, bytes.length - count, all, all.length - count, count);
+        return all;
+    }
+
+    byte[] bytes() {
+        return bytes(s, curve);
+    }
+
+    NamedCurve curve() {
+        return curve;
     }
 
     public static PrivateKey of(byte[] encoded) throws InvalidKeyException {
@@ -37,7 +63,8 @@ public final class ECPrivateKeyImpl extends PKCS8Key implements ECPrivateKey {
             if (key.peek() == 0xA1) key.next();
             if (key.hasMore()) throw new InvalidKeyException("Unexpected value: " + key.next());
             if (!content.algorithm.id.equals(Algorithm.EC) || content.algorithm.parameters == null) throw new InvalidKeyException("EC domain parameters must be encoded in the algorithm identifier");
-            return new ECPrivateKeyImpl(content, new BigInteger(1, number.content()), NamedCurve.ofKey(new Der(content.algorithm.parameters)));
+            NamedCurve curve = NamedCurve.ofKey(new Der(content.algorithm.parameters));
+            return new ECPrivateKeyImpl(content.algorithm, content.key, new BigInteger(1, number.content()), curve, curve);
         } catch (IOException e) {
             throw new InvalidKeyException("Invalid EC private key", e);
         }
@@ -50,7 +77,7 @@ public final class ECPrivateKeyImpl extends PKCS8Key implements ECPrivateKey {
 
     @Override
     public ECParameterSpec getParams() {
-        return curve;
+        return params;
     }
 
     @Override

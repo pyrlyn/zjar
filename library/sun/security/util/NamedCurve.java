@@ -41,19 +41,77 @@ public final class NamedCurve extends ECParameterSpec {
             "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141"},
     };
 
-    /** Those that Java 17 knows too. */
-    private static final String OTHERS = others("1.3.132.0.", "1 2 3 4 5 6 7 8 9 15 16 17 22 23 24 25 26 27 28 29 30 31 32 33 36 37 38 39") + others("1.2.840.10045.3.0.", "5 6 7 11 12 13 18 20") + others("1.2.840.10045.3.1.", "1 2 3 4 5 6")
-        + others("1.3.36.3.3.2.8.1.1.", "1 3 5 7 9 11 13");
+    private static final NamedCurve[] MADE = new NamedCurve[CURVES.length];
 
+    /** Those that Java 17 knows too, each with the hash of its order. */
+    private static final String[] OTHERS = {
+        "sect163k1 [NIST K-163] (1.3.132.0.1)|1636474118",
+        "sect163r1 (1.3.132.0.2)|-1004634970",
+        "sect239k1 (1.3.132.0.3)|636284392",
+        "sect113r1 (1.3.132.0.4)|418952707",
+        "sect113r2 (1.3.132.0.5)|-1191425448",
+        "secp112r1 (1.3.132.0.6)|-118739475",
+        "secp112r2 (1.3.132.0.7)|1342495555",
+        "secp160r1 (1.3.132.0.8)|-11531957",
+        "secp160k1 (1.3.132.0.9)|-1755793038",
+        "sect163r2 [NIST B-163] (1.3.132.0.15)|966455387",
+        "sect283k1 [NIST K-283] (1.3.132.0.16)|-2103627535",
+        "sect283r1 [NIST B-283] (1.3.132.0.17)|1018355701",
+        "sect131r1 (1.3.132.0.22)|-2014565159",
+        "sect131r2 (1.3.132.0.23)|-971788415",
+        "sect193r1 (1.3.132.0.24)|-1199399691",
+        "sect193r2 (1.3.132.0.25)|1899096708",
+        "sect233k1 [NIST K-233] (1.3.132.0.26)|516805571",
+        "sect233r1 [NIST B-233] (1.3.132.0.27)|-369095258",
+        "secp128r1 (1.3.132.0.28)|-822718820",
+        "secp128r2 (1.3.132.0.29)|1209509713",
+        "secp160r2 (1.3.132.0.30)|-9684336",
+        "secp192k1 (1.3.132.0.31)|-2030109220",
+        "secp224k1 (1.3.132.0.32)|331976225",
+        "secp224r1 [NIST P-224] (1.3.132.0.33)|-1180457709",
+        "sect409k1 [NIST K-409] (1.3.132.0.36)|-898463592",
+        "sect409r1 [NIST B-409] (1.3.132.0.37)|1946447473",
+        "sect571k1 [NIST K-571] (1.3.132.0.38)|-410578823",
+        "sect571r1 [NIST B-571] (1.3.132.0.39)|-605016066",
+        "X9.62 c2tnb191v1 (1.2.840.10045.3.0.5)|1720776045",
+        "X9.62 c2tnb191v2 (1.2.840.10045.3.0.6)|-1945396089",
+        "X9.62 c2tnb191v3 (1.2.840.10045.3.0.7)|1349429169",
+        "X9.62 c2tnb239v1 (1.2.840.10045.3.0.11)|1716536805",
+        "X9.62 c2tnb239v2 (1.2.840.10045.3.0.12)|-1678256447",
+        "X9.62 c2tnb239v3 (1.2.840.10045.3.0.13)|1130850834",
+        "X9.62 c2tnb359v1 (1.2.840.10045.3.0.18)|-594627128",
+        "X9.62 c2tnb431r1 (1.2.840.10045.3.0.20)|2146378022",
+        "secp192r1 [NIST P-192,X9.62 prime192v1] (1.2.840.10045.3.1.1)|-904006953",
+        "X9.62 prime192v2 (1.2.840.10045.3.1.2)|880894385",
+        "X9.62 prime192v3 (1.2.840.10045.3.1.3)|-1592385679",
+        "X9.62 prime239v1 (1.2.840.10045.3.1.4)|-806595908",
+        "X9.62 prime239v2 (1.2.840.10045.3.1.5)|-1489310321",
+        "X9.62 prime239v3 (1.2.840.10045.3.1.6)|1356840202",
+        "brainpoolP160r1 (1.3.36.3.3.2.8.1.1.1)|-598589539",
+        "brainpoolP192r1 (1.3.36.3.3.2.8.1.1.3)|-1355271061",
+        "brainpoolP224r1 (1.3.36.3.3.2.8.1.1.5)|-1349231016",
+        "brainpoolP256r1 (1.3.36.3.3.2.8.1.1.7)|792940795",
+        "brainpoolP320r1 (1.3.36.3.3.2.8.1.1.9)|1017713748",
+        "brainpoolP384r1 (1.3.36.3.3.2.8.1.1.11)|2057963696",
+        "brainpoolP512r1 (1.3.36.3.3.2.8.1.1.13)|-2081931274",
+    };
+
+    /** The identifier in DER. */
+    public final byte[] encodedId;
     private final String text;
 
     private NamedCurve(String[] curve) {
         super(new EllipticCurve(new ECFieldFp(number(curve[2])), number(curve[3]), number(curve[4])), new ECPoint(number(curve[5]), number(curve[6])), number(curve[7]), 1);
-        text = curve[1] + " (" + curve[0] + ")";
+        text = textOf(curve);
+        try {
+            encodedId = Der.object(curve[0]);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    private static String others(String start, String ends) {
-        return " " + start + ends.replace(" ", "  " + start) + " ";
+    private static String textOf(String[] curve) {
+        return curve[1] + " (" + curve[0] + ")";
     }
 
     private static BigInteger number(String digits) {
@@ -74,17 +132,85 @@ public final class NamedCurve extends ECParameterSpec {
         String id = parameters.object();
         NamedCurve curve = of(id);
         if (curve != null) return curve;
-        if (OTHERS.contains(" " + id + " ")) throw Der.stop("the curve " + id + " of a key");
+        if (textOf(id) != null) throw Der.stop("the curve " + id + " of a key");
         throw new IOException("Unknown named curve: " + id);
     }
 
     /** Null for one that is not here. */
     private static NamedCurve of(String id) {
-        for (String[] curve : CURVES) if (curve[0].equals(id)) return new NamedCurve(curve);
+        for (int i = 0; i < CURVES.length; i++) if (CURVES[i][0].equals(id)) return made(i);
         return null;
     }
 
-    /** Whether Java can check signatures with it. */
+    private static NamedCurve made(int i) {
+        if (MADE[i] == null) MADE[i] = new NamedCurve(CURVES[i]);
+        return MADE[i];
+    }
+
+    /** The one with these numbers, or null if Java knows none. */
+    public static NamedCurve of(ECParameterSpec curve) {
+        if (curve instanceof NamedCurve named) return named;
+        for (int i = 0; i < CURVES.length; i++) {
+            NamedCurve named = made(i);
+            if (named.isLike(curve)) return named;
+        }
+        for (String other : OTHERS) if (other.endsWith("|" + curve.getOrder().hashCode())) throw Der.stop("the curve " + other.substring(0, other.indexOf('|')));
+        return null;
+    }
+
+    /** Whether the numbers are the same. */
+    public boolean isLike(ECParameterSpec curve) {
+        return getCurve().equals(curve.getCurve()) && getGenerator().equals(curve.getGenerator()) && getOrder().equals(curve.getOrder()) && getCofactor() == curve.getCofactor();
+    }
+
+    /** The one with this text, which is what Java writes for a curve, or null if it is only known. */
+    public static NamedCurve ofText(String text) {
+        for (int i = 0; i < CURVES.length; i++) if (textOf(CURVES[i]).equals(text)) return made(i);
+        return null;
+    }
+
+    /** What Java writes for the curve with this name or identifier, or null if it knows none. */
+    public static String textOf(String name) {
+        for (String[] curve : CURVES) if (isCalled(textOf(curve), name)) return textOf(curve);
+        for (String other : OTHERS) {
+            String text = other.substring(0, other.indexOf('|'));
+            if (isCalled(text, name)) return text;
+        }
+        return null;
+    }
+
+    /** Whether it is one of the names in a text as "secp256r1 [NIST P-256,X9.62 prime256v1] (1.2.840.10045.3.1.7)". */
+    private static boolean isCalled(String text, String name) {
+        int id = text.lastIndexOf('(');
+        int others = text.indexOf('[');
+        if (text.substring(id + 1, text.length() - 1).equals(name) || text.substring(0, others < 0 ? id - 1 : others - 1).equalsIgnoreCase(name)) return true;
+        if (others < 0) return false;
+        for (String other : text.substring(others + 1, text.indexOf(']')).split(",")) if (other.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    public String id() {
+        return text.substring(text.lastIndexOf('(') + 1, text.length() - 1);
+    }
+
+    /** How many bytes a number of its field has. */
+    public int size() {
+        return (getCurve().getField().getFieldSize() + 7) / 8;
+    }
+
+    /** A number of the field in as many bytes as all have. A negative one is written as Java does. */
+    public byte[] bytes(BigInteger number) {
+        byte[] bytes = number.toByteArray();
+        int from = 0;
+        while (from < bytes.length - 1 && bytes[from] == 0) from++;
+        int count = bytes.length - from;
+        if (count > size()) throw new RuntimeException("Point coordinates do not match field size");
+        byte[] all = new byte[size()];
+        System.arraycopy(bytes, from, all, all.length - count, count);
+        return all;
+    }
+
+    /** Whether Java can sign with it. */
     public boolean isUsed() {
         return text.indexOf('[') >= 0;
     }

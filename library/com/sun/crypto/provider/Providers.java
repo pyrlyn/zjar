@@ -5,7 +5,7 @@ import java.security.NoSuchProviderException;
 import java.util.List;
 import java.util.Locale;
 
-/** The names of Java's providers. The algorithms of SunJCE are the only ones here. */
+/** The names of Java's providers. The algorithms are those of SunJCE, and those for keys and signatures of two others. */
 public final class Providers {
     private static final List<String> OTHERS = List.of("SUN", "SunRsaSign", "SunEC", "SunJSSE", "SunJGSS", "SunSASL", "XMLDSig", "SunPCSC", "JdkLDAP", "JdkSASL", "Apple", "SunPKCS11");
 
@@ -18,6 +18,12 @@ public final class Providers {
         if (provider.equals("SunJCE")) return true;
         if (!OTHERS.contains(provider)) throw new NoSuchProviderException((isCipher ? "No such provider: " : "no such provider: ") + provider);
         return false;
+    }
+
+    /** Refuses a provider other than that which has the algorithm, or any if that is null. */
+    public static void check(String algorithm, String provider, String its) throws NoSuchAlgorithmException, NoSuchProviderException {
+        isOurs(provider, false);
+        if (!provider.equals(its)) throw new NoSuchAlgorithmException("no such algorithm: " + algorithm + " for provider " + provider);
     }
 
     /** Refuses a provider that does not have the algorithm. */

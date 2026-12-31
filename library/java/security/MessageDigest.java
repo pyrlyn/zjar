@@ -2,13 +2,14 @@ package java.security;
 
 import java.nio.ByteBuffer;
 import java.util.Locale;
+import sun.security.provider.MD2;
 import sun.security.provider.MD5;
 import sun.security.provider.SHA;
 import sun.security.provider.SHA2;
 import sun.security.provider.SHA3;
 import sun.security.provider.SHA5;
 
-/** Without providers: the digests are those that Java has, but for MD2. */
+/** Without providers: the digests are those that Java has. */
 public abstract class MessageDigest extends MessageDigestSpi {
     private final String algorithm;
     private boolean started;
@@ -27,6 +28,7 @@ public abstract class MessageDigest extends MessageDigestSpi {
     private static MessageDigestSpi make(String name) {
         // The numbers are the names of the algorithms in ASN.1.
         switch (name.startsWith("OID.1.3.14.") || name.startsWith("OID.2.") ? name.substring(4) : name) {
+            case "MD2": return new MD2();
             case "MD5": return new MD5();
             case "SHA", "SHA-1", "SHA1", "1.3.14.3.2.26": return new SHA();
             case "SHA-224", "SHA224", "2.16.840.1.101.3.4.2.4": return new SHA2(true);

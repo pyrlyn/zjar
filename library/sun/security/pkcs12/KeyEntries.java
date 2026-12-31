@@ -144,9 +144,8 @@ public final class KeyEntries {
     }
 
     private void readNew(byte[] all) throws IOException, CertificateException {
-        Der.checkStart(all);
-        Der file = new Der(all);
-        if (file.tag != Der.SEQUENCE) throw new IOException("toDerInputStream rejects tag type " + file.tag);
+        Der file = Der.ofFile(all);
+        if (file.tag != Der.SEQUENCE && file.tag != Der.SET) throw new IOException("toDerInputStream rejects tag type " + file.tag);
         if (file.next().number() != 3) throw new IOException("PKCS12 keystore not in version 3 format");
         Der content = file.next(Der.SEQUENCE);
         String type = content.next().object();

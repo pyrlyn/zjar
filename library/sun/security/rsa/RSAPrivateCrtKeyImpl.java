@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.security.InvalidKeyException;
 import java.security.PrivateKey;
-import java.security.ProviderException;
 import java.security.interfaces.RSAPrivateCrtKey;
 import sun.security.pkcs.PKCS8Key;
 import sun.security.util.Der;
@@ -44,12 +43,20 @@ public final class RSAPrivateCrtKeyImpl extends PKCS8Key implements RSAPrivateCr
         } catch (IOException e) {
             throw new InvalidKeyException("Invalid RSA private key", e);
         }
-        String name = content.algorithm.name();
-        if (name.equals("RSASSA-PSS")) throw new InvalidKeyException("Expected a RSA key, but got " + name);
-        // As in Java, a signature with RSA is as good.
-        if (!name.contains("RSA")) throw new InvalidKeyException(new ProviderException("Unsupported algorithm " + name));
+        RSAPublicKeyImpl.checkName(content.algorithm.name());
         RSAPublicKeyImpl.check(numbers[MODULUS], numbers[PUBLIC]);
         return isFast ? new RSAPrivateCrtKeyImpl(content.algorithm, content.key, numbers) : new RSAPrivateKeyImpl(content.algorithm, numbers[MODULUS], numbers[PRIVATE]);
+    }
+
+    static RSAPrivateCrtKeyImpl of(BigInteger n, BigInteger e, BigInteger d, BigInteger p, BigInteger q, BigInteger pe, BigInteger qe, BigInteger coeff) throws InvalidKeyException {
+        RSAPublicKeyImpl.check(n, e);
+        return new RSAPrivateCrtKeyImpl(Algorithm.key(Algorithm.RSA, null), form(n, e, d, p, q, pe, qe, coeff), new BigInteger[] {n, e, d, p, q, pe, qe, coeff});
+    }
+
+    /** The key in the form of PKCS #1. */
+    static byte[] form(BigInteger n, BigInteger e, BigInteger d, BigInteger p, BigInteger q, BigInteger pe, BigInteger qe, BigInteger coeff) {
+        return Der.encode(Der.SEQUENCE, Der.encode(Der.INTEGER, new byte[1]), Der.encode(Der.INTEGER, n.toByteArray()), Der.encode(Der.INTEGER, e.toByteArray()), Der.encode(Der.INTEGER, d.toByteArray()),
+            Der.encode(Der.INTEGER, p.toByteArray()), Der.encode(Der.INTEGER, q.toByteArray()), Der.encode(Der.INTEGER, pe.toByteArray()), Der.encode(Der.INTEGER, qe.toByteArray()), Der.encode(Der.INTEGER, coeff.toByteArray()));
     }
 
     @Override
