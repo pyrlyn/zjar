@@ -163,15 +163,15 @@ final class Tls {
     }
 
     private void check() throws IOException {
-        if (trust.manager != null) {
-            check(trust.manager);
+        X509TrustManager manager = trust.manager();
+        if (manager != null) {
+            check(manager);
             return;
         }
-        byte[] anchors = trust.anchors();
         int code;
         synchronized (this) {
             if (tls == 0) throw new SocketException("Socket is closed");
-            code = TlsCalls.check(tls, anchors, null);
+            code = TlsCalls.check(tls, null);
             if (code != 0) throw Names.untrusted(code);
         }
         checkName();
@@ -198,7 +198,7 @@ final class Tls {
             CertificateException limit = Limits.problem(chain, manager.getAcceptedIssuers());
             if (limit != null) throw Names.problem("unsupported_certificate", limit);
         } catch (CertificateException e) {
-            throw Names.problem("certificate_unknown", e);
+            throw Names.problem(Names.alertFor(e), e);
         } catch (RuntimeException e) {
             throw new SSLException("(internal_error) " + e.getMessage(), e);
         }
@@ -211,13 +211,21 @@ final class Tls {
         if (other != null) throw other;
     }
 
+    /** For a trust manager of zjar. */
+    void checkName(X509Certificate one) throws CertificateException {
+        if (identification == null || identification.isEmpty()) return;
+        if (!identification.equalsIgnoreCase("HTTPS") && !identification.equalsIgnoreCase("LDAPS")) throw new CertificateException("Unknown identification algorithm: " + identification);
+        String name = host == null ? "" : host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+        Names.check(name, one);
+    }
+
     /** What is wrong if the certificate is not for that name, or null. */
     synchronized SSLException otherName(String host) throws IOException {
         if (host == null) return new SSLHandshakeException("(certificate_unknown) the name of the server is not known");
         if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
         if (tls == 0) throw new SocketException("Socket is closed");
-        if (trust.manager != null) return Names.otherName(host, SSLSessionImpl.chain(certificates())[0]);
-        if (TlsCalls.check(tls, trust.anchors(), host) == 0) return null;
+        if (trust.manager() != null) return Names.otherName(host, SSLSessionImpl.chain(certificates())[0]);
+        if (TlsCalls.check(tls, host) == 0) return null;
         return Names.otherName(host, certificates().get(0));
     }
 

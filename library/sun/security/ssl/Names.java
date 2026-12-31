@@ -18,7 +18,7 @@ import sun.security.validator.ValidatorException;
 import sun.security.x509.X500Name;
 
 /** What Java says about certificates. The system decides, and this finds the words. */
-final class Names {
+public final class Names {
     private static final int NOT_TRUSTED = -67843;
     private static final int EXPIRED = -67818;
     private static final int NOT_YET = -67819;
@@ -81,6 +81,19 @@ final class Names {
         return problem;
     }
 
+    /** What Java tells the server about a certificate that it does not take. */
+    static String alertFor(CertificateException problem) {
+        if (!(problem.getCause() instanceof CertPathValidatorException cause) || !(cause.getReason() instanceof CertPathValidatorException.BasicReason reason)) return "certificate_unknown";
+        return switch (reason) {
+            case EXPIRED -> "certificate_expired";
+            case NOT_YET_VALID, INVALID_SIGNATURE -> "bad_certificate";
+            case ALGORITHM_CONSTRAINED -> "unsupported_certificate";
+            case REVOKED -> "certificate_revoked";
+            case UNDETERMINED_REVOCATION_STATUS -> "bad_certificate_status_response";
+            default -> "certificate_unknown";
+        };
+    }
+
     private static CertificateException invalid(String text) {
         CertPathValidatorException cause = new CertPathValidatorException(text);
         return new ValidatorException("PKIX path validation failed: " + cause, cause);
@@ -109,7 +122,7 @@ final class Names {
         }
     }
 
-    private static void check(String host, X509Certificate certificate) throws CertificateException {
+    static void check(String host, X509Certificate certificate) throws CertificateException {
         Collection<List<?>> names = certificate.getSubjectAlternativeNames();
         boolean isAddress = isAddress(host);
         if (!isAddress && !isName(host)) throw new CertificateException("Illegal given domain name: " + host);
@@ -137,13 +150,15 @@ final class Names {
     }
 
     /** Whether the name is one of those that the pattern is for. A star is for any letters without a dot. */
-    static boolean matches(String host, String pattern) {
+    public static boolean matches(String host, String pattern) {
         int star = pattern.lastIndexOf('*');
         // Not for all names, and not in the last part.
         if (star >= 0) {
             int dot = pattern.indexOf('.', star);
             if (dot < 0 || dot == pattern.length() - 1) return false;
         }
+        // Neither side has empty parts in Java.
+        if (("." + pattern + ".").contains("..")) return false;
         StringTokenizer names = new StringTokenizer(host.toLowerCase(Locale.ENGLISH), ".");
         StringTokenizer patterns = new StringTokenizer(pattern.toLowerCase(Locale.ENGLISH), ".");
         if (names.countTokens() != patterns.countTokens()) return false;

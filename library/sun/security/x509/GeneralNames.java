@@ -77,6 +77,33 @@ final class GeneralNames {
         return name;
     }
 
+    /** The name in a constraint. A URI has only the host there, or the end of one. */
+    static void checkTree(Der name) throws IOException {
+        if (name.tag != 0x86) {
+            one(name);
+            return;
+        }
+        String host = text(name);
+        try {
+            if (new URI(host).getScheme() != null) throw new IOException("invalid URI name constraint (should not include scheme):" + host);
+        } catch (URISyntaxException e) {
+            throw new IOException("invalid URI name constraint:" + host, e);
+        }
+        if (!isHost(host.startsWith(".") ? host.substring(1) : host)) throw new IOException("invalid URI name constraint:" + host);
+    }
+
+    /** Letters, digits and hyphens. */
+    static boolean isHost(String name) {
+        for (String part : name.split("\\.", -1)) {
+            if (part.isEmpty() || part.startsWith("-") || part.endsWith("-")) return false;
+            for (int i = 0; i < part.length(); i++) {
+                char letter = part.charAt(i);
+                if (!(letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter >= '0' && letter <= '9' || letter == '-')) return false;
+            }
+        }
+        return true;
+    }
+
     private static String address(byte[] bytes) throws IOException {
         int size = bytes.length;
         if (size == 4) return numbers(bytes, 0);
