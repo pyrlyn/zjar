@@ -826,6 +826,7 @@ These classes have their methods of Java 17, with the same texts, the same resul
 - `CompactNumberFormat`: the short and the long style in all locales (`scripts/CompactTable.java`), own patterns, plural rules, and `parse`. Java's surprises are kept: the plural of 10,000,000.0 is that of 0, and the first form of a power says for all of them by how much a number is divided. `hashCode` differs from Java's.
 - `Collator`, `RuleBasedCollator`, `CollationKey` and `CollationElementIterator`: the order of all 166 locales (`scripts/CollationTable.java`) and own rules, with the same orders, keys, positions and errors. Java's surprises are kept: characters above U+3FFFF get the order of another one, and `setOffset` and `previous` can stop at places that `next` does not.
 - `BreakIterator` for characters, words, lines and sentences (`scripts/BreakTable.java`), with the same breaks for each text. Java's surprises are kept: on the way back, and after a jump, it can find other sentences than when it goes on, and which ones depends on the call before. Iterators for Thai words and lines, for which Java has a dictionary, stop the program, and so does `following` for a place within a surrogate pair where the answer depends on how Java reads the halves.
+- `Bidi` with the levels, runs and lines of texts in two directions, `requiresBidi` and `reorderVisually`. It follows Unicode Standard Annex 9 where Java does, and Java where it does not. The attributes for directions belong to `java.desktop`, so an `AttributedCharacterIterator` only gives its text. Three questions whose answer in Java follows no known rule stop the program: embeddings for a text with control characters or several paragraphs, `getRunLevel` of a line that has a level below its own because it is of several paragraphs, and `toString` for a bracket whose direction is overridden.
 - `Format`, `FieldPosition`, `ParsePosition`, `ParseException`, `AttributedString`, `AttributedCharacterIterator`, `Annotation`, `CharacterIterator` and `StringCharacterIterator`. A class of the program can extend the abstract ones.
 
 `DateTimeFormatter.toFormat` makes such a format from one of [`java.time`](#dates-and-times).
@@ -836,13 +837,11 @@ These things differ from Java:
 - `SimpleDateFormat` can read another date from a year of ten digits, which is more than a calendar has.
 - The message of a `NullPointerException` for a `null` locale can be another one.
 
-`Bidi` is refused.
-
 A collator ends the program at run time in three cases: own rules with a character above U+FFFF, `getRules` of the collator of a locale, whose rules are another text here, and a `CharacterIterator` that does not begin at 0, with which Java 17 throws a wrong exception.
 
 A compact pattern with a `{` inside its braces is refused at run time, and so is `parse` when the text around a number does not say whether it is negative: the decimal pattern has a text around positive numbers or after negative ones, or a compact form writes nothing before a negative number, or writes there what another one writes before a positive one.
 
-The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, `text-normalizer` with every character, `text-compact` with random patterns and numbers, `collators`, `collator-rules` with random rules and texts, `collator-locales` with the characters in each locale, and the refusals `locale-stops` and `text-bidi`.
+The tests are the library fixtures `text-decimals`, `text-dates` and `text-attributes` with random patterns, numbers and texts, `text-patterns`, `text-numbers`, `text-date-styles`, `text-messages` and `text-time-format`, `text-normalizer` with every character, `text-compact` with random patterns and numbers, `collators`, `collator-rules` with random rules and texts, `collator-locales` with the characters in each locale, `breaks` and `bidi` with random texts, and the refusals `locale-stops`.
 
 ### Services
 

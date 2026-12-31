@@ -17,6 +17,8 @@ public class Arrays {
 
     public static native byte[] copyOfRange(byte[] original, int from, int to);
 
+    public static native char[] copyOfRange(char[] original, int from, int to);
+
     public static native boolean equals(int[] a, int[] a2);
 
     public static native boolean equals(byte[] a, byte[] a2);
