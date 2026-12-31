@@ -207,7 +207,7 @@ final class Extensions {
             seen |= 1 << (one.tag & 1);
             for (Der tree : one.parts()) {
                 if (tree.tag != Der.SEQUENCE) throw new IOException("Invalid encoding for GeneralSubtree.");
-                GeneralNames.one(tree.next());
+                GeneralNames.checkTree(tree.next());
                 while (tree.hasMore()) {
                     Der end = tree.next();
                     if (end.tag != 0x80 && end.tag != 0x81) throw new IOException("Invalid encoding of GeneralSubtree.");

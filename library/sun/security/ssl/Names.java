@@ -144,6 +144,8 @@ final class Names {
             int dot = pattern.indexOf('.', star);
             if (dot < 0 || dot == pattern.length() - 1) return false;
         }
+        // Neither side has empty parts in Java.
+        if (("." + pattern + ".").contains("..")) return false;
         StringTokenizer names = new StringTokenizer(host.toLowerCase(Locale.ENGLISH), ".");
         StringTokenizer patterns = new StringTokenizer(pattern.toLowerCase(Locale.ENGLISH), ".");
         if (names.countTokens() != patterns.countTokens()) return false;
