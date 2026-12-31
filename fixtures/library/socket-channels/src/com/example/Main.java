@@ -1,6 +1,7 @@
 package com.example;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -447,10 +448,22 @@ public final class Main {
         show("refused later open", late::isOpen);
     }
 
+    /** On all addresses. macOS can give it a port that another program has on 127.0.0.1 alone, and that one would get the connections. */
+    private static ServerSocketChannel everywhere() throws IOException {
+        while (true) {
+            ServerSocketChannel all = ServerSocketChannel.open(StandardProtocolFamily.INET6).bind(null);
+            try (ServerSocketChannel other = ServerSocketChannel.open().bind(here(((InetSocketAddress) all.getLocalAddress()).getPort()))) {
+                return all;
+            } catch (BindException e) {
+                all.close();
+            }
+        }
+    }
+
     private static void families() throws IOException {
-        try (ServerSocketChannel four = ServerSocketChannel.open(StandardProtocolFamily.INET); ServerSocketChannel six = ServerSocketChannel.open(StandardProtocolFamily.INET6); ServerSocketChannel any = ServerSocketChannel.open()) {
+        try (ServerSocketChannel four = ServerSocketChannel.open(StandardProtocolFamily.INET); ServerSocketChannel six = everywhere(); ServerSocketChannel any = ServerSocketChannel.open()) {
             show("four", () -> four.bind(null).getLocalAddress());
-            show("six", () -> six.bind(null).getLocalAddress());
+            show("six", () -> six.getLocalAddress());
             show("any", () -> any.bind(new InetSocketAddress(0)).getLocalAddress());
             show("any socket", () -> any.socket() + " " + any.socket().getInetAddress());
             show("four server", four::toString);

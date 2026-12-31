@@ -3,6 +3,7 @@ package com.example;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -178,6 +179,18 @@ public class Main {
         run("foreign", () -> new Socket().bind(new InetSocketAddress("192.0.2.1", 0)));
     }
 
+    /** On all addresses. macOS can give it a port that another program has on 127.0.0.1 alone, and that one would get the connections. */
+    private static ServerSocket everywhere() throws IOException {
+        while (true) {
+            ServerSocket all = new ServerSocket(0, 0);
+            try (ServerSocket other = new ServerSocket(all.getLocalPort(), 1, InetAddress.getByName("127.0.0.1"))) {
+                return all;
+            } catch (BindException e) {
+                all.close();
+            }
+        }
+    }
+
     private static void servers() throws IOException {
         ServerSocket server = new ServerSocket();
         state("new server", server);
@@ -240,7 +253,7 @@ public class Main {
             any.bind(new InetSocketAddress(InetAddress.getByName("::"), 0));
             state("any", any);
         }
-        try (ServerSocket all = new ServerSocket(0, 0)) {
+        try (ServerSocket all = everywhere()) {
             state("all", all);
             try (Socket client = new Socket("127.0.0.1", all.getLocalPort(), InetAddress.getByName("127.0.0.1"), 0); Socket other = all.accept()) {
                 state("client", client);
