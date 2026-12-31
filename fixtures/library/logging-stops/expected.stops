@@ -1,0 +1,6 @@
+locale the names of levels in the locale de_DE
+handlers=com.example.Main the class com.example.Main that a configuration of java.util.logging names
+x.handlers=com.example.Main the class com.example.Main that a configuration of java.util.logging names
+config=com.example.Main the class com.example.Main that a configuration of java.util.logging names
+java.util.logging.config.class a class that java.util.logging.config.class names
+java.util.logging.manager a log manager that java.util.logging.manager names

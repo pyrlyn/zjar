@@ -63,6 +63,9 @@ pub const Graph = struct {
     reads: []const std.DynamicBitSetUnmanaged,
     /// The module of each package.
     homes: std.StringHashMapUnmanaged(usize),
+    /// Those that read `java.logging`, which not every program has. The last is
+    /// for the unnamed module.
+    logging: std.DynamicBitSetUnmanaged,
 
     /// The module of an element of the class path. Null is the unnamed module.
     pub fn ofElement(g: *const Graph, element: usize) ?usize {
@@ -78,6 +81,10 @@ pub const Graph = struct {
         const owner = &g.modules[to orelse return user.?.automatic];
         if (user != null and !g.reads[from.?].isSet(to.?)) return false;
         return g.opened(from, to.?, package) or givenTo(owner.exports, package, if (user) |u| u.name else null);
+    }
+
+    pub fn hasLogging(g: *const Graph, from: ?usize) bool {
+        return g.logging.isSet(from orelse g.modules.len);
     }
 
     /// Whether module `from` finds the resources in a package of `to`.
@@ -486,11 +493,15 @@ pub fn resolve(arena: Allocator, own: []const Module, why: *?[]const u8) !Graph 
     for (r.chosen.keys(), 0..) |i, at| if (!all.items[i].platform) try user.append(arena, at);
     const modules = try arena.alloc(Module, user.items.len);
     const reads = try arena.alloc(std.DynamicBitSetUnmanaged, modules.len);
-    var g: Graph = .{ .modules = modules, .reads = reads, .homes = .empty };
+    var g: Graph = .{ .modules = modules, .reads = reads, .homes = .empty, .logging = try .initEmpty(arena, modules.len + 1) };
+    const logging = r.place("java.logging");
+    // Java starts with all of its modules if the main one has no descriptor.
+    g.logging.setValue(modules.len, logging != null or own[0].automatic);
     for (user.items, modules, reads, 0..) |at, *m, *of, number| {
         m.* = all.items[r.chosen.keys()[at]];
         const known = try r.readsOf(at);
         try r.checkServices(m, &known);
+        g.logging.setValue(number, if (logging) |it| known.isSet(it) else m.automatic and own[0].automatic);
         of.* = try .initEmpty(arena, modules.len);
         for (user.items, 0..) |other, to| if (known.isSet(other)) of.set(to);
         for (m.packages.keys()) |package| {
@@ -596,6 +607,16 @@ test "who reads and uses what" {
     // The unnamed module sees what is exported to all, but only automatic modules see it.
     try testing.expect(g.exported(null, 3, "c") and !g.exported(0, null, "old"));
     try testing.expect(g.opened(3, 2, "b") and !g.opened(0, 2, "b") and g.opened(0, 3, "c") and g.opened(2, 2, "b"));
+
+    // Logs are in a module of their own, which `java.sql` hands on.
+    try testing.expect(!g.hasLogging(0) and !g.hasLogging(null));
+    own[1].requires = &.{ .{ .name = "b", .transitive = true, .static = false }, .{ .name = "c", .transitive = false, .static = false }, .{ .name = "java.sql", .transitive = false, .static = false } };
+    const logs = try resolve(arena, &own, &why);
+    try testing.expectEqualStrings("a", logs.modules[1].name);
+    try testing.expect(logs.hasLogging(1) and logs.hasLogging(null) and !logs.hasLogging(0) and !logs.hasLogging(2));
+    var old = try S.module(arena, "old", &.{});
+    old.automatic = true;
+    try testing.expect((try resolve(arena, &.{old}, &why)).hasLogging(0));
 
     own[2].requires = &.{.{ .name = "app", .transitive = false, .static = false }};
     try testing.expectError(error.ModuleCycle, resolve(arena, &own, &why));

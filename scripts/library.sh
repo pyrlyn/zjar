@@ -50,8 +50,9 @@ for made in "$work"/nio/*; do
     }
 done
 find library -name '*.java' | LC_ALL=C sort >"$work/sources"
-# The names of variables are in the messages of a NullPointerException.
-javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --patch-module java.base=library -d "$work/classes" "@$work/sources"
+# The names of variables are in the messages of a NullPointerException. All of it is compiled as one
+# module, also what Java has in another one, as java.util.logging.
+javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --limit-modules java.base --patch-module java.base=library -d "$work/classes" "@$work/sources"
 cd "$work/classes"
 # These are in src/arrays.zig and src/streams.zig.
 rm java/util/Arrays.class java/lang/Resources.class

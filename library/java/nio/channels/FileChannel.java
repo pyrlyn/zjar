@@ -11,7 +11,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Without `map`, `lock` and `tryLock`. */
+/** Without `map`. */
 public abstract class FileChannel extends AbstractInterruptibleChannel implements SeekableByteChannel, GatheringByteChannel, ScatteringByteChannel {
     protected FileChannel() {
     }
@@ -59,4 +59,16 @@ public abstract class FileChannel extends AbstractInterruptibleChannel implement
     public abstract int read(ByteBuffer dst, long position) throws IOException;
 
     public abstract int write(ByteBuffer src, long position) throws IOException;
+
+    public abstract FileLock lock(long position, long size, boolean shared) throws IOException;
+
+    public final FileLock lock() throws IOException {
+        return lock(0, Long.MAX_VALUE, false);
+    }
+
+    public abstract FileLock tryLock(long position, long size, boolean shared) throws IOException;
+
+    public final FileLock tryLock() throws IOException {
+        return tryLock(0, Long.MAX_VALUE, false);
+    }
 }

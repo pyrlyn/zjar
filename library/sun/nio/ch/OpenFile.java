@@ -49,5 +49,11 @@ public final class OpenFile {
 
     public static native int setLength(int file, long length);
 
+    /** The disk of the file and its number there. */
+    static native int identity(int file, long[] into);
+
+    /** Gives a part back if `kind` is 0, or takes it, shared if it is 1. 0 if another program has it. */
+    static native int lock(int file, long from, long size, int kind, boolean waits);
+
     private static native String problem(int error);
 }

@@ -22,9 +22,15 @@ if [ "${1-}" = --integers ]; then
     extra=256
     repeat="mise run test:integers -- $seed"
 fi
+# CI shares the work between two computers: `--part 1` and `--part 2`.
+part=
+if [ "${1-}" = --part ]; then
+    part=${2-}
+    case $part in 1 | 2) ;; *) echo "fixtures: --part takes 1 or 2" >&2; exit 1 ;; esac
+fi
 zjar="$root/zig-out/bin/zjar"
 # A line of a stack trace for a method that zjar leaves out.
-java_frame='^		*at java\.base/'
+java_frame='^		*at java\.[a-z]*/'
 # Java interprets every instruction, so its longest programs need most of a minute.
 timeout_s=120
 # Fixed timestamp so repeated JAR builds are byte-identical.
@@ -97,7 +103,8 @@ fixture_jar() {
 javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 [ "$javac_major" = 17 ] || fail "javac 17 required (found: $(javac -version 2>&1)); run inside mise"
 
-(cd "$root" && zig build)
+# The unit tests and the fuzzer use a Debug build. This one has the same checks at run time and takes half the time.
+(cd "$root" && zig build -Doptimize=ReleaseSafe)
 
 coverage() {
     bounded javap -p -s -c -classpath "$1" com.example.Main >"$2/javap.txt" || return 1
@@ -238,6 +245,21 @@ set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-den
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
     set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/
+fi
+# Every positive fixture is in one of the two parts. The first has those that a later stage uses, so
+# the ones with coverage or stops and the ones that this script names, and it alone has the later stages.
+if [ -n "$part" ]; then
+    turn=0
+    for dir do
+        shift
+        its_part=1
+        if [ ! -f "$dir/coverage.txt" ] && [ ! -f "$dir/expected.stops" ] \
+            && ! grep -qwF -e "$(basename "$dir")" "$root/scripts/fixtures.sh"; then
+            turn=$((turn + 1))
+            its_part=$((turn % 2 + 1))
+        fi
+        [ "$its_part" != "$part" ] || set -- "$@" "$dir"
+    done
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -418,6 +440,10 @@ if [ "$extra" != 0 ]; then
     echo "fixtures: $passed passed (seed=$seed)"
     exit 0
 fi
+if [ "$part" = 2 ]; then
+    echo "fixtures: $passed passed (part 2, the other fixtures and the later stages are in part 1)"
+    exit 0
+fi
 
 awk -f "$root/scripts/check-coverage.awk" "$root/docs/support.md" "$out"/seeded/*/results \
     "$out/ints/stack-ops/hits" "$out/ints/wide-locals/hits" "$out"/doubles/*/hits "$out"/floats/*/hits \
@@ -485,7 +511,7 @@ done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
 # What zjar does not know about a locale, a JAR or a policy. A program never gets a wrong answer.
-for name in locale-stops jar-stops security-stops address-stops; do
+for name in locale-stops jar-stops security-stops address-stops logging-stops; do
     work="$out/library/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -497,7 +523,7 @@ for name in locale-stops jar-stops security-stops address-stops; do
         done
     done <"$root/fixtures/library/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy or an address stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address or a class for logs stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
@@ -1247,6 +1273,20 @@ echo 'module main { }' >module-info.java
 javac --release 17 -d main --patch-module main=main module-info.java
 jar --create --file module.jar --main-class main.Main --date "$jar_date" -C main .
 refuse_build 3 bundles-module module.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path module.jar
+# Logs, which are in a module of their own. javac gets the one that `silent` does not read as an option.
+sources="$root/fixtures/logging"
+mkdir -p "$mods/logging"
+cd "$mods/logging"
+for module in main silent named; do
+    reads=
+    if [ "$module" = silent ]; then reads='--add-modules java.logging --add-reads silent=java.logging'; fi
+    # shellcheck disable=SC2086
+    javac --release 17 $reads --module-source-path "$sources" -d open -m "$module"
+    jar --create --file "$module.jar" --main-class "$module.Main" --date "$jar_date" -C "open/$module" .
+done
+run_modules logging main.jar main main.jar ''
+refuse_build 2 logging-silent silent.jar 'malformed input: IllegalAccess invokestatic' --module-path silent.jar
+refuse_build 3 logging-named named.jar 'unsupported input: UnsupportedInvoke invokestatic' --module-path named.jar
 cd "$mods"
 set +f
 stop_resource 'class file' files-none /lib/hidden/Deep.class 'lib/hidden/Deep.class'
