@@ -15,6 +15,7 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
 - [[Overview]]: what the project is, what works today and what is only planned.
 - [[Usage]]: the `zjar` commands, their options, exit codes and an example run.
 - [[Build]]: the pinned toolchain, the build and test tasks and what CI runs.
+- [[remaining-work|Remaining work]]: what is still open, by priority, with links to its source.
 
 ## How it works
 
