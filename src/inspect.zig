@@ -84,6 +84,8 @@ pub fn run(
             n_dir += 1;
         } else if (std.mem.endsWith(u8, e.name, ".class")) {
             n_class += 1;
+            // Those of the launcher are no part of the program.
+            if (path.start != null) continue;
             const file = path.elements[0].nameOf(e) orelse {
                 n_hidden += 1;
                 continue;
@@ -130,7 +132,11 @@ pub fn run(
 
     const main_class = path.mainClass();
     var entry_name: ?[]const u8 = null;
-    if (opts.main_class) |name| {
+    if (path.start) |name| {
+        try out.print("main-class: {f} (from Start-Class)\n", .{safe(name)});
+        try entryPoint(gpa, arena, path, name, "Start-Class", out, &notes, diag);
+        entry_name = name;
+    } else if (opts.main_class) |name| {
         try out.print("main-class: {f} (from --main-class)\n", .{safe(name)});
         try entryPoint(gpa, arena, path, name, "--main-class", out, &notes, diag);
         entry_name = name;

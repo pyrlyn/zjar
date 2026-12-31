@@ -90,6 +90,16 @@ The packages of the JDK's own modules, such as `java.util` and `org.w3c.dom`, co
 
 `inspect` takes `--class-path` too. It lists the files after the first, and those of `Class-Path` that are not there. If `build` would refuse the class path, the report covers the JAR alone and says why in a note.
 
+### JARs in a JAR
+
+A JAR that Spring Boot packs has its classes in `BOOT-INF/classes/` and its libraries in `BOOT-INF/lib/`. Its `Main-Class` is a launcher, `org.springframework.boot.loader.JarLauncher` or `org.springframework.boot.loader.launch.JarLauncher`, which starts the class that `Start-Class` names. zjar does what the launcher does: the classes and the libraries come after the rest of the [class path](#class-path), in their order in the archive, and the program begins with `Start-Class`. The launcher itself is no part of the program, so it is not in stack traces, and an exception that leaves `main` is not in an `InvocationTargetException`. zjar reads only the classes that the program can name.
+
+As with the launcher, a library in the JAR must not be compressed, `Class-Path` in its manifest has no meaning, and nothing is found in `BOOT-INF/classes/` if the archive has no entry for that directory. Refused are other launchers of Spring Boot, a JAR without `Start-Class`, one with `Multi-Release` or `Sealed` in its own manifest (`UnsupportedLayout`), and signed libraries (`SignedArchive`). To compile such a program, unpack it and name the libraries in `--class-path`.
+
+JARs in a JAR without that launcher are [resources](#resources) and nothing else, as for `java -jar`. A JAR into which a tool has put the classes of all libraries needs nothing special.
+
+The tests are a stage of [scripts/fixtures.sh](../scripts/fixtures.sh) with `fixtures/nested-jars`. Java runs the same files as a class path there. The launcher of Spring Boot is not part of the tests.
+
 ### Modules
 
 `zjar build app.jar --module-path <list>` compiles a module and those that it needs, as `java --module-path app.jar:<list> --module <the module of app.jar>` runs them. The list has JARs, directories with JARs or with a directory for each module, and directories that are a module, with `:` between them. The main class is that of `--main-class` or else the one that the module names. Without `--module-path`, zjar ignores `module-info.class`, as `java -jar` does.

@@ -38,7 +38,7 @@ are refused. `Manifest.sealed` also looks at the sections after it. The entry po
 ### classpath.zig
 
 [src/classpath.zig](../src/classpath.zig) finds classes by name ([[support#Class path]]). `open` reads the JAR of
-the program, follows `Class-Path` and adds the files of `--class-path`; `ClassPath.read` gives the first class file
+the program, follows `Class-Path` and adds the files of `--class-path` and the [[support#JARs in a JAR|JARs in the JAR]]; `ClassPath.read` gives the first class file
 with a name, and `ClassPath.location` says where it was. `ClassPath.resources` writes the table of all other files for
 the runtime ([[support#Resources]]). `ofJar` opens a JAR alone. It depends on `zip.zig`,
 `manifest.zig`, `modules.zig`, `classfile.zig` and `diagnostic.zig`.
@@ -297,6 +297,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
+| `fixtures/nested-jars/` | A program for a JAR that has its libraries in it |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |
 | `fixtures/services/` | Modules that provide services to a program, and wrong providers. They run from the module path and from the class path |

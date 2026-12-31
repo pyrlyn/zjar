@@ -174,6 +174,7 @@ pub fn kindOf(err: anyerror) Kind {
         error.ClassPathUnsupported,
         error.ClassPathTooLong,
         error.UnsupportedHeader,
+        error.UnsupportedLayout,
         error.SignedArchive,
         error.SealedPackage,
         error.PlatformPackage,

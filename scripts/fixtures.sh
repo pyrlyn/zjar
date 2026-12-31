@@ -1026,6 +1026,81 @@ refuse_build 3 new-own "$jars/new-named.jar" 'lib/OnlyMethod.class: lib/OnlyMeth
     --main-class lib.Holder
 echo "fixtures: ok: $count class paths"
 
+# JARs in a JAR, as Spring Boot packs them. Java runs the same files as a class
+# path in the order in which that launcher takes them, and zjar never reads the
+# launcher. `nested_jar <name> <launcher> <manifest line> <JAR>...` packs one.
+nested="$out/nested-jars"
+loader=org/springframework/boot/loader
+mkdir -p "$nested/in/BOOT-INF/lib" "$nested/in/$loader/launch"
+javac --release 17 -cp "$paths/first" -d "$nested/in/BOOT-INF/classes" "$root/fixtures/nested-jars/src/com/example/Main.java"
+mkdir -p "$nested/in/BOOT-INF/classes/META-INF/services" "$nested/library/lib"
+echo 'com.example.Main$Own' >"$nested/in/BOOT-INF/classes/META-INF/services/java.util.function.Supplier"
+echo 'next to the class' >"$nested/in/BOOT-INF/classes/com/example/text"
+echo 'in the classes' >"$nested/in/BOOT-INF/classes/both"
+echo 'in the outer JAR' >"$nested/in/outer"
+echo 'in a library' | tee "$nested/library/both" >"$nested/library/lib/both"
+echo damaged | tee "$nested/in/$loader/JarLauncher.class" >"$nested/in/$loader/launch/JarLauncher.class"
+library_jar texts.jar "$nested/library" 'Class-Path: second.jar'
+for library in texts first second multi signed; do cp "$jars/$library.jar" "$nested/in/BOOT-INF/lib/"; done
+nested_jar() {
+    name=$1
+    printf 'Manifest-Version: 1.0\nMain-Class: org.springframework.boot.loader.%s\n%s\n' "$2" "$3" >"$nested/manifest.txt"
+    shift 3
+    entries="$loader BOOT-INF/classes outer"
+    for library do entries="$entries BOOT-INF/lib/$library.jar"; done
+    # shellcheck disable=SC2046,SC2086
+    jar --create ${compress---no-compress} --file "$nested/$name.jar" --date "$jar_date" --manifest "$nested/manifest.txt" $(printf -- "-C $nested/in %s " $entries)
+}
+check_nested() {
+    name=$1
+    shift
+    nested_jar "$name" "$@"
+    shift 2
+    files="$nested/$name.jar:$nested/in/BOOT-INF/classes"
+    for library do files="$files:$nested/in/BOOT-INF/lib/$library.jar"; done
+    code=0
+    bounded java -Xint -cp "$files" com.example.Main one two >"$nested/oracle.stdout" 2>"$nested/oracle.stderr" || code=$?
+    [ "$code" = 1 ] || fail "$name: Java exited $code: $(cat "$nested/oracle.stderr")"
+    for level in none speed; do
+        bounded "$zjar" build "$nested/$name.jar" -o "$nested/native" --opt "$level" 2>"$nested/error" || fail "$name: build failed: $(cat "$nested/error")"
+        code=0
+        sandboxed "$nested/native" one two >"$nested/stdout" 2>"$nested/stderr" || code=$?
+        [ "$code" = 1 ] || fail "$name: exit $code: $(cat "$nested/stderr")"
+        cmp "$nested/oracle.stdout" "$nested/stdout" && cmp "$nested/oracle.stderr" "$nested/stderr" || fail "$name: output differs from the JVM at --opt $level"
+    done
+}
+start='Start-Class: com.example.Main'
+check_nested launch launch.JarLauncher "$start" first second texts
+check_nested old-name JarLauncher "$start" texts second first
+check_nested multi launch.JarLauncher "$start" multi texts first
+bounded "$zjar" inspect "$nested/launch.jar" >"$nested/inspect.txt" || fail "inspect of nested JARs failed"
+sed -n '/^class path:$/,/^main-class/p' "$nested/inspect.txt" >"$nested/listing"
+cat <<EOF | cmp - "$nested/listing" || fail "inspect lists other nested JARs: $(cat "$nested/listing")"
+class path:
+  BOOT-INF/classes
+  BOOT-INF/lib/first.jar
+  BOOT-INF/lib/second.jar
+  BOOT-INF/lib/texts.jar
+main-class: com.example.Main (from Start-Class)
+EOF
+neg=$nested
+layout='META-INF/MANIFEST.MF: unsupported input: UnsupportedLayout '
+nested_jar war launch.WarLauncher "$start" first
+refuse_build 3 war "$nested/war.jar" "${layout}org.springframework.boot.loader.launch.WarLauncher"
+nested_jar startless launch.JarLauncher 'Start-Clas: com.example.Main' first
+refuse_build 3 startless "$nested/startless.jar" "$layout(no Start-Class)"
+nested_jar versions launch.JarLauncher "$start
+Multi-Release: true" first
+refuse_build 3 versions "$nested/versions.jar" "${layout}Multi-Release"
+nested_jar unknown launch.JarLauncher 'Start-Class: com.example.Gone' first
+refuse_build 2 unknown "$nested/unknown.jar" 'com/example/Gone.class: com.example.Gone: invalid entry point: EntryNotFound'
+nested_jar signed launch.JarLauncher "$start" signed
+refuse_build 3 signed "$nested/signed.jar" 'BOOT-INF/lib/signed.jar!/META-INF/T.SF: unsupported input: SignedArchive'
+compress='' nested_jar packed launch.JarLauncher "$start" first
+refuse_build 3 packed "$nested/packed.jar" 'BOOT-INF/lib/first.jar: unsupported input: UnsupportedLayout'
+neg="$out/negative"
+echo "fixtures: ok: JARs in a JAR"
+
 # Resources: the program reads the files that its arguments name, from JARs
 # with and without compression, from directories and in any order.
 files="$out/resources"

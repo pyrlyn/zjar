@@ -180,7 +180,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Resources: `getResource`, `getResources` and `getResourceAsStream` of `Class` and `ClassLoader` | tested | [[support#Resources]]. Names of class files and directories stop the program, and so does the text of an address |
 | Multi-release JARs | tested | [[support#Multi-release JARs]] |
 | Signed JARs | recognized | Refused with exit code 3 |
-| Nested JARs, resources | unsupported | They are read as other entries and have no effect |
+| JARs in a JAR, as Spring Boot packs them | tested | [[support#JARs in a JAR]]. Other launchers are refused |
 | `--module-path`: modules, automatic modules, with a class path | tested | [[support#Modules]]. No reflection on another module, none of the `--add-*` options |
 
 ## Targets
