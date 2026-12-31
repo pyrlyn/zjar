@@ -142,8 +142,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]] |
 | `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
 | `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]] |
-| `HttpsURLConnection`, `SSLSocketFactory`, `SSLSocket`, `SSLContext` | tested | [[support#HTTPS and TLS]]. Clients with TLS 1.2. Trust managers of the program. No `KeyManager` |
-| `KeyStore`, `TrustManagerFactory` | tested | [[support#Key stores and trust]]. Reads JKS and PKCS12. No private keys, no `store` |
+| `HttpsURLConnection`, `SSLSocketFactory`, `SSLSocket`, `SSLContext` | tested | [[support#HTTPS and TLS]]. Clients with TLS 1.2, also with certificates of their own. Trust and key managers of the program |
+| `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, private keys of RSA and EC | tested | [[support#Key stores and trust]]. Reads JKS and PKCS12. No `store`, no `Signature` |
 | `X509Certificate`, `CertificateFactory`, `X500Principal`, public keys of RSA and EC | tested | [[support#Certificates]]. No `CertPath`, no `CRL` |
 | `java.net.http` | tested | [[support#java.net.http]]. HTTP/1.1. No `WebSocket` |
 | The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |

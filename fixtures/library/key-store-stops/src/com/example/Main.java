@@ -1,8 +1,11 @@
 package com.example;
 
 import java.io.ByteArrayInputStream;
+import java.security.KeyFactory;
 import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 import java.util.Base64;
+import javax.net.ssl.SSLContext;
 
 /** What zjar does not do with key stores. `expected.stops` has what it says for each argument. */
 public final class Main {
@@ -39,6 +42,16 @@ public final class Main {
             """;
     private static final char[] WORD = "changeit".toCharArray();
 
+    /** One of a key that nobody has any more. */
+    private static final String CERTIFICATE = """
+            MIIBMzCB2qADAgECAgkAhzyPbeXyXY4wCgYIKoZIzj0EAwIwDjEMMAoGA1UEAxMDb25lMB4XDTI2MTIz
+            MTE1MzUyOVoXDTI3MDEzMDE1MzUyOVowDjEMMAoGA1UEAxMDb25lMFkwEwYHKoZIzj0CAQYIKoZIzj0D
+            AQcDQgAE+qEPwlGssM6JwkT0y7bc77oOPJAyD6SnyBcCV0xd7FttYgsMfzLzLr+1nBDdoD1+GVKV0TTp
+            e64fIP8zED+OPqMhMB8wHQYDVR0OBBYEFJ6lCPgJJp1fj7fndzJxg2iSN+fUMAoGCCqGSM49BAMCA0gA
+            MEUCIFFcVVpKfDQ8ETUaIC/+7+EA6j1f444G8HnTzJFyuZJbAiEA6EpBoUToYQj2yAWgCR5dbvr5k+ZA
+            VYGlNc9LhtlPOok=
+            """;
+
     private Main() {}
 
     private static int size(String store) throws Exception {
@@ -54,6 +67,21 @@ public final class Main {
             case "type" -> KeyStore.getInstance("JCEKS");
             case "rc4" -> size(RC4);
             case "des" -> size(DES);
+            case "attributes" -> {
+                KeyStore all = KeyStore.getInstance("PKCS12");
+                all.load(null, null);
+                all.setCertificateEntry("one", CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Base64.getMimeDecoder().decode(CERTIFICATE))));
+                all.getEntry("one", null).getAttributes();
+            }
+            case "factory" -> KeyFactory.getInstance("DSA");
+            case "provider" -> {
+                System.setProperty("javax.net.ssl.keyStoreProvider", "SUN");
+                SSLContext.getDefault();
+            }
+            case "trust-provider" -> {
+                System.setProperty("javax.net.ssl.trustStoreProvider", "SUN");
+                SSLContext.getDefault();
+            }
             default -> System.out.println("unknown");
         }
         System.out.println("after");

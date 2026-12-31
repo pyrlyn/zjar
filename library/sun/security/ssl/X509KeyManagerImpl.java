@@ -78,8 +78,13 @@ final class X509KeyManagerImpl extends X509ExtendedKeyManager implements X509Key
     /** In the order of the store. */
     private List<Found> find(String[] types, Principal[] issuers, boolean isServer) {
         List<Found> all = new ArrayList<>();
-        if (types == null || store == null) return all;
-        for (String type : types) if (type == null) return all;
+        if (types == null) return all;
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] != null) continue;
+            if (i == 0) return all;
+            throw new NullPointerException("Cannot invoke \"String.indexOf(int)\" because \"algorithm\" is null");
+        }
+        if (store == null) return all;
         for (String name : aliases()) {
             X509Certificate[] chain = chain(name);
             if (chain == null || !Identity.isFrom(issuers, chain)) continue;

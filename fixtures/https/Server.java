@@ -17,22 +17,32 @@ import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 
 /** What `fixtures/https` talks to. Writes its ports to the second file once it can answer, and ends with its input. */
 public class Server {
     private static final Set<String> used = ConcurrentHashMap.newKeySet();
     private static final char[] PASSWORD = "password".toCharArray();
 
-    private static SSLContext context(Path stores, String name) throws Exception {
+    private static KeyStore store(Path stores, String name) throws Exception {
         KeyStore store = KeyStore.getInstance("JKS");
         try (InputStream in = new FileInputStream(stores.resolve(name + ".jks").toFile())) {
             store.load(in, PASSWORD);
         }
+        return store;
+    }
+
+    private static SSLContext context(Path stores, String name) throws Exception {
+        KeyStore store = store(stores, name);
         KeyManagerFactory keys = KeyManagerFactory.getInstance("SunX509");
         keys.init(store, PASSWORD);
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(keys.getKeyManagers(), null, null);
+        TrustManagerFactory trust = TrustManagerFactory.getInstance("PKIX");
+        trust.init(store(stores, "trust"));
+        context.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
         return context;
     }
 
@@ -99,6 +109,31 @@ public class Server {
         one.close();
     }
 
+    /** Asks for the certificate of the client, and answers a request with its name. */
+    private static ServerSocket asking(Path stores, boolean needed) throws Exception {
+        SSLServerSocket server = (SSLServerSocket) safe(stores, "good");
+        // With the newest one, macOS and Java do not ask the same.
+        server.setEnabledProtocols(new String[] {"TLSv1.2"});
+        if (needed) server.setNeedClientAuth(true);
+        else server.setWantClientAuth(true);
+        return server;
+    }
+
+    private static void who(Socket one) throws IOException {
+        try (one) {
+            String name;
+            try {
+                name = ((SSLSocket) one).getSession().getPeerPrincipal().getName();
+            } catch (SSLPeerUnverifiedException e) {
+                name = "nobody";
+            }
+            InputStream in = one.getInputStream();
+            // Up to the empty line.
+            for (int c = in.read(), before = 0; c >= 0 && !(c == '\n' && before == '\n'); c = in.read()) if (c != '\r') before = c;
+            one.getOutputStream().write(("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + name.length() + "\r\n\r\n" + name).getBytes());
+        }
+    }
+
     private static ServerSocket plain() throws IOException {
         return new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
     }
@@ -124,6 +159,8 @@ public class Server {
         SSLServerSocket newest = (SSLServerSocket) safe(stores, "good");
         newest.setEnabledProtocols(new String[] {"TLSv1.3"});
         ports.add("" + listen(newest, Server::echo));
+        ports.add("" + listen(asking(stores, true), Server::who));
+        ports.add("" + listen(asking(stores, false), Server::who));
         Path file = Path.of(args[1]);
         Path part = Path.of(args[1] + ".part");
         Files.writeString(part, ports.toString());

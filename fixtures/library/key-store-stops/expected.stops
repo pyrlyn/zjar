@@ -1,3 +1,7 @@
 type a key store of the type JCEKS
 rc4 a key store that is encrypted with 1.2.840.113549.1.12.1.1
 des a key store that is encrypted with 1.2.840.113549.1.5.3
+attributes the attributes of an entry of a key store of the type PKCS12
+factory a KeyFactory for DSA
+provider the provider SUN for the key store
+trust-provider the provider SUN for the trust store

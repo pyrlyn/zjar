@@ -1083,6 +1083,8 @@ sh "$root/fixtures/https/stores.sh" "$https/stores" || fail "https: no certifica
 javac --release 17 -Xlint:-options -d "$https/server" --add-modules jdk.httpserver "$root/fixtures/https/Server.java"
 fixture_jar "$root/fixtures/https" "$https" client
 javac --release 17 -d "$https/one" "$root/fixtures/https/One.java"
+javac --release 17 -d "$https/keys" "$root/fixtures/https/Keys.java"
+jar --create --file "$https/keys.jar" --date "$jar_date" --main-class Keys -C "$https/keys" .
 jar --create --file "$https/one.jar" --date "$jar_date" --main-class One -C "$https/one" .
 # It ends when this script does, since that closes its input.
 mkfifo "$https/end"
@@ -1135,6 +1137,19 @@ as_java_https get "$good" "$https/stores/trust.p12" other
 as_java_https get "$good" "$https/other"
 as_java_https proxy "$good" "$trust"
 one_https 'javax.net.ssl.SSLHandshakeException: (protocol_version) Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
+client="$https/stores/client.p12"
+bounded java -Xint -jar "$https/keys.jar" "$trust" "$client" "${12}" "${13}" >"$https/oracle.stdout" 2>"$https/oracle.stderr" || fail "https: Java failed: $(cat "$https/oracle.stderr")"
+grep -qx 'rsa: 2 CN=rsa CN=rsa CN=rsa false CN=rsa' "$https/oracle.stdout" || fail "https: Java is not known: $(cat "$https/oracle.stdout")"
+for level in none speed; do
+    bounded "$zjar" build "$https/keys.jar" -o "$https/keys-$level" --opt "$level" || fail "https: build failed"
+    sandboxed "$https/keys-$level" "$trust" "$client" "${12}" "${13}" >"$https/stdout" 2>"$https/stderr" || fail "https: exit $?: $(cat "$https/stderr")"
+    diff "$https/oracle.stdout" "$https/stdout" && [ ! -s "$https/stderr" ] || fail "https: keys differ from the JVM at --opt $level: $(cat "$https/stderr")"
+done
+as_java_https who "${12}" "$trust" password "$client" password
+as_java_https who "${13}" "$trust" password "$client" password
+one_https nobody 0 who "${13}" "$trust" password
+as_java_https who "${12}" "$trust" password "$client" other
+as_java_https who "${12}" "$trust" password "$https/no-such-file" password
 exec 8>&-
 wait
 echo "fixtures: ok: HTTPS"
