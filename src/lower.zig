@@ -1346,7 +1346,7 @@ fn valueTy(ty: bytecode.Ty) ?Prim {
         .long => .long,
         .double => .double,
         .float => .float,
-        .null, .object, .uninit_this, .uninit => .ref,
+        .null, .object, .either, .address, .uninit_this, .uninit => .ref,
         .top, .long2, .double2, .foreign => null,
     };
 }

@@ -37,7 +37,7 @@ flowchart TD
    `--class-path` ([[support#Class path]]), or finds the modules of `--module-path` ([[support#Modules]]). The main class is that of `--main-class`, the
    manifest's `Main-Class` or that of the module. From a [[support#Multi-release JARs|multi-release JAR]] come the classes that Java 17 takes.
 3. `program.load` parses the classes of the JAR and those that they name in the other files, finds `main` and verifies every method reachable from it
-   through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 51 to 61.
+   through `invokestatic`. `build` passes a policy that accepts the [[support#Class-file versions|class-file versions]] 45 to 61.
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
 6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with
@@ -64,7 +64,8 @@ stdout when inspection fails.
   is not a refusal.
 - **Stack map frames are checked, not synthesized.** At each reachable branch target the
   inferred locals and stack must be assignable to the `StackMapTable` frame. A missing or
-  inconsistent frame is an error.
+  inconsistent frame is an error. [[support#Class files before Java 7|Older class files]] need none,
+  so there the types of all paths to a target are merged until nothing changes.
 - **Java semantics are defined before LLVM sees the code.** Arithmetic wraps and is emitted
   without `nsw` or `nuw`. Shift counts are masked with 31 or 63 in the IR. Floating-point
   instructions carry no fast-math flags. `sdiv` and `srem` never receive a zero divisor or

@@ -21,12 +21,12 @@ const services = @import("services.zig");
 const construction = @import("construction.zig");
 const flow = @import("flow.zig");
 const formatter = @import("formatter.zig");
+const subroutines = @import("subroutines.zig");
 const dynamic = @import("dynamic.zig");
 const safe = @import("text.zig").safe;
 
-/// The class files of Java 7 to 17. Older ones may need a verifier that
-/// infers types (JVMS 4.10.2).
-pub const min_major: u16 = 51;
+/// The class files up to Java 17.
+pub const min_major: u16 = 45;
 pub const max_major: u16 = 61;
 
 pub const Policy = struct {
@@ -884,6 +884,14 @@ fn parseClass(gpa: Allocator, arena: Allocator, data: []const u8, of: Loaded, di
         diag.directory = class.directory;
         return err;
     };
+    // From version 51 on there are none (JVMS 4.9.1).
+    if (class.cf.major < 51) {
+        const methods = try arena.dupe(classfile.Method, class.cf.methods);
+        for (methods) |*method| if (method.code) |code| {
+            method.code = try subroutines.expand(arena, code);
+        };
+        class.cf.methods = methods;
+    }
     return class;
 }
 

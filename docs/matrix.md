@@ -9,7 +9,7 @@ tags:
 
 The matrix that [plan.md](../plan.md) section 4 asks for. [[support]] has the exact rules for what compiles. This note lists the rest too, so that nothing in the Java 17 class-file format is missing without a word.
 
-It describes class-file versions 51.0 to 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
+It describes class-file versions 45 to 61.0 and macOS arm64. It is not a claim of Java compatibility: no conformance suite has been run, so nothing here is "conformance-verified".
 
 ## Levels
 
@@ -26,9 +26,9 @@ The 198 instructions in [[support#Instructions]] are tested: `mise run test` fai
 
 | Opcode | Instruction | State | Belongs to |
 | --- | --- | --- | --- |
-| `0xa8` | `jsr` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xa9` | `ret` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
-| `0xc9` | `jsr_w` | refused as malformed | never: JVMS 4.9.1 does not allow it from version 51.0 |
+| `0xa8` | `jsr` | copied away below version 51.0 | malformed from version 51.0 on (JVMS 4.9.1), [[support#Class files before Java 7]] |
+| `0xa9` | `ret` | copied away below version 51.0 | malformed from version 51.0 on (JVMS 4.9.1), [[support#Class files before Java 7]] |
+| `0xc9` | `jsr_w` | copied away below version 51.0 | malformed from version 51.0 on (JVMS 4.9.1), [[support#Class files before Java 7]] |
 
 ## Attributes
 
@@ -38,7 +38,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | --- | --- | --- |
 | `ConstantValue` | used | The first value of a static field of a primitive type |
 | `Code` | used | With the [[support#Exceptions|exception table]] |
-| `StackMapTable` | used | Drives the verifier in reachable methods. In others it is not read |
+| `StackMapTable` | used | Drives the verifier in reachable methods from version 51.0 on. In others it is not read |
 | `Exceptions` | checked | No effect at run time (JVMS 4.7.5) |
 | `InnerClasses` | checked | Read for the names of [[support#Class objects|class objects]] |
 | `EnclosingMethod` | checked | Read for the names of [[support#Class objects|class objects]] |
@@ -71,8 +71,8 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 
 | Feature | Level | Note |
 | --- | --- | --- |
-| Class files of versions 51.0 to 61.0 | tested | [[support#Class-file versions]] |
-| Class files of versions 45 to 50, preview features | recognized | Refused with exit code 3 |
+| Class files of versions 45 to 61.0 | tested | [[support#Class-file versions]] |
+| Preview features | recognized | Refused with exit code 3 |
 | Class files of another version | recognized | `inspect` reports them, `build` exits with 3 |
 | `int`, `long`, `float` and `double` arithmetic | tested | [[support#Division]], [[support#Floating point]] |
 | Static calls | tested | Overloads, inheritance, nestmates, access checks and static interface methods |

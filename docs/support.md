@@ -36,7 +36,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Host and target | macOS on Apple Silicon; arm64 Mach-O for macOS 15 or later | Any other host; there is no target option |
 | Archive | One JAR and its [class path](#class-path); stored and deflated entries; at most 65534 entries, 64 MiB per entry, 256 MiB packed and 1 GiB unpacked | ZIP64, encryption, several disks, duplicate or overlapping entries, wrong CRC |
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages; [`Multi-Release`](#multi-release-jars) | `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
-| Class files | [Versions 51 to 61](#class-file-versions) (Java 7 to 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
+| Class files | [Versions 45 to 61](#class-file-versions) (Java 1.1 to 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
 | Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
@@ -46,21 +46,30 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
 
-Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method, because JVMS 4.9.1 does not allow them in class files of version 51.0 or later.
+Only code reachable from `main` has to be in the subset. Other methods must still be well-formed class-file structures. The contents of the attributes that the JVM checks when it defines a class are checked in every method, field and class, reachable or not (JVMS 4.7): `ConstantValue`, `Exceptions`, `InnerClasses`, `EnclosingMethod`, `SourceFile`, `Signature`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `Deprecated`, `Synthetic`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `Record` and the length of `MethodParameters`. An attribute in a place or a class-file version where it has no meaning is ignored. The syntax of signatures and the contents of annotations are not checked. Dead code inside a reachable method is not compiled, but it is verified as in JVMS 4.10.1: it needs a stack map frame after a jump, a return, a switch or `athrow`, control must not run off the end of the code, and the types must match. An unsupported instruction there is not a refusal and ends the check of its block. `jsr`, `jsr_w` and `ret` are malformed input anywhere in a reachable method of a class file of version 51.0 or later (JVMS 4.9.1). [Older ones](#class-files-before-java-7) can have them, and there dead code is not verified, as in Java.
 
 Differences from the JVM: [strings](#strings) are read and written as UTF-8 whatever the locale. [Stack traces](#stack-traces) leave out the methods of `java.base`. The memory for objects has no limit of its own, such as `-Xmx`.
 
 ### Class-file versions
 
-`build` accepts the class files of Java 7 (51.0) to Java 17 (61.0), also in one program. Below version 56 the minor version has no meaning. From 56 on it must be 0 (JVMS 4.1), so classes with preview features are refused. The program behaves as in Java 17, whatever the versions are. These rules depend on the version of the class file:
+`build` accepts the class files of Java 1.1 (45) to Java 17 (61.0), also in one program. Below version 56 the minor version has no meaning. From 56 on it must be 0 (JVMS 4.1), so classes with preview features are refused. The program behaves as in Java 17, whatever the versions are. These rules depend on the version of the class file:
 
 - A static, default or private method of an interface, and a call of a static one, need version 52 (JVMS 4.6, 4.9.1).
 - A nest counts from version 55 on and a record from version 60 on. In older classes these attributes mean nothing (JVMS 4.7).
 - `ACC_STRICT` is allowed below version 61 and changes nothing, because every calculation is strict in Java 17 (JVMS 2.8).
 
-Java 17 also runs older classes. Their code can lack the types that the verifier needs, and Java then infers them (JVMS 4.10.2). zjar does not, so it refuses these versions.
-
 Java 17 lets a class below version 53 set its own final fields in any of its methods. zjar refuses that in each version (`IllegalAccess`).
+
+#### Class files before Java 7
+
+Below version 51 the code can lack the types that the verifier needs where paths meet, and Java then infers them (JVMS 4.10.2). zjar always infers them there and does not read a `StackMapTable`. Where two paths have different classes, zjar keeps both of them, and the value fits where each of them does. Java takes the nearest common superclass and lets everything pass as an interface, which can fail later in the program. So zjar refuses such a class (`BadStack`) when one of the two does not implement the interface.
+
+- **Subroutines**: old compilers wrote `finally` once and called it with `jsr`. zjar makes a copy of that code for each call, as if a newer `javac` had compiled it. The rules are those of Java: a call returns once, and an address is only stored and returned to. A subroutine that breaks them is refused with `UnsupportedOpcode`, and so is one that returns with the address of another one, which `javac` never wrote. When the copies do not fit in the 64 KB of a method, the method is refused in the same way.
+- **Initializers**: `<clinit>` is static without the flag.
+- **Flags**: before version 50 an interface need not have `ACC_ABSTRACT`. Before version 49 it can have `ACC_SUPER`, and an abstract method can be `synchronized` or `strictfp`.
+- **Constants**: before version 49 there are none for classes. The compilers of that time wrote a method that calls `Class.forName` with a name that zjar does not know at build time, so class literals in such class files are refused ([[support#Class objects]]).
+
+The tests are the [version fixtures](../fixtures/versions/) `java-3`, `java-5` and `java-6`, the refusals `old-*` in [fixtures/negative](../fixtures/negative/) and the unit tests in `src/bytecode.zig` and `src/classfile.zig`.
 
 ### Class path
 
