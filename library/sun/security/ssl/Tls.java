@@ -47,6 +47,10 @@ final class Tls {
     /** Of the system. 0 before the handshake and after the end. */
     private long tls;
     private SSLSessionImpl session;
+    /** How the server asked who the client is. Null if it did not. */
+    private Request request;
+    /** What the client said. Null if it did not. */
+    private Identity identity;
     private SSLException problem;
     private boolean heard;
     // The record of the server that `listen` is in: how many bytes of it there were, its type and size, and the first byte in it.
@@ -163,6 +167,33 @@ final class Tls {
         }
     }
 
+    /** What the server takes certificates to be signed with. Null if it did not say. */
+    List<String> algorithms() {
+        Request request = this.request;
+        return request == null ? null : request.algorithms();
+    }
+
+    /** Says who the client is, or nothing. */
+    private void identify() throws IOException {
+        byte[] bytes;
+        synchronized (this) {
+            if (tls == 0) throw new SocketException("Socket is closed");
+            bytes = new byte[TlsCalls.request(tls, new byte[0])];
+            TlsCalls.request(tls, bytes);
+        }
+        request = new Request(bytes);
+        request.check();
+        if (trust.keys == null) return;
+        SSLSocketImpl one = itself.get();
+        Identity chosen = Identity.choose(trust.keys, request, one != null ? one : new SSLSocketImpl(this));
+        if (chosen == null) return;
+        synchronized (this) {
+            if (tls == 0) throw new SocketException("Socket is closed");
+            chosen.use(tls);
+        }
+        identity = chosen;
+    }
+
     private void check() throws IOException {
         int most = Integer.getInteger("jdk.tls.maxCertificateChainLength", 10);
         if (certificates().size() > most) throw new SSLProtocolException("The certificate chain length (" + Math.max(most + 1, 1) + ") exceeds the maximum allowed length (" + most + ")");
@@ -250,7 +281,7 @@ final class Tls {
                 }
                 shake();
                 synchronized (this) {
-                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort(), certificates());
+                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort(), certificates(), identity == null ? null : identity.chain);
                 }
             } catch (InterruptedIOException e) {
                 fail();
@@ -267,14 +298,17 @@ final class Tls {
     }
 
     private void shake() throws IOException {
+        boolean isChecked = false;
         while (true) {
             int code = step();
             flush();
             if (code == 0) return;
             if (code == TlsCalls.WAITS) {
                 fill();
-            } else if (code == TlsCalls.CHECKS) {
-                check();
+            } else if (code == TlsCalls.CHECKS || code == TlsCalls.ASKS) {
+                if (!isChecked) check();
+                isChecked = true;
+                if (code == TlsCalls.ASKS) identify();
             } else {
                 int alert = Names.alert(code);
                 if (alert >= 0) throw Names.fatal(alert);

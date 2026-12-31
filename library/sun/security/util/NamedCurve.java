@@ -41,11 +41,19 @@ public final class NamedCurve extends ECParameterSpec {
             "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141"},
     };
 
+    /** Those that Java 17 knows too. */
+    private static final String OTHERS = others("1.3.132.0.", "1 2 3 4 5 6 7 8 9 15 16 17 22 23 24 25 26 27 28 29 30 31 32 33 36 37 38 39") + others("1.2.840.10045.3.0.", "5 6 7 11 12 13 18 20") + others("1.2.840.10045.3.1.", "1 2 3 4 5 6")
+        + others("1.3.36.3.3.2.8.1.1.", "1 3 5 7 9 11 13");
+
     private final String text;
 
     private NamedCurve(String[] curve) {
         super(new EllipticCurve(new ECFieldFp(number(curve[2])), number(curve[3]), number(curve[4])), new ECPoint(number(curve[5]), number(curve[6])), number(curve[7]), 1);
         text = curve[1] + " (" + curve[0] + ")";
+    }
+
+    private static String others(String start, String ends) {
+        return " " + start + ends.replace(" ", "  " + start) + " ";
     }
 
     private static BigInteger number(String digits) {
@@ -55,8 +63,25 @@ public final class NamedCurve extends ECParameterSpec {
     public static NamedCurve of(Der parameters) throws IOException {
         if (parameters.tag != Der.OBJECT) throw Der.stop("a curve without a name in a certificate");
         String id = parameters.object();
+        NamedCurve curve = of(id);
+        if (curve == null) throw Der.stop("the curve " + id + " in a certificate");
+        return curve;
+    }
+
+    /** For a private key, with the errors of Java. */
+    public static NamedCurve ofKey(Der parameters) throws IOException {
+        if (parameters.tag != Der.OBJECT) throw new IOException("Only named ECParameters supported");
+        String id = parameters.object();
+        NamedCurve curve = of(id);
+        if (curve != null) return curve;
+        if (OTHERS.contains(" " + id + " ")) throw Der.stop("the curve " + id + " of a key");
+        throw new IOException("Unknown named curve: " + id);
+    }
+
+    /** Null for one that is not here. */
+    private static NamedCurve of(String id) {
         for (String[] curve : CURVES) if (curve[0].equals(id)) return new NamedCurve(curve);
-        throw Der.stop("the curve " + id + " in a certificate");
+        return null;
     }
 
     /** Whether Java can check signatures with it. */

@@ -22,6 +22,7 @@ static struct {
     status (*SSLSetPeerDomainName)(cf, const char *, size_t);
     status (*SSLSetSessionOption)(cf, int, unsigned char);
     status (*SSLSetProtocolVersionMin)(cf, int);
+    status (*SSLSetCertificate)(cf, cf);
     status (*SSLHandshake)(cf);
     status (*SSLRead)(cf, void *, size_t, size_t *);
     status (*SSLWrite)(cf, const void *, size_t, size_t *);
@@ -31,6 +32,7 @@ static struct {
     cf (*SecPolicyCreateSSL)(unsigned char, cf);
     cf (*SecCertificateCreateWithData)(cf, cf);
     cf (*SecCertificateCopyData)(cf);
+    cf (*SecIdentityCreate)(cf, cf, cf);
     status (*SecTrustSetPolicies)(cf, cf);
     status (*SecTrustCreateWithCertificates)(cf, cf, cf *);
     status (*SecTrustCopyAnchorCertificates)(cf *);
@@ -49,7 +51,7 @@ static struct {
     long (*CFErrorGetCode)(cf);
     void (*CFRelease)(cf);
     cf kCFTypeArrayCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks;
-    cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic;
+    cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic, kSecAttrKeyClassPrivate;
 } tls_calls;
 
 static bool find_tls(void) {
@@ -66,6 +68,7 @@ static bool find_tls(void) {
     FIND(SSLSetPeerDomainName);
     FIND(SSLSetSessionOption);
     FIND(SSLSetProtocolVersionMin);
+    FIND(SSLSetCertificate);
     FIND(SSLHandshake);
     FIND(SSLRead);
     FIND(SSLWrite);
@@ -75,6 +78,7 @@ static bool find_tls(void) {
     FIND(SecPolicyCreateSSL);
     FIND(SecCertificateCreateWithData);
     FIND(SecCertificateCopyData);
+    FIND(SecIdentityCreate);
     FIND(SecTrustSetPolicies);
     FIND(SecTrustCreateWithCertificates);
     FIND(SecTrustCopyAnchorCertificates);
@@ -100,6 +104,7 @@ static bool find_tls(void) {
     FIND(kSecAttrKeyTypeECSECPrimeRandom);
     FIND(kSecAttrKeyClass);
     FIND(kSecAttrKeyClassPublic);
+    FIND(kSecAttrKeyClassPrivate);
 #undef FIND
     found = 1;
     return true;
@@ -133,10 +138,11 @@ static size_t take_from(struct buffer *buffer, void *bytes, size_t count) {
 struct tls {
     cf context;
     struct buffer in, out;
-    // What the server sent, until its certificates are there: whole records,
-    // the messages of the handshake in them, and the certificates.
-    struct buffer records, messages, certificates;
-    bool has_certificates;
+    // What the server sent, until it waits for the client: whole records, the
+    // messages of the handshake in them, the certificates, and how it asked
+    // who the client is.
+    struct buffer records, messages, certificates, request;
+    bool is_said;
     // The other side sends nothing more.
     bool ended;
 };
@@ -149,23 +155,24 @@ static size_t size_at(const struct buffer *buffer, size_t at, int count) {
 
 // Finds the certificates among what the server sends, which nothing hides
 // before TLS 1.3. The system only tells those that it needs itself, and Java
-// shows all of them.
-static void find_certificates(struct tls *tls) {
+// shows all of them. It tells little of how the server asks for the client's.
+static void find_messages(struct tls *tls) {
     struct buffer *records = &tls->records, *messages = &tls->messages;
-    while (!tls->has_certificates && records->end - records->start >= 5) {
+    while (!tls->is_said && records->end - records->start >= 5) {
         size_t size = size_at(records, 3, 2);
         if (records->end - records->start < 5 + size) break;
         size_t kind = size_at(records, 0, 1);
         if (kind == 22) put_in(messages, records->bytes + records->start + 5, size);
-        else if (kind != 21) tls->has_certificates = true;
+        else if (kind != 21) tls->is_said = true;
         records->start += 5 + size;
-        while (!tls->has_certificates && messages->end - messages->start >= 4) {
+        while (!tls->is_said && messages->end - messages->start >= 4) {
             size = size_at(messages, 1, 3);
             if (messages->end - messages->start < 4 + size) break;
-            if (size_at(messages, 0, 1) == 11 && size >= 3) {
-                put_in(&tls->certificates, messages->bytes + messages->start + 7, size - 3);
-                tls->has_certificates = true;
-            }
+            size_t type = size_at(messages, 0, 1);
+            const char *content = messages->bytes + messages->start + 4;
+            if (type == 11 && size >= 3 && tls->certificates.end == 0) put_in(&tls->certificates, content + 3, size - 3);
+            else if (type == 13 && tls->request.end == 0) put_in(&tls->request, content, size);
+            else if (type == 14) tls->is_said = true;
             messages->start += 4 + size;
         }
     }
@@ -191,6 +198,7 @@ void zjar_tls_free(int64_t handle) {
     free(tls->records.bytes);
     free(tls->messages.bytes);
     free(tls->certificates.bytes);
+    free(tls->request.bytes);
     free(tls);
 }
 
@@ -201,10 +209,12 @@ int64_t zjar_tls_open(const struct array *name) {
     struct tls *tls = calloc(1, sizeof *tls);
     if (tls == NULL) out_of_memory();
     // A client, with a stream. It stops when it has the certificates of the
-    // server. Like Java, it takes no version before TLS 1.2, which is 8.
+    // server, and when that asks for the client's. Like Java, it takes no
+    // version before TLS 1.2, which is 8.
     tls->context = tls_calls.SSLCreateContext(NULL, 1, 0);
     bool good = tls->context != NULL && tls_calls.SSLSetIOFuncs(tls->context, tls_reads, tls_writes) == 0 && tls_calls.SSLSetConnection(tls->context, tls) == 0
-        && tls_calls.SSLSetSessionOption(tls->context, 0, 1) == 0 && tls_calls.SSLSetProtocolVersionMin(tls->context, 8) == 0;
+        && tls_calls.SSLSetSessionOption(tls->context, 0, 1) == 0 && tls_calls.SSLSetSessionOption(tls->context, 1, 1) == 0
+        && tls_calls.SSLSetProtocolVersionMin(tls->context, 8) == 0;
     if (good && name != NULL) {
         char *text = path_of(name);
         good = tls_calls.SSLSetPeerDomainName(tls->context, text, strlen(text)) == 0;
@@ -227,9 +237,9 @@ void zjar_tls_feed(int64_t handle, const struct array *bytes, int32_t count) {
         return;
     }
     put_in(&tls->in, bytes->elements, (size_t)count);
-    if (tls->has_certificates) return;
+    if (tls->is_said) return;
     put_in(&tls->records, bytes->elements, (size_t)count);
-    find_certificates(tls);
+    find_messages(tls);
 }
 
 // What the server must get. Returns 0 if that is all.
@@ -323,27 +333,74 @@ int32_t zjar_tls_check(int64_t handle, const struct array *name) {
     return result;
 }
 
-// Whether the system trusts these certificates, which are in a DER sequence
-// that zjar made itself.
-int32_t zjar_tls_trusts(const struct array *chain, int32_t is_server) {
-    if (!find_tls()) return tls_unavailable;
-    int32_t result = tls_unavailable;
-    cf trust = NULL, policy = tls_calls.SecPolicyCreateSSL(is_server != 0, NULL), all = tls_calls.CFArrayCreateMutable(NULL, 0, tls_calls.kCFTypeArrayCallBacks);
+// The certificates in a DER sequence that zjar made itself, as an array. The
+// first one goes with its private key if there is one. Returns null if the
+// system does not take them.
+static cf certificates_of(const struct array *chain, cf key) {
+    cf all = tls_calls.CFArrayCreateMutable(NULL, 0, tls_calls.kCFTypeArrayCallBacks);
     const unsigned char *at = (const unsigned char *)chain->elements, *end = at + chain->length;
-    bool ready = policy != NULL && all != NULL;
-    if (ready) der_content(&at);
-    while (ready && at < end) {
+    der_content(&at);
+    while (all != NULL && at < end) {
         const unsigned char *start = at;
         long size = der_content(&at);
         at += size;
         cf data = tls_calls.CFDataCreate(NULL, start, at - start);
         cf one = data == NULL ? NULL : tls_calls.SecCertificateCreateWithData(NULL, data);
-        ready = one != NULL;
-        if (ready) tls_calls.CFArrayAppendValue(all, one);
-        if (one != NULL) tls_calls.CFRelease(one);
         if (data != NULL) tls_calls.CFRelease(data);
+        if (one != NULL && key != NULL) {
+            cf both = tls_calls.SecIdentityCreate(NULL, one, key);
+            tls_calls.CFRelease(one);
+            one = both;
+            key = NULL;
+        }
+        if (one == NULL) {
+            tls_calls.CFRelease(all);
+            return NULL;
+        }
+        tls_calls.CFArrayAppendValue(all, one);
+        tls_calls.CFRelease(one);
     }
-    if (ready && tls_calls.SecTrustCreateWithCertificates(all, policy, &trust) == 0) result = trusts(trust, is_server != 0, NULL);
+    return all;
+}
+
+static cf key_of(const struct array *bytes, bool is_rsa, bool is_private) {
+    const cf names[] = {*(const cf *)tls_calls.kSecAttrKeyType, *(const cf *)tls_calls.kSecAttrKeyClass};
+    const cf values[] = {*(const cf *)(is_rsa ? tls_calls.kSecAttrKeyTypeRSA : tls_calls.kSecAttrKeyTypeECSECPrimeRandom), *(const cf *)(is_private ? tls_calls.kSecAttrKeyClassPrivate : tls_calls.kSecAttrKeyClassPublic)};
+    cf attributes = tls_calls.CFDictionaryCreate(NULL, names, values, 2, tls_calls.kCFTypeDictionaryKeyCallBacks, tls_calls.kCFTypeDictionaryValueCallBacks);
+    cf data = data_of(bytes);
+    cf made = attributes == NULL || data == NULL ? NULL : tls_calls.SecKeyCreateWithData(data, attributes, NULL);
+    if (data != NULL) tls_calls.CFRelease(data);
+    if (attributes != NULL) tls_calls.CFRelease(attributes);
+    return made;
+}
+
+// How the server asked who the client is, if there is room. Returns its size, or 0.
+int32_t zjar_tls_request(int64_t handle, struct array *bytes) {
+    const struct buffer *request = &((struct tls *)handle)->request;
+    if (request->end <= (size_t)bytes->length && request->end > 0) memcpy(bytes->elements, request->bytes, request->end);
+    return (int32_t)request->end;
+}
+
+// Says who the client is, with the certificates in a DER sequence and the
+// private key of the first one. Returns 0 or an error.
+int32_t zjar_tls_identify(int64_t handle, const struct array *chain, const struct array *bytes, int32_t is_rsa) {
+    int32_t result = tls_unavailable;
+    cf key = key_of(bytes, is_rsa != 0, true), all = key == NULL ? NULL : certificates_of(chain, key);
+    if (all != NULL) {
+        result = tls_calls.SSLSetCertificate(((struct tls *)handle)->context, all);
+        tls_calls.CFRelease(all);
+    }
+    if (key != NULL) tls_calls.CFRelease(key);
+    return result;
+}
+
+// Whether the system trusts these certificates, which are in a DER sequence
+// that zjar made itself.
+int32_t zjar_tls_trusts(const struct array *chain, int32_t is_server) {
+    if (!find_tls()) return tls_unavailable;
+    int32_t result = tls_unavailable;
+    cf trust = NULL, policy = tls_calls.SecPolicyCreateSSL(is_server != 0, NULL), all = certificates_of(chain, NULL);
+    if (policy != NULL && all != NULL && tls_calls.SecTrustCreateWithCertificates(all, policy, &trust) == 0) result = trusts(trust, is_server != 0, NULL);
     if (trust != NULL) tls_calls.CFRelease(trust);
     if (all != NULL) tls_calls.CFRelease(all);
     if (policy != NULL) tls_calls.CFRelease(policy);
@@ -388,21 +445,11 @@ int32_t zjar_tls_verify(int32_t is_rsa, const struct array *key, const struct ar
     const cf *how = dlsym(RTLD_DEFAULT, name);
     if (how == NULL) return -1;
     int32_t result = -1;
-    const cf names[] = {*(const cf *)tls_calls.kSecAttrKeyType, *(const cf *)tls_calls.kSecAttrKeyClass};
-    const cf values[] = {*(const cf *)(is_rsa ? tls_calls.kSecAttrKeyTypeRSA : tls_calls.kSecAttrKeyTypeECSECPrimeRandom), *(const cf *)tls_calls.kSecAttrKeyClassPublic};
-    cf attributes = tls_calls.CFDictionaryCreate(NULL, names, values, 2, tls_calls.kCFTypeDictionaryKeyCallBacks, tls_calls.kCFTypeDictionaryValueCallBacks);
-    cf data = data_of(key), what = data_of(bytes), by = data_of(signature);
-    if (attributes != NULL && data != NULL && what != NULL && by != NULL) {
-        cf made = tls_calls.SecKeyCreateWithData(data, attributes, NULL);
-        if (made != NULL) {
-            result = tls_calls.SecKeyVerifySignature(made, *how, what, by, NULL);
-            tls_calls.CFRelease(made);
-        }
-    }
+    cf made = key_of(key, is_rsa != 0, false), what = data_of(bytes), by = data_of(signature);
+    if (made != NULL && what != NULL && by != NULL) result = tls_calls.SecKeyVerifySignature(made, *how, what, by, NULL);
     if (by != NULL) tls_calls.CFRelease(by);
     if (what != NULL) tls_calls.CFRelease(what);
-    if (data != NULL) tls_calls.CFRelease(data);
-    if (attributes != NULL) tls_calls.CFRelease(attributes);
+    if (made != NULL) tls_calls.CFRelease(made);
     return result;
 }
 

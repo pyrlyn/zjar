@@ -32,11 +32,22 @@ public final class KeyEntries {
         public final boolean isKey;
         public final Certificate[] chain;
         public final Date date;
+        /** Null for a certificate. */
+        public final HiddenKey key;
 
-        public Entry(boolean isKey, Certificate[] chain, Date date) {
+        public Entry(Certificate one) {
+            this(false, new Certificate[] {one}, new Date(), null);
+        }
+
+        public Entry(HiddenKey key, Certificate[] chain) {
+            this(true, chain, new Date(), key);
+        }
+
+        private Entry(boolean isKey, Certificate[] chain, Date date, HiddenKey key) {
             this.isKey = isKey;
             this.chain = chain;
             this.date = date;
+            this.key = key;
         }
     }
 
@@ -99,7 +110,7 @@ public final class KeyEntries {
             if (kind != KEY && kind != TRUSTED) throw new IOException("Unrecognized keystore entry: " + kind);
             String name = in.readUTF();
             Date date = new Date(in.readLong());
-            if (kind == KEY) part(in);
+            HiddenKey key = kind == KEY ? HiddenKey.encrypted(true, part(in)) : null;
             List<Certificate> chain = new ArrayList<>();
             for (int count = kind == KEY ? in.readInt() : 1; count > 0; count--) {
                 if (version == 2) {
@@ -108,7 +119,7 @@ public final class KeyEntries {
                 }
                 chain.add(factory.generateCertificate(new ByteArrayInputStream(part(in))));
             }
-            entries.put(name, new Entry(kind == KEY, chain.toArray(new Certificate[0]), date));
+            entries.put(name, new Entry(kind == KEY, chain.toArray(new Certificate[0]), date, key));
         }
         if (password == null) return;
         int end = all.length - in.available();
@@ -133,7 +144,7 @@ public final class KeyEntries {
     }
 
     private void readNew(byte[] all) throws IOException, CertificateException {
-        checkStart(all);
+        Der.checkStart(all);
         Der file = new Der(all);
         if (file.tag != Der.SEQUENCE) throw new IOException("toDerInputStream rejects tag type " + file.tag);
         if (file.next().number() != 3) throw new IOException("PKCS12 keystore not in version 3 format");
@@ -177,23 +188,7 @@ public final class KeyEntries {
             }
         }
         if (password != null && file.hasMore()) checkMac(file.next(Der.SEQUENCE), safe);
-        for (KeyOf key : keys) if (entries.get(key.name) == key.entry) entries.put(key.name, new Entry(true, chain(key.number), key.entry.date));
-    }
-
-    /** The tag and the length of the whole file, with the errors of Java. */
-    private static void checkStart(byte[] all) throws IOException {
-        if (all.length == 0 || (all[0] & 0x1F) == 0x1F) throw new IOException("Tag number over 30 is not supported");
-        if (all.length == 1) throw new EOFException();
-        int size = all[1] & 0xFF;
-        int at = 2;
-        if (size > 0x80) {
-            int count = size & 0x7F;
-            if (count > 4) throw new IOException("DerInputStream.getLength(): lengthTag=" + count + ", too big.");
-            if (all.length < 2 + count) throw new EOFException();
-            size = 0;
-            while (count-- > 0) size = size << 8 | all[at++] & 0xFF;
-        }
-        if (size > all.length - at) throw new EOFException();
+        for (KeyOf key : keys) if (entries.get(key.name) == key.entry) entries.put(key.name, new Entry(true, chain(key.number), key.entry.date, key.entry.key));
     }
 
     private static List<Der> sequence(byte[] bytes) throws IOException {
@@ -241,7 +236,9 @@ public final class KeyEntries {
                 if (name == null) name = String.valueOf(++unnamed);
                 // As in Java, the first one without a number belongs to the first certificate without one.
                 if (number == null) number = keys.isEmpty() ? "01" : null;
-                KeyOf key = new KeyOf(name.toLowerCase(Locale.ENGLISH), number, new Entry(true, null, new Date(time(number))));
+                // The other kind is a secret key.
+                HiddenKey hidden = kind.equals(BAG + "2") ? HiddenKey.encrypted(false, value.encoded()) : null;
+                KeyOf key = new KeyOf(name.toLowerCase(Locale.ENGLISH), number, new Entry(true, null, new Date(time(number)), hidden));
                 keys.add(key);
                 entries.put(key.name, key.entry);
             }
@@ -251,7 +248,7 @@ public final class KeyEntries {
     private void add(X509Certificate one, String name, String number, boolean isTrusted) {
         if (isTrusted) {
             if (name == null) name = String.valueOf(++unnamed);
-            entries.put(name.toLowerCase(Locale.ENGLISH), new Entry(false, new Certificate[] {one}, new Date()));
+            entries.put(name.toLowerCase(Locale.ENGLISH), new Entry(one));
         }
         if (!isTrusted && number == null && !keys.isEmpty() && !byNumber.containsKey("01")) {
             number = "01";

@@ -4,7 +4,7 @@ import java.security.KeyManagementException;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import sun.net.www.Handlers;
+import sun.security.ssl.Identity;
 import sun.security.ssl.SSLSocketFactoryImpl;
 import sun.security.ssl.Trust;
 
@@ -29,8 +29,12 @@ public class SSLContext {
     private static synchronized SSLContext ready(String protocol) throws NoSuchAlgorithmException {
         SSLContext context = new SSLContext(protocol);
         try {
-            if (problem == null) context.trust = new Trust();
-        } catch (KeyStoreException e) {
+            if (problem == null) {
+                // As in Java, a broken trust store is found before a broken key store.
+                X509TrustManager all = Trust.manager(null, false);
+                context.trust = new Trust(all, Identity.ofProperties());
+            }
+        } catch (KeyManagementException | KeyStoreException e) {
             problem = new NoSuchAlgorithmException("Error constructing implementation (algorithm: Default, provider: SunJSSE, class: sun.security.ssl.SSLContextImpl$DefaultSSLContext)", new KeyManagementException(e.getMessage()));
         }
         if (problem != null) throw problem;
@@ -63,12 +67,11 @@ public class SSLContext {
     /** Without a manager, the system or the trust store decides about certificates. */
     public final void init(KeyManager[] km, TrustManager[] tm, SecureRandom random) throws KeyManagementException {
         if (protocol.equalsIgnoreCase("Default")) throw new KeyManagementException("Default SSLContext is initialized automatically");
-        if (km != null && km.length > 0) Handlers.stop("a KeyManager");
         try {
-            trust = tm == null ? new Trust() : new Trust(first(tm));
+            trust = tm == null ? new Trust(Identity.first(km)) : new Trust(first(tm), Identity.first(km));
         } catch (KeyStoreException e) {
             // As in Java, the connections find out.
-            trust = new Trust(new NoTrustManager());
+            trust = new Trust(new NoTrustManager(), Identity.first(km));
         }
     }
 

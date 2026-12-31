@@ -103,7 +103,7 @@ final class Secrets {
     }
 
     /** Java takes only letters of ASCII, and the zero after an empty password. */
-    private static void check(char[] password) throws IOException {
+    static void check(char[] password) throws IOException {
         if (password.length == 1 && password[0] == 0) return;
         for (char letter : password) if (letter < ' ' || letter > '~') throw new IOException("getSecretKey failed: Password is not ASCII", new InvalidKeySpecException("Password is not ASCII"));
     }
@@ -118,7 +118,7 @@ final class Secrets {
         return Arrays.copyOf(result, result.length - fill);
     }
 
-    private static GeneralSecurityException wrong() {
+    static GeneralSecurityException wrong() {
         return new BadPaddingException("Given final block not properly padded. Such issues can arise if a bad key is used during decryption.");
     }
 
