@@ -13,7 +13,7 @@ public abstract class SSLSocketFactory extends SocketFactory {
         try {
             return SSLContext.getDefault().getSocketFactory();
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+            return new NoSocketFactory(e);
         }
     }
 

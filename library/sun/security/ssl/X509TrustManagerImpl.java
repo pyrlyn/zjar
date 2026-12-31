@@ -41,7 +41,7 @@ final class X509TrustManagerImpl extends X509ExtendedTrustManager {
         if (chain == null || chain.length == 0) throw new IllegalArgumentException("null or zero-length certificate chain");
         if (how == null || how.isEmpty()) throw new IllegalArgumentException("null or zero-length authentication type");
         if (trusted == null) {
-            SystemTrust.check(chain, isServer);
+            SystemTrust.check(chain, how, isServer);
             return;
         }
         X509Certificate[] path = isSimple ? Chains.check(chain, trusted) : Paths.check(chain, trusted);

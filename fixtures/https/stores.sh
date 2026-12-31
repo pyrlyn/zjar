@@ -1,5 +1,5 @@
 #!/bin/sh
-# stores.sh DIR: writes the certificates of the server to DIR, and trust.jks with the one that signs them.
+# stores.sh DIR: writes the certificates of the server to DIR, and trust.jks and trust.p12 with the one that signs them.
 set -eu
 mkdir -p "$1"
 cd "$1"
@@ -7,6 +7,7 @@ tool() { keytool "$@" -storetype JKS -storepass password -keypass password 2>>ke
 tool -genkeypair -keyalg RSA -keysize 2048 -keystore authority.jks -alias it -dname CN=authority -validity 400 -ext BasicConstraints:critical=ca:true
 tool -exportcert -keystore authority.jks -alias it -file authority.der
 tool -importcert -noprompt -keystore trust.jks -alias authority -file authority.der
+keytool -importcert -noprompt -storetype PKCS12 -storepass password -keystore trust.p12 -alias authority -file authority.der 2>>keytool.txt
 
 # NAME START OPTION…: one that the authority signs, for 30 days
 signed() {

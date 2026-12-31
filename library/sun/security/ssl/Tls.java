@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Objects;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLProtocolException;
 import javax.net.ssl.X509ExtendedTrustManager;
 import javax.net.ssl.X509TrustManager;
 
@@ -163,6 +164,8 @@ final class Tls {
     }
 
     private void check() throws IOException {
+        int most = Integer.getInteger("jdk.tls.maxCertificateChainLength", 10);
+        if (certificates().size() > most) throw new SSLProtocolException("The certificate chain length (" + Math.max(most + 1, 1) + ") exceeds the maximum allowed length (" + most + ")");
         X509TrustManager manager = trust.manager();
         if (manager != null) {
             check(manager);
@@ -194,7 +197,7 @@ final class Tls {
                 return;
             }
             manager.checkServerTrusted(chain, how);
-            checkName();
+            checkName(chain[0]);
             CertificateException limit = Limits.problem(chain, manager.getAcceptedIssuers());
             if (limit != null) throw Names.problem("unsupported_certificate", limit);
         } catch (CertificateException e) {
@@ -212,11 +215,12 @@ final class Tls {
     }
 
     /** For a trust manager of zjar. */
-    void checkName(X509Certificate one) throws CertificateException {
+    void checkName(X509Certificate cert) throws CertificateException {
         if (identification == null || identification.isEmpty()) return;
         if (!identification.equalsIgnoreCase("HTTPS") && !identification.equalsIgnoreCase("LDAPS")) throw new CertificateException("Unknown identification algorithm: " + identification);
+        cert.getEncoded();
         String name = host == null ? "" : host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
-        Names.check(name, one);
+        Names.check(name, cert);
     }
 
     /** What is wrong if the certificate is not for that name, or null. */

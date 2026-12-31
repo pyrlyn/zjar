@@ -14,7 +14,8 @@ final class Limits {
         int last = chain.length - 1;
         if (accepted != null && Arrays.asList(accepted).contains(chain[last])) last--;
         try {
-            for (int i = last; i >= 0; i--) sun.security.x509.Limits.check(chain[i]);
+            // The program can have changed the array.
+            for (int i = last; i >= 0; i--) if (chain[i] != null) sun.security.x509.Limits.check(chain[i]);
             return null;
         } catch (CertPathValidatorException e) {
             return new CertificateException("Certificates do not conform to algorithm constraints", e);

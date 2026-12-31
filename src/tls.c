@@ -35,7 +35,6 @@ static struct {
     status (*SecTrustCreateWithCertificates)(cf, cf, cf *);
     status (*SecTrustCopyAnchorCertificates)(cf *);
     bool (*SecTrustEvaluateWithError)(cf, cf *);
-    status (*SSLCopyPeerCertificates)(cf, cf *);
     cf (*SecKeyCreateWithData)(cf, cf, cf *);
     unsigned char (*SecKeyVerifySignature)(cf, cf, cf, cf, cf *);
     cf (*CFDictionaryCreate)(cf, const cf *, const cf *, long, cf, cf);
@@ -80,7 +79,6 @@ static bool find_tls(void) {
     FIND(SecTrustCreateWithCertificates);
     FIND(SecTrustCopyAnchorCertificates);
     FIND(SecTrustEvaluateWithError);
-    FIND(SSLCopyPeerCertificates);
     FIND(SecKeyCreateWithData);
     FIND(SecKeyVerifySignature);
     FIND(CFDictionaryCreate);
@@ -135,9 +133,43 @@ static size_t take_from(struct buffer *buffer, void *bytes, size_t count) {
 struct tls {
     cf context;
     struct buffer in, out;
+    // What the server sent, until its certificates are there: whole records,
+    // the messages of the handshake in them, and the certificates.
+    struct buffer records, messages, certificates;
+    bool has_certificates;
     // The other side sends nothing more.
     bool ended;
 };
+
+static size_t size_at(const struct buffer *buffer, size_t at, int count) {
+    size_t size = 0;
+    while (count-- > 0) size = size << 8 | (unsigned char)buffer->bytes[buffer->start + at++];
+    return size;
+}
+
+// Finds the certificates among what the server sends, which nothing hides
+// before TLS 1.3. The system only tells those that it needs itself, and Java
+// shows all of them.
+static void find_certificates(struct tls *tls) {
+    struct buffer *records = &tls->records, *messages = &tls->messages;
+    while (!tls->has_certificates && records->end - records->start >= 5) {
+        size_t size = size_at(records, 3, 2);
+        if (records->end - records->start < 5 + size) break;
+        size_t kind = size_at(records, 0, 1);
+        if (kind == 22) put_in(messages, records->bytes + records->start + 5, size);
+        else if (kind != 21) tls->has_certificates = true;
+        records->start += 5 + size;
+        while (!tls->has_certificates && messages->end - messages->start >= 4) {
+            size = size_at(messages, 1, 3);
+            if (messages->end - messages->start < 4 + size) break;
+            if (size_at(messages, 0, 1) == 11 && size >= 3) {
+                put_in(&tls->certificates, messages->bytes + messages->start + 7, size - 3);
+                tls->has_certificates = true;
+            }
+            messages->start += 4 + size;
+        }
+    }
+}
 
 static status tls_reads(cf connection, void *bytes, size_t *count) {
     struct tls *tls = (struct tls *)connection;
@@ -156,6 +188,9 @@ void zjar_tls_free(int64_t handle) {
     if (tls->context != NULL) tls_calls.CFRelease(tls->context);
     free(tls->in.bytes);
     free(tls->out.bytes);
+    free(tls->records.bytes);
+    free(tls->messages.bytes);
+    free(tls->certificates.bytes);
     free(tls);
 }
 
@@ -187,8 +222,14 @@ int32_t zjar_tls_handshake(int64_t handle) {
 // What came from the server, or its end with a count of -1.
 void zjar_tls_feed(int64_t handle, const struct array *bytes, int32_t count) {
     struct tls *tls = (struct tls *)handle;
-    if (count < 0) tls->ended = true;
-    else put_in(&tls->in, bytes->elements, (size_t)count);
+    if (count < 0) {
+        tls->ended = true;
+        return;
+    }
+    put_in(&tls->in, bytes->elements, (size_t)count);
+    if (tls->has_certificates) return;
+    put_in(&tls->records, bytes->elements, (size_t)count);
+    find_certificates(tls);
 }
 
 // What the server must get. Returns 0 if that is all.
@@ -219,17 +260,18 @@ int32_t zjar_tls_suite(int64_t handle) {
 
 // The certificate with that number, as the server sent them. Returns its size, or 0.
 int32_t zjar_tls_certificate(int64_t handle, int32_t number, struct array *bytes) {
-    cf all = NULL, data = NULL;
-    long size = 0;
-    if (tls_calls.SSLCopyPeerCertificates(((struct tls *)handle)->context, &all) != 0 || all == NULL) return 0;
-    if (number < tls_calls.CFArrayGetCount(all)) data = tls_calls.SecCertificateCopyData(tls_calls.CFArrayGetValueAtIndex(all, number));
-    if (data != NULL) {
-        size = tls_calls.CFDataGetLength(data);
-        if (size <= bytes->length) memcpy(bytes->elements, tls_calls.CFDataGetBytePtr(data), (size_t)size);
-        tls_calls.CFRelease(data);
+    const struct buffer *all = &((struct tls *)handle)->certificates;
+    for (size_t at = 0; at + 3 <= all->end;) {
+        size_t size = size_at(all, at, 3);
+        at += 3;
+        if (size > all->end - at) break;
+        if (number-- == 0) {
+            if (size <= (size_t)bytes->length) memcpy(bytes->elements, all->bytes + at, size);
+            return (int32_t)size;
+        }
+        at += size;
     }
-    tls_calls.CFRelease(all);
-    return (int32_t)size;
+    return 0;
 }
 
 // Steps over the tag and the size of a value of DER. Returns its size.

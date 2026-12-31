@@ -1,0 +1,3 @@
+type a key store of the type JCEKS
+rc4 a key store that is encrypted with 1.2.840.113549.1.12.1.1
+des a key store that is encrypted with 1.2.840.113549.1.5.3

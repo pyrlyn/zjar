@@ -13,55 +13,53 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.net.ssl.X509TrustManager;
+import sun.security.util.Der;
 
 /** Who decides about the certificates of servers in a context: the program, the file that `javax.net.ssl.trustStore` names, or the system. */
 public final class Trust {
-    private X509TrustManager manager;
-    private boolean read;
-    private IOException problem;
+    private final X509TrustManager manager;
 
-    public Trust() {}
+    /** For a context without a manager of its own. */
+    public Trust() throws KeyStoreException {
+        this(manager(null, false));
+    }
 
     public Trust(X509TrustManager manager) {
         this.manager = manager instanceof X509TrustManagerImpl own && own.isOfSystem() ? null : manager;
-        read = true;
     }
 
-    /** Null if the system decides. Looks for the file when the first connection needs it. */
-    synchronized X509TrustManager manager() throws IOException {
-        if (!read) {
-            read = true;
-            try {
-                List<X509Certificate> trusted = fromFile();
-                if (trusted != null) manager = new X509TrustManagerImpl(trusted, false);
-            } catch (IOException e) {
-                problem = e;
-            } catch (GeneralSecurityException e) {
-                problem = new IOException(e.getMessage(), e);
-            }
-        }
-        if (problem != null) throw new IOException(problem.getMessage(), problem);
+    /** Null if the system decides. */
+    X509TrustManager manager() {
         return manager;
     }
 
-    /** For a factory. Without a key store it is the one of `manager`. */
+    /** For a factory. Without a key store it is the one of a context without a manager. */
     public static X509TrustManager manager(KeyStore store, boolean isSimple) throws KeyStoreException {
-        try {
-            return new X509TrustManagerImpl(store == null ? fromFile() : trusted(store), isSimple);
-        } catch (KeyStoreException e) {
-            throw e;
-        } catch (IOException | GeneralSecurityException e) {
-            throw new KeyStoreException("problem accessing trust store", e);
+        if (store == null) {
+            try {
+                return new X509TrustManagerImpl(fromFile(), isSimple);
+            } catch (IOException | GeneralSecurityException e) {
+                throw new KeyStoreException("problem accessing trust store", e);
+            }
         }
+        List<X509Certificate> trusted;
+        try {
+            trusted = trusted(store);
+        } catch (KeyStoreException e) {
+            // As in Java, a store that nobody loaded has none.
+            trusted = List.of();
+        }
+        return new X509TrustManagerImpl(trusted, isSimple);
     }
 
-    /** Null if there is no such property. */
+    /** Null if no property names a file that is there. As in Java, a wrong name is as good as none. */
     private static List<X509Certificate> fromFile() throws IOException, GeneralSecurityException {
         String name = System.getProperty("javax.net.ssl.trustStore");
-        if (name == null) return null;
-        if (name.equals("NONE") || !new File(name).isFile()) return List.of();
+        if ("NONE".equals(name)) return List.of();
         String password = System.getProperty("javax.net.ssl.trustStorePassword", "");
+        if (!System.getProperty("javax.net.ssl.trustStoreProvider", "").isEmpty()) throw Der.stop("a provider for the trust store");
         KeyStore store = KeyStore.getInstance(System.getProperty("javax.net.ssl.trustStoreType", KeyStore.getDefaultType()));
+        if (name == null || !new File(name).isFile() || !new File(name).canRead()) return null;
         try (InputStream in = new FileInputStream(name)) {
             store.load(in, password.isEmpty() ? null : password.toCharArray());
         }

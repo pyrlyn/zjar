@@ -55,7 +55,8 @@ public final class X509CertImpl extends X509Certificate {
             Der bits = all.next();
             if (all.hasMore()) throw new CertificateParsingException("signed overrun, bytes = " + (all.length() - info.size() - by.size() - bits.size()));
             if (info.tag != Der.SEQUENCE) throw new CertificateParsingException("signed fields invalid");
-            signed = info.encoded();
+            // As in Java, with its size written as DER wants it.
+            signed = Der.encode(Der.SEQUENCE, info.content());
             algorithm = Algorithm.of(by);
             signature = bits.bitBytes(Der.BITS);
             Algorithm inside;
