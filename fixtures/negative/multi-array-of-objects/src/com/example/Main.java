@@ -6,7 +6,7 @@ public final class Main {
     }
 
     static int size(int n) {
-        Process[][] a = new Process[n][2];
+        ModuleLayer[][] a = new ModuleLayer[n][2];
         return a.length;
     }
 

@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -23,12 +24,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -4274,6 +4277,236 @@ int32_t zjar_socket_set_option(int32_t file, int32_t option, int32_t value) {
 extern char **environ;
 struct array *zjar_variable(int32_t at) {
     return text_of(environ[at]);
+}
+
+// The processes of ProcessCalls.java.
+
+int32_t zjar_process_pipe(struct array *ends) {
+    while (pipe((int *)ends->elements) != 0) {
+        if (errno != EMFILE || !more_files()) return -errno;
+    }
+    return 0;
+}
+
+static char **texts_of(const struct array *strings) {
+    char **texts = calloc((size_t)strings->length + 1, sizeof *texts);
+    if (texts == NULL) out_of_memory();
+    for (int32_t i = 0; i < strings->length; i++) texts[i] = path_of(((struct array *const *)strings->elements)[i]);
+    return texts;
+}
+
+static void free_texts(char **texts) {
+    for (char **text = texts; *text != NULL; text++) free(*text);
+    free(texts);
+}
+
+// `with` begins with room for the shell, which runs a script that does not name
+// a program for itself.
+static int start_file(pid_t *pid, const char *file, char **with, char **environment, const posix_spawn_file_actions_t *files, const posix_spawnattr_t *how) {
+    int error = posix_spawn(pid, file, files, how, with + 1, environment);
+    if (error != ENOEXEC) return error;
+    char *name = with[1], shell[] = "/bin/sh";
+    with[0] = shell;
+    with[1] = (char *)file;
+    error = posix_spawn(pid, shell, files, how, with, environment);
+    with[1] = name;
+    return error;
+}
+
+// Looks where the PATH of this program says, not that of the new one, as Java does.
+static int start_found(pid_t *pid, char **with, char **environment, const posix_spawn_file_actions_t *files, const posix_spawnattr_t *how) {
+    const char *name = with[1], *place = getenv("PATH");
+    if (*name == 0) return ENOENT;
+    if (strchr(name, '/') != NULL) return start_file(pid, name, with, environment, files, how);
+    if (place == NULL) place = "/usr/bin:/bin";
+    bool forbidden = false;
+    while (true) {
+        size_t size = strcspn(place, ":");
+        char *file;
+        if (asprintf(&file, "%.*s%s%s", (int)size, place, size == 0 ? "./" : place[size - 1] == '/' ? "" : "/", name) < 0) out_of_memory();
+        int error = start_file(pid, file, with, environment, files, how);
+        free(file);
+        if (error == EACCES) forbidden = true;
+        else if (error != ENOENT && error != ENOTDIR && error != ELOOP && error != ENAMETOOLONG) return error;
+        if (place[size] == 0) return forbidden ? EACCES : error;
+        place += size + 1;
+    }
+}
+
+int32_t zjar_process_start(const struct array *command, const struct array *environment, const struct array *directory, int32_t in, int32_t out, int32_t err) {
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t how;
+    sigset_t signals;
+    char **words = texts_of(command), **variables = environment == NULL ? environ : texts_of(environment);
+    char **with = calloc((size_t)command->length + 2, sizeof *with);
+    if (with == NULL) out_of_memory();
+    memcpy(with + 1, words, (size_t)command->length * sizeof *with);
+    char *place = directory == NULL ? NULL : path_of(directory);
+    posix_spawn_file_actions_init(&files);
+    // Copies above 2, since a program that was started without its streams gets
+    // files with their numbers. One that is not open stays closed.
+    int streams[] = { in, out, err < 0 ? out : err };
+    for (int i = 0; i < 3; i++) {
+        int file;
+        while ((file = fcntl(streams[i], F_DUPFD_CLOEXEC, 3)) < 0 && errno == EMFILE && more_files());
+        streams[i] = file;
+        if (file >= 0) posix_spawn_file_actions_adddup2(&files, file, i);
+    }
+    if (place != NULL) posix_spawn_file_actions_addchdir_np(&files, place);
+    // This program ignores SIGPIPE, and a new one would do so too.
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGPIPE);
+    posix_spawnattr_init(&how);
+    posix_spawnattr_setflags(&how, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF);
+    posix_spawnattr_setsigdefault(&how, &signals);
+    // Else the system forgets how a process ended.
+    signal(SIGCHLD, SIG_DFL);
+    pid_t pid;
+    struct thread *self = leave_turn();
+    int error = start_found(&pid, with, variables, &files, &how);
+    enter_turn(self);
+    for (int i = 0; i < 3; i++) if (streams[i] >= 0) close(streams[i]);
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&how);
+    free(place);
+    free(with);
+    free_texts(words);
+    if (environment != NULL) free_texts(variables);
+    return error == 0 ? pid : -error;
+}
+
+int32_t zjar_process_result(int32_t pid) {
+    int status;
+    pid_t ended;
+    do ended = waitpid(pid, &status, WNOHANG);
+    while (ended < 0 && errno == EINTR);
+    if (ended == 0) return -1;
+    if (ended < 0) return 0;
+    return WIFSIGNALED(status) ? 0x80 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
+void zjar_process_await(int32_t pid, int64_t nanos) {
+    int events = kqueue();
+    if (events < 0) {
+        // Too many files are open. The caller asks again.
+        struct thread *self = leave_turn();
+        usleep(1000);
+        enter_turn(self);
+        return;
+    }
+    struct kevent wanted, interrupt, found;
+    EV_SET(&wanted, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+    // It is there before another thread can use it.
+    EV_SET(&interrupt, 0, EVFILT_USER, EV_ADD, 0, 0, NULL);
+    kevent(events, &interrupt, 1, NULL, 0, NULL);
+    struct timespec span = { .tv_sec = nanos / 1000000000, .tv_nsec = nanos % 1000000000 };
+#ifdef ZJAR_THREADS
+    current->events = events;
+#endif
+    struct thread *self = leave_turn();
+    kevent(events, &wanted, 1, &found, 1, nanos < 0 ? NULL : &span);
+    enter_turn(self);
+#ifdef ZJAR_THREADS
+    self->events = 0;
+#endif
+    close(events);
+}
+
+int32_t zjar_process_signal(int32_t pid, int32_t forcibly) {
+    return kill(pid, forcibly ? SIGKILL : SIGTERM) == 0;
+}
+
+static int64_t start_of(const struct kinfo_proc *process) {
+    return (int64_t)process->kp_proc.p_starttime.tv_sec * 1000 + process->kp_proc.p_starttime.tv_usec / 1000;
+}
+
+int32_t zjar_process_find(int32_t pid, struct array *into) {
+    int name[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+    struct kinfo_proc process;
+    size_t size = sizeof process;
+    if (pid < 0 || sysctl(name, 4, &process, &size, NULL, 0) != 0 || size == 0) return false;
+    int64_t *about = (int64_t *)into->elements;
+    about[0] = process.kp_eproc.e_ppid;
+    about[1] = start_of(&process);
+    about[2] = process.kp_eproc.e_ucred.cr_uid;
+    return process.kp_proc.p_stat != SZOMB;
+}
+
+int32_t zjar_process_everyone(struct array *into) {
+    int name[] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+    struct kinfo_proc *all = NULL;
+    size_t size;
+    // There can be more of them by the second call.
+    do {
+        free(all);
+        if (sysctl(name, 3, NULL, &size, NULL, 0) != 0) return 0;
+        size += 16 * sizeof *all;
+        if ((all = malloc(size)) == NULL) out_of_memory();
+    } while (sysctl(name, 3, all, &size, NULL, 0) != 0 && errno == ENOMEM);
+    int32_t count = 0;
+    for (size_t i = 0; i < size / sizeof *all; i++) {
+        if (all[i].kp_proc.p_stat == SZOMB) continue;
+        if (count + 3 <= into->length) {
+            int64_t *about = (int64_t *)into->elements + count;
+            about[0] = all[i].kp_proc.p_pid;
+            about[1] = all[i].kp_eproc.e_ppid;
+            about[2] = start_of(&all[i]);
+        }
+        count += 3;
+    }
+    free(all);
+    return count;
+}
+
+// The system gives the number of the arguments, the file, zeros, the arguments
+// and then the environment.
+struct array *zjar_process_command(int32_t pid) {
+    int name[] = { CTL_KERN, KERN_ARGMAX }, count;
+    size_t size = sizeof count;
+    if (sysctl(name, 2, &count, &size, NULL, 0) != 0) return NULL;
+    size = (size_t)count;
+    char *all = malloc(size);
+    if (all == NULL) out_of_memory();
+    int which[] = { CTL_KERN, KERN_PROCARGS2, pid };
+    if (sysctl(which, 3, all, &size, NULL, 0) != 0 || size <= sizeof count) {
+        free(all);
+        return NULL;
+    }
+    memcpy(&count, all, sizeof count);
+    const char *end = all + size, *at = all + sizeof count;
+    char *kept_to = all;
+    size_t length = strnlen(at, (size_t)(end - at));
+    memmove(kept_to, at, length);
+    at += length;
+    kept_to += length;
+    *kept_to++ = 0;
+    while (at < end && *at == 0) at++;
+    // The first argument is the name of the program.
+    for (int i = 0; i < count && at < end; i++) {
+        length = strnlen(at, (size_t)(end - at));
+        if (i > 0) {
+            memmove(kept_to, at, length);
+            kept_to += length;
+            *kept_to++ = 0;
+        }
+        at += length + 1;
+    }
+    struct array *text = decode((const unsigned char *)all, (const unsigned char *)kept_to, utf_8);
+    free(all);
+    return text;
+}
+
+struct array *zjar_process_user(int32_t number) {
+    const struct passwd *user = getpwuid((uid_t)number);
+    return text_of(user == NULL ? NULL : user->pw_name);
+}
+
+int32_t zjar_process_own(void) {
+    return getpid();
+}
+
+int64_t zjar_process_used(void) {
+    return (int64_t)clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
 }
 
 extern void zjar_entry(void);

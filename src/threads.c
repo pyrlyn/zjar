@@ -36,6 +36,8 @@ struct thread {
     uintptr_t limit;
     // Its place on the stack, when it does not have the turn.
     void *const *frame;
+    // The kqueue with which it waits for a process, or 0.
+    int events;
 };
 
 struct queue { struct thread *first, *last; };
@@ -437,7 +439,13 @@ void zjar_thread_unpark(int64_t place) {
 }
 
 void zjar_thread_interrupt(int64_t place) {
-    wake((struct thread *)place, 1 << awaiting | 1 << sleeping | 1 << parked);
+    struct thread *thread = (struct thread *)place;
+    if (thread->events != 0) {
+        struct kevent event;
+        EV_SET(&event, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+        kevent(thread->events, &event, 1, NULL, 0, NULL);
+    }
+    wake(thread, 1 << awaiting | 1 << sleeping | 1 << parked);
 }
 
 void zjar_thread_rename(int64_t place, struct array *name) {

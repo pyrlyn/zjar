@@ -42,6 +42,7 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
 | Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Compact numbers, collators |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
+| Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) and [sockets](#sockets) | Channels of sockets, HTTP |
 
 The entry point is the `main` that `java -jar` runs: the public `main(String[])` of the class, or else of its nearest superclass that has one, and it must be static. The initializer of the named class still counts when it inherits `main`. As in Java 17, the last line of the manifest is ignored when it has no line end. zjar is stricter about duplicate headers, which Java resolves with a warning. It does not check the sections after the main one or the 512-byte limit of a line.
@@ -1013,7 +1014,7 @@ Exception in thread "main" java.lang.ClassCastException: class com.example.Base 
 ```
 
 - Neither instruction initializes the class. It is found and its access checked when zjar compiles, also where Java would not look because every object there is null. A class that is not accessible is malformed input (`IllegalAccess`).
-- A cast to any other class, as `Process` or `Process[]`, is refused (`UnsupportedType`).
+- A cast to any other class, as `ModuleLayer` or `ModuleLayer[]`, is refused (`UnsupportedType`).
 
 All classes are known when zjar compiles, so each check has a set with one bit for each class and each type of array that it makes. The type of an object holds the number of its bit. The type of an array points to the set of what it can hold.
 
@@ -1047,11 +1048,25 @@ A compiled program has no Java around it, so it has only these properties:
 
 Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
 
-`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory` and `freeMemory`. `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
+`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory`, `freeMemory` and `exec` ([processes](#processes)). `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
 
-Every other method of the two, as `System.console`, `System.getLogger` and `Runtime.exec`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+Every other method of the two, as `System.console`, `System.getLogger` and `Runtime.load`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
 
-The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls` and `library/security-stops`, and the refusals `system-method` and `runtime-exec`.
+The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls` and `library/security-stops`, and the refusals `system-method` and `runtime-load`.
+
+#### Processes
+
+A program can start other programs, talk to them and wait for them: `ProcessBuilder` with `startPipeline` and all kinds of `Redirect`, `Runtime.exec`, `Process`, `ProcessHandle` and `ProcessHandle.Info` have all their methods. They are written in Java ([[Build#Library JAR]]), by zjar's own code, and start a program with `posix_spawn`. There is no helper program as Java has it.
+
+- The other program gets its three streams, the directory and the environment, and no other open file. A name without `/` is looked for in the `PATH` of the program that starts it, as Java does. The errors have the texts of Java, as `Cannot run program "x": error=2, No such file or directory`.
+- What another program wrote stays readable after it ended.
+- An exit value is that of the program, or 128 and the number of the signal that ended it.
+- Threads go on while one waits for a process or reads what it writes. An interrupt ends `waitFor`. `onExit` has a thread that waits.
+- `ProcessBuilder.environment()` and `System.getenv()` have the same order as in Java. The class of the first has another name.
+- `ProcessHandle.Info` says of the processes of other users what macOS tells: their name, and not their command or arguments.
+- A process that is still running when the program ends goes on, as in Java.
+
+The tests are the library fixtures `processes`, `process-builders`, `process-errors`, `process-handles` and `process-threads`. Their sandbox allows the programs of the system and still no Java.
 
 ### Arrays and marker interfaces
 
