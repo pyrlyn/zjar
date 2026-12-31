@@ -6,10 +6,13 @@ final class SocketCalls {
     static final int LATE = -1000;
     /** Another thread closed the connection. */
     static final int CLOSED = -1001;
+    /** Instead of the milliseconds: does not wait. */
+    static final int AT_ONCE = -1;
 
     private SocketCalls() {}
 
-    static native int open(boolean server);
+    /** With a kind of `Connection`. */
+    static native int open(int kind);
 
     static native int bind(int file, byte[] address, int scope, int port);
 
@@ -26,6 +29,18 @@ final class SocketCalls {
     static native int write(int file, byte[] bytes, int offset, int count);
 
     static native int urgent(int file, int data);
+
+    /** Without an address, to the one it is connected to. */
+    static native int send(int file, byte[] bytes, int offset, int count, byte[] address, int scope, int port);
+
+    /** Writes where it is from as `address` does. */
+    static native int receive(int file, byte[] bytes, int offset, int count, byte[] from, int millis);
+
+    /** Returns 1 if it has the address on this side again, but no groups. */
+    static native int disconnect(int file, byte[] address, int scope, int port);
+
+    /** Joins a group on the network interface with that number, or leaves it. */
+    static native int group(int file, byte[] address, int number, boolean join);
 
     static native int available(int file);
 

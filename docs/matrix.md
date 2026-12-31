@@ -133,6 +133,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
 | `java.util.jar` | tested | [[support#JAR files]]. No signatures |
 | `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No channels, no proxies, no TLS |
+| `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]]. No channels |
 | The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |

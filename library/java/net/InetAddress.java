@@ -1,5 +1,6 @@
 package java.net;
 
+import java.io.IOException;
 import java.io.Serializable;
 
 public class InetAddress implements Serializable {
@@ -82,6 +83,29 @@ public class InetAddress implements Serializable {
             }
         }
         return getHostAddress();
+    }
+
+    public boolean isReachable(int timeout) throws IOException {
+        return isReachable(null, 0, timeout);
+    }
+
+    /** As Java does without the rights for ICMP: it tries the port of the echo service. A refusal is an answer too. */
+    public boolean isReachable(NetworkInterface netif, int ttl, int timeout) throws IOException {
+        if (ttl < 0) throw new IllegalArgumentException("ttl can't be negative");
+        if (timeout < 0) throw new IllegalArgumentException("timeout can't be negative");
+        InetAddress from = null;
+        if (netif != null) {
+            for (InterfaceAddress one : netif.getInterfaceAddresses()) if (one.getAddress().getClass() == getClass()) from = one.getAddress();
+            if (from == null) return false;
+        }
+        Connection connection = new Connection(Connection.CLIENT);
+        try {
+            if (ttl > 0) connection.setOption(Connection.HOPS, ttl);
+            if (from != null) connection.bind(new InetSocketAddress(from, 0));
+            return connection.reaches(this, 7, Math.max(timeout, 1));
+        } finally {
+            connection.close();
+        }
     }
 
     public byte[] getAddress() {

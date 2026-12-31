@@ -1,6 +1,5 @@
 package java.net;
 
-/** There is no IP_MULTICAST_IF, since there is no NetworkInterface. */
 public final class StandardSocketOptions {
     private StandardSocketOptions() {}
 
@@ -34,6 +33,7 @@ public final class StandardSocketOptions {
     public static final SocketOption<Boolean> SO_REUSEPORT = new Named<>("SO_REUSEPORT", Boolean.class);
     public static final SocketOption<Integer> SO_LINGER = new Named<>("SO_LINGER", Integer.class);
     public static final SocketOption<Integer> IP_TOS = new Named<>("IP_TOS", Integer.class);
+    public static final SocketOption<NetworkInterface> IP_MULTICAST_IF = new Named<>("IP_MULTICAST_IF", NetworkInterface.class);
     public static final SocketOption<Integer> IP_MULTICAST_TTL = new Named<>("IP_MULTICAST_TTL", Integer.class);
     public static final SocketOption<Boolean> IP_MULTICAST_LOOP = new Named<>("IP_MULTICAST_LOOP", Boolean.class);
     public static final SocketOption<Boolean> TCP_NODELAY = new Named<>("TCP_NODELAY", Boolean.class);

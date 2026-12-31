@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.util.Set;
 
 public class ServerSocket implements Closeable {
-    private final Connection connection = new Connection(true);
+    private final Connection connection = new Connection(Connection.SERVER);
     private InetSocketAddress own;
 
     public ServerSocket() throws IOException {}
