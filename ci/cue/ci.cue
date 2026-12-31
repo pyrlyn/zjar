@@ -28,6 +28,8 @@ workflows: ci: {
 		needs:             ["generated"]
 		"runs-on":         "macos-15"
 		"timeout-minutes": 60
+		// Two computers share the checks. Together they run all of them.
+		strategy: matrix: part: [1, 2]
 		steps: [
 			{uses: shared.#Actions.checkout.ref},
 			{
@@ -36,18 +38,21 @@ workflows: ci: {
 			},
 			{
 				name: "Library JAR matches library/"
+				if:   "matrix.part == 1"
 				run:  "mise run library:check"
 			},
 			{
 				name: "Unit tests"
+				if:   "matrix.part == 1"
 				run:  "mise run test:unit"
 			},
 			{
 				name: "Fixtures, JVM oracle, native build and negative checks"
-				run:  "mise run test:fixtures"
+				run:  "mise run test:fixtures -- --part ${{ matrix.part }}"
 			},
 			{
 				name: "Bounded fuzz smoke run"
+				if:   "matrix.part == 2"
 				run:  "mise run test:fuzz"
 			},
 			{
@@ -62,8 +67,10 @@ workflows: ci: {
 					  echo "zig: $(zig version)"
 					  echo "java: $(java -version 2>&1 | head -n 1)"
 					  echo "cue: $(cue version | head -n 1)"
-					  echo "ran: library JAR, unit tests, fixture oracle, inspect, native build at --opt none and speed, negative CLI and build checks, fuzz smoke (15000 runs)"
-					  echo "skipped: none in this job"
+					  echo "part: ${{ matrix.part }} of 2"
+					  echo "part 1: library JAR, unit tests, half of the fixtures (oracle, inspect, native build at --opt none and speed), negative CLI and build checks"
+					  echo "part 2: the other fixtures, fuzz smoke (15000 runs)"
+					  echo "skipped: none, the two parts together have every check"
 					  echo '```'
 					} >> "$GITHUB_STEP_SUMMARY"
 					"""
