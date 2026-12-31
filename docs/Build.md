@@ -74,7 +74,8 @@ OpenJDK ([plan.md section 3.5](../plan.md#35-java-class-library-and-launcher)).
 | `mise run test:fuzz` | `zig build test --fuzz=15000` | Bounded fuzz smoke run |
 | `mise run bench` | `scripts/bench.sh` | [[Benchmarks]] against the reference JVM. Not in CI, whose computers are shared |
 
-`scripts/fixtures.sh` uses the executable at `zig-out/bin/zjar`. It compiles each fixture with
+`scripts/fixtures.sh` builds `zig-out/bin/zjar` in the mode ReleaseSafe, which keeps the checks at run
+time and halves the time of a run; the unit tests and the fuzzer use a Debug build. It compiles each fixture with
 `javac --release 17`, or the release in its file `release`, packs a repeatable JAR and records the stdout, stderr and exit status of
 the JVM. It then builds a native binary at `--opt none` and `--opt speed` and runs each with an
 empty environment in a sandbox that hides the JDK and lets it start no other program. A fixture with
@@ -117,7 +118,10 @@ CI starts by itself once, when a pull request is opened or marked ready for revi
 later pushes start nothing. Comment `/ci` or `run ci` on the pull request to run it for the last
 commit, for example after merging `main` into the branch. It can also be started by manual dispatch.
 
-`mise run ci:check` runs first, on Linux. Then a GitHub-hosted `macos-15` runner, with a 60 minute
-limit, installs the pinned tools through mise and runs `mise run library:check`, `mise run test:unit`,
-`mise run test:fixtures` and `mise run test:fuzz`. Its last step writes the commit, the host and the
-tool versions to the job summary. The required check `macOS arm64` passes when both jobs passed.
+`mise run ci:check` runs first, on Linux. Then two GitHub-hosted `macos-15` runners, each with a 60
+minute limit, install the pinned tools through mise and share the checks. The first runs `mise run
+library:check`, `mise run test:unit` and `mise run test:fixtures -- --part 1`, the second `mise run
+test:fixtures -- --part 2` and `mise run test:fuzz`. Each positive fixture is in one part, and the
+first part also has the fixtures that the later stages of the script use, and those stages. The last
+step writes the commit, the host and the tool versions to the job summary. The required check
+`macOS arm64` passes when all jobs passed.
