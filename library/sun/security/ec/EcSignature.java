@@ -149,15 +149,9 @@ public final class EcSignature extends SignatureSpi {
         SystemKeys.check(appRandom);
         BigInteger s = new BigInteger(1, privateKey.bytes()).mod(curve.getOrder());
         if (s.signum() == 0) throw Der.stop("a signature with a key that is 0");
-        // The system wants the public point too, but it does not look whether it is that of the number.
         int size = curve.size();
-        byte[] key = new byte[1 + 3 * size];
-        key[0] = 4;
-        System.arraycopy(curve.bytes(curve.getGenerator().getAffineX()), 0, key, 1, size);
-        System.arraycopy(curve.bytes(curve.getGenerator().getAffineY()), 0, key, 1 + size, size);
-        System.arraycopy(curve.bytes(s), 0, key, 1 + 2 * size, size);
         byte[] signature = new byte[2 * size + 16];
-        int length = SystemKeys.sign(key, message, signature);
+        int length = SystemKeys.sign(curve.key(s), message, signature);
         if (length < 0) throw new SignatureException("Could not sign data");
         signature = Arrays.copyOf(signature, length);
         if (!isPlain) return signature;

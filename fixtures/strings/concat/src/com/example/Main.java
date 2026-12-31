@@ -54,7 +54,31 @@ public class Main {
         System.out.println(b ? 1 : 0);
     }
 
+    /** The text goes to a variable of another type, and `javac` says so in the call. */
+    static void above() {
+        Object object = 1;
+        CharSequence chars = "c";
+        Comparable<String> comparable = "k";
+        java.io.Serializable serializable = 5L;
+        Object[] array = {null, 'x'};
+        object += "s";
+        chars += "d" + FIVE;
+        comparable += "l";
+        serializable += "m";
+        array[0] += "y";
+        array[1] += "z";
+        System.out.println(object + " " + chars + " " + comparable + " " + serializable + " " + array[0] + " " + array[1]);
+        System.out.println(((String) object).length() + chars.length());
+        try {
+            Object[] numbers = new Integer[1];
+            numbers[0] += "v";
+        } catch (ArrayStoreException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+
     public static void main(String[] args) {
+        above();
         String[] strings = {null, "", "a", "\0", "\u00e9", "\u0416", "\ud83d", "\ude00", "long enough to be a string of its own"};
         for (String a : strings) {
             for (String b : strings) {
