@@ -1008,7 +1008,7 @@ The tests are the library fixtures `key-stores`, whose generator makes new store
 - `Cipher` knows AES with keys of 128, 192 and 256 bits, in the modes ECB, CBC, CTR and GCM, with `NoPadding` and `PKCS5Padding`, also by names like `AES_256/GCM/NoPadding` and by numbers. It takes arrays, buffers and more data for GCM (`updateAAD`), and wraps and unwraps keys. GCM refuses the same key and beginning twice, and gives nothing back before the tag was checked.
 - `Cipher` knows RSA with `NoPadding`, `PKCS1Padding` and OAEP with MD5, SHA-1 and SHA-2, by name or by `OAEPParameterSpec`.
 - `KeyAgreement` knows `ECDH` on the curves P-256, P-384 and P-521. It looks whether the public point is on the curve.
-- `CipherInputStream` and `CipherOutputStream`.
+- `CipherInputStream`, `CipherOutputStream` and `SealedObject`.
 - `Mac` knows HMAC with MD5, SHA-1, SHA-2 and SHA-3. `SecretKeyFactory` knows PBKDF2 with SHA-1 and SHA-2. `KeyGenerator` makes keys for AES and HMAC.
 - `AlgorithmParameters` knows `AES`, `GCM` and `OAEP`, with their encoding.
 - `SecretKeySpec`, `PBEKeySpec`, `IvParameterSpec`, `GCMParameterSpec`, `OAEPParameterSpec` and `PSource`.
@@ -1019,9 +1019,9 @@ What differs:
 
 - With GCM, Java damages the text if the place for the result overlaps that of the text in the same array in some ways, so nobody can decrypt it. zjar gives the right result. In the same way, a cipher with GCM can go on after a `ShortBufferException` for buffers, where Java then throws a `BufferOverflowException`.
 - These end the program with exit status 70 and a message, since Java has them and zjar has not: other algorithms and modes, such as ChaCha20, DES, RC4, `AES/CFB8/NoPadding`, `AES/KW/NoPadding` and those with `PBE`, `KeyAgreement` with Diffie-Hellman, X25519 and X448, and an agreement with a private number that is negative or longer than the order of its curve. After `doPhase` refused a public key, Java computes a secret with it all the same if the program asks for one. zjar ends the program there too. A name that Java does not know either gives the exception of Java.
-- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreementSpi`, `SealedObject` and `EncryptedPrivateKeyInfo`.
+- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreementSpi` and `EncryptedPrivateKeyInfo`.
 
-The tests are the library fixtures `ciphers`, `macs`, `rsa-cipher`, whose generator encrypts with Java, `key-agreement` and `crypto-stops`.
+The tests are the library fixtures `ciphers`, `macs`, `rsa-cipher`, whose generator encrypts with Java, `key-agreement`, `sealed-objects` and `crypto-stops`.
 
 #### Signatures and pairs of keys
 

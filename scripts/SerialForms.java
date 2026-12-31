@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 
 /**
  * Prints src/serial.txt: the form in a stream of objects of each class of java.base below
- * {@code java} that is Serializable, as {@link ObjectStreamClass} of the pinned Java tells it. A
+ * {@code java} and {@code javax} that is Serializable, as {@link ObjectStreamClass} of the pinned Java tells it. A
  * line has the name, the serialVersionUID, {@code ext} for an Externalizable one, the fields and
  * the methods that a stream calls.
  */
@@ -41,7 +41,7 @@ class SerialForms {
         try (FileSystem image = FileSystems.newFileSystem(URI.create("jrt:/"), Map.of())) {
             Path base = image.getPath("/modules/java.base");
             List<String> names;
-            try (Stream<Path> files = Files.walk(base.resolve("java"))) {
+            try (Stream<Path> files = Stream.concat(Files.walk(base.resolve("java")), Files.walk(base.resolve("javax")))) {
                 names = files.map(file -> base.relativize(file).toString()).filter(file -> file.endsWith(".class"))
                         .map(file -> file.substring(0, file.length() - ".class".length())).sorted().toList();
             }
