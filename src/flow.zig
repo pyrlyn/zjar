@@ -97,14 +97,19 @@ pub const Input = struct {
     changing: *const construction.Changing,
     /// How many nodes there may be. With more, the objects of a class count as
     /// one, as do the arrays of a type that one class makes.
-    max_nodes: usize = 1 << 21,
+    /// That is reached with about 4 GB.
+    max_nodes: usize = 1 << 23,
 };
 
 pub fn follow(arena: Allocator, in: Input) error{OutOfMemory}!Flow {
     for ([_]bool{ true, false }) |precise| {
         var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer scratch.deinit();
-        var it: Following = .{ .arena = scratch.allocator(), .in = in, .precise = precise };
+        var brief: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer brief.deinit();
+        var it: Following = .{ .arena = scratch.allocator(), .brief = &brief, .in = in, .precise = precise };
+        defer it.nodes.deinit(large);
+        defer it.edges.deinit(large);
         it.run() catch |err| switch (err) {
             error.TooLarge => continue,
             error.OutOfMemory => |e| return e,
@@ -114,7 +119,14 @@ pub fn follow(arena: Allocator, in: Input) error{OutOfMemory}!Flow {
     unreachable; // the second has no limit
 }
 
+/// For what grows so large that the arena would keep too many old copies.
+const large = std.heap.page_allocator;
+
 const Node = usize;
+/// How it is kept, since there are millions.
+const Short = u32;
+/// Instead of a node.
+const no_node = std.math.maxInt(Short);
 const Error = error{ OutOfMemory, TooLarge };
 
 /// What a method runs for.
@@ -140,6 +152,35 @@ const Context = union(enum) {
 /// The origin of what makes the objects from streams.
 const from_stream: Origin = .{ .index = std.math.maxInt(usize) };
 
+/// Some of the objects. Most nodes have one or two, and a few have thousands.
+const Set = struct {
+    /// In the order in which they came.
+    list: std.ArrayList(Short) = .empty,
+    /// The same, once there are more than `few`.
+    bits: std.DynamicBitSetUnmanaged = .{},
+
+    const few = 32;
+
+    fn has(set: *const Set, i: usize) bool {
+        if (set.list.items.len <= few) return std.mem.findScalar(Short, set.list.items, @intCast(i)) != null;
+        return i < set.bits.bit_length and set.bits.isSet(i);
+    }
+
+    /// One that it does not have.
+    fn add(set: *Set, arena: Allocator, i: usize) error{OutOfMemory}!void {
+        const count = set.list.items.len;
+        if (count == set.list.capacity) try set.list.ensureTotalCapacityPrecise(arena, @max(1, 2 * count));
+        set.list.appendAssumeCapacity(@intCast(i));
+        if (count < few) return;
+        if (i >= set.bits.bit_length) try set.bits.resize(arena, 2 * i, false);
+        if (count > few) return set.bits.set(i);
+        for (set.list.items) |one| {
+            if (one >= set.bits.bit_length) try set.bits.resize(arena, 2 * @as(usize, one), false);
+            set.bits.set(one);
+        }
+    }
+};
+
 /// What tells apart the objects that one instruction makes.
 const Parent = struct {
     /// Of the object that the code runs for.
@@ -154,6 +195,8 @@ const max_depth = 2;
 
 const Following = struct {
     arena: Allocator,
+    /// For what is needed while a method is gone through.
+    brief: *std.heap.ArenaAllocator,
     in: Input,
     precise: bool,
     objects: std.ArrayList(Object) = .empty,
@@ -167,12 +210,12 @@ const Following = struct {
     stems: std.ArrayList(?usize) = .empty,
     elements: std.ArrayList(Node) = .empty,
     nodes: std.ArrayList(struct {
-        objects: std.DynamicBitSetUnmanaged = .{},
-        /// Those of them that the uses have not seen.
-        fresh: std.ArrayList(usize) = .empty,
+        objects: Set = .{},
+        /// How many of them the uses have seen.
+        seen: Short = 0,
         uses: std.ArrayList(Use) = .empty,
     }) = .empty,
-    edges: std.AutoHashMapUnmanaged([3]Node, void) = .empty,
+    edges: std.AutoHashMapUnmanaged([3]Short, void) = .empty,
     statics: []Node = &.{},
     fields: std.AutoArrayHashMapUnmanaged(struct { usize, FieldAt }, Node) = .empty,
     /// The nodes for all objects of a type.
@@ -207,15 +250,18 @@ const Following = struct {
     /// What depends on the objects of a node.
     const Use = union(enum) {
         /// They get there too, but only those of the node `only`.
-        copy: struct { to: Node, only: ?Node },
-        get: struct { field: FieldAt, of: Node, to: Node },
-        put: struct { field: FieldAt, of: Node, from: Node, fills: bool },
+        copy: struct { to: Short, only: Short },
+        get: *const Get,
+        put: *const Put,
         /// The same for the elements of arrays.
-        load: Node,
-        store: struct { from: Node, fills: bool },
+        load: Short,
+        store: struct { from: Short, fills: bool },
         /// A method is called for them.
         call: *const Call,
     };
+
+    const Get = struct { field: FieldAt, of: Node, to: Node };
+    const Put = struct { field: FieldAt, of: Node, from: Node, fills: bool };
 
     const Call = struct {
         target: bytecode.Call.Target,
@@ -293,30 +339,30 @@ const Following = struct {
 
     /// The objects of a node.
     fn list(f: *const Following, arena: Allocator, at: Node) ![]const usize {
-        var out: std.ArrayList(usize) = .empty;
-        var it = f.nodes.items[at].objects.iterator(.{});
-        while (it.next()) |i| try out.append(arena, i);
-        return out.items;
+        const there = f.nodes.items[at].objects.list.items;
+        const out = try arena.alloc(usize, there.len);
+        for (out, there) |*to, i| to.* = i;
+        std.mem.sort(usize, out, {}, std.sort.asc(usize));
+        return out;
     }
 
     fn node(f: *Following) Error!Node {
         if (f.precise and f.nodes.items.len >= f.in.max_nodes) return error.TooLarge;
-        try f.nodes.append(f.arena, .{});
+        // They are counted in a `Short`.
+        if (f.nodes.items.len == no_node) return error.OutOfMemory;
+        try f.nodes.append(large, .{});
         return f.nodes.items.len - 1;
     }
 
     fn has(f: *const Following, at: Node, i: usize) bool {
-        const objects = &f.nodes.items[at].objects;
-        return i < objects.bit_length and objects.isSet(i);
+        return f.nodes.items[at].objects.has(i);
     }
 
     fn put(f: *Following, at: Node, i: usize) Error!void {
         if (f.has(at, i)) return;
         const to = &f.nodes.items[at];
-        if (i >= to.objects.bit_length) try to.objects.resize(f.arena, @max(64, 2 * i), false);
-        to.objects.set(i);
-        if (to.fresh.items.len == 0) try f.changed.append(f.arena, at);
-        try to.fresh.append(f.arena, i);
+        if (to.seen == to.objects.list.items.len) try f.changed.append(f.arena, at);
+        try to.objects.add(f.arena, i);
     }
 
     /// `parent` is what the code runs for that makes the object.
@@ -388,37 +434,29 @@ const Following = struct {
 
     fn edge(f: *Following, from: Node, to: Node, only: ?Node) Error!void {
         if (from == to) return;
-        const known = try f.edges.getOrPut(f.arena, .{ from, to, only orelse std.math.maxInt(usize) });
-        if (!known.found_existing) try f.use(from, .{ .copy = .{ .to = to, .only = only } });
+        const all: Short = if (only) |at| @intCast(at) else no_node;
+        const known = try f.edges.getOrPut(large, .{ @intCast(from), @intCast(to), all });
+        if (!known.found_existing) try f.use(from, .{ .copy = .{ .to = @intCast(to), .only = all } });
     }
 
     fn use(f: *Following, at: Node, what: Use) Error!void {
-        const from = &f.nodes.items[at];
-        try from.uses.append(f.arena, what);
-        // `spread` tells it of the fresh ones.
-        if (from.objects.findFirstSet() == null) return;
-        var seen = try from.objects.clone(f.arena);
-        defer seen.deinit(f.arena);
-        for (from.fresh.items) |i| seen.unset(i);
-        // Most of them are often there already.
-        if (what == .copy) {
-            const there = &f.nodes.items[what.copy.to].objects;
-            const words = (@min(seen.bit_length, there.bit_length) + @bitSizeOf(usize) - 1) / @bitSizeOf(usize);
-            for (seen.masks[0..words], there.masks[0..words]) |*word, has_| word.* &= ~has_;
-        }
-        var it = seen.iterator(.{});
-        while (it.next()) |i| try f.reach(what, i);
+        const uses = &f.nodes.items[at].uses;
+        if (uses.items.len == uses.capacity) try uses.ensureTotalCapacityPrecise(f.arena, @max(1, 2 * uses.items.len));
+        uses.appendAssumeCapacity(what);
+        // `spread` tells it of the others.
+        for (0..f.nodes.items[at].seen) |i| try f.reach(what, f.nodes.items[at].objects.list.items[i]);
     }
 
     /// Tells the uses of a node of its fresh objects.
     fn spread(f: *Following, at: Node) Error!void {
-        const fresh = f.nodes.items[at].fresh;
-        f.nodes.items[at].fresh = .empty;
+        const from = f.nodes.items[at].seen;
+        const to = f.nodes.items[at].objects.list.items.len;
+        f.nodes.items[at].seen = @intCast(to);
         // A use that is added meanwhile knows them.
         const count = f.nodes.items[at].uses.items.len;
         for (0..count) |u| {
             const what = f.nodes.items[at].uses.items[u];
-            for (fresh.items) |i| try f.reach(what, i);
+            for (from..to) |i| try f.reach(what, f.nodes.items[at].objects.list.items[i]);
         }
     }
 
@@ -426,7 +464,7 @@ const Following = struct {
     fn reach(f: *Following, what: Use, i: usize) Error!void {
         const is = f.objects.items[i];
         switch (what) {
-            .copy => |copy| if (copy.only == null or f.has(copy.only.?, i)) try f.put(copy.to, i),
+            .copy => |copy| if (copy.only == no_node or f.has(copy.only, i)) try f.put(copy.to, i),
             .get => |get| if (f.has(get.of, i)) try f.edge(try f.fieldOf(i, get.field), get.to, null),
             .put => |to| if (f.has(to.of, i)) try f.edge(to.from, try f.placeOf(i, to.field, to.fills), null),
             .load => |to| if (is.holdsReferences()) try f.edge(f.elements.items[i], to, null),
@@ -456,8 +494,8 @@ const Following = struct {
                 }
                 if (std.mem.eql(u8, symbol, library.copy_symbol)) {
                     const between = try f.node();
-                    try f.use(args[0].?, .{ .load = between });
-                    return f.use(args[2].?, .{ .store = .{ .from = between, .fills = context.fills() } });
+                    try f.use(args[0].?, .{ .load = @intCast(between) });
+                    return f.use(args[2].?, .{ .store = .{ .from = @intCast(between), .fills = context.fills() } });
                 }
             };
             if (m.written == .array) {
@@ -499,20 +537,22 @@ const Following = struct {
 
     /// Adds what the instructions of a method do.
     fn method(f: *Following, key: struct { usize, Context }, there: Run) Error!void {
+        _ = f.brief.reset(.retain_capacity);
+        const brief = f.brief.allocator();
         const index = key[0];
         const m = &f.in.methods[index];
         const depth = m.insts[0].locals.len;
-        const at = try f.arena.create(Blocks);
-        at.* = .{ .f = f, .insts = m.insts, .states = try f.arena.alloc(?[]const ?Node, m.insts.len) };
+        const at = try brief.create(Blocks);
+        at.* = .{ .f = f, .insts = m.insts, .states = try brief.alloc(?[]const ?Node, m.insts.len) };
         @memset(at.states, null);
-        for (m.insts, 0..) |in, i| if (in.leader) try at.at.put(f.arena, in.at, i);
+        for (m.insts, 0..) |in, i| if (in.leader) try at.at.put(brief, in.at, i);
         var state: std.ArrayList(?Node) = .empty;
-        try state.appendSlice(f.arena, there.params);
-        try state.appendNTimes(f.arena, null, depth - there.params.len);
+        try state.appendSlice(brief, there.params);
+        try state.appendNTimes(brief, null, depth - there.params.len);
         try at.enter(0, state.items);
         while (at.open.pop()) |first| {
             state.clearRetainingCapacity();
-            try state.appendSlice(f.arena, at.states[first].?);
+            try state.appendSlice(brief, at.states[first].?);
             // The locals or the handlers are others than those of the last
             // instruction.
             var moved = true;
@@ -525,9 +565,9 @@ const Following = struct {
                     try at.enterHandler(handler, state.items[0..depth]);
                 };
                 moved = false;
-                const used = try f.arena.dupe(?Node, state.items[state.items.len - try npe.pops(f.arena, in.op) ..]);
+                const used = try brief.dupe(?Node, state.items[state.items.len - try npe.pops(brief, in.op) ..]);
                 const pushed = try f.instruction(key, i, used);
-                try npe.step(f.arena, &state, in.op, pushed);
+                try npe.step(brief, &state, in.op, pushed);
                 switch (in.op) {
                     .store => |v| {
                         for (0..v.ty.slots()) |half| state.items[v.slot + half] = null;
@@ -582,7 +622,7 @@ const Following = struct {
                 for (0..new.sizes) |inner| {
                     const name = new.class_name[inner..];
                     const made = try f.one(.{ .name = name, .class = f.in.owners[key[0]], .array = true, .origin = .{ .index = f.array_at.get(name).?, .array = true, .inner = inner } }, key, i);
-                    if (outer) |at| try f.use(at, .{ .store = .{ .from = made, .fills = fills } });
+                    if (outer) |at| try f.use(at, .{ .store = .{ .from = @intCast(made), .fills = fills } });
                     outer = made;
                     if (inner == 0 and new.sizes == 1) return made;
                 }
@@ -593,20 +633,24 @@ const Following = struct {
             .class => return try f.any(library.class),
             .get_field => |field| if (field.elem() == .ref) {
                 const to = try f.node();
-                try f.use(used[0].?, .{ .get = .{ .field = field.declared, .of = try f.classOf(field.declared), .to = to } });
+                const get = try f.arena.create(Get);
+                get.* = .{ .field = field.declared, .of = try f.classOf(field.declared), .to = to };
+                try f.use(used[0].?, .{ .get = get });
                 return to;
             },
             .put_field => |field| if (field.elem() == .ref) {
-                try f.use(used[0].?, .{ .put = .{ .field = field.declared, .of = try f.classOf(field.declared), .from = used[1].?, .fills = fills } });
+                const to = try f.arena.create(Put);
+                to.* = .{ .field = field.declared, .of = try f.classOf(field.declared), .from = used[1].?, .fills = fills };
+                try f.use(used[0].?, .{ .put = to });
             },
             .get_static => |field| if (field.prim() == .ref) return f.statics[field.index],
             .put_static => |field| if (field.prim() == .ref) try f.edge(used[0].?, f.statics[field.index], null),
             .array_load => |access| if (access.elem == .ref) {
                 const to = try f.node();
-                try f.use(used[0].?, .{ .load = to });
+                try f.use(used[0].?, .{ .load = @intCast(to) });
                 return to;
             },
-            .array_store => |access| if (access.elem == .ref) try f.use(used[0].?, .{ .store = .{ .from = used[2].?, .fills = fills } }),
+            .array_store => |access| if (access.elem == .ref) try f.use(used[0].?, .{ .store = .{ .from = @intCast(used[2].?), .fills = fills } }),
             .call => |call| {
                 const string = call.made != null;
                 const to = if (!string and bytecode.resultOf(call.descriptor) == .ref) try f.node() else null;
@@ -619,7 +663,7 @@ const Following = struct {
                 made.* = .{ .target = call.target, .of = switch (call.target) {
                     .method => |callee| try f.any(f.in.methods[callee].class_name),
                     .selector => null,
-                }, .args = used, .result = to, .key = key, .inst = i };
+                }, .args = try f.arena.dupe(?Node, used), .result = to, .key = key, .inst = i };
                 try f.use(used[0].?, .{ .call = made });
                 return to;
             },
@@ -827,7 +871,7 @@ const Blocks = struct {
 
     /// The stack has only the exception there.
     fn enterHandler(b: *Blocks, handler: *const bytecode.Handler, locals: []const ?Node) Error!void {
-        const state = try b.f.arena.alloc(?Node, locals.len + 1);
+        const state = try b.f.brief.allocator().alloc(?Node, locals.len + 1);
         @memcpy(state[0..locals.len], locals);
         state[locals.len] = try b.f.any(handler.class_name orelse library.throwable);
         try b.enterAt(handler.target, state);
@@ -837,7 +881,7 @@ const Blocks = struct {
     fn enter(b: *Blocks, first: usize, state: []const ?Node) Error!void {
         const locals = b.insts[first].locals;
         if (b.states[first] == null) {
-            const there = try b.f.arena.alloc(?Node, state.len);
+            const there = try b.f.brief.allocator().alloc(?Node, state.len);
             for (there, state, 0..) |*to, from, i| {
                 // Paths that meet need not have the same in a local that is not
                 // used again.
@@ -845,11 +889,25 @@ const Blocks = struct {
                 to.* = if (from != null and !dead) try b.f.node() else null;
             }
             b.states[first] = there;
-            try b.open.append(b.f.arena, first);
+            try b.open.append(b.f.brief.allocator(), first);
         }
         for (b.states[first].?, state) |to, from| if (to != null) try b.f.edge(from.?, to.?, null);
     }
 };
+
+test Set {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var set: Set = .{};
+    // The same with few and with many, and also if a large one comes first.
+    for (0..3 * Set.few) |i| {
+        const one = 1000 - 7 * i;
+        try std.testing.expect(!set.has(one));
+        try set.add(arena.allocator(), one);
+        for (0..3 * Set.few) |k| try std.testing.expectEqual(k <= i, set.has(1000 - 7 * k));
+        try std.testing.expect(!set.has(1001) and !set.has(1 << 20));
+    }
+}
 
 const TestCase = struct {
     const classfile = @import("classfile.zig");
