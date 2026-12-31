@@ -1,5 +1,6 @@
 package com.example;
 
+import java.text.BreakIterator;
 import java.text.Collator;
 import java.text.CompactNumberFormat;
 import java.text.DateFormat;
@@ -50,6 +51,11 @@ public final class Main {
                     return e.toString();
                 }
             case "collator-part": return "" + ((RuleBasedCollator) Collator.getInstance(Locale.ROOT)).getCollationElementIterator(new StringCharacterIterator("abc", 1, 3, 1)).next();
+            case "break-thai": return BreakIterator.getWordInstance(new Locale("th", "TH")).toString();
+            case "break-within":
+                BreakIterator words = BreakIterator.getWordInstance(Locale.ROOT);
+                words.setText("a\ud840\udc00b");
+                return "" + words.following(2);
             default: return "nothing";
         }
     }

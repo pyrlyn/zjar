@@ -17,3 +17,5 @@ compact-parse a number to parse with the compact patterns 0% [, , , 0K]
 collator-rules the rules of the collator of a locale
 collator-pair a character above U+FFFF in the rules of a collator
 collator-part a collator for a CharacterIterator that begins at 1
+break-thai a BreakIterator for Thai words or lines
+break-within a break after a place within a surrogate pair

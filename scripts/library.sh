@@ -30,6 +30,11 @@ cmp "$work/CollationTable.java" library/java/text/CollationTable.java || {
     echo "library: library/java/text/CollationTable.java is not what scripts/CollationTable.java prints" >&2
     exit 1
 }
+java scripts/BreakTable.java >"$work/BreakTable.java"
+cmp "$work/BreakTable.java" library/sun/text/BreakTable.java || {
+    echo "library: library/sun/text/BreakTable.java is not what scripts/BreakTable.java prints" >&2
+    exit 1
+}
 java scripts/ZoneTable.java >"$work/ZoneTable.java"
 cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
