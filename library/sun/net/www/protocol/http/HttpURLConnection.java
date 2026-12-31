@@ -47,6 +47,8 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     /** Null if the selector is asked. */
     private Proxy given;
     private Proxy proxy;
+    /** Whether a server named it. It is for one answer: a new connection is made as the first one was. */
+    private boolean isNamed;
     private Authenticator authenticator;
     /** What the program asks for. */
     private Fields asked = new Fields();
@@ -63,6 +65,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private Passwords.Known words;
     private Passwords.Known proxyWords;
     private int again;
+    private boolean isMoved;
 
     protected HttpURLConnection(URL u, Proxy p) throws IOException {
         super(u);
@@ -168,6 +171,8 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     }
 
     private void open(boolean kept) throws IOException {
+        if (isNamed && sent != null) sent.remove("Proxy-authorization");
+        isNamed = false;
         if (given != null) {
             proxy = given;
             link = to(given, kept);
@@ -228,7 +233,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
 
     /** Whether the proxy only passes on what it cannot read. */
     private boolean tunnels() {
-        return usingProxy() && layer() != null;
+        return viaProxy() && layer() != null;
     }
 
     /** Asks the proxy for a way to the server, with a new connection each time. */
@@ -295,7 +300,12 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         link = null;
     }
 
+    /** One that a server named is used until its answer is read. */
     public synchronized boolean usingProxy() {
+        return given != null && given.type() != Proxy.Type.DIRECT || viaProxy() && !(isNamed && (body == null ? link == null : body.isDone()));
+    }
+
+    private boolean viaProxy() {
         return proxy != null && proxy.type() != Proxy.Type.DIRECT;
     }
 
@@ -304,7 +314,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     /** What stands in the first line. */
     private String place() {
         String file = url.getFile();
-        if (usingProxy() && !tunnels()) return url.getProtocol() + "://" + url.getHost() + (url.getPort() == -1 ? "" : ":" + url.getPort()) + file;
+        if (viaProxy() && !tunnels()) return url.getProtocol() + "://" + url.getHost() + (url.getPort() == -1 ? "" : ":" + url.getPort()) + file;
         return file.startsWith("/") ? file : "/" + file;
     }
 
@@ -330,12 +340,12 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private void prepare() {
         sent = new Fields();
         sent.add(method + " " + place() + " HTTP/1.1", null);
-        if (usingProxy() && !tunnels() && !asked.has("Proxy-Authorization")) {
+        if (viaProxy() && !tunnels() && !asked.has("Proxy-Authorization")) {
             Passwords.Known known = Passwords.before(authenticator, placeOfWords(true), "/");
             if (known != null) sent.add("Proxy-authorization", known.value(method, place()));
         }
         // What is for a proxy is not for the server.
-        for (int i = 0; i < asked.size(); i++) if (usingProxy() && !tunnels() || !"Proxy-Authorization".equalsIgnoreCase(asked.name(i))) sent.add(asked.name(i), asked.value(i));
+        for (int i = 0; i < asked.size(); i++) if (viaProxy() && !tunnels() || !"Proxy-Authorization".equalsIgnoreCase(asked.name(i))) sent.add(asked.name(i), asked.value(i));
         if (!getUseCaches()) {
             sent.setIfMissing("Cache-Control", "no-cache");
             sent.setIfMissing("Pragma", "no-cache");
@@ -343,8 +353,9 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         sent.setIfMissing("User-Agent", AGENT);
         sent.setIfMissing("Host", host());
         sent.setIfMissing("Accept", ACCEPT);
-        if (!sent.has("Connection")) sent.add(usingProxy() && !tunnels() ? "Proxy-Connection" : "Connection", "keep-alive");
-        if (!sent.has("Authorization")) {
+        if (!sent.has("Connection")) sent.add(viaProxy() && !tunnels() ? "Proxy-Connection" : "Connection", "keep-alive");
+        // Another address has to ask for them.
+        if (!isMoved && !sent.has("Authorization")) {
             Passwords.Known known = Passwords.before(authenticator, placeOfWords(false), url.getPath());
             if (known != null) sent.add("Authorization", known.value(method, place()));
         }
@@ -521,7 +532,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     }
 
     private Body body(int code) {
-        String connection = answer.get(usingProxy() ? "Proxy-Connection" : "Connection");
+        String connection = answer.get(viaProxy() ? "Proxy-Connection" : "Connection");
         if (connection == null) connection = answer.get("Connection");
         boolean keep = answer.value(0).startsWith("HTTP/1.0") ? "keep-alive".equalsIgnoreCase(connection) : !"close".equalsIgnoreCase(connection);
         if ("close".equalsIgnoreCase(sent.get("Connection")) || "false".equalsIgnoreCase(System.getProperty("http.keepAlive"))) keep = false;
@@ -577,9 +588,10 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
             if (code == -1) throw new IOException("Invalid Http response");
             Body its = body(code);
             body = its;
-            if (code == HTTP_PROXY_AUTH && usingProxy() && !tunnels() && authorized(true) || code == HTTP_UNAUTHORIZED && authorized(false)) {
+            if (code == HTTP_PROXY_AUTH && viaProxy() && !tunnels() && authorized(true) || code == HTTP_UNAUTHORIZED && authorized(false)) {
                 its.close();
                 body = null;
+                if (code == HTTP_UNAUTHORIZED && isNamed && its.keep) visit(proxy);
                 continue;
             }
             if (redirected(code)) {
@@ -612,7 +624,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
             // Nobody knows whether new ones are right.
             if (its != last) Passwords.refused(its);
             // As in Java, the last answer of a server behind a proxy is not seen if the connection stays open.
-            if (!ofProxy && usingProxy() && body.keep) answer = new Fields();
+            if (!ofProxy && viaProxy() && body.keep) answer = new Fields();
             throw tooMany();
         }
         sent.set(ofProxy ? "Proxy-authorization" : "Authorization", its.value(method, place()));
@@ -639,19 +651,11 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         if (!next.getProtocol().equalsIgnoreCase(url.getProtocol())) return false;
         if (streaming()) throw new HttpRetryException("cannot retry due to redirection, in streaming mode", code, to);
         if (code == HTTP_USE_PROXY) {
-            // The same request goes to it.
             answer = new Fields();
-            Proxy other = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(next.getHost(), port(next)));
-            link = to(other, true);
-            Proxy before = proxy, asGiven = given;
-            given = proxy = other;
-            try {
-                ready();
-            } catch (IOException | RuntimeException e) {
-                proxy = before;
-                given = asGiven;
-                throw e;
-            }
+            // The words of the server and of another proxy are not for it.
+            if (!asked.has("Authorization")) sent.remove("Authorization");
+            if (!asked.has("Proxy-Authorization")) sent.remove("Proxy-authorization");
+            visit(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(next.getHost(), port(next))));
             return true;
         }
         if (method.equals("POST") && code != 307) {
@@ -665,8 +669,26 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         }
         url = next;
         sent = null;
-        words = null;
+        isMoved = true;
         return true;
+    }
+
+    /** The same request goes to a proxy that the server named. */
+    private void visit(Proxy other) throws IOException {
+        link = to(other, true);
+        Proxy before = proxy;
+        boolean wasNamed = isNamed;
+        proxy = other;
+        isNamed = true;
+        try {
+            ready();
+        } catch (IOException | RuntimeException e) {
+            proxy = before;
+            isNamed = wasNamed;
+            throw e;
+        }
+        Passwords.Known known = tunnels() || asked.has("Proxy-Authorization") ? null : Passwords.before(authenticator, placeOfWords(true), "/");
+        if (known != null) sent.set("Proxy-authorization", known.value(method, place()));
     }
 
     /** The same problem once more, with where it was first. */

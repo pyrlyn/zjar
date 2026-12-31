@@ -42,16 +42,27 @@ final class Passwords {
             return words.value(method, asked);
         }
 
-        /** The nearest directory that has both. */
+        private boolean isFor(Challenge challenge) {
+            return words.challenge.scheme.equals(challenge.scheme) && words.challenge.get("realm").equals(challenge.get("realm"));
+        }
+
+        /** The nearest directory that has both, except that `/a/` and `/a` have `/a`. */
         private void widen(String other) {
-            if (path.startsWith(other)) return;
-            int same = 0;
-            for (int i = 0; i < other.length() && i < path.length() && other.charAt(i) == path.charAt(i); i++) if (other.charAt(i) == '/') same = i + 1;
+            if (path.endsWith("/") && other.startsWith(path)) return;
+            int same = path.length() > other.length() && path.startsWith(other) ? other.length() : 0;
+            for (int i = 0; i < other.length() && same < other.length() && i < path.length() && other.charAt(i) == path.charAt(i); i++) if (other.charAt(i) == '/') same = i + 1;
             path = path.substring(0, same);
         }
     }
 
+    /** The first one that fits is taken: one for more paths comes before the others, and a newer one before those for the same. */
     private static final List<Known> all = new ArrayList<>();
+
+    private static void add(Known one) {
+        int at = 0;
+        while (at < all.size() && !(all.get(at).place.equals(one.place) && all.get(at).path.startsWith(one.path))) at++;
+        all.add(at, one);
+    }
 
     /** What a server wants: `Digest realm="x", nonce="y"`. */
     private static final class Challenge {
@@ -187,11 +198,16 @@ final class Passwords {
             }
             refused(tried);
             for (Known one : all) {
-                if (one.words.owner != owner || !one.place.equals(place) || !one.words.challenge.scheme.equals(challenge.scheme) || !one.words.challenge.get("realm").equals(challenge.get("realm"))) continue;
+                if (one.words.owner != owner || !one.place.equals(place) || !one.isFor(challenge)) continue;
                 one.words.take(challenge);
                 one.isNew = false;
                 if (basic) one.widen(path);
-                else if (!proxy && tried == null && challenge.values.containsKey("domain")) add(one.words, url);
+                if (!basic && !proxy && challenge.values.containsKey("domain")) {
+                    if (tried == null) add(one.words, url);
+                } else {
+                    all.remove(one);
+                    add(one);
+                }
                 return one;
             }
         }
@@ -202,7 +218,7 @@ final class Passwords {
         known.isNew = true;
         synchronized (all) {
             if (!proxy && challenge.values.containsKey("domain")) add(its, url);
-            else all.add(0, known);
+            else add(known);
         }
         return known;
     }
@@ -218,21 +234,22 @@ final class Passwords {
     private static void add(Passwords words, URL url) {
         for (String one : words.challenge.get("domain").split(" ")) {
             if (one.isEmpty()) continue;
-            URL its;
+            URL other;
             try {
-                its = new URL(url, one);
+                other = new URL(url, one);
             } catch (MalformedURLException e) {
                 continue;
             }
-            String place = placeOf(its), path = its.getPath().isEmpty() ? "/" : its.getPath();
-            boolean isThere = false;
+            String place = placeOf(other), path = other.getPath().isEmpty() ? "/" : other.getPath();
+            Known its = new Known(place, path, words);
             for (Iterator<Known> i = all.iterator(); i.hasNext();) {
                 Known known = i.next();
                 if (!known.place.equals(place) || !known.path.equals(path)) continue;
-                if (known.words == words) isThere = true;
-                else if (known.words.owner == words.owner && known.words.challenge.scheme.equals("digest") && known.words.challenge.get("realm").equals(words.challenge.get("realm"))) i.remove();
+                if (known.words.owner != words.owner || !known.isFor(words.challenge)) continue;
+                i.remove();
+                if (known.words == words) its = known;
             }
-            if (!isThere) all.add(0, new Known(place, path, words));
+            add(its);
         }
     }
 

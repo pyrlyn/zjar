@@ -12,13 +12,16 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 
 /** What `fixtures/https` talks to. Writes its ports to the second file once it can answer, and ends with its input. */
 public class Server {
+    private static final Set<String> used = ConcurrentHashMap.newKeySet();
     private static final char[] PASSWORD = "password".toCharArray();
 
     private static SSLContext context(Path stores, String name) throws Exception {
@@ -39,8 +42,11 @@ public class Server {
             String path = exchange.getRequestURI().getPath();
             if (path.equals("/moved")) exchange.getResponseHeaders().set("Location", "/there");
             if (path.equals("/plain")) exchange.getResponseHeaders().set("Location", "http://localhost:1/");
+            // The first time there is another way, and then an answer.
+            boolean elsewhere = path.startsWith("/use/") && used.add(path);
+            if (elsewhere) exchange.getResponseHeaders().set("Location", "https://localhost:" + path.substring(5) + "/");
             byte[] text = path.equals("/large") ? new byte[300_000] : (exchange.getRequestMethod() + " " + path + " " + new String(asked)).getBytes();
-            exchange.sendResponseHeaders(path.equals("/moved") || path.equals("/plain") ? 302 : path.equals("/gone") ? 404 : 200, text.length);
+            exchange.sendResponseHeaders(elsewhere ? 305 : path.equals("/moved") || path.equals("/plain") ? 302 : path.equals("/gone") ? 404 : 200, text.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(text);
             }

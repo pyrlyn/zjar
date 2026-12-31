@@ -395,6 +395,7 @@ public class Main {
         contexts(ports);
         Trusts.all(ports);
         Client.all(ports);
+        Tunnels.all(ports);
         HttpURLConnection plain = (HttpURLConnection) new URL("http://localhost:" + ports[6] + "/").openConnection();
         System.out.println(plain.getResponseCode() + " " + (plain instanceof HttpsURLConnection));
     }
