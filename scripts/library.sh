@@ -20,6 +20,11 @@ cmp "$work/OtherCharsets.java" library/java/nio/charset/OtherCharsets.java || {
     echo "library: library/java/nio/charset/OtherCharsets.java is not what scripts/CharsetNames.java prints" >&2
     exit 1
 }
+java scripts/NormalizerTable.java >"$work/NormalizerTable.java"
+cmp "$work/NormalizerTable.java" library/java/text/NormalizerTable.java || {
+    echo "library: library/java/text/NormalizerTable.java is not what scripts/NormalizerTable.java prints" >&2
+    exit 1
+}
 java scripts/ZoneTable.java >"$work/ZoneTable.java"
 cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
@@ -39,6 +44,11 @@ java --add-opens java.base/java.text=ALL-UNNAMED --add-exports java.base/sun.uti
     scripts/LocaleTable.java >"$work/LocaleTable.java"
 cmp "$work/LocaleTable.java" library/sun/util/resources/LocaleTable.java || {
     echo "library: library/sun/util/resources/LocaleTable.java is not what scripts/LocaleTable.java prints" >&2
+    exit 1
+}
+java --add-opens java.base/java.text=ALL-UNNAMED scripts/CompactTable.java >"$work/CompactTable.java"
+cmp "$work/CompactTable.java" library/sun/util/resources/CompactTable.java || {
+    echo "library: library/sun/util/resources/CompactTable.java is not what scripts/CompactTable.java prints" >&2
     exit 1
 }
 mkdir "$work/nio"

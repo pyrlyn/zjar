@@ -1,7 +1,10 @@
 package com.example;
 
+import java.text.CompactNumberFormat;
 import java.text.DateFormat;
+import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
+import java.text.ParseException;
 import java.time.DayOfWeek;
 import java.time.format.TextStyle;
 import java.time.temporal.WeekFields;
@@ -29,8 +32,19 @@ public final class Main {
             case "dot": return "I\u0323\u0307".toLowerCase(new Locale("tr"));
             case "mark": return "I\u0300".toLowerCase(new Locale("lt"));
             case "above": return "i\u0307".toUpperCase(new Locale("lt"));
+            case "compact-form": return compact("0", "{one:{one:0K}").format(1);
+            case "compact-parse":
+                try {
+                    return compact("0%", "0K").parse("1K").toString();
+                } catch (ParseException e) {
+                    return e.toString();
+                }
             default: return "nothing";
         }
+    }
+
+    private static CompactNumberFormat compact(String decimal, String form) {
+        return new CompactNumberFormat(decimal, DecimalFormatSymbols.getInstance(Locale.US), new String[] {"", "", "", form});
     }
 
     public static void main(String[] args) {

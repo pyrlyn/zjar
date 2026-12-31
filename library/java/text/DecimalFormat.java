@@ -131,7 +131,7 @@ public class DecimalFormat extends NumberFormat {
         return all.over(format((Number) obj, new StringBuffer(), all).toString());
     }
 
-    private StringBuffer format(Number number, StringBuffer result, Fields fields) {
+    StringBuffer format(Number number, StringBuffer result, Fields fields) {
         if (isLong(number)) return format(number.longValue(), result, fields);
         if (number instanceof BigDecimal) return format((BigDecimal) number, result, fields);
         if (number instanceof BigInteger) return format((BigInteger) number, result, fields);

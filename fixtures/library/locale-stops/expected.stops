@@ -12,3 +12,5 @@ default a default locale with other small and big letters: tr
 dot a dot after other marks in the locale tr
 mark a mark on a letter in the locale lt
 above a dot above a letter in the locale lt
+compact-form the compact pattern {one:{one:0K}
+compact-parse a number to parse with the compact patterns 0% [, , , 0K]

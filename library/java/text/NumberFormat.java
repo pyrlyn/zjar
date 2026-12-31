@@ -2,10 +2,13 @@ package java.text;
 
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import sun.util.resources.CompactTable;
 import sun.util.resources.Numbers;
 
 public abstract class NumberFormat extends Format {
@@ -34,6 +37,11 @@ public abstract class NumberFormat extends Format {
         protected Field(String name) {
             super(name);
         }
+    }
+
+    public enum Style {
+        SHORT,
+        LONG
     }
 
     private boolean groupingUsed = true;
@@ -141,6 +149,18 @@ public abstract class NumberFormat extends Format {
 
     public static NumberFormat getPercentInstance(Locale inLocale) {
         return of(Numbers.of(inLocale).percent, inLocale);
+    }
+
+    public static NumberFormat getCompactNumberInstance() {
+        return getCompactNumberInstance(Locale.getDefault(Locale.Category.FORMAT), Style.SHORT);
+    }
+
+    public static NumberFormat getCompactNumberInstance(Locale locale, Style formatStyle) {
+        Objects.requireNonNull(locale);
+        Objects.requireNonNull(formatStyle);
+        String[] patterns = CompactTable.patterns(locale, formatStyle == Style.LONG);
+        int count = patterns.length - 1;
+        return new CompactNumberFormat(Numbers.of(locale).number, DecimalFormatSymbols.getInstance(locale), Arrays.copyOf(patterns, count), patterns[count]);
     }
 
     public static Locale[] getAvailableLocales() {

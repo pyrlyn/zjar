@@ -44,6 +44,11 @@ final class Digits {
         return text.indexOf('.') + (end < 0 ? 0 : Integer.parseInt(text.substring(end + 1)));
     }
 
+    double value() {
+        double size = digits.isEmpty() ? 0 : Double.parseDouble("0." + digits + "E" + point);
+        return negative ? -size : size;
+    }
+
     int count() {
         return digits.length();
     }

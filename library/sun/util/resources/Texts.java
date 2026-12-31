@@ -40,7 +40,7 @@ public final class Texts {
         stop(what + ' ' + locale);
     }
 
-    private static native void stop(String what);
+    public static native void stop(String what);
 
     /** Whether the words of the locale are here. */
     public static boolean has(Locale locale) {

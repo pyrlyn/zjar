@@ -31,6 +31,8 @@ public class Arrays {
 
     public static native int deepHashCode(Object[] a);
 
+    public static native int binarySearch(int[] a, int key);
+
     public static native int binarySearch(long[] a, long key);
 
     public static native int hashCode(long[] a);
