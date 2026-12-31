@@ -1,0 +1,9 @@
+text a certificate as text
+key a public key of the program
+provider a provider for the signature of a certificate
+message certificates in a message of PKCS #7
+issuer a certificate of the program that does not say from whom it is
+subject a certificate of the program that does not say for whom it is
+usage a certificate of the program that does not say what its key is for
+names a certificate of the program that does not say its other names
+issuer-names a certificate of the program that does not say the other names of its issuer

@@ -34,8 +34,8 @@ public final class Der {
     private int at;
 
     /** The first value of these bytes. */
-    public Der(byte[] all) throws IOException {
-        this(all, 0, all.length);
+    public Der(byte[] data) throws IOException {
+        this(data, 0, data.length);
     }
 
     private Der(byte[] all, int start, int limit) throws IOException {
