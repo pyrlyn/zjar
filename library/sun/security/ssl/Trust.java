@@ -10,18 +10,29 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import javax.net.ssl.X509TrustManager;
 import sun.net.www.Handlers;
 
-/** The certificates that a context trusts: those of the system, or of the file that `javax.net.ssl.trustStore` names. */
+/** The certificates that a context trusts: those of the system, of the file that `javax.net.ssl.trustStore` names, or what the program says. */
 public final class Trust {
     private static final int JKS = 0xFEEDFEED;
     private static final int KEY = 1;
     private static final int DIGEST = 20;
 
+    /** Null if the program has none. */
+    final X509TrustManager manager;
     /** Null for those of the system. */
     private byte[] anchors;
     private boolean read;
     private IOException problem;
+
+    public Trust() {
+        this(null);
+    }
+
+    public Trust(X509TrustManager manager) {
+        this.manager = manager;
+    }
 
     /** Each has its size before it. Read when the first connection needs them. */
     synchronized byte[] anchors() throws IOException {

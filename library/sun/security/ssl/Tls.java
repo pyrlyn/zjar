@@ -7,10 +7,15 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketException;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.X509ExtendedTrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /** What a socket and its streams share. So the streams do not lead back to the socket. The object itself is the lock for the connection of the system, which one thread reads from while another one writes. */
 final class Tls {
@@ -112,15 +117,53 @@ final class Tls {
         feed(count);
     }
 
+    /** As the server sent them. */
+    private synchronized List<byte[]> certificates() {
+        List<byte[]> all = new ArrayList<>();
+        while (true) {
+            byte[] one = new byte[tls == 0 ? 0 : TlsCalls.certificate(tls, all.size(), new byte[0])];
+            if (one.length == 0) return all;
+            TlsCalls.certificate(tls, all.size(), one);
+            all.add(one);
+        }
+    }
+
     private void check() throws IOException {
+        if (trust.manager != null) {
+            check(trust.manager);
+            return;
+        }
         byte[] anchors = trust.anchors();
         int code;
         synchronized (this) {
             if (tls == 0) throw new SocketException("Socket is closed");
             code = TlsCalls.check(tls, anchors, null);
             if (code != 0) throw Names.untrusted(code);
-            if (identification == null || identification.isEmpty()) return;
+            }
+        checkName();
+    }
+
+    /** What the program says about them. */
+    private void check(X509TrustManager manager) throws IOException {
+        X509Certificate[] chain = SSLSessionImpl.chain(certificates());
+        String suite;
+        synchronized (this) {
+            if (tls == 0) throw new SocketException("Socket is closed");
+            suite = Suites.name(TlsCalls.suite(tls));
         }
+        String how = suite.substring(suite.indexOf('_') + 1, suite.indexOf("_WITH_"));
+        try {
+            if (manager instanceof X509ExtendedTrustManager itself) itself.checkServerTrusted(chain, how, socket);
+            else manager.checkServerTrusted(chain, how);
+        } catch (CertificateException e) {
+            throw Names.problem("certificate_unknown", e);
+        }
+        // As in Java, one of the other class does all of it.
+        if (!(manager instanceof X509ExtendedTrustManager)) checkName();
+    }
+
+    private void checkName() throws IOException {
+        if (identification == null || identification.isEmpty()) return;
         if (!identification.equalsIgnoreCase("HTTPS") && !identification.equalsIgnoreCase("LDAPS")) throw new SSLHandshakeException("(certificate_unknown) Unknown identification algorithm: " + identification);
         SSLException other = otherName(host);
         if (other != null) throw other;
@@ -131,10 +174,9 @@ final class Tls {
         if (host == null) return new SSLHandshakeException("(certificate_unknown) the name of the server is not known");
         if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
         if (tls == 0) throw new SocketException("Socket is closed");
+        if (trust.manager != null) return Names.otherName(host, SSLSessionImpl.chain(certificates())[0]);
         if (TlsCalls.check(tls, trust.anchors(), host) == 0) return null;
-        byte[] certificate = new byte[TlsCalls.certificate(tls, new byte[0])];
-        TlsCalls.certificate(tls, certificate);
-        return Names.otherName(host, certificate);
+        return Names.otherName(host, certificates().get(0));
     }
 
     void handshake() throws IOException {
@@ -154,7 +196,7 @@ final class Tls {
                 }
                 shake();
                 synchronized (this) {
-                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort());
+                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort(), certificates());
                 }
             } catch (InterruptedIOException e) {
                 fail();

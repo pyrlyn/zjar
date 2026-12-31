@@ -1,11 +1,20 @@
 package sun.security.ssl;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.StringTokenizer;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import sun.net.www.Handlers;
 import sun.security.provider.certpath.SunCertPathBuilderException;
 import sun.security.validator.ValidatorException;
+import sun.security.x509.X500Name;
 
 /** What Java says about certificates. The system decides, and this finds the words. */
 final class Names {
@@ -19,19 +28,51 @@ final class Names {
 
     private Names() {}
 
-    /** Whether it is an address and not a name. */
+    /** Whether it is an address and not a name. One to four numbers are one too, of which the last fills all that is left. */
     static boolean isAddress(String host) {
-        if (host.indexOf(':') >= 0) return true;
-        boolean dots = false;
+        if (host.indexOf(':') >= 0) {
+            try {
+                InetAddress.getByName(host);
+                return true;
+            } catch (UnknownHostException e) {
+                return false;
+            }
+        }
+        if (host.isEmpty() || host.length() > 15) return false;
+        int parts = 1;
+        long number = -1;
         for (int i = 0; i < host.length(); i++) {
             char c = host.charAt(i);
-            if (c == '.') dots = true;
-            else if (c < '0' || c > '9') return false;
+            if (c == '.') {
+                if (number < 0 || number > 255 || ++parts > 4) return false;
+                number = -1;
+            } else if (c >= '0' && c <= '9') {
+                number = Math.max(number, 0) * 10 + c - '0';
+            } else {
+                return false;
+            }
         }
-        return dots;
+        return number >= 0 && number < 1L << 8 * (5 - parts);
     }
 
-    private static SSLException problem(String alert, CertificateException cause) {
+    /** Whether each part has only letters, digits and lines between them. */
+    private static boolean isName(String host) {
+        int part = 0;
+        for (int i = 0; i <= host.length(); i++) {
+            char c = i < host.length() ? host.charAt(i) : '.';
+            if (c > 127) Handlers.stop("the name of a server with letters that are not of ASCII");
+            if (c == '.') {
+                if (part == 0 || part > 63 || host.charAt(i - 1) == '-') return false;
+                part = 0;
+            } else {
+                if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' && part > 0)) return false;
+                part++;
+            }
+        }
+        return true;
+    }
+
+    static SSLException problem(String alert, CertificateException cause) {
         SSLException problem = new SSLHandshakeException("(" + alert + ") " + cause.getMessage());
         problem.initCause(cause);
         return problem;
@@ -53,6 +94,74 @@ final class Names {
             case MAY_NOT_SIGN, IS_NONE_THAT_SIGNS -> problem("certificate_unknown", invalid("basic constraints check failed: this is not a CA certificate"));
             default -> problem("certificate_unknown", invalid("macOS refuses the certificate with error " + code));
         };
+    }
+
+    /** The same for a program that decides about certificates itself. The system then says nothing about names. */
+    static SSLException otherName(String host, X509Certificate certificate) {
+        try {
+            check(host, certificate);
+            return null;
+        } catch (CertificateException e) {
+            return problem("certificate_unknown", e);
+        }
+    }
+
+    private static void check(String host, X509Certificate certificate) throws CertificateException {
+        Collection<List<?>> names = certificate.getSubjectAlternativeNames();
+        boolean isAddress = isAddress(host);
+        if (!isAddress && !isName(host)) throw new CertificateException("Illegal given domain name: " + host);
+        boolean seen = false;
+        if (names != null) {
+            for (List<?> name : names) {
+                if ((Integer) name.get(0) != (isAddress ? 7 : 2)) continue;
+                seen = true;
+                String text = (String) name.get(1);
+                if (isAddress ? isSame(host, text) : matches(host, text)) return;
+            }
+        }
+        if (isAddress) throw new CertificateException(names == null ? "No subject alternative names present" : "No subject alternative names matching IP address " + host + " found");
+        if (seen) throw new CertificateException("No subject alternative DNS name matching " + host + " found.");
+        String common = new X500Name(certificate.getSubjectX500Principal().getEncoded()).commonName();
+        if (common == null || !matches(host, common)) throw new CertificateException("No name matching " + host + " found");
+    }
+
+    private static boolean isSame(String host, String address) {
+        try {
+            return host.equalsIgnoreCase(address) || InetAddress.getByName(host).equals(InetAddress.getByName(address));
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /** Whether the name is one of those that the pattern is for. A star is for any letters without a dot. */
+    static boolean matches(String host, String pattern) {
+        int star = pattern.lastIndexOf('*');
+        // Not for all names, and not in the last part.
+        if (star >= 0) {
+            int dot = pattern.indexOf('.', star);
+            if (dot < 0 || dot == pattern.length() - 1) return false;
+        }
+        StringTokenizer names = new StringTokenizer(host.toLowerCase(Locale.ENGLISH), ".");
+        StringTokenizer patterns = new StringTokenizer(pattern.toLowerCase(Locale.ENGLISH), ".");
+        if (names.countTokens() != patterns.countTokens()) return false;
+        while (names.hasMoreTokens()) if (!isLike(names.nextToken(), patterns.nextToken())) return false;
+        return true;
+    }
+
+    private static boolean isLike(String part, String pattern) {
+        int star = pattern.indexOf('*');
+        if (star < 0) return part.equals(pattern);
+        // The letters behind such a part are others.
+        if (part.startsWith("xn--") && pattern.length() > 1) return false;
+        if (!part.startsWith(pattern.substring(0, star))) return false;
+        part = part.substring(star);
+        for (int next; (next = pattern.indexOf('*', star + 1)) >= 0; star = next) {
+            String middle = pattern.substring(star + 1, next);
+            int at = part.indexOf(middle);
+            if (at < 0) return false;
+            part = part.substring(at + middle.length());
+        }
+        return part.endsWith(pattern.substring(star + 1));
     }
 
     static SSLException otherName(String host, byte[] certificate) {

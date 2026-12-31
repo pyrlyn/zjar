@@ -7,11 +7,13 @@ import java.net.Authenticator;
 import java.net.ProtocolException;
 import java.net.Proxy;
 import java.net.URL;
+import java.security.cert.Certificate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -38,6 +40,14 @@ public class HttpsURLConnectionImpl extends HttpsURLConnection {
 
     public String getCipherSuite() {
         return delegate.secured().getCipherSuite();
+    }
+
+    public Certificate[] getLocalCertificates() {
+        return delegate.secured().getLocalCertificates();
+    }
+
+    public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException {
+        return delegate.secured().getPeerCertificates();
     }
 
     public Optional<SSLSession> getSSLSession() {
