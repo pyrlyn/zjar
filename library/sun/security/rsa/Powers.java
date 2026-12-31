@@ -1,6 +1,7 @@
 package sun.security.rsa;
 
 import java.math.BigInteger;
+import java.security.MessageDigest;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
@@ -47,6 +48,15 @@ public final class Powers {
             result = bytes(made, size);
         }
         return result;
+    }
+
+    /** Puts the mask that a value gives (MGF1) over a part of a block. */
+    public static void mask(byte[] block, int at, int size, MessageDigest digest, byte[] value) {
+        int end = at + size;
+        for (int i = 0; at < end; i++) {
+            digest.update(value);
+            for (byte part : digest.digest(new byte[] {(byte) (i >> 24), (byte) (i >> 16), (byte) (i >> 8), (byte) i})) if (at < end) block[at++] ^= part;
+        }
     }
 
     /** A number that is not negative in this many bytes. */
