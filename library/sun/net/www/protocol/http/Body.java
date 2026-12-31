@@ -14,7 +14,7 @@ final class Body extends InputStream {
     /** Null once nothing more comes. */
     private Link link;
     private final Fields answer;
-    private final boolean keep;
+    final boolean keep;
     private final boolean chunks;
     /** Of all, or of a chunk. */
     private long left;

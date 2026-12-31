@@ -43,6 +43,7 @@ final class Secure extends Layer {
         // Another one could leave out the check of the name without a word.
         if (!(socket instanceof SSLSocketImpl)) Handlers.stop("HTTPS with sockets of the program");
         SSLSocketImpl secure = (SSLSocketImpl) socket;
+        secure.nameOfServer(host);
         boolean usual = verifier.getClass().getName().equals("javax.net.ssl.HttpsURLConnection$DefaultHostnameVerifier");
         if (usual) {
             SSLParameters parameters = secure.getSSLParameters();
@@ -52,7 +53,7 @@ final class Secure extends Layer {
         secure.startHandshake();
         if (usual || secure.otherName(host) == null) return secure;
         SSLSession session = secure.getSession();
-        if (verifier.verify(host, session)) return secure;
+        if (verifier.verify(host.startsWith("[") ? host.substring(1, host.length() - 1) : host, session)) return secure;
         secure.close();
         session.invalidate();
         throw new IOException("HTTPS hostname wrong:  should be <" + host + ">");

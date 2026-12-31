@@ -10,6 +10,7 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
@@ -24,42 +25,78 @@ final class Link {
     private final String place;
     /** Null for plain HTTP. */
     private final Layer layer;
-    private final Socket socket;
-    /** Null for plain HTTP. */
-    final SSLSession session;
-    final InputStream in;
-    final OutputStream out;
+    /** Goes to the server or the proxy. */
+    private final Socket below;
+    /** The same one, or the one with TLS on it. */
+    private Socket socket;
+    /** Null for plain HTTP, and before `secure`. */
+    SSLSession session;
+    InputStream in;
+    OutputStream out;
     private long since;
 
-    private Link(String place, String host, int port, int timeout, int readTimeout, Layer layer) throws IOException {
+    private Link(String place, Layer layer, Socket socket) {
         this.place = place;
         this.layer = layer;
-        Socket socket = layer == null ? new Socket() : layer.open();
+        below = socket;
+        this.socket = socket;
+    }
+
+    private void connect(String host, int port, int timeout, int readTimeout) throws IOException {
         try {
             socket.connect(new InetSocketAddress(host, port), timeout);
             socket.setTcpNoDelay(true);
-            if (layer != null) {
-                socket.setSoTimeout(readTimeout);
-                socket = layer.over(socket, host, port);
-            }
-            session = socket instanceof SSLSocket secure ? secure.getSession() : null;
-            this.socket = socket;
-            in = new BufferedInputStream(socket.getInputStream());
+            timeout(readTimeout);
+            in = socket.getInputStream();
             out = new BufferedOutputStream(socket.getOutputStream());
         } catch (IOException | RuntimeException e) {
-            socket.close();
+            close();
+            throw e;
+        }
+    }
+
+    /** What comes next is for this server, which can be behind a proxy. */
+    void secure(String host, int port) throws IOException {
+        try {
+            if (layer != null) {
+                socket = layer.over(below, host, port);
+                out = new BufferedOutputStream(socket.getOutputStream());
+            }
+            session = socket instanceof SSLSocket secure ? secure.getSession() : null;
+            in = new BufferedInputStream(socket.getInputStream());
+        } catch (IOException | RuntimeException e) {
+            close();
             throw e;
         }
     }
 
     /** A kept one, if there is one and it may be. */
     static Link to(String kind, String host, int port, int timeout, int readTimeout, boolean kept, Layer layer) throws IOException {
-        String place = kind + host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
-        for (Link one = kept ? take(place, layer) : null; one != null; one = take(place, layer)) {
+        String place = kind + host.toLowerCase(Locale.ROOT) + ":" + port;
+        Link link = kept ? kept(place, layer) : null;
+        if (link != null) return link;
+        link = new Link(place, layer, layer == null ? new Socket() : layer.open());
+        link.connect(host, port, timeout, readTimeout);
+        link.secure(host, port);
+        return link;
+    }
+
+    /** Through a proxy to a server with HTTPS. A new one, whose session is null, still has to ask the proxy. */
+    static Link through(InetSocketAddress proxy, String far, int timeout, int readTimeout, boolean kept, Layer layer) throws IOException {
+        String place = "proxy " + proxy.getHostString().toLowerCase(Locale.ROOT) + ":" + proxy.getPort() + " to " + far.toLowerCase(Locale.ROOT);
+        Link link = kept ? kept(place, layer) : null;
+        if (link != null) return link;
+        link = new Link(place, layer, new Socket());
+        link.connect(proxy.getHostString(), proxy.getPort(), timeout, readTimeout);
+        return link;
+    }
+
+    private static Link kept(String place, Layer layer) {
+        for (Link one = take(place, layer); one != null; one = take(place, layer)) {
             if (one.alive()) return one;
             one.close();
         }
-        return new Link(place, host, port, timeout, readTimeout, layer);
+        return null;
     }
 
     private static Link take(String place, Layer layer) {
