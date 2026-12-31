@@ -185,7 +185,7 @@ final class Passwords {
     }
 
     /** The answer to what a server wants, or null. `tried` is the one that it refused just now. */
-    static Known of(Authenticator owner, boolean proxy, boolean tunnel, String place, String host, int port, URL url, List<String> fields, Known tried) {
+    static Known of(Authenticator owner, boolean proxy, boolean tunnel, String place, String host, boolean isLookedUp, int port, URL url, List<String> fields, Known tried) {
         Challenge challenge = best(fields, proxy, tunnel);
         if (challenge == null) return null;
         String path = proxy || url.getPath().isEmpty() ? "/" : url.getPath();
@@ -211,7 +211,7 @@ final class Passwords {
                 return one;
             }
         }
-        PasswordAuthentication words = Authenticator.requestPasswordAuthentication(owner, host, address(host), port, proxy && basic ? "http" : url.getProtocol(), challenge.get("realm"), challenge.scheme, url, proxy ? Authenticator.RequestorType.PROXY : Authenticator.RequestorType.SERVER);
+        PasswordAuthentication words = Authenticator.requestPasswordAuthentication(owner, host, isLookedUp ? address(host) : null, port, proxy && basic ? "http" : url.getProtocol(), challenge.get("realm"), challenge.scheme, url, proxy ? Authenticator.RequestorType.PROXY : Authenticator.RequestorType.SERVER);
         if (words == null) return null;
         Passwords its = new Passwords(owner, words, challenge);
         Known known = new Known(place, basic ? directory(path) : path, its);

@@ -999,6 +999,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "sun/security/provider/SystemRandom", "fill", "([B)V", "zjar_fill_random" },
     .{ "java/util/TimeZone", "systemZone", "(Z)Ljava/lang/String;", "zjar_system_zone" },
     .{ system_values, "text", "(I)Ljava/lang/String;", "zjar_system_text" },
+    .{ "java/net/Socks", "text", "(I)Ljava/lang/String;", "zjar_system_text" },
     .{ system_values, "number", "(I)J", "zjar_system_number" },
     .{ system_values, "variable", "(I)Ljava/lang/String;", "zjar_variable" },
     .{ file_calls, "open", "(Ljava/lang/String;I)I", "zjar_file_open" },
