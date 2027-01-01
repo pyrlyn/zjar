@@ -156,6 +156,10 @@ final class Members {
 
     // Access (JLS 6.6)
 
+    static boolean isUnnamed(Class<?> of) {
+        return module(of) == 1;
+    }
+
     static void checkModule(Class<?> caller, Class<?> declaring) {
         if (caller != null && declaring.getClassLoader() != null && module(caller) != module(declaring))
             throw stop("reflection on " + declaring.getName() + " from another module");

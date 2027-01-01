@@ -233,6 +233,7 @@ const class_methods = methods: {
         linked("getDeclaringClass", "()Ljava/lang/Class;", "declaring", areturn),
         linked("getEnclosingClass", "()Ljava/lang/Class;", "enclosing", areturn),
         linked("getModifiers", "()I", "modifiers", ireturn),
+        linked("getPackage", "()Ljava/lang/Package;", "inPackage", areturn),
         linked("descriptorString", "()Ljava/lang/String;", "descriptor", areturn),
         // Only what a program makes while it runs is hidden.
         .{ .name = "isHidden", .descriptor = "()Z", .body = .{ .code = &.{ iconst_0, ireturn } } },

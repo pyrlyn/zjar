@@ -1,0 +1,29 @@
+Specification-Title: Spec
+Specification-Version: 2.10
+Specification-Vendor: V
+implementation-title: My title
+Implementation-Version: 1.2.3
+Implementation-Vendor: W
+Sealed: TRUE
+
+Name: com/b/
+Sealed: false
+Specification-Version: 2.x
+Implementation-Title: twice
+
+Name: com/c/C.class
+Implementation-Title: wrong
+
+Name: com/c
+Implementation-Title: no slash
+
+Name: COM/EXAMPLE/
+Implementation-Vendor: case
+
+Name: com/c/
+Specification-Title: 
+Implementation-Version: a long
+ er version
+
+Name: com/c/
+Implementation-Vendor: again

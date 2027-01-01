@@ -101,7 +101,9 @@ fixture_jar() {
     if [ "$release" -lt 7 ]; then
         java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/Older.java" "$2/classes" "$((release + 44))"
     fi
-    jar --create --file "$2/$3.jar" --date "$jar_date" \
+    manifest=/dev/null
+    [ ! -f "$1/manifest" ] || manifest=$1/manifest
+    jar --create --file "$2/$3.jar" --date "$jar_date" --manifest "$manifest" \
         --main-class com.example.Main -C "$2/classes" .
 }
 

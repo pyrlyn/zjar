@@ -67,11 +67,15 @@ pub fn uses(constant: classfile.Constant) bool {
     for ([_][]const u8{
         "newInstance",          "getRecordComponents",   "isAnnotationPresent",    "getAnnotation",                "getAnnotations",
         "getAnnotationsByType", "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "getClasses",
-        "getDeclaredClasses",   "toGenericString",       "newUpdater",
+        "getDeclaredClasses",   "toGenericString",       "newUpdater",                 "getPackage",
     }) |name| if (std.mem.eql(u8, text, name)) return true;
     if (usesNames(constant)) return true;
     for ([_][]const u8{ package ++ "Modifier", package ++ "InvocationTargetException" }) |name| if (std.mem.eql(u8, text, name)) return false;
     return std.mem.indexOf(u8, text, package) != null;
+}
+
+pub fn usesPackages(constant: classfile.Constant) bool {
+    return constant == .utf8 and std.mem.eql(u8, constant.utf8, "getPackage");
 }
 
 pub fn usesNames(constant: classfile.Constant) bool {
@@ -1332,7 +1336,7 @@ pub fn classIn(arena: Allocator, text: []const u8) error{OutOfMemory}!?[]const u
 
 /// `Names` that finds these classes. The others and the packages have a space on
 /// both sides.
-pub fn namesClass(arena: Allocator, found: []const Found, others: []const u8, module_names: []const u8, packages: []const u8) !classfile.ClassFile {
+pub fn namesClass(arena: Allocator, found: []const Found, others: []const u8, module_names: []const u8, packages: []const u8, versions: []const u8) !classfile.ClassFile {
     const descriptor = "(Ljava/lang/String;)Ljava/lang/Class;";
     // As many as one method can have targets.
     const each = 8;
@@ -1355,7 +1359,7 @@ pub fn namesClass(arena: Allocator, found: []const Found, others: []const u8, mo
         try methods.append(arena, .{ .flags = acc.static, .name = name, .descriptor = descriptor, .body = .{ .code = ops.items } });
         if (last) break;
     }
-    for ([_][]const u8{ "others", "modules", "packages" }, [_][]const u8{ others, module_names, packages }) |name, text|
+    for ([_][]const u8{ "others", "modules", "packages", "versions" }, [_][]const u8{ others, module_names, packages, versions }) |name, text|
         try methods.append(arena, .{ .flags = acc.static, .name = name, .descriptor = "()Ljava/lang/String;", .body = .{ .code = try arena.dupe(Op, &.{ .{ .string = text }, areturn }) } });
     var out = try library.classOf(arena, .{ .name = names, .flags = acc.super | acc.final | acc.synthetic, .methods = methods.items });
     out.is_trusted = true;

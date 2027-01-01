@@ -20,6 +20,11 @@ final class Names {
         return "";
     }
 
+    /** What the manifests say about the packages of the program. */
+    static String versions() {
+        return "";
+    }
+
     /** The packages of Java. */
     static String packages() {
         return " ";
