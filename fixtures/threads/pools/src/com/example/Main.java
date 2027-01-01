@@ -107,10 +107,12 @@ public class Main {
         System.out.println(ex.awaitTermination(5, TimeUnit.SECONDS) + " " + ex.isShutdown() + ex.isTerminated() + " " + s(ex));
         say("rejected", () -> { ex.execute(new Job()); return 0; });
         Pool p = new Pool();
-        CountDownLatch hold = new CountDownLatch(1), in = new CountDownLatch(1);
+        CountDownLatch hold = new CountDownLatch(1), in = new CountDownLatch(1), asked = new CountDownLatch(1);
         p.execute(() -> {
             in.countDown();
             try { hold.await(); } catch (InterruptedException e) { p.log.append("int "); }
+            // The pool must not end before it was asked whether it does.
+            try { asked.await(); } catch (InterruptedException e) { p.log.append("again "); }
         });
         in.await();
         p.execute(new Job());
@@ -125,6 +127,7 @@ public class Main {
         p.execute(new Job());
         System.out.println(p.getQueue() + " " + p.remove(new Job()) + p.getActiveCount() + p.getPoolSize() + p.getLargestPoolSize());
         System.out.println(p.shutdownNow() + "" + p.isTerminating());
+        asked.countDown();
         p.awaitTermination(5, TimeUnit.SECONDS);
         System.out.println(p.log + s(p));
         ThreadPoolExecutor t = new ThreadPoolExecutor(0, 4, 2, TimeUnit.MILLISECONDS, new SynchronousQueue<>(), r -> {
@@ -192,11 +195,19 @@ public class Main {
         System.out.println(st.shutdownNow().size() + " " + st.awaitTermination(1, TimeUnit.SECONDS) + st.isTerminated());
         ExecutorService ce = Executors.newCachedThreadPool();
         CompletionService<Integer> cs = new ExecutorCompletionService<>(ce);
+        CountDownLatch[] may = {new CountDownLatch(1), new CountDownLatch(1), new CountDownLatch(1)};
         for (int i = 3; i > 0; i--) {
             int k = i;
-            cs.submit(() -> { Thread.sleep(k * 150); return k; });
+            cs.submit(() -> { may[k - 1].await(); return k; });
         }
-        System.out.println(cs.poll() + " " + cs.take().get() + cs.take().get() + cs.poll(1, TimeUnit.SECONDS).get());
+        // They end in another order than they came, whatever the machine is busy with.
+        System.out.print(cs.poll() + " ");
+        may[0].countDown();
+        System.out.print(cs.take().get());
+        may[1].countDown();
+        System.out.print(cs.take().get());
+        may[2].countDown();
+        System.out.println(cs.poll(5, TimeUnit.SECONDS).get());
         ce.shutdown();
         say("fut", () -> {
             FutureTask<String> f = new FutureTask<>(() -> "v") {

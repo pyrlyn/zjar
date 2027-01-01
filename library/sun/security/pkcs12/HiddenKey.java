@@ -89,19 +89,17 @@ public final class HiddenKey {
             }
         }
         try {
-            byte[] key;
             try {
-                key = open(password);
+                return make(open(password));
             } catch (IOException | GeneralSecurityException | NullPointerException e) {
                 if (!isNone(password)) throw e;
                 try {
                     // Some write an empty password as no letters, and some as the zero after them.
-                    key = open(new char[1]);
+                    return make(open(new char[1]));
                 } catch (IOException | GeneralSecurityException other) {
                     throw e;
                 }
             }
-            return make(key);
         } catch (IOException | GeneralSecurityException | NullPointerException e) {
             throw problem("Get Key failed: ", e);
         }
