@@ -705,7 +705,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             for (ir.class_objects, 0..) |object, i| if (object.array != null) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  ret { ptr, ptr } zeroinitializer\n");
             for (ir.class_objects, 0..) |object, i| if (object.array) |array|
-                try w.print("k{0d}:\n  %a{0d} = call ptr @zjar_new_array(ptr @zjar_t{1d}, i32 %length)\n  %r{0d} = insertvalue {{ ptr, ptr }} zeroinitializer, ptr %a{0d}, 0\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, array });
+                try w.print("k{0d}:\n  %a{0d} = call ptr @zjar_make_array(ptr @zjar_t{1d}, i32 %length)\n  %r{0d} = insertvalue {{ ptr, ptr }} zeroinitializer, ptr %a{0d}, 0\n  ret {{ ptr, ptr }} %r{0d}\n", .{ i, array });
             try w.writeAll("}\n\n");
         },
         .form => {
