@@ -956,10 +956,18 @@ What differs:
 - After a `connect()` that failed, for example since a proxy refused or the name in the certificate was another one, the next call connects again or throws. Java goes on with the connection that failed, and then a request can go to a proxy without TLS.
 - The system does not connect to servers whose keys are of Ed25519 or RSA-PSS.
 - A warning of the server that has no place in a handshake can give another message than in Java.
-- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, `javax.net.ssl.trustStoreProvider`, and HTTPS with sockets of another class than those of `SSLContext`.
-- These are refused when zjar builds: `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
+- These end the program with exit status 70 and a message: a server name with letters that are not of ASCII together with a `TrustManager`, another provider than `SunJSSE` in `javax.net.ssl.keyStoreProvider` or `javax.net.ssl.trustStoreProvider`, a private key of a `KeyManager` that does not give its encoding, and HTTPS with sockets of another class than those of `SSLContext`.
+- These are refused when zjar builds: `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
 
-The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign. A proxy in the client writes down what it is asked for.
+A client can say who it is, for servers that ask. The key and its certificates come from a `KeyManager` of the program, from a `KeyManagerFactory`, or, for the default context, from the key store that `javax.net.ssl.keyStore`, `keyStorePassword` and `keyStoreType` name. A `KeyManager` is asked for the same types and issuers as in Java with TLS 1.2, and `getLocalCertificates` and `getLocalPrincipal` of the session tell what the server got.
+
+- The key is one of RSA or of EC on P-256, P-384 or P-521. macOS signs with ECDSA or with RSA in the way of PKCS #1. If a server takes only RSA-PSS, or only SHA-224, there is an `SSLHandshakeException` that says so. Java signs in these ways too, and prefers RSA-PSS if the server takes both.
+- A key that does not belong to its certificate gives an `SSLHandshakeException`, where Java sends a signature that the server refuses.
+- If a server needs a certificate and gets none, the exception has the message of the server. Java often says `Broken pipe`.
+- After an error of its own, such as an exception of the `KeyManager`, the client ends the connection without telling the server why.
+- A manager that has another manager in a field of the type `X509KeyManager` can be a cycle, which zjar refuses unless the ownership file says something about the field ([[arc-weak-policy]]).
+
+The test is `fixtures/https`: a server in Java with certificates that are made for the test, and clients that give the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign. A proxy in the client writes down what it is asked for.
 
 #### Certificates
 
@@ -976,7 +984,7 @@ The tests are the library fixtures `certificates` and `certificate-stops`.
 
 #### Key stores and trust
 
-`java/security/KeyStore` reads stores of the types JKS and PKCS12, each also under the name of the other type, as in Java. It has the certificates, chains, dates and names of the entries, checks the password, and can add and delete certificates in memory. `TrustManagerFactory` makes a trust manager from a store, or without one from what connections trust that have no manager.
+`java/security/KeyStore` reads stores of the types JKS and PKCS12, each also under the name of the other type, as in Java. It has the certificates, chains, private keys, dates and names of the entries, checks the passwords, and can add and delete entries in memory. `KeyManagerFactory` makes a key manager from a store, of the kind `SunX509` or `PKIX`, which takes the same key as in Java. `KeyFactory` makes private keys of RSA and EC from their encoding (PKCS #8). `TrustManagerFactory` makes a trust manager from a store, or without one from what connections trust that have no manager.
 
 - Entries of PKCS #12 can be encrypted with AES (PBES2 with PBKDF2 and any SHA), triple DES or RC2. CommonCrypto, which is a part of macOS, does that, and the check of the file (SHA-1 or SHA-2).
 - `PKIX` looks for a path from a certificate to one that is trusted. It checks signatures, times, who may sign and how deep, constraints for names, policies, critical extensions, algorithms and key sizes. `SunX509` takes the chain in the order in which it came. The paths, exceptions, messages and causes are those of Java 17.
@@ -988,10 +996,10 @@ What differs:
 
 - The message about a damaged file of PKCS #12 can be another one. The class of the exception is that of Java.
 - If two trusted certificates have the same name, Java can take either one, since its order depends on where objects are in memory. zjar takes the first one of the order that Java has most often.
-- These end the program with exit status 70 and a message: `getKey` for a private key, stores of the types JCEKS, DKS, CaseExactJKS and KeychainStore, stores that are encrypted with RC4 or with DES and MD5, and constraints for names of a rare kind.
-- These are refused when zjar builds: `store`, `setKeyEntry`, `getEntry` and `KeyStore.Builder`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
+- These end the program with exit status 70 and a message: `getKey` for a secret key or a private key that is not of RSA or EC, `getAttributes` of an entry from a store of the type PKCS12, `KeyFactory` for other algorithms, stores of the types JCEKS, DKS, CaseExactJKS and KeychainStore, stores that are encrypted with RC4 or with DES and MD5, and constraints for names of a rare kind.
+- These are refused when zjar builds: `store`, `setKeyEntry` with bytes, `SecretKeyEntry` and `KeyStore.Builder`, `KeyFactory` for public keys, `Signature`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
 
-The tests are the library fixtures `key-stores`, whose generator makes new stores and about 140 chains each time, and `key-store-stops`.
+The tests are the library fixtures `key-stores`, whose generator makes new stores and about 140 chains each time, `private-keys` and `key-store-stops`.
 
 #### java.net.http
 

@@ -10,6 +10,8 @@ final class TlsCalls {
     static final int CUT = -9816;
     /** The handshake stops here once, for `check`. */
     static final int CHECKS = -9841;
+    /** It stops before that if the server asks who the client is, for `identify`. */
+    static final int ASKS = -9842;
 
     private TlsCalls() {}
 
@@ -40,6 +42,12 @@ final class TlsCalls {
 
     /** The one with that number that the server sent, if there is room. Returns its size, or 0. */
     static native int certificate(long tls, int number, byte[] bytes);
+
+    /** How the server asked who the client is, if there is room. Returns its size, or 0. */
+    static native int request(long tls, byte[] bytes);
+
+    /** Who the client is: certificates in a DER sequence, and the private key. Returns 0 or an error. */
+    static native int identify(long tls, byte[] chain, byte[] key, boolean isRsa);
 
     /** Whether the system trusts the server, and for that name if it is not null. */
     static native int check(long tls, String name);

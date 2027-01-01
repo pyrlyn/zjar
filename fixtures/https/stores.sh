@@ -1,5 +1,6 @@
 #!/bin/sh
-# stores.sh DIR: writes the certificates of the server to DIR, and trust.jks and trust.p12 with the one that signs them.
+# stores.sh DIR: writes the certificates of the server to DIR, trust.jks and trust.p12 with the one that signs them,
+# and client.p12 with keys for clients.
 set -eu
 mkdir -p "$1"
 cd "$1"
@@ -24,6 +25,19 @@ signed good -1d -ext "$here" &
 signed other -1d -ext SAN=dns:other.example &
 signed names -1d &
 signed old -90d -ext "$here" &
+# client.p12 has two of the authority and one of nobody.
+own() { keytool "$@" -storetype PKCS12 -storepass password -keystore client.p12 2>>keytool.txt; }
+{
+    own -genkeypair -keyalg RSA -keysize 2048 -alias stranger -dname CN=stranger -validity 30
+    own -genkeypair -keyalg EC -groupname secp256r1 -alias ec -dname CN=ec
+    own -genkeypair -keyalg RSA -keysize 2048 -alias rsa -dname CN=rsa
+    own -importcert -noprompt -alias authority -file authority.der
+    for one in ec rsa; do
+        own -certreq -alias $one -file $one.csr
+        tool -gencert -keystore authority.jks -alias it -infile $one.csr -outfile $one.der -startdate -1d -validity 30 -ext EKU=clientAuth
+        own -importcert -noprompt -alias $one -file $one.der
+    done
+} &
 # Nobody knows who signs this one, and the next one is signed by one that may not sign.
 tool -genkeypair -keyalg RSA -keysize 2048 -keystore unknown.jks -alias it -dname CN=unknown -validity 30 -ext EKU=serverAuth -ext "$here" &
 wait

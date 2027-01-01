@@ -81,6 +81,12 @@ public final class Names {
         return problem;
     }
 
+    /** Without a cause. */
+    static SSLException problem(String alert, String text) {
+        text = "(" + alert + ") " + text;
+        return alert.equals("internal_error") ? new SSLException(text) : new SSLHandshakeException(text);
+    }
+
     /** What Java tells the server about a certificate that it does not take. */
     static String alertFor(CertificateException problem) {
         if (!(problem.getCause() instanceof CertPathValidatorException cause) || !(cause.getReason() instanceof CertPathValidatorException.BasicReason reason)) return "certificate_unknown";

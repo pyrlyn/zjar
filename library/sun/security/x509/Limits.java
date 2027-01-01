@@ -44,6 +44,12 @@ public final class Limits {
         return key instanceof RSAKey rsa ? rsa.getModulus().bitLength() : key instanceof ECKey ec ? ec.getParams().getOrder().bitLength() : 0;
     }
 
+    /** For the certificate of a client. */
+    public static boolean isWeak(X509Certificate one) {
+        String algorithm = one.getSigAlgName();
+        return algorithm.startsWith("MD2") || algorithm.startsWith("MD5") || isWeak(one.getPublicKey());
+    }
+
     private static boolean isWeak(PublicKey key) {
         int size = size(key);
         return size > 0 && size < (key instanceof RSAKey ? 1024 : 224);

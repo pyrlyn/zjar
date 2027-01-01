@@ -310,7 +310,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
 | `fixtures/nested-jars/` | A program for a JAR that has its libraries in it |
-| `fixtures/https/` | A client of TLS and HTTPS, its server and the certificates |
+| `fixtures/https/` | Clients of TLS and HTTPS, their server and the certificates |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |
 | `fixtures/services/` | Modules that provide services to a program, and wrong providers. They run from the module path and from the class path |

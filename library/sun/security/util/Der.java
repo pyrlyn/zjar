@@ -52,14 +52,32 @@ public final class Der {
             if (count > limit - at) throw new IOException("Not enough length bytes");
             size = 0;
             while (count-- > 0) size = size << 8 | all[at++] & 0xFF;
-            if (size < 0) throw new IOException("incorrect DER encoding: invalid length");
+            if (size < 0) throw new IOException("Invalid length bytes");
         } else if (size == 0x80) {
+            if ((tag & 0x20) == 0) throw new IOException("Indefinite length encoding not supported with non-constructed data");
             throw stop("a value of ASN.1 without its length");
         }
         if (size > limit - at) throw new EOFException("not enough content");
         from = at;
         end = at + size;
         this.at = at;
+    }
+
+    /** The tag and the length of the whole file, with the errors of Java. */
+    public static void checkStart(byte[] all) throws IOException {
+        if (all.length == 0 || (all[0] & 0x1F) == 0x1F) throw new IOException("Tag number over 30 is not supported");
+        if (all.length == 1) throw new EOFException();
+        int size = all[1] & 0xFF;
+        int at = 2;
+        if (size > 0x80) {
+            int count = size & 0x7F;
+            if (count > 4) throw new IOException("DerInputStream.getLength(): lengthTag=" + count + ", too big.");
+            if (all.length < 2 + count) throw new EOFException();
+            size = 0;
+            while (count-- > 0) size = size << 8 | all[at++] & 0xFF;
+            if (size < 0) throw new IOException("DerInputStream.getLength(): Invalid length bytes");
+        }
+        if (size > all.length - at) throw new EOFException();
     }
 
     public boolean hasMore() {
@@ -189,6 +207,12 @@ public final class Der {
             value = BigInteger.ZERO;
         }
         return id.toString();
+    }
+
+    /** As Java writes it, with where the content is in all of the bytes. */
+    @Override
+    public String toString() {
+        return "DerValue(" + (tag < 16 ? "0" : "") + Integer.toHexString(tag) + ", " + all + ", " + from + ", " + end + ")";
     }
 
     public static byte[] encode(int tag, byte[]... parts) {

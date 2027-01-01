@@ -24,14 +24,12 @@ public abstract class X509Key implements PublicKey {
         Algorithm algorithm = Algorithm.of(key.next());
         Der bits = key.next();
         byte[] value = bits.bitBytes(Der.BITS);
-        // Java gives a key of RSA the NULL that it should have.
-        byte[] type = algorithm.id.equals("1.2.840.113549.1.1.1") && algorithm.parameters == null ? Der.encode(Der.SEQUENCE, Der.object(algorithm.id), Der.encode(Der.NULL)) : algorithm.encoded();
-        byte[] encoded = Der.encode(Der.SEQUENCE, type, Der.encode(Der.BITS, new byte[] {bits.content()[0]}, value));
+        byte[] encoded = Der.encode(Der.SEQUENCE, algorithm.encodedForKey(), Der.encode(Der.BITS, new byte[] {bits.content()[0]}, value));
         X509Key made;
         try {
             made = switch (algorithm.id) {
-                case "1.2.840.113549.1.1.1" -> RSAPublicKeyImpl.of(algorithm, value, encoded);
-                case "1.2.840.10045.2.1" -> ECPublicKeyImpl.of(algorithm, value, encoded);
+                case Algorithm.RSA -> RSAPublicKeyImpl.of(algorithm, value, encoded);
+                case Algorithm.EC -> ECPublicKeyImpl.of(algorithm, value, encoded);
                 default -> null;
             };
         } catch (InvalidKeyException e) {

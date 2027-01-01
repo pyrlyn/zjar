@@ -81,6 +81,11 @@ public final class SSLSocketImpl extends SSLSocket {
         socket = tls.socket;
     }
 
+    /** What the server takes certificates to be signed with, during the handshake. */
+    List<String> algorithms() {
+        return tls.algorithms();
+    }
+
     private void needOpen() throws SocketException {
         if (tls.closed) throw new SocketException("Socket is closed");
         if (!socket.isConnected()) throw new SocketException("Socket is not connected");

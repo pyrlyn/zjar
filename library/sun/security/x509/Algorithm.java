@@ -6,6 +6,9 @@ import sun.security.util.Der;
 
 /** What signs a certificate, or what a key is for. */
 public final class Algorithm {
+    public static final String RSA = "1.2.840.113549.1.1.1";
+    public static final String EC = "1.2.840.10045.2.1";
+
     public final String id;
     /** Null if there are none, or if they are NULL. */
     public final byte[] parameters;
@@ -17,7 +20,7 @@ public final class Algorithm {
         this.hasNull = hasNull;
     }
 
-    static Algorithm of(Der algorithm) throws IOException {
+    public static Algorithm of(Der algorithm) throws IOException {
         if (algorithm.tag != Der.SEQUENCE) throw new IOException("algid parse error, not a sequence");
         Der in = new Der(algorithm.encoded());
         String id = in.next().object();
@@ -63,6 +66,11 @@ public final class Algorithm {
         }
     }
 
+    /** Java gives a key of RSA the NULL that it should have. */
+    public byte[] encodedForKey() throws IOException {
+        return id.equals(RSA) && parameters == null ? Der.encode(Der.SEQUENCE, Der.object(id), Der.encode(Der.NULL)) : encoded();
+    }
+
     byte[] encoded() throws IOException {
         byte[] type = Der.object(id);
         return parameters != null ? Der.encode(Der.SEQUENCE, type, parameters) : hasNull ? Der.encode(Der.SEQUENCE, type, Der.encode(Der.NULL)) : Der.encode(Der.SEQUENCE, type);
@@ -72,13 +80,14 @@ public final class Algorithm {
         return id.equals(other.id) && Arrays.equals(parameters, other.parameters);
     }
 
-    /** The name of what signs, or the identifier. */
-    String name() {
+    /** The name of what signs or of a key, or the identifier. */
+    public String name() {
         return switch (id) {
-            case "1.2.840.113549.1.1.1" -> "RSA";
+            case RSA -> "RSA";
             case "1.2.840.113549.1.1.2" -> "MD2withRSA";
             case "1.2.840.113549.1.1.4" -> "MD5withRSA";
             case "1.2.840.113549.1.1.5" -> "SHA1withRSA";
+            case "1.2.840.113549.1.3.1" -> "DiffieHellman";
             case "1.2.840.113549.1.1.7" -> "OAEP";
             case "1.2.840.113549.1.1.8" -> "MGF1";
             case "1.2.840.113549.1.1.9" -> "PSpecified";
@@ -89,6 +98,7 @@ public final class Algorithm {
             case "1.2.840.113549.1.1.14" -> "SHA224withRSA";
             case "1.2.840.113549.1.1.15" -> "SHA512/224withRSA";
             case "1.2.840.113549.1.1.16" -> "SHA512/256withRSA";
+            case EC -> "EC";
             case "1.2.840.10045.4.1" -> "SHA1withECDSA";
             case "1.2.840.10045.4.3" -> "SpecifiedSHA2withECDSA";
             case "1.2.840.10045.4.3.1" -> "SHA224withECDSA";

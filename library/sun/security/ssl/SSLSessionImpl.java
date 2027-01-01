@@ -25,21 +25,24 @@ final class SSLSessionImpl implements SSLSession {
     private final Map<String, Object> values = new HashMap<>();
     /** The certificates of the server, as it sent them. */
     private final List<byte[]> peers;
+    /** What the client sent. Null if it did not. */
+    private final X509Certificate[] own;
     private X509Certificate[] chain;
     private boolean valid;
 
     /** The one before there is a handshake, or after it failed. */
     SSLSessionImpl() {
-        this("NONE", "SSL_NULL_WITH_NULL_NULL", null, -1, List.of());
+        this("NONE", "SSL_NULL_WITH_NULL_NULL", null, -1, List.of(), null);
         valid = false;
     }
 
-    SSLSessionImpl(String protocol, String suite, String host, int port, List<byte[]> peers) {
+    SSLSessionImpl(String protocol, String suite, String host, int port, List<byte[]> peers, X509Certificate[] own) {
         this.protocol = protocol;
         this.suite = suite;
         this.host = host;
         this.port = port;
         this.peers = peers;
+        this.own = own;
         valid = true;
         new java.security.SecureRandom().nextBytes(id);
     }
@@ -70,9 +73,8 @@ final class SSLSessionImpl implements SSLSession {
         return Arrays.copyOf(chain(), peers.size());
     }
 
-    /** The client has none. */
     public Certificate[] getLocalCertificates() {
-        return null;
+        return own == null ? null : own.clone();
     }
 
     public Principal getPeerPrincipal() throws SSLPeerUnverifiedException {
@@ -80,7 +82,7 @@ final class SSLSessionImpl implements SSLSession {
     }
 
     public Principal getLocalPrincipal() {
-        return null;
+        return own == null ? null : own[0].getSubjectX500Principal();
     }
 
     public byte[] getId() {

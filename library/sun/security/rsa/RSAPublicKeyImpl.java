@@ -32,14 +32,19 @@ public final class RSAPublicKeyImpl extends X509Key implements RSAPublicKey {
         } catch (IOException e) {
             throw new InvalidKeyException("Invalid RSA public key", e);
         }
-        int size = modulus.bitLength();
-        if (size < 512) throw new InvalidKeyException("RSA keys must be at least 512 bits long");
-        if (size > 16384) throw new InvalidKeyException("RSA keys must be no longer than 16384 bits");
-        if (size > 3072 && exponent.bitLength() > 64) throw new InvalidKeyException("RSA exponents can be no longer than 64 bits  if modulus is greater than 3072 bits");
+        check(modulus, exponent);
         return new RSAPublicKeyImpl(modulus, exponent, encoded);
     }
 
-    private static BigInteger positive(Der number) throws IOException {
+    /** What Java wants of the numbers of a key. */
+    static void check(BigInteger modulus, BigInteger exponent) throws InvalidKeyException {
+        int size = modulus.bitLength();
+        if (size <= 512 - 8) throw new InvalidKeyException("RSA keys must be at least 512 bits long");
+        if (size > 16384) throw new InvalidKeyException("RSA keys must be no longer than 16384 bits");
+        if (size > 3072 && exponent.bitLength() > 64) throw new InvalidKeyException("RSA exponents can be no longer than 64 bits  if modulus is greater than 3072 bits");
+    }
+
+    static BigInteger positive(Der number) throws IOException {
         return new BigInteger(1, number.integer().toByteArray());
     }
 

@@ -1060,6 +1060,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ tls_calls, "take", "(J[B)I", "zjar_tls_take" },
     .{ tls_calls, "suite", "(J)I", "zjar_tls_suite" },
     .{ tls_calls, "certificate", "(JI[B)I", "zjar_tls_certificate" },
+    .{ tls_calls, "request", "(J[B)I", "zjar_tls_request" },
+    .{ tls_calls, "identify", "(J[B[BZ)I", "zjar_tls_identify" },
     .{ tls_calls, "check", "(JLjava/lang/String;)I", "zjar_tls_check" },
     .{ "sun/security/ssl/SystemTrust", "check", "([BZ)I", "zjar_tls_trusts" },
     .{ "sun/security/ssl/SystemTrust", "roots", "([B)I", "zjar_tls_roots" },
