@@ -507,7 +507,12 @@ static void *allocate_small(size_t grains) {
     if (hole != NULL) {
         holes[grains] = hole->next;
         uint64_t *words = (uint64_t *)hole;
-        for (size_t i = 0; i < grains; i++) words[2 * i] = words[2 * i + 1] = 0;
+        // The empty assembly keeps the compiler from calling `bzero` instead,
+        // which takes longer for so little.
+        for (size_t i = 0; i < grains; i++) {
+            words[2 * i] = words[2 * i + 1] = 0;
+            __asm__("" : "+r"(i));
+        }
         return hole;
     }
     char *at = rest_of[grains].at;
@@ -1003,6 +1008,15 @@ void zjar_no_circle(struct object *into, struct object *object) {
 
 // Called when the last count is gone. What the object holds loses one each.
 void zjar_free(struct object *object) {
+#ifdef ZJAR_POOL
+    // Most objects hold nothing, and nothing knows of them.
+    const struct type *type = object->type;
+    bool is_known = type == zjar_string_type && ((struct array *)object)->interned;
+#ifdef ZJAR_REFERENCES
+    is_known = is_known || referring.count != 0;
+#endif
+    if (type->reference_count == 0 && type->holds == NULL && !is_known) return deallocate(object);
+#endif
 #ifdef ZJAR_REFERENCES
     if (object->type->refers != 0) forget(object);
 #endif

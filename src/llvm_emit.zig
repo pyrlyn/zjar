@@ -30,7 +30,9 @@
 //! An object starts with a pointer to its type and its count, 8 bytes each.
 //! In an array the length follows, and the elements start at offset 24. In
 //! another object the fields follow (`program.zig` lays them out).
-//! `runtime.c` has the same layout as a struct. `@zjar_t` constants are the
+//! `runtime.c` has the same layout as a struct. Loads and stores say with `!tbaa`
+//! which of these they are for: what is in one of them never changes one of the
+//! others, such as a count the length of an array. Those without it can be any. `@zjar_t` constants are the
 //! types of arrays, with the index in `Ir.arrays`, and `@zjar_c` constants the
 //! classes, with the index in `Ir.classes`. The functions that count
 //! and that check an access are written in LLVM IR next to the program, so
@@ -49,11 +51,32 @@ pub const triple = "arm64-apple-macosx15.0.0";
 /// The same target in Zig's spelling, for `zig cc`.
 pub const zig_target = "aarch64-macos.15.0";
 
+/// What memory is for (`!tbaa`), by the name of the type node. A field is known
+/// by its offset, as no two fields of an object have the same.
+const Memory = union(enum) {
+    element: []const u8,
+    static: []const u8,
+    field: struct { u32, []const u8 },
+
+    pub fn format(m: Memory, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.writeAll(", !tbaa !{");
+        for (0..2) |_| {
+            try w.print("!{{!\"{t}", .{m});
+            switch (m) {
+                .element, .static => |ty| try w.print(" {s}", .{ty}),
+                .field => |f| try w.print(" {d} {s}", .{ f[0], f[1] }),
+            }
+            try w.writeAll("\", !2}, ");
+        }
+        try w.writeAll("i64 0}");
+    }
+};
+
 const object_code =
     \\
-    \\declare noalias nonnull ptr @zjar_new_array(ptr, i32) nounwind
+    \\declare noalias nonnull ptr @zjar_new_array(ptr, i32) #1
     \\declare noalias nonnull ptr @zjar_new_arrays(ptr, i32, ...) nounwind
-    \\declare noalias nonnull ptr @zjar_new_object(ptr) nounwind
+    \\declare noalias nonnull ptr @zjar_new_object(ptr) #1
     \\declare noalias nonnull ptr @zjar_arguments(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare void @zjar_no_circle(ptr, ptr) nounwind
@@ -88,6 +111,15 @@ const object_code =
     \\@zjar_stack_limit = external global i64
     \\declare i64 @llvm.read_register.i64(metadata)
     \\!0 = !{!"sp"}
+    \\; Of the kinds of memory (`Memory`): all, and the count, the type, the length
+    \\; and the characters of an object.
+    \\!2 = !{!"zjar"}
+    \\!3 = !{!{!"count", !2}, !{!"count", !2}, i64 0}
+    \\!4 = !{!{!"type", !2}, !{!"type", !2}, i64 0}
+    \\!5 = !{!{!"length", !2}, !{!"length", !2}, i64 0}
+    \\!6 = !{!{!"element i16", !2}, !{!"element i16", !2}, i64 0}
+    \\; An object keeps its type (`!invariant.group`).
+    \\!7 = !{}
     \\define internal i1 @zjar_is_deep() {
     \\  %pointer = call i64 @llvm.read_register.i64(metadata !0)
     \\  %limit = load i64, ptr @zjar_stack_limit
@@ -105,14 +137,34 @@ const object_code =
     \\declare zeroext i1 @zjar_joins_null(ptr, ptr) nounwind
     \\declare zeroext i1 @zjar_is_no_index(i32, i32) nounwind
     \\
+    \\; What these write is there already. It tells LLVM the type, so that it knows
+    \\; which methods calls find, and the count. All else is 0, says `zeroed`.
+    \\define internal noalias nonnull ptr @zjar_make_object(ptr %type) {
+    \\  %object = call ptr @zjar_new_object(ptr %type)
+    \\  store ptr %type, ptr %object, !tbaa !4, !invariant.group !7
+    \\  %at = getelementptr i8, ptr %object, i64 8
+    \\  store i64 1, ptr %at, !tbaa !3
+    \\  ret ptr %object
+    \\}
+    \\
+    \\define internal noalias nonnull ptr @zjar_make_array(ptr %type, i32 %length) {
+    \\  %array = call ptr @zjar_new_array(ptr %type, i32 %length)
+    \\  store ptr %type, ptr %array, !tbaa !4, !invariant.group !7
+    \\  %at = getelementptr i8, ptr %array, i64 8
+    \\  store i64 1, ptr %at, !tbaa !3
+    \\  %size = getelementptr i8, ptr %array, i64 16
+    \\  store i32 %length, ptr %size, !tbaa !5
+    \\  ret ptr %array
+    \\}
+    \\
     \\define internal void @zjar_retain(ptr %object) {
     \\  %null = icmp eq ptr %object, null
     \\  br i1 %null, label %done, label %some
     \\some:
     \\  %at = getelementptr i8, ptr %object, i64 8
-    \\  %count = load i64, ptr %at
+    \\  %count = load i64, ptr %at, !tbaa !3
     \\  %more = add i64 %count, 1
-    \\  store i64 %more, ptr %at
+    \\  store i64 %more, ptr %at, !tbaa !3
     \\  br label %done
     \\done:
     \\  ret void
@@ -123,9 +175,9 @@ const object_code =
     \\  br i1 %null, label %done, label %some
     \\some:
     \\  %at = getelementptr i8, ptr %object, i64 8
-    \\  %count = load i64, ptr %at
+    \\  %count = load i64, ptr %at, !tbaa !3
     \\  %less = sub i64 %count, 1
-    \\  store i64 %less, ptr %at
+    \\  store i64 %less, ptr %at, !tbaa !3
     \\  %last = icmp eq i64 %less, 0
     \\  br i1 %last, label %free, label %done
     \\free:
@@ -138,16 +190,20 @@ const object_code =
     \\; Never negative: that lets LLVM drop a check of an index that a loop has tested.
     \\define internal i32 @zjar_length(ptr %array) {
     \\  %at = getelementptr i8, ptr %array, i64 16
-    \\  %length = load i32, ptr %at, !range !{i32 0, i32 -2147483648}
+    \\  %length = load i32, ptr %at, !range !{i32 0, i32 -2147483648}, !tbaa !5
     \\  ret i32 %length
     \\}
     \\
+    \\; Two comparisons: LLVM makes one of them if it needs both, and drops more of
+    \\; them than of one without a sign, such as those of a loop that counts down.
     \\define internal i1 @zjar_has_no(ptr %array, i32 %index) {
     \\  %null = icmp eq ptr %array, null
     \\  br i1 %null, label %none, label %some
     \\some:
     \\  %length = call i32 @zjar_length(ptr %array)
-    \\  %outside = icmp uge i32 %index, %length
+    \\  %below = icmp slt i32 %index, 0
+    \\  %above = icmp sge i32 %index, %length
+    \\  %outside = select i1 %below, i1 true, i1 %above
     \\  ret i1 %outside
     \\none:
     \\  ret i1 true
@@ -170,7 +226,7 @@ const object_code =
     \\
     \\define internal i32 @zjar_char_at(ptr %string, i32 %index) {
     \\  %at = call ptr @zjar_element(ptr %string, i32 %index, i64 2)
-    \\  %unit = load i16, ptr %at
+    \\  %unit = load i16, ptr %at, !tbaa !6
     \\  %result = zext i16 %unit to i32
     \\  ret i32 %result
     \\}
@@ -235,7 +291,7 @@ const object_code =
     \\  %units = load ptr, ptr %from
     \\  %at = call ptr @zjar_element(ptr %units, i32 %index, i64 2)
     \\  %unit = trunc i32 %character to i16
-    \\  store i16 %unit, ptr %at
+    \\  store i16 %unit, ptr %at, !tbaa !6
     \\  ret void
     \\}
     \\
@@ -250,7 +306,7 @@ const object_code =
     \\no:
     \\  ret i1 false
     \\some:
-    \\  %type = load ptr, ptr %object
+    \\  %type = load ptr, ptr %object, !tbaa !4, !invariant.group !7
     \\  %at = getelementptr i8, ptr %type, i64 48
     \\  %number = load i64, ptr %at
     \\  %byte = lshr i64 %number, 3
@@ -264,7 +320,7 @@ const object_code =
     \\}
     \\
     \\define internal ptr @zjar_class_of(ptr %object) {
-    \\  %type = load ptr, ptr %object
+    \\  %type = load ptr, ptr %object, !tbaa !4, !invariant.group !7
     \\  %at = getelementptr i8, ptr %type, i64 72
     \\  %class = load ptr, ptr %at
     \\  call void @zjar_retain(ptr %class)
@@ -293,7 +349,7 @@ const object_code =
     \\}
     \\
     \\define internal i1 @zjar_cannot_store(ptr %array, ptr %object) {
-    \\  %type = load ptr, ptr %array
+    \\  %type = load ptr, ptr %array, !tbaa !4, !invariant.group !7
     \\  %at = getelementptr i8, ptr %type, i64 56
     \\  %set = load ptr, ptr %at
     \\  %fails = call i1 @zjar_cannot_cast(ptr %object, ptr %set)
@@ -357,6 +413,7 @@ pub fn emit(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try emitFunc(w, ir, i, if (f.trace == null) null else frames);
         frames += @intFromBool(f.trace != null);
     };
+    for (ir.selectors) |selector| if (selector.target == .either) try emitEither(w, ir, selector.target.either);
     // `main` has no result.
     try w.writeAll("define void @zjar_entry() #0 {\nentry:\n");
     if (ir.args) |args| try w.print("  %args = call ptr @zjar_arguments(ptr @zjar_t{d}) [ \"deopt\"() ]\n", .{args.array});
@@ -506,7 +563,7 @@ fn emitStrings(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void 
 /// `struct frame` in runtime.c for each method that has lines in stack traces.
 /// The linker keeps one copy of each name.
 fn emitFrames(ir: *const lower.Ir, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    try w.writeAll("attributes #0 = { \"frame-pointer\"=\"non-leaf\" }\n");
+    try w.writeAll("attributes #0 = { \"frame-pointer\"=\"non-leaf\" }\nattributes #1 = { nounwind allockind(\"alloc,zeroed\") \"alloc-family\"=\"zjar\" memory(argmem: read, inaccessiblemem: readwrite) }\n");
     var n: usize = 0;
     for (ir.funcs) |f| {
         const trace = f.trace orelse continue;
@@ -1045,6 +1102,34 @@ fn emitLocking(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, returns: Re
     try w.print("  ret {f} %result\n}}\n", .{returns});
 }
 
+/// Looks which of two methods an object has and calls it. LLVM puts this in the
+/// place of the call, and often the methods too, which it cannot do with a
+/// function from a table.
+fn emitEither(w: *std.Io.Writer, ir: *const lower.Ir, two: @FieldType(lower.Target, "either")) std.Io.Writer.Error!void {
+    const f = ir.funcs[two.funcs[0]];
+    const returns: Returns = .{ .result = f.result, .catches = ir.catches };
+    const nothing = !returns.catches and returns.result == null;
+    try w.print("define internal {f} @zjar_e{d}(", .{ returns, two.selector });
+    for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
+    try w.print(
+        \\) inlinehint #0 {{
+        \\  %type = load ptr, ptr %a0, !tbaa !4, !invariant.group !7
+        \\  %place = getelementptr i8, ptr %type, i64 {d}
+        \\  %method = load ptr, ptr %place, !invariant.load !7
+        \\  %is = icmp eq ptr %method, @zjar_f{d}
+        \\  br i1 %is, label %m0, label %m1
+        \\
+    , .{ type_size + 8 * two.slot, two.funcs[0] });
+    for (two.funcs, 0..) |func, i| {
+        try w.print("m{d}:\n  ", .{i});
+        if (!nothing) try w.print("%r{d} = ", .{i});
+        try w.print("call {f} @zjar_f{d}(", .{ returns, func });
+        for (f.params, 0..) |ty, p| try w.print("{s}{s} %a{d}", .{ if (p == 0) "" else ", ", tyName(ty), p });
+        if (nothing) try w.writeAll(") [ \"deopt\"() ]\n  ret void\n") else try w.print(") [ \"deopt\"() ]\n  ret {f} %r{d}\n", .{ returns, i });
+    }
+    try w.writeAll("}\n\n");
+}
+
 fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize) std.Io.Writer.Error!void {
     const funcs = ir.funcs;
     const catches = ir.catches;
@@ -1185,8 +1270,8 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                     if (c.target == .slot) {
                         try w.print("  %b{d}.t{d} = load ptr, ptr ", .{ b.at, ei });
                         try writeVal(w, f, c.args[0]);
-                        try w.print("\n  %b{d}.a{d} = getelementptr i8, ptr %b{d}.t{d}, i64 {d}\n", .{ b.at, ei, b.at, ei, type_size + 8 * c.target.slot });
-                        try w.print("  %b{d}.m{d} = load ptr, ptr %b{d}.a{d}\n", .{ b.at, ei, b.at, ei });
+                        try w.print(", !tbaa !4, !invariant.group !7\n  %b{d}.a{d} = getelementptr i8, ptr %b{d}.t{d}, i64 {d}\n", .{ b.at, ei, b.at, ei, type_size + 8 * c.target.slot });
+                        try w.print("  %b{d}.m{d} = load ptr, ptr %b{d}.a{d}, !invariant.load !7\n", .{ b.at, ei, b.at, ei });
                     }
                     const to = checks.of(ei);
                     const both = catches and c.result != null;
@@ -1201,6 +1286,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                     switch (c.target) {
                         .func => |func| try w.print("@zjar_f{d}(", .{func}),
                         .slot => try w.print("%b{d}.m{d}(", .{ b.at, ei }),
+                        .either => |two| try w.print("@zjar_e{d}(", .{two.selector}),
                     }
                     try writeArgs(w, f, c.args, c.types, checks.record);
                     if (both) {
@@ -1230,11 +1316,11 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                     try w.print("  %b{d}.x{d} = call ptr @zjar_init{d}(){f}\n", .{ b.at, checks.n, init, checks.record });
                     try checks.returned(to);
                 } else try w.print("  call {s} @zjar_init{d}(){f}\n", .{ if (catches) "ptr" else "void", init, checks.record }),
-                .get_static => |g| try w.print("  %v{d} = load {s}, ptr @zjar_s{d}\n", .{ g.dst, tyName(g.ty), g.field }),
+                .get_static => |g| try w.print("  %v{d} = load {s}, ptr @zjar_s{d}{f}\n", .{ g.dst, tyName(g.ty), g.field, Memory{ .static = tyName(g.ty) } }),
                 .put_static => |p| {
                     try w.print("  store {s} ", .{tyName(p.ty)});
                     try writeVal(w, f, p.arg);
-                    try w.print(", ptr @zjar_s{d}\n", .{p.field});
+                    try w.print(", ptr @zjar_s{d}{f}\n", .{ p.field, Memory{ .static = tyName(p.ty) } });
                 },
                 .retain => |v| try emitCount(w, f, "retain", v, b.cold),
                 .release => |v| try emitCount(w, f, "release", v, b.cold),
@@ -1259,7 +1345,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                         try checks.pass(to);
                     }
                     try w.print("  %v{d} = call ptr ", .{n.dst});
-                    if (n.sizes.len > 1) try w.writeAll("(ptr, i32, ...) @zjar_new_arrays") else try w.writeAll("@zjar_new_array");
+                    if (n.sizes.len > 1) try w.writeAll("(ptr, i32, ...) @zjar_new_arrays") else try w.writeAll("@zjar_make_array");
                     try w.print("(ptr @zjar_t{d}", .{n.type});
                     if (n.sizes.len > 1) try w.print(", i32 {d}", .{n.sizes.len});
                     for (n.sizes) |size| {
@@ -1274,7 +1360,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
                     try writeVal(w, f, a.array);
                     try w.writeAll(")\n");
                 },
-                .new_object => |n| try w.print("  %v{d} = call ptr @zjar_new_object(ptr @zjar_c{d})\n", .{ n.dst, n.class }),
+                .new_object => |n| try w.print("  %v{d} = call ptr @zjar_make_object(ptr @zjar_c{d})\n", .{ n.dst, n.class }),
                 .check_cast => |c| {
                     try checks.begin();
                     try w.writeAll("call i1 @zjar_cannot_cast(ptr ");
@@ -1435,13 +1521,13 @@ fn emitCount(w: *std.Io.Writer, f: lower.Func, what: []const u8, v: lower.Value,
 /// Reads what is at `%eN`.
 fn emitLoad(w: *std.Io.Writer, a: anytype) std.Io.Writer.Error!void {
     const l = layout(a.elem);
-    try w.print("  %v{d}{s} = load {s}, ptr %e{d}\n", .{ a.dst, if (l.widen == null) "" else ".narrow", l.ty, a.message });
+    try w.print("  %v{d}{s} = load {s}, ptr %e{d}{f}\n", .{ a.dst, if (l.widen == null) "" else ".narrow", l.ty, a.message, memoryOf(a) });
     if (l.widen) |widen| try w.print("  %v{d} = {s} {s} %v{d}.narrow to i32\n", .{ a.dst, widen, l.ty, a.dst });
 }
 
 fn emitStore(w: *std.Io.Writer, f: lower.Func, a: anytype) std.Io.Writer.Error!void {
     const l = layout(a.elem);
-    if (a.old) |old| try w.print("  %v{d} = load {s}, ptr %e{d}\n", .{ old, l.ty, a.message });
+    if (a.old) |old| try w.print("  %v{d} = load {s}, ptr %e{d}{f}\n", .{ old, l.ty, a.message, memoryOf(a) });
     if (l.widen != null) {
         try w.print("  %e{d}.narrow = trunc i32 ", .{a.message});
         try writeVal(w, f, a.arg);
@@ -1450,7 +1536,13 @@ fn emitStore(w: *std.Io.Writer, f: lower.Func, a: anytype) std.Io.Writer.Error!v
         try w.print("  store {s} ", .{l.ty});
         try writeVal(w, f, a.arg);
     }
-    try w.print(", ptr %e{d}\n", .{a.message});
+    try w.print(", ptr %e{d}{f}\n", .{ a.message, memoryOf(a) });
+}
+
+/// Of the element or field that is read or written.
+fn memoryOf(a: anytype) Memory {
+    const ty = layout(a.elem).ty;
+    return if (@hasField(@TypeOf(a), "offset")) .{ .field = .{ a.offset, ty } } else .{ .element = ty };
 }
 
 fn emitDivision(w: *std.Io.Writer, f: lower.Func, dst: lower.Value, rem: bool, ty: []const u8, lhs: lower.Value, rhs: lower.Value) std.Io.Writer.Error!void {
