@@ -161,9 +161,13 @@ const Set = struct {
 
     const few = 32;
 
-    fn has(set: *const Set, i: usize) bool {
-        if (set.list.items.len <= few) return std.mem.findScalar(Short, set.list.items, @intCast(i)) != null;
-        return i < set.bits.bit_length and set.bits.isSet(i);
+    /// Most of the time goes here, so it calls nothing.
+    inline fn has(set: *const Set, i: usize) bool {
+        if (set.list.items.len <= few) {
+            for (set.list.items) |one| if (one == i) return true;
+            return false;
+        }
+        return i < set.bits.bit_length and set.bits.masks[i / @bitSizeOf(usize)] >> @truncate(i) & 1 != 0;
     }
 
     /// One that it does not have.
@@ -179,6 +183,26 @@ const Set = struct {
             set.bits.set(one);
         }
     }
+};
+
+/// Objects get from one node to another, but only those of the node `only`.
+const Edge = struct {
+    from: Short,
+    to: Short,
+    only: Short,
+
+    /// The hash of `std` for any key takes several times as long, and there are
+    /// millions of these.
+    const Hash = struct {
+        pub fn hash(_: Hash, e: Edge) u64 {
+            const all = (@as(u64, e.from) << 32 | e.to) *% 0x9e3779b97f4a7c15 ^ (@as(u64, e.only) +% 1) *% 0xc2b2ae3d27d4eb4f;
+            return (all ^ all >> 32) *% 0x9e3779b97f4a7c15 ^ all >> 29;
+        }
+
+        pub fn eql(_: Hash, a: Edge, b: Edge) bool {
+            return a.to == b.to and a.from == b.from and a.only == b.only;
+        }
+    };
 };
 
 /// What tells apart the objects that one instruction makes.
@@ -215,7 +239,7 @@ const Following = struct {
         seen: Short = 0,
         uses: std.ArrayList(Use) = .empty,
     }) = .empty,
-    edges: std.AutoHashMapUnmanaged([3]Short, void) = .empty,
+    edges: std.HashMapUnmanaged(Edge, void, Edge.Hash, std.hash_map.default_max_load_percentage) = .empty,
     statics: []Node = &.{},
     fields: std.AutoArrayHashMapUnmanaged(struct { usize, FieldAt }, Node) = .empty,
     /// The nodes for all objects of a type.
@@ -435,7 +459,7 @@ const Following = struct {
     fn edge(f: *Following, from: Node, to: Node, only: ?Node) Error!void {
         if (from == to) return;
         const all: Short = if (only) |at| @intCast(at) else no_node;
-        const known = try f.edges.getOrPut(large, .{ @intCast(from), @intCast(to), all });
+        const known = try f.edges.getOrPut(large, .{ .from = @intCast(from), .to = @intCast(to), .only = all });
         if (!known.found_existing) try f.use(from, .{ .copy = .{ .to = @intCast(to), .only = all } });
     }
 
@@ -444,7 +468,24 @@ const Following = struct {
         if (uses.items.len == uses.capacity) try uses.ensureTotalCapacityPrecise(f.arena, @max(1, 2 * uses.items.len));
         uses.appendAssumeCapacity(what);
         // `spread` tells it of the others.
-        for (0..f.nodes.items[at].seen) |i| try f.reach(what, f.nodes.items[at].objects.list.items[i]);
+        try f.tell(at, what, 0, f.nodes.items[at].seen);
+    }
+
+    /// Tells a use of some of the objects of a node.
+    fn tell(f: *Following, at: Node, what: Use, from: usize, to: usize) Error!void {
+        const copy = switch (what) {
+            .copy => |copy| copy,
+            else => {
+                for (from..to) |i| try f.reach(what, f.nodes.items[at].objects.list.items[i]);
+                return;
+            },
+        };
+        const nodes = f.nodes.items;
+        const there = &nodes[copy.to];
+        for (nodes[at].objects.list.items[from..to]) |i| {
+            if (copy.only != no_node and !nodes[copy.only].objects.has(i)) continue;
+            if (!there.objects.has(i)) try f.put(copy.to, i);
+        }
     }
 
     /// Tells the uses of a node of its fresh objects.
@@ -455,16 +496,16 @@ const Following = struct {
         // A use that is added meanwhile knows them.
         const count = f.nodes.items[at].uses.items.len;
         for (0..count) |u| {
-            const what = f.nodes.items[at].uses.items[u];
-            for (from..to) |i| try f.reach(what, f.nodes.items[at].objects.list.items[i]);
+            try f.tell(at, f.nodes.items[at].uses.items[u], from, to);
         }
     }
 
     /// An object gets to where it is used.
     fn reach(f: *Following, what: Use, i: usize) Error!void {
-        const is = f.objects.items[i];
+        const is = &f.objects.items[i];
         switch (what) {
-            .copy => |copy| if (copy.only == no_node or f.has(copy.only, i)) try f.put(copy.to, i),
+            // `tell` does it.
+            .copy => unreachable,
             .get => |get| if (f.has(get.of, i)) try f.edge(try f.fieldOf(i, get.field), get.to, null),
             .put => |to| if (f.has(to.of, i)) try f.edge(to.from, try f.placeOf(i, to.field, to.fills), null),
             .load => |to| if (is.holdsReferences()) try f.edge(f.elements.items[i], to, null),
