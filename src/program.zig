@@ -1285,9 +1285,9 @@ fn usesNames(classes: []const Loaded) bool {
 /// Adds what reflection.zig makes: the members of each class, and the classes
 /// whose names the program has as strings or, already in `found`, in the file of
 /// `--reflect`.
-fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), in_path: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), diag: *Diag) !void {
+fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), in_path: usize, in_program: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), diag: *Diag) !void {
     var named: reflection.Named = .{};
-    for (world.list[0..in_path]) |*class| try named.add(arena, &class.cf);
+    for (world.list[0..in_program]) |*class| try named.add(arena, &class.cf);
     if (usesNames(world.list[0..in_path])) {
         var strings = named.strings.keyIterator();
         while (strings.next()) |text| for (try reflection.namesIn(arena, text.*)) |of| {
@@ -1363,7 +1363,7 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         if (class.cf.access_flags & classfile.acc.annotation != 0) try proxies.add(world, &.{class.cf.thisName()});
         if (uses_proxies and i < in_path) try proxies.addFrom(world, &class.cf);
     }
-    const has_special = for (world.list[0..in_path]) |*class| {
+    const has_special = for (world.list[0..in_program]) |*class| {
         if (for (class.cf.constants) |constant| {
             if (reflection.usesSpecial(constant)) break true;
         } else false) break true;
@@ -1680,6 +1680,8 @@ fn loadInner(
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
     try addDynamic(arena, &classes);
+    // Those of `dynamic.zig` name members too.
+    const in_program = classes.items.len;
     try classes.appendSlice(arena, try libraryClasses(gpa));
     var world: Classes = .{ .arena = arena, .list = classes.items, .graph = if (path.graph) |*g| g else null };
     world.has_dates = for (classes.items[0..in_path]) |*c| {
@@ -1705,7 +1707,7 @@ fn loadInner(
     if (namesClass(classes.items[0..in_path], library.logger_interface)) try checkLoggers(gpa, arena, path, diag);
     const has_services = namesClass(classes.items[0..in_path], services.loader);
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
-    const has_reflection = for (classes.items[0..in_path]) |*c| {
+    const has_reflection = usesReflection(classes.items[in_path..in_program]) or for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             // A stream has names of classes.
             if (reflection.uses(constant) or serial.uses(constant)) break true;
@@ -1726,7 +1728,7 @@ fn loadInner(
         const known = classes.items.len;
         if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
         if (has_bundles) try addBundles(arena, &world, &classes);
-        if (has_reflection) try addReflection(gpa, arena, path, &world, &classes, in_path, &found, diag);
+        if (has_reflection) try addReflection(gpa, arena, path, &world, &classes, in_path, in_program, &found, diag);
         world.list = classes.items;
         // The answers so far do not have the new classes.
         for (world.list) |*class| class.supers = null;

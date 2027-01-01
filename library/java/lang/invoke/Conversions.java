@@ -62,13 +62,13 @@ final class Conversions {
     }
 
     /** For {@link MethodHandles#explicitCastArguments}. */
-    static Object explicit(Object value, Class<?> from, Class<?> to) {
-        if (from == to) return value;
-        if (to == void.class) return null;
-        if (from == void.class) return Boxes.zero(to);
-        if (!to.isPrimitive()) return to.isInterface() ? value : to.cast(value);
-        if (value == null) return Boxes.zero(to);
-        return Boxes.isWrapper(value.getClass()) ? convert(value, to) : unbox(value, to);
+    static Object explicit(Object value, Class<?> from, Class<?> type) {
+        if (from == type) return value;
+        if (type == void.class) return null;
+        if (from == void.class) return Boxes.zero(type);
+        if (!type.isPrimitive()) return type.isInterface() ? value : type.cast(value);
+        if (value == null) return Boxes.zero(type);
+        return Boxes.isWrapper(value.getClass()) ? convert(value, type) : unbox(value, type);
     }
 
     /** One that is none of the type. */

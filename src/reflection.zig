@@ -83,14 +83,17 @@ const retain_classes = "RETAIN_CLASS_REFERENCE";
 /// It makes proxies for interfaces and asks for their methods.
 const handle_proxies = "java/lang/invoke/MethodHandleProxies";
 
+/// What the classes that `dynamic.zig` writes for instructions use.
+const late_constant = "java/lang/invoke/LateConstant";
+
 fn usesLookup(constant: classfile.Constant) bool {
-    return constant == .utf8 and (std.mem.eql(u8, constant.utf8, "()Ljava/lang/invoke/MethodHandles$Lookup;") or std.mem.eql(u8, constant.utf8, handle_proxies));
+    return constant == .utf8 and (std.mem.eql(u8, constant.utf8, "()Ljava/lang/invoke/MethodHandles$Lookup;") or std.mem.eql(u8, constant.utf8, handle_proxies) or std.mem.eql(u8, constant.utf8, late_constant));
 }
 
 /// Whether the program calls methods of other classes as `super` does.
 pub fn usesSpecial(constant: classfile.Constant) bool {
     if (constant != .utf8) return false;
-    return for ([_][]const u8{ "findSpecial", "unreflectSpecial", "invokeDefault", handle_proxies }) |name| {
+    return for ([_][]const u8{ "findSpecial", "unreflectSpecial", "invokeDefault", "linkSpecial", handle_proxies }) |name| {
         if (std.mem.eql(u8, constant.utf8, name)) break true;
     } else false;
 }

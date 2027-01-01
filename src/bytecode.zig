@@ -1255,6 +1255,7 @@ fn exec(
                 try w.push(.{ .object = library.string });
                 return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
             }
+            if (try lateConstant(world, cf, index, &w, spot, code, in)) |it| return it;
             if (classNameAt(cf, index)) |name| {
                 // Before Java 5 the constant was only for other instructions.
                 if (cf.major < 49) return mark(spot, code, in, error.BadConstant);
@@ -1282,7 +1283,7 @@ fn exec(
                     try w.pushPrim(.double);
                     return .{ .dconst = bits };
                 },
-                .dynamic => return mark(spot, code, in, error.UnsupportedConstant),
+                .dynamic => return try lateConstant(world, cf, index, &w, spot, code, in) orelse mark(spot, code, in, error.BadConstant),
                 else => return mark(spot, code, in, error.BadConstant),
             }
         },
@@ -1709,7 +1710,7 @@ fn exec(
             const dynamic = cf.constants[cp].invoke_dynamic;
             const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
             const takes = try paramDescriptors(arena, descriptor);
-            for (cf.calls) |call| if (call.constant == cp) {
+            for (cf.calls) |call| if (call.constant == cp and (call.at == null or call.at.? == code.code_offset + in.at)) {
                 if (!acceptsDescriptor(world, descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
                 for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
                 for (call.fits) |pair| if (try fits(world, tyOf(world, pair[0]), tyOf(world, pair[1])) != .yes) return mark(spot, code, in, error.UnsupportedOpcode);
@@ -2069,6 +2070,26 @@ fn member(
         .descriptor = descriptor,
         .interface = cf.constants[index] == .interface_methodref,
     };
+}
+
+/// The call that gives a constant which Java finds out when an instruction first
+/// needs it. Null for others.
+fn lateConstant(world: *const program.Classes, cf: *const classfile.ClassFile, index: u16, w: *Work, spot: *Spot, code: classfile.Code, in: Raw) VerifyError!?InstOp {
+    for (cf.calls) |call| if (call.constant == index) {
+        if (index >= cf.constants.len) break;
+        const is = switch (cf.constants[index]) {
+            .method_handle => "Ljava/lang/invoke/MethodHandle;",
+            .method_type => "Ljava/lang/invoke/MethodType;",
+            .dynamic => |of| cf.utf8(cf.constants[of.name_and_type].name_and_type.descriptor),
+            else => return null,
+        };
+        // `ldc2_w` is for these two, and the others are not.
+        if ((in.op == 0x14) != (is[0] == 'J' or is[0] == 'D')) return mark(spot, code, in, error.BadConstant);
+        for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
+        try w.pushDescriptor(is);
+        return .{ .call = .{ .class_name = call.class_name, .method_name = dynamic_zig.constant_name, .descriptor = try std.mem.concat(w.arena, u8, &.{ "()", is }), .interface = false } };
+    };
+    return null;
 }
 
 fn intConstant(

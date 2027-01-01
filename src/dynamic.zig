@@ -24,17 +24,25 @@ pub const method_name = "-call";
 pub fn classes(arena: Allocator, cf: *classfile.ClassFile) error{OutOfMemory}![]const classfile.ClassFile {
     var made: std.ArrayList(classfile.ClassFile) = .empty;
     var calls: std.ArrayList(classfile.WrittenCall) = .empty;
+    var late: Late = .{ .arena = arena, .cf = cf, .made = &made, .calls = &calls };
     for (cf.constants, 0..) |constant, index| {
         if (constant == .methodref) if (try handleCall(arena, cf, .of(cf, constant.methodref), made.items.len)) |class| {
             try calls.append(arena, .{ .constant = @intCast(index), .class_name = class.thisName() });
             try made.append(arena, class);
         };
         if (constant != .invoke_dynamic) continue;
-        const site = Site.of(cf, constant.invoke_dynamic) orelse continue;
-        const written: Written = if (try recordMethod(arena, cf, site)) |class| .{ .class = class } else try function(arena, cf, site, made.items.len) orelse continue;
+        const site = Site.of(cf, constant.invoke_dynamic) orelse {
+            late.has_sites = true;
+            continue;
+        };
+        const written: Written = if (try recordMethod(arena, cf, site)) |class| .{ .class = class } else try function(arena, cf, site, made.items.len) orelse {
+            if (!site.isOfJava()) late.has_sites = true;
+            continue;
+        };
         try calls.append(arena, .{ .constant = @intCast(index), .class_name = written.class.thisName(), .fits = written.fits, .types = written.types });
         try made.append(arena, written.class);
     }
+    try late.instructions();
     cf.calls = calls.items;
     return made.items;
 }
@@ -67,6 +75,13 @@ const Site = struct {
         };
     }
 
+    /// Whether its bootstrap method is one that only the compiler does.
+    fn isOfJava(site: Site) bool {
+        return for ([_][]const u8{ "java/lang/invoke/LambdaMetafactory", "java/lang/invoke/StringConcatFactory", "java/lang/runtime/ObjectMethods" }) |name| {
+            if (std.mem.eql(u8, site.bootstrap_class, name)) break true;
+        } else false;
+    }
+
     fn calls(site: Site, class_name: []const u8, name: []const u8, descriptor: []const u8) bool {
         return std.mem.eql(u8, site.bootstrap_class, class_name) and std.mem.eql(u8, site.bootstrap_name, name) and
             std.mem.eql(u8, site.bootstrap_descriptor, descriptor);
@@ -94,6 +109,237 @@ const Member = struct {
         return .{ .field = .{ .opcode = 0xb4, .class = field.class_name, .name = field.name, .descriptor = field.descriptor } };
     }
 };
+
+/// The name of the method that gives a constant.
+pub const constant_name = "-get";
+
+/// Writes the classes for what Java finds out when an instruction first needs
+/// it: the target of an `invokedynamic`, and constants that are a handle, a type
+/// of a method or what a bootstrap method gives (JVMS 5.4.3.5 and 5.4.3.6).
+/// LateConstant.java does it.
+const Late = struct {
+    arena: Allocator,
+    cf: *const classfile.ClassFile,
+    made: *std.ArrayList(classfile.ClassFile),
+    calls: *std.ArrayList(classfile.WrittenCall),
+    has_sites: bool = false,
+    /// The classes of constants.
+    known: std.AutoHashMapUnmanaged(u16, []const u8) = .empty,
+
+    const late_constant = "java/lang/invoke/LateConstant";
+    const objects = "[Ljava/lang/Object;";
+    const handle_type = "L" ++ method_handle ++ ";";
+    const value: Op = .{ .field = .{ .opcode = 0xb2, .name = "VALUE", .descriptor = "L" ++ late_constant ++ ";" } };
+
+    /// Each instruction has its own call site, constants are shared.
+    fn instructions(l: *Late) error{OutOfMemory}!void {
+        const has_constants = for (l.cf.constants) |it| {
+            if (isLate(it)) break true;
+        } else false;
+        if (!l.has_sites and !has_constants) return;
+        for (l.cf.methods) |*m| {
+            const code = m.code orelse continue;
+            var spot: bytecode.Spot = .{};
+            // The verifier says what is wrong with it.
+            const raw, _ = bytecode.decode(l.arena, code.code, code.code_offset, l.cf.major < 50, &spot) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue;
+            for (raw) |in| {
+                const index = in.cp orelse continue;
+                if (index == 0 or index >= l.cf.constants.len) continue;
+                switch (in.op) {
+                    0x12, 0x13, 0x14 => if (isLate(l.cf.constants[index])) {
+                        _ = try l.constant(index);
+                    },
+                    0xba => if (l.cf.constants[index] == .invoke_dynamic) {
+                        const is_known = for (l.calls.items) |known| {
+                            if (known.constant == index and known.at == null) break true;
+                        } else false;
+                        const site = l.cf.constants[index].invoke_dynamic;
+                        const has_writer = if (Site.of(l.cf, site)) |of| of.isOfJava() else false;
+                        if (!is_known and !has_writer) try l.call(index, site, code.code_offset + in.at);
+                    },
+                    else => {},
+                }
+            }
+        }
+    }
+
+    fn isLate(it: classfile.Constant) bool {
+        return it == .method_handle or it == .method_type or it == .dynamic;
+    }
+
+    fn typeOf(l: *Late, index: u16) []const u8 {
+        return switch (l.cf.constants[index]) {
+            .method_handle => handle_type,
+            .method_type => method_type,
+            else => l.cf.utf8(l.cf.constants[l.cf.constants[index].dynamic.name_and_type].name_and_type.descriptor),
+        };
+    }
+
+    /// Puts the constant on the stack as an object.
+    fn push(l: *Late, ops: *std.ArrayList(Op), index: u16) error{OutOfMemory}!void {
+        switch (l.cf.constants[index]) {
+            .string => |at| try ops.append(l.arena, .{ .string = l.cf.utf8(at) }),
+            .class => |at| try ops.append(l.arena, .{ .class = .{ .opcode = 0x13, .name = l.cf.utf8(at) } }),
+            .integer, .float, .long, .double => |_, tag| {
+                try ops.append(l.arena, .{ .number = l.cf.constants[index] });
+                const is = switch (tag) {
+                    .integer => "I",
+                    .float => "F",
+                    .long => "J",
+                    else => "D",
+                };
+                try convert(l.arena, ops, is, is, "Ljava/lang/Object;");
+            },
+            else => {
+                const is = l.typeOf(index);
+                try ops.append(l.arena, .{ .call = .{ .opcode = 0xb8, .class = try l.constant(index), .name = constant_name, .descriptor = try std.mem.concat(l.arena, u8, &.{ "()", is }) } });
+                try convert(l.arena, ops, is, is, "Ljava/lang/Object;");
+            },
+        }
+    }
+
+    /// The arguments of the methods of LateConstant that run a bootstrap method.
+    fn pushBootstrap(l: *Late, ops: *std.ArrayList(Op), of: classfile.DynamicRef) !void {
+        const bootstrap = l.cf.bootstrap_methods[of.bootstrap];
+        const signature = l.cf.constants[of.name_and_type].name_and_type;
+        try l.push(ops, bootstrap.method_ref);
+        try ops.append(l.arena, .{ .string = l.cf.utf8(signature.name) });
+        try newArray(l.arena, ops, bootstrap.arguments.len, library.object);
+        for (bootstrap.arguments, 0..) |argument, i| {
+            try ops.append(l.arena, dup);
+            try pushInt(l.arena, ops, i);
+            try l.push(ops, argument);
+            try ops.append(l.arena, .{ .byte = 0x53 }); // aastore
+        }
+    }
+
+    /// Puts the type object of a method on the stack.
+    fn pushType(l: *Late, ops: *std.ArrayList(Op), descriptor: []const u8) !void {
+        try l.pushTypes(ops, descriptor);
+        try ops.append(l.arena, .{ .call = .{ .opcode = 0xb8, .class = "java/lang/invoke/MethodType", .name = "methodType", .descriptor = "(Ljava/lang/Class;[Ljava/lang/Class;)" ++ method_type } });
+    }
+
+    fn pushTypes(l: *Late, ops: *std.ArrayList(Op), descriptor: []const u8) !void {
+        const takes = try bytecode.paramDescriptors(l.arena, descriptor);
+        try ops.append(l.arena, typeObject(bytecode.resultDescriptor(descriptor)));
+        try newArray(l.arena, ops, takes.len, library.class);
+        for (takes, 0..) |have, i| {
+            try ops.append(l.arena, dup);
+            try pushInt(l.arena, ops, i);
+            try ops.appendSlice(l.arena, &.{ typeObject(have), .{ .byte = 0x53 } });
+        }
+    }
+
+    const is_linked: Op = .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "isLinked", .descriptor = "()Z" } };
+
+    fn write(l: *Late, kind: []const u8, method: library.Method) ![]const u8 {
+        const name = try std.fmt.allocPrint(l.arena, "{s}$${s}.{d}", .{ l.cf.thisName(), kind, l.made.items.len });
+        var class = try library.classOf(l.arena, .{
+            .name = name,
+            .super = library.object,
+            .fields = &.{.{ .access_flags = acc.private | acc.static | acc.final, .name = "VALUE", .descriptor = "L" ++ late_constant ++ ";", .attributes = &.{} }},
+            .methods = &.{
+                .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = &.{
+                    .{ .class = .{ .opcode = 0xbb, .name = late_constant } },
+                    dup,
+                    .{ .class = .{ .opcode = 0x13, .name = l.cf.thisName() } },
+                    .{ .call = .{ .opcode = 0xb7, .class = late_constant, .name = "<init>", .descriptor = "(Ljava/lang/Class;)V" } },
+                    .{ .field = .{ .opcode = 0xb3, .name = "VALUE", .descriptor = "L" ++ late_constant ++ ";" } },
+                    .{ .byte = 0xb1 },
+                } } },
+                method,
+            },
+        });
+        class.host = l.cf.host orelse l.cf.thisName();
+        class.is_trusted = true;
+        try l.made.append(l.arena, class);
+        return name;
+    }
+
+    /// The class of a constant.
+    fn constant(l: *Late, index: u16) error{OutOfMemory}![]const u8 {
+        if (l.known.get(index)) |name| return name;
+        const is = l.typeOf(index);
+        var types: std.ArrayList([]const u8) = .empty;
+        var ops: std.ArrayList(Op) = .empty;
+        try ops.appendSlice(l.arena, &.{ value, is_linked, .{ .branch = .{ .opcode = 0x9a, .to = 0 } }, value });
+        switch (l.cf.constants[index]) {
+            .method_type => |at| {
+                const descriptor = l.cf.utf8(at);
+                try types.append(l.arena, descriptor);
+                try l.pushType(&ops, descriptor);
+                try ops.append(l.arena, .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "type", .descriptor = "(" ++ method_type ++ ")V" } });
+            },
+            .method_handle => |handle| {
+                const m: Member = .of(l.cf, switch (l.cf.constants[handle.reference]) {
+                    .fieldref, .methodref, .interface_methodref => |ref| ref,
+                    else => unreachable, // The reader has seen to it.
+                });
+                const is_field = m.descriptor[0] != '(';
+                const descriptor = if (is_field) try std.mem.concat(l.arena, u8, &.{ "()", m.descriptor }) else m.descriptor;
+                try types.append(l.arena, descriptor);
+                try types.append(l.arena, if (m.class_name[0] == '[') try std.fmt.allocPrint(l.arena, "(){s}", .{m.class_name}) else try std.fmt.allocPrint(l.arena, "()L{s};", .{m.class_name}));
+                try pushInt(l.arena, &ops, handle.kind);
+                try ops.appendSlice(l.arena, &.{ .{ .class = .{ .opcode = 0x13, .name = m.class_name } }, .{ .string = m.name } });
+                try l.pushTypes(&ops, descriptor);
+                try ops.append(l.arena, .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = if (handle.kind == 7) "linkSpecial" else "handle", .descriptor = "(ILjava/lang/Class;Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Class;)V" } });
+            },
+            else => {
+                try types.append(l.arena, try std.mem.concat(l.arena, u8, &.{ "()", is }));
+                try l.pushBootstrap(&ops, l.cf.constants[index].dynamic);
+                try ops.appendSlice(l.arena, &.{ typeObject(is), .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "constant", .descriptor = "(" ++ handle_type ++ "Ljava/lang/String;" ++ objects ++ "Ljava/lang/Class;)V" } } });
+            },
+        }
+        try ops.appendSlice(l.arena, &.{ .{ .target = 0 }, value, .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "get", .descriptor = "()Ljava/lang/Object;" } } });
+        try convert(l.arena, &ops, "Ljava/lang/Object;", is, is);
+        try ops.append(l.arena, .{ .byte = 0xac + kindOf(is[0]) });
+        const name = try l.write("Constant", .{ .flags = acc.static, .name = constant_name, .descriptor = try std.mem.concat(l.arena, u8, &.{ "()", is }), .body = .{ .code = ops.items } });
+        try l.known.put(l.arena, index, name);
+        try l.calls.append(l.arena, .{ .constant = index, .class_name = name, .types = types.items });
+        return name;
+    }
+
+    fn call(l: *Late, index: u16, of: classfile.DynamicRef, at: usize) !void {
+        const descriptor = l.cf.utf8(l.cf.constants[of.name_and_type].name_and_type.descriptor);
+        const takes = try bytecode.paramDescriptors(l.arena, descriptor);
+        const gives = bytecode.resultDescriptor(descriptor);
+        var ops: std.ArrayList(Op) = .empty;
+        try ops.appendSlice(l.arena, &.{ value, is_linked, .{ .branch = .{ .opcode = 0x9a, .to = 0 } }, value });
+        try l.pushBootstrap(&ops, of);
+        try l.pushType(&ops, descriptor);
+        try ops.appendSlice(l.arena, &.{
+            .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "site", .descriptor = "(" ++ handle_type ++ "Ljava/lang/String;" ++ objects ++ method_type ++ ")V" } },
+            .{ .target = 0 },
+            value,
+            .{ .call = .{ .opcode = 0xb6, .class = late_constant, .name = "target", .descriptor = "()" ++ handle_type } },
+        });
+        try pushArguments(l.arena, &ops, takes, 0);
+        try ops.append(l.arena, .{ .call = .{ .opcode = 0xb6, .class = method_handle, .name = "call", .descriptor = "(" ++ objects ++ ")Ljava/lang/Object;" } });
+        try giveResult(l.arena, &ops, gives);
+        const name = try l.write("Site", .{ .flags = acc.static, .name = method_name, .descriptor = descriptor, .body = .{ .code = ops.items } });
+        try l.calls.append(l.arena, .{ .constant = index, .class_name = name, .at = at });
+    }
+};
+
+/// Puts the arguments of the method into a new array.
+fn pushArguments(arena: Allocator, ops: *std.ArrayList(Op), takes: []const []const u8, first: u8) !void {
+    try newArray(arena, ops, takes.len, library.object);
+    var slot = first;
+    for (takes, 0..) |have, i| {
+        try ops.append(arena, dup);
+        try pushInt(arena, ops, i);
+        try load(arena, ops, have[0], slot);
+        slot +|= slotsOf(have[0]);
+        try convert(arena, ops, have, have, "Ljava/lang/Object;");
+        try ops.append(arena, .{ .byte = 0x53 }); // aastore
+    }
+}
+
+fn giveResult(arena: Allocator, ops: *std.ArrayList(Op), gives: []const u8) !void {
+    if (gives[0] == 'V') return ops.appendSlice(arena, &.{ .{ .byte = 0x57 }, .{ .byte = 0xb1 } }); // pop, return
+    try convert(arena, ops, "Ljava/lang/Object;", gives, gives);
+    try ops.append(arena, .{ .byte = 0xac + kindOf(gives[0]) });
+}
 
 const method_handle = "java/lang/invoke/MethodHandle";
 const var_handle = "java/lang/invoke/VarHandle";
@@ -142,23 +388,9 @@ fn handleCall(arena: Allocator, cf: *const classfile.ClassFile, m: Member, numbe
     const gives = bytecode.resultDescriptor(m.descriptor);
     if (width(takes) > 254) return null;
 
-    try newArray(arena, &ops, takes.len, library.object);
-    var slot: u8 = 1;
-    for (takes, 0..) |have, i| {
-        try ops.append(arena, dup);
-        try pushInt(arena, &ops, i);
-        try load(arena, &ops, have[0], slot);
-        slot += slotsOf(have[0]);
-        try convert(arena, &ops, have, have, "Ljava/lang/Object;");
-        try ops.append(arena, .{ .byte = 0x53 }); // aastore
-    }
+    try pushArguments(arena, &ops, takes, 1);
     try ops.append(arena, does);
-    if (gives[0] == 'V') {
-        try ops.appendSlice(arena, &.{ .{ .byte = 0x57 }, .{ .byte = 0xb1 } }); // pop, return
-    } else {
-        try convert(arena, &ops, "Ljava/lang/Object;", gives, gives);
-        try ops.append(arena, .{ .byte = 0xac + kindOf(gives[0]) });
-    }
+    try giveResult(arena, &ops, gives);
 
     var start: std.ArrayList(Op) = .empty;
     try start.append(arena, typeObject(gives));
