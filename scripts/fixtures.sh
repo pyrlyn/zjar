@@ -526,8 +526,8 @@ for opt in none speed; do
 done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
-# What zjar does not know about a locale, a JAR, a policy, a member or an object in a stream. A program never gets a wrong answer.
-for name in library/locale-stops library/jar-stops library/security-stops library/certificate-stops library/key-store-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
+# What zjar does not know about a locale, a JAR, a policy, a cipher, a member or an object in a stream. A program never gets a wrong answer.
+for name in library/locale-stops library/jar-stops library/security-stops library/certificate-stops library/key-store-stops library/crypto-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
     work="$out/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -539,7 +539,7 @@ for name in library/locale-stops library/jar-stops library/security-stops librar
         done
     done <"$root/fixtures/$name/expected.stops"
 done
-echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address, a class for logs, a member or an object in a stream stops the program"
+echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an address, a cipher, a class for logs, a member or an object in a stream stops the program"
 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"

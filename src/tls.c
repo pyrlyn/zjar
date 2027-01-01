@@ -1,9 +1,12 @@
-// TLS for clients and signatures of certificates, by the Security framework of macOS. runtime.c includes this
-// file if a program can use it. zjar has no headers of the system's frameworks,
-// so the functions are looked up when the first connection needs them.
+// TLS for clients and signatures of certificates, by the Security framework of
+// macOS, and ciphers, by CommonCrypto. runtime.c includes this file if a program
+// can use it. zjar has no headers of the system's frameworks, so the functions
+// of Security are looked up when the first connection needs them.
 //
 // Nothing here waits for a connection. Tls.java moves the bytes between a
 // socket and the two buffers of `struct tls`. Each function needs the turn.
+
+#include <arm_neon.h>
 
 typedef const void *cf;
 typedef int32_t status;
@@ -456,6 +459,9 @@ int32_t zjar_tls_verify(int32_t is_rsa, const struct array *key, const struct ar
 // CommonCrypto, which is in libSystem.
 int CCKeyDerivationPBKDF(uint32_t, const char *, size_t, const uint8_t *, size_t, uint32_t, unsigned, uint8_t *, size_t);
 void CCHmac(uint32_t, const void *, size_t, const void *, size_t, void *);
+int32_t CCCryptorCreateWithMode(uint32_t, uint32_t, uint32_t, uint32_t, const void *, const void *, size_t, const void *, size_t, int, uint32_t, void **);
+int32_t CCCryptorUpdate(void *, const void *, size_t, void *, size_t, size_t *);
+int32_t CCCryptorRelease(void *);
 int32_t CCCrypt(uint32_t, uint32_t, uint32_t, const void *, size_t, const void *, const void *, size_t, void *, size_t, size_t *);
 
 // A key from a password (PBKDF2). The kind of the digest is that of CommonCrypto.
@@ -467,9 +473,69 @@ void zjar_tls_mac(int32_t kind, const struct array *key, const struct array *byt
     CCHmac((uint32_t)kind, key->elements, (size_t)key->length, bytes->elements, (size_t)bytes->length, mac->elements);
 }
 
-// Decrypts blocks that are chained. What fills the last one stays. Returns 0
-// or an error. The kind of the cipher is that of CommonCrypto.
-int32_t zjar_tls_decrypt(int32_t kind, const struct array *key, const struct array *first, const struct array *bytes, struct array *result) {
+// Encrypts or decrypts whole blocks, which are chained if there is something
+// before the first one. Returns 0 or an error. The kind of the cipher is that
+// of CommonCrypto.
+int32_t zjar_tls_blocks(int32_t kind, int32_t encrypt, const struct array *key, const struct array *first, const struct array *bytes, int32_t at, int32_t count, struct array *result) {
     size_t size = 0;
-    return CCCrypt(1, (uint32_t)kind, 0, key->elements, (size_t)key->length, first->elements, bytes->elements, (size_t)bytes->length, result->elements, (size_t)result->length, &size);
+    return CCCrypt(encrypt == 0, (uint32_t)kind, first == NULL ? 2 : 0, key->elements, (size_t)key->length, first == NULL ? NULL : first->elements, bytes->elements + at, (size_t)count, result->elements, (size_t)result->length, &size);
+}
+
+// Encrypts or decrypts with AES and a counter, of whose first block some bytes
+// are used already. Returns 0 or an error.
+int32_t zjar_tls_count(const struct array *key, const struct array *counter, int32_t used, const struct array *bytes, int32_t at, int32_t count, struct array *result, int32_t to) {
+    uint8_t next[16];
+    memcpy(next, counter->elements, sizeof next);
+    // That of the system does not carry from the last 8 bytes to the first ones.
+    uint64_t blocks = 0;
+    for (int i = 8; i < 16; i++) blocks = blocks << 8 | next[i];
+    blocks = 0 - blocks;
+    while (count > 0) {
+        void *cipher = NULL;
+        size_t size = 0;
+        char block[16] = {0};
+        const int32_t part = blocks != 0 && blocks <= INT32_MAX / 16 && (int32_t)blocks * 16 - used < count ? (int32_t)blocks * 16 - used : count;
+        // Its mode is a counter of the whole block, with the highest byte first.
+        int32_t error = CCCryptorCreateWithMode(0, 4, 0, 0, next, key->elements, (size_t)key->length, NULL, 0, 0, 2, &cipher);
+        if (error != 0) return error;
+        if (used > 0) error = CCCryptorUpdate(cipher, block, (size_t)used, block, sizeof block, &size);
+        if (error == 0) error = CCCryptorUpdate(cipher, bytes->elements + at, (size_t)part, result->elements + to, (size_t)(result->length - to), &size);
+        CCCryptorRelease(cipher);
+        if (error != 0) return error;
+        memset(next + 8, 0, 8);
+        for (int i = 7; i >= 0 && ++next[i] == 0; i--) {}
+        at += part;
+        to += part;
+        count -= part;
+        used = 0;
+        blocks = 0;
+    }
+    return 0;
+}
+
+// Adds bytes to the hash of GCM (NIST SP 800-38D), with zeros up to a whole
+// block. With the bits of each byte turned round, the bit i of the 128 is the
+// factor of x^i, and x^128 is x^7 + x^2 + x + 1.
+void zjar_tls_hash(const struct array *key, struct array *hash, const struct array *bytes, int32_t at, int32_t count) {
+    const uint64x2_t by = vreinterpretq_u64_u8(vrbitq_u8(vld1q_u8((const uint8_t *)key->elements)));
+    const poly64_t low = (poly64_t)vgetq_lane_u64(by, 0), high = (poly64_t)vgetq_lane_u64(by, 1);
+    uint8x16_t sum = vrbitq_u8(vld1q_u8((const uint8_t *)hash->elements));
+    while (count > 0) {
+        uint8_t block[16] = {0};
+        memcpy(block, bytes->elements + at, count < 16 ? (size_t)count : 16);
+        const uint64x2_t of = vreinterpretq_u64_u8(veorq_u8(sum, vrbitq_u8(vld1q_u8(block))));
+        const poly64_t one = (poly64_t)vgetq_lane_u64(of, 0), two = (poly64_t)vgetq_lane_u64(of, 1);
+        const uint64x2_t start = vreinterpretq_u64_p128(vmull_p64(one, low)), end = vreinterpretq_u64_p128(vmull_p64(two, high));
+        const uint64x2_t middle = veorq_u64(vreinterpretq_u64_p128(vmull_p64(one, high)), vreinterpretq_u64_p128(vmull_p64(two, low)));
+        uint64_t part[4] = {vgetq_lane_u64(start, 0), vgetq_lane_u64(start, 1) ^ vgetq_lane_u64(middle, 0), vgetq_lane_u64(end, 0) ^ vgetq_lane_u64(middle, 1), vgetq_lane_u64(end, 1)};
+        for (int i = 3; i > 1; i--) {
+            const uint64x2_t folded = vreinterpretq_u64_p128(vmull_p64((poly64_t)part[i], 0x87));
+            part[i - 1] ^= vgetq_lane_u64(folded, 1);
+            part[i - 2] ^= vgetq_lane_u64(folded, 0);
+        }
+        sum = vreinterpretq_u8_u64(vcombine_u64(vcreate_u64(part[0]), vcreate_u64(part[1])));
+        at += 16;
+        count -= 16;
+    }
+    vst1q_u8((uint8_t *)hash->elements, vrbitq_u8(sum));
 }

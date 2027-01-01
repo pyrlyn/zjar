@@ -937,7 +937,7 @@ The tests are the library fixtures `http`, where a server in the program writes 
 
 #### HTTPS and TLS
 
-Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) inside of TLS. `SSLSocketFactory`, `SSLSocket`, `SSLContext`, `SSLSession`, `SSLParameters` and `HostnameVerifier` work for clients. The classes are zjar's own, and the TLS below them is that of macOS (Secure Transport), which the program looks up when the first connection needs it. zjar has no cryptography of its own.
+Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) inside of TLS. `SSLSocketFactory`, `SSLSocket`, `SSLContext`, `SSLSession`, `SSLParameters` and `HostnameVerifier` work for clients. The classes are zjar's own, and the TLS below them is that of macOS (Secure Transport), which the program looks up when the first connection needs it. [Ciphers](#ciphers-and-keys) are those of macOS as well.
 
 - A connection needs a certificate that is trusted, valid now, and for the name in the address. A failure is the exception of Java, with its message and causes.
 - A `HostnameVerifier` is asked only if the certificate is for another name, as in Java. An `SSLSocket` alone checks no name, as in Java, unless its `SSLParameters` say `HTTPS`.
@@ -1000,6 +1000,26 @@ What differs:
 - These are refused when zjar builds: `store`, `setKeyEntry` with bytes, `SecretKeyEntry` and `KeyStore.Builder`, `KeyFactory` for public keys, `Signature`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
 
 The tests are the library fixtures `key-stores`, whose generator makes new stores and about 140 chains each time, `private-keys` and `key-store-stops`.
+
+#### Ciphers and keys
+
+`javax/crypto` has AES, codes for messages and keys from passwords. AES itself, the counter mode and PBKDF2 are those of CommonCrypto, a part of macOS. The hash of GCM is zjar's own, with instructions of the processor whose time does not depend on the data, and HMAC is made of [`MessageDigest`](#checksums-digests-and-compressed-files).
+
+- `Cipher` knows AES with keys of 128, 192 and 256 bits, in the modes ECB, CBC, CTR and GCM, with `NoPadding` and `PKCS5Padding`, also by names like `AES_256/GCM/NoPadding` and by numbers. It takes arrays, buffers and more data for GCM (`updateAAD`), and wraps and unwraps keys. GCM refuses the same key and beginning twice, and gives nothing back before the tag was checked.
+- `CipherInputStream` and `CipherOutputStream`.
+- `Mac` knows HMAC with MD5, SHA-1, SHA-2 and SHA-3. `SecretKeyFactory` knows PBKDF2 with SHA-1 and SHA-2. `KeyGenerator` makes keys for AES and HMAC.
+- `AlgorithmParameters` knows `AES` and `GCM`, with their encoding.
+- `SecretKeySpec`, `PBEKeySpec`, `IvParameterSpec` and `GCMParameterSpec`.
+
+Results, exceptions, messages and what is left after an error are those of Java 17. The provider can be named, but only as `SunJCE`.
+
+What differs:
+
+- With GCM, Java damages the text if the place for the result overlaps that of the text in the same array in some ways, so nobody can decrypt it. zjar gives the right result. In the same way, a cipher with GCM can go on after a `ShortBufferException` for buffers, where Java then throws a `BufferOverflowException`.
+- These end the program with exit status 70 and a message, since Java has them and zjar has not: other algorithms and modes, such as RSA, ChaCha20, DES, RC4, `AES/CFB8/NoPadding`, `AES/KW/NoPadding` and those with `PBE`, and a public key that is unwrapped. A name that Java does not know either gives the exception of Java.
+- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreement`, `SealedObject`, `EncryptedPrivateKeyInfo`, `KeyPairGenerator` and `Signature`.
+
+The tests are the library fixtures `ciphers`, `macs` and `crypto-stops`.
 
 #### java.net.http
 

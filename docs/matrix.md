@@ -144,9 +144,10 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]] |
 | `HttpsURLConnection`, `SSLSocketFactory`, `SSLSocket`, `SSLContext` | tested | [[support#HTTPS and TLS]]. Clients with TLS 1.2, also with certificates of their own. Trust and key managers of the program |
 | `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, private keys of RSA and EC | tested | [[support#Key stores and trust]]. Reads JKS and PKCS12. No `store`, no `Signature` |
+| `Cipher`, `Mac`, `SecretKeyFactory`, `KeyGenerator` | tested | [[support#Ciphers and keys]]. AES with ECB, CBC, CTR and GCM, HMAC, PBKDF2. No RSA, no other providers |
 | `X509Certificate`, `CertificateFactory`, `X500Principal`, public keys of RSA and EC | tested | [[support#Certificates]]. No `CertPath`, no `CRL` |
 | `java.net.http` | tested | [[support#java.net.http]]. HTTP/1.1. No `WebSocket` |
-| The rest of `java.net`, the rest of `java.security` | unsupported | plan.md section 3.5 |
+| The rest of `java.net`, `java.security` and `javax.crypto` | unsupported | plan.md section 3.5 |
 | `Scanner` | tested | [[support#Scanner]]. No groups after a number |
 | `File`, `FileDescriptor`, streams, readers and writers of files | tested | [[support#Files]] |
 | `RandomAccessFile`, data, push-back, sequence, line number, filter and piped streams, `StreamTokenizer` | tested | [[support#Other streams]] |

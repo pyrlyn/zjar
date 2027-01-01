@@ -1,5 +1,6 @@
 package sun.security.pkcs12;
 
+import com.sun.crypto.provider.CommonCrypto;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -14,9 +15,6 @@ import sun.security.util.Der;
 
 /** What a password protects in a key store. The system has the ciphers (CommonCrypto). */
 final class Secrets {
-    private static final int AES = 0;
-    private static final int TRIPLE_DES = 2;
-    private static final int RC2 = 5;
     private static final int MOST_ROUNDS = 5000000;
 
     private final String id;
@@ -54,7 +52,7 @@ final class Secrets {
                     default -> throw Der.stop("a key store with a key by " + name);
                 };
             }
-            cipher = AES;
+            cipher = CommonCrypto.AES;
             size = switch (what.next().object()) {
                 case "2.16.840.1.101.3.4.1.2" -> 16;
                 case "2.16.840.1.101.3.4.1.42" -> 32;
@@ -65,7 +63,7 @@ final class Secrets {
         }
         switch (id) {
             case "1.2.840.113549.1.12.1.3" -> {
-                cipher = TRIPLE_DES;
+                cipher = CommonCrypto.TRIPLE_DES;
                 size = 24;
             }
             case "1.2.840.113549.1.12.1.4" -> {
@@ -73,11 +71,11 @@ final class Secrets {
                 size = 0;
             }
             case "1.2.840.113549.1.12.1.5" -> {
-                cipher = RC2;
+                cipher = CommonCrypto.RC2;
                 size = 16;
             }
             case "1.2.840.113549.1.12.1.6" -> {
-                cipher = RC2;
+                cipher = CommonCrypto.RC2;
                 size = 5;
             }
             default -> throw Der.stop("a key store that is encrypted with " + id);
@@ -97,9 +95,9 @@ final class Secrets {
         }
         if (first.length != 16) throw new IOException("Wrong IV length: must be 16 bytes long");
         byte[] key = new byte[size];
-        int result = derive(digest, new String(password).getBytes(StandardCharsets.UTF_8), salt, rounds, key);
+        int result = CommonCrypto.derive(digest, new String(password).getBytes(StandardCharsets.UTF_8), salt, rounds, key);
         if (result != 0) throw new IOException("macOS cannot make the key of the key store: " + result);
-        return unpad(AES, key, first, bytes, 16);
+        return unpad(CommonCrypto.AES, key, first, bytes, 16);
     }
 
     /** Java takes only letters of ASCII, and the zero after an empty password. */
@@ -111,7 +109,7 @@ final class Secrets {
     private static byte[] unpad(int cipher, byte[] key, byte[] first, byte[] bytes, int block) throws GeneralSecurityException {
         if (bytes.length == 0 || bytes.length % block != 0) throw wrong();
         byte[] result = new byte[bytes.length];
-        if (decrypt(cipher, key, first, bytes, result) != 0) throw wrong();
+        if (CommonCrypto.blocks(cipher, false, key, first, bytes, 0, bytes.length, result) != 0) throw wrong();
         int fill = result[result.length - 1];
         if (fill < 1 || fill > block) throw wrong();
         for (int i = result.length - fill; i < result.length; i++) if (result[i] != fill) throw wrong();
@@ -138,7 +136,7 @@ final class Secrets {
         if (rounds <= 0) throw new InvalidAlgorithmParameterException("IterationCount must be a positive number");
         if (rounds > MOST_ROUNDS) throw new IOException("MAC iteration count out of range: " + rounds);
         byte[] own = new byte[size(name)];
-        mac(kind, derive(3, name, letters(password), salt, rounds, own.length), bytes, own);
+        CommonCrypto.mac(kind, derive(3, name, letters(password), salt, rounds, own.length), bytes, own);
         return MessageDigest.isEqual(own, mac);
     }
 
@@ -196,11 +194,4 @@ final class Secrets {
     private static int round(int size, int block) {
         return (size + block - 1) / block * block;
     }
-
-    /** These are in src/tls.c. Each kind is a number of CommonCrypto. */
-    private static native int derive(int kind, byte[] password, byte[] salt, int rounds, byte[] key);
-
-    private static native void mac(int kind, byte[] key, byte[] bytes, byte[] mac);
-
-    private static native int decrypt(int kind, byte[] key, byte[] first, byte[] bytes, byte[] result);
 }
