@@ -82,6 +82,7 @@ const retain_classes = "RETAIN_CLASS_REFERENCE";
 /// class in its bootstrap method.
 /// It makes proxies for interfaces and asks for their methods.
 const handle_proxies = "java/lang/invoke/MethodHandleProxies";
+const lambda_factory = "java/lang/invoke/LambdaMetafactory";
 
 /// What the classes that `dynamic.zig` writes for instructions use.
 const late_constant = "java/lang/invoke/LateConstant";
@@ -469,15 +470,35 @@ pub const Proxies = struct {
     pub const Proxy = struct { name: []const u8, interfaces: []const []const u8 };
 
     /// Whether the class can ask for others than those of annotations.
-    pub fn isUsed(p: *Proxies, cf: *const classfile.ClassFile) bool {
+    pub fn isUsed(p: *Proxies, cf: *const classfile.ClassFile) error{OutOfMemory}!bool {
         var is_used = false;
         for (cf.constants) |constant| {
             if (constant != .class) continue;
             const name = cf.utf8(constant.class);
-            if (std.mem.eql(u8, name, handle_proxies)) p.is_listed = true;
+            if (std.mem.eql(u8, name, handle_proxies) or std.mem.eql(u8, name, lambda_factory) and try p.callsFactory(cf)) p.is_listed = true;
             if (p.is_listed or std.mem.eql(u8, name, proxy)) is_used = true;
         }
         return is_used;
+    }
+
+    /// Whether the code itself does, and not only the lambdas of `javac`.
+    fn callsFactory(p: *Proxies, cf: *const classfile.ClassFile) error{OutOfMemory}!bool {
+        if (cf.is_trusted) return true;
+        for (cf.methods) |*m| {
+            const code = m.code orelse continue;
+            var spot: bytecode.Spot = .{};
+            const raw, _ = bytecode.decode(p.arena, code.code, code.code_offset, cf.major < 50, &spot) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue;
+            for (raw) |in| {
+                const name = loaded(cf, code.code, in) orelse name: {
+                    if (in.op != invokestatic) continue;
+                    const index = std.mem.readInt(u16, code.code[in.at + 1 ..][0..2], .big);
+                    if (index >= cf.constants.len or cf.constants[index] != .methodref) continue;
+                    break :name cf.className(cf.constants[index].methodref.class);
+                };
+                if (std.mem.eql(u8, name, lambda_factory)) return true;
+            }
+        }
+        return false;
     }
 
     /// Adds one for each interface that the class names as a constant, for each
@@ -608,7 +629,7 @@ const ProxyWriter = struct {
         if (!throws_all) {
             for ([_][]const u8{ "java/lang/Error", "java/lang/RuntimeException" }) |name| try w.add(&.{ .{ .handler = .{ .from = 0, .to = null, .class = name } }, athrow });
             for (as.exceptions) |descriptor| if (hasType(world, descriptor)) try w.add(&.{ .{ .handler = .{ .from = 0, .to = null, .class = classOf(descriptor).? } }, athrow });
-            try w.add(&.{ .{ .handler = .{ .from = 0, .to = null, .class = library.throwable } }, call(proxy, "undeclared", "(Ljava/lang/Throwable;)Ljava/lang/RuntimeException;"), athrow });
+            try w.add(&.{ .{ .handler = .{ .from = 0, .to = null, .class = library.throwable } }, .{ .local = .{ .opcode = 0x19, .slot = 0 } }, call(proxy, "undeclared", "(Ljava/lang/Throwable;Ljava/lang/Object;)Ljava/lang/Throwable;"), athrow });
         }
         try w.methods.append(w.arena, .{ .flags = acc.public | acc.final, .name = m.name, .descriptor = m.descriptor, .body = .{ .code = try w.ops.toOwnedSlice(w.arena) } });
     }

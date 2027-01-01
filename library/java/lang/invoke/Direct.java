@@ -70,7 +70,7 @@ final class Direct extends MethodHandle {
                 return member.call(null, args, true);
             case REF_invokeSpecial:
                 present(args[0]);
-                if (Modifier.isAbstract(member.modifiers())) throw new AbstractMethodError("Method " + declaring.getName() + "." + member.name() + type(kind, member).toMethodDescriptorString() + " is abstract");
+                if (Modifier.isAbstract(member.modifiers())) throw new AbstractMethodError("Method " + declaring.getName().replace('.', '/') + "." + member.name() + type(kind, member).toMethodDescriptorString() + " is abstract");
                 return member.call(args[0], rest(args), false);
             default:
                 return member.call(present(args[0]), rest(args), true);

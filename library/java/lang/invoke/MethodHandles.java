@@ -814,6 +814,12 @@ public class MethodHandles {
             return because(new NoSuchMethodException((name.equals("<init>") ? "no such constructor: " : "no such method: ") + text(refc, name, type, kind)), new NoSuchMethodError(cause));
         }
 
+        /** The JVM's text about an object that is not of the type. */
+        static String cast(Class<?> from, Class<?> to) {
+            boolean isSame = place(from).equals(place(to));
+            return "class " + from.getName() + " cannot be cast to class " + to.getName() + " (" + from.getName() + (isSame ? " and " + to.getName() + " are in " : " is in " + place(from) + "; " + to.getName() + " is in ") + place(to) + ")";
+        }
+
         private static String place(Class<?> of) {
             String name = Linked.module(of);
             return (name == null ? "unnamed module" : "module " + name) + " of loader '" + (of.getClassLoader() == null ? "bootstrap" : "app") + "'";

@@ -1354,7 +1354,7 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     };
     var proxies: reflection.Proxies = .{ .arena = arena };
     var uses_proxies = false;
-    for (world.list[0..in_path]) |*class| if (proxies.isUsed(&class.cf)) {
+    for (world.list[0..in_path]) |*class| if (try proxies.isUsed(&class.cf)) {
         uses_proxies = true;
     };
     for (world.list, 0..) |*class, i| {
@@ -1363,7 +1363,7 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         if (class.cf.access_flags & classfile.acc.annotation != 0) try proxies.add(world, &.{class.cf.thisName()});
         if (uses_proxies and i < in_path) try proxies.addFrom(world, &class.cf);
     }
-    const has_special = for (world.list[0..in_program]) |*class| {
+    const has_special = proxies.is_listed or for (world.list[0..in_program]) |*class| {
         if (for (class.cf.constants) |constant| {
             if (reflection.usesSpecial(constant)) break true;
         } else false) break true;

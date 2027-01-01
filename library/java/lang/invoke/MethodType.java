@@ -223,7 +223,11 @@ public final class MethodType implements Constable, TypeDescriptor.OfMethod<Clas
         return Collections.unmodifiableList(Arrays.asList(parameterArray()));
     }
 
-    // Java's messages about a type that is null name these two.
+    // Java's messages about a type that is null name these methods.
+    MethodType form() {
+        return basicType();
+    }
+
     MethodType basicType() {
         return this;
     }

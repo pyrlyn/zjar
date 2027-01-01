@@ -104,8 +104,16 @@ public final class Linked {
         return Members.abstracts(of);
     }
 
+    /** A handler of an object that only looks like a proxy. All that it throws goes on as it is. */
+    public interface Body extends InvocationHandler {
+    }
+
     public static Object proxy(Class<?> of, InvocationHandler handler) {
         return Proxy.make(new Class<?>[] {of}, handler);
+    }
+
+    public static Object proxy(Class<?>[] of, Body handler) {
+        return Proxy.make(of, handler);
     }
 
     public static Linked constructor(Class<?> of, Class<?>[] parameters) {
