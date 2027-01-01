@@ -195,11 +195,19 @@ public class Main {
         System.out.println(st.shutdownNow().size() + " " + st.awaitTermination(1, TimeUnit.SECONDS) + st.isTerminated());
         ExecutorService ce = Executors.newCachedThreadPool();
         CompletionService<Integer> cs = new ExecutorCompletionService<>(ce);
+        CountDownLatch[] may = {new CountDownLatch(1), new CountDownLatch(1), new CountDownLatch(1)};
         for (int i = 3; i > 0; i--) {
             int k = i;
-            cs.submit(() -> { Thread.sleep(k * 150); return k; });
+            cs.submit(() -> { may[k - 1].await(); return k; });
         }
-        System.out.println(cs.poll() + " " + cs.take().get() + cs.take().get() + cs.poll(1, TimeUnit.SECONDS).get());
+        // They end in another order than they came, whatever the machine is busy with.
+        System.out.print(cs.poll() + " ");
+        may[0].countDown();
+        System.out.print(cs.take().get());
+        may[1].countDown();
+        System.out.print(cs.take().get());
+        may[2].countDown();
+        System.out.println(cs.poll(5, TimeUnit.SECONDS).get());
         ce.shutdown();
         say("fut", () -> {
             FutureTask<String> f = new FutureTask<>(() -> "v") {
