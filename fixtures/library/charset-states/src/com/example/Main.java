@@ -100,6 +100,9 @@ public final class Main {
     }
 
     public static void main(String[] args) throws Exception {
+        // The sequence for the third plane also takes back the one before it.
+        for (String input : new String[] {"\033$)G\0160!", "\033$)G\033$*H\0160!", "\033$)G\016\033$+I0!"})
+            System.out.println(shown(new String(input.getBytes(StandardCharsets.ISO_8859_1), "ISO-2022-CN")));
         for (String name : NAMES) {
             Charset charset = Charset.forName(name);
             decode(charset);
