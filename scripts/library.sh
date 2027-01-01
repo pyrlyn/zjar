@@ -40,6 +40,11 @@ cmp "$work/BreakTable.java" library/sun/text/BreakTable.java || {
     echo "library: library/sun/text/BreakTable.java is not what scripts/BreakTable.java prints" >&2
     exit 1
 }
+java scripts/LanguageEquivalents.java >"$work/LanguageEquivalents.java"
+cmp "$work/LanguageEquivalents.java" library/java/util/LanguageEquivalents.java || {
+    echo "library: library/java/util/LanguageEquivalents.java is not what scripts/LanguageEquivalents.java prints" >&2
+    exit 1
+}
 java scripts/ZoneTable.java >"$work/ZoneTable.java"
 cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
