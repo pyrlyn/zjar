@@ -106,7 +106,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Annotations, generic types, `Proxy`, `java/lang/reflect/Array`, classes in classes, sealed classes | tested | [[support#Reflection]]. No annotated types |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
-| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
+| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods |
 | `ArrayList`, `List.of`, `Arrays.asList`, `Iterable`, `Iterator`, `Collection`, `List`, `AbstractList` | tested | [[support#Collections]]. A list that could hold itself needs an answer in an [[support#Ownership file]] |
 | `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Collections`, `Map`, `Set`, `Map.of`, `Set.of`, `AbstractMap`, `AbstractSet` | tested | [[support#Collections]]. In the order of Java |
 | `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
