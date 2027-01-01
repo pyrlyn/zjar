@@ -12,7 +12,9 @@ final class PathCalls {
     static final int MAKE = 0, REMOVE_DIRECTORY = 1, REMOVE = 2, SET_MODE = 3;
     static final int RENAME = 0, LINK = 1, SYMBOLIC_LINK = 2;
     /** Where `state` puts what it finds. A time is in seconds and the nanoseconds after them. */
-    static final int MODE = 0, SIZE = 1, MODIFIED = 2, ACCESSED = 4, CREATED = 6, DEVICE = 8, NODE = 9, STATE = 10;
+    static final int MODE = 0, SIZE = 1, MODIFIED = 2, ACCESSED = 4, CREATED = 6, DEVICE = 8, NODE = 9,
+        USER = 10, OF_GROUP = 11, LINKS = 12, SPECIAL = 13, CHANGED = 14, STATE = 16;
+    static final int PERMISSIONS = 0, OWNER = 1, GROUP = 2;
     static final int NO_SUCH_FILE = 2, NO_ACCESS = 13, EXISTS = 17, OTHER_DEVICE = 18, NO_DIRECTORY = 20, IS_DIRECTORY = 21,
         INVALID = 22, LOOP = 62, NOT_EMPTY = 66;
 
@@ -40,6 +42,9 @@ final class PathCalls {
 
     static native int change(String path, int what, int mode);
 
+    /** Sets one of the numbers above. Without following it can only change a link's owner and group. */
+    static native int set(String path, int what, int value, boolean follow);
+
     /** The time of the last access and then that of the last change, as `state` has them. */
     static native int times(String path, boolean follow, long[] times);
 
@@ -56,6 +61,9 @@ final class PathCalls {
 
     /** Characters with their marks apart, as macOS has names, or both in one. */
     static native String marks(String text, boolean apart);
+
+    /** What macOS says that files with this after the last dot of their names have, or null. */
+    static native String contentType(String after);
 
     static native String problem(int error);
 

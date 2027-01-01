@@ -1,5 +1,6 @@
 package java.nio.file;
 
+import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -24,6 +25,14 @@ final class UnixFileSystem extends FileSystem {
 
     public Iterable<Path> getRootDirectories() {
         return List.of(UnixPath.ROOT);
+    }
+
+    public Iterable<FileStore> getFileStores() {
+        return SystemStore.all();
+    }
+
+    public UserPrincipalLookupService getUserPrincipalLookupService() {
+        return Owners.ALL;
     }
 
     public Set<String> supportedFileAttributeViews() {
