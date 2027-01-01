@@ -22,6 +22,12 @@ if [ "${1-}" = --integers ]; then
     extra=256
     repeat="mise run test:integers -- $seed"
 fi
+# CI shares the work between two computers: `--part 1` and `--part 2`.
+part=
+if [ "${1-}" = --part ]; then
+    part=${2-}
+    case $part in 1 | 2) ;; *) echo "fixtures: --part takes 1 or 2" >&2; exit 1 ;; esac
+fi
 zjar="$root/zig-out/bin/zjar"
 # A line of a stack trace for a method that zjar leaves out.
 java_frame='^		*at java\.[a-z]*/'
@@ -110,7 +116,8 @@ fixture_jar() {
 javac_major=$(javac -version 2>&1 | sed -E 's/^javac ([0-9]+).*/\1/')
 [ "$javac_major" = 17 ] || fail "javac 17 required (found: $(javac -version 2>&1)); run inside mise"
 
-(cd "$root" && zig build)
+# The unit tests and the fuzzer use a Debug build. This one has the same checks at run time and takes half the time.
+(cd "$root" && zig build -Doptimize=ReleaseSafe)
 
 coverage() {
     bounded javap -p -s -c -classpath "$1" com.example.Main >"$2/javap.txt" || return 1
@@ -251,6 +258,21 @@ set -- "$out"/seeded/int-dense/ "$out"/seeded/int-sparse/ "$out"/seeded/long-den
 if [ "$extra" = 0 ]; then
     bounded javac --release 17 -d "$out/tools" "$root/scripts/Trace.java"
     set -- "$@" "$root"/fixtures/m1/*/ "$root"/fixtures/ints/*/ "$root"/fixtures/doubles/*/ "$root"/fixtures/floats/*/ "$root"/fixtures/statics/*/ "$root"/fixtures/arrays/*/ "$root"/fixtures/objects/*/ "$root"/fixtures/lambdas/*/ "$root"/fixtures/collections/*/ "$root"/fixtures/streams/*/ "$root"/fixtures/threads/*/ "$root"/fixtures/boxes/*/ "$root"/fixtures/library/*/ "$root"/fixtures/exceptions/*/ "$root"/fixtures/strings/*/ "$root"/fixtures/throws/*/ "$root"/fixtures/versions/*/ "$root"/fixtures/reflect/*/ "$root"/fixtures/serial/*/
+fi
+# Every positive fixture is in one of the two parts. The first has those that a later stage uses, so
+# the ones with coverage or stops and the ones that this script names, and it alone has the later stages.
+if [ -n "$part" ]; then
+    turn=0
+    for dir do
+        shift
+        its_part=1
+        if [ ! -f "$dir/coverage.txt" ] && [ ! -f "$dir/expected.stops" ] \
+            && ! grep -qwF -e "$(basename "$dir")" "$root/scripts/fixtures.sh"; then
+            turn=$((turn + 1))
+            its_part=$((turn % 2 + 1))
+        fi
+        [ "$its_part" != "$part" ] || set -- "$@" "$dir"
+    done
 fi
 # Checks the fixture in $1. It writes only below its own directory and, for the
 # negative controls, directories that no other fixture uses.
@@ -434,6 +456,10 @@ side_by_side check_fixture "$@"
 passed=$count
 if [ "$extra" != 0 ]; then
     echo "fixtures: $passed passed (seed=$seed)"
+    exit 0
+fi
+if [ "$part" = 2 ]; then
+    echo "fixtures: $passed passed (part 2, the other fixtures and the later stages are in part 1)"
     exit 0
 fi
 
