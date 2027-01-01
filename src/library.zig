@@ -325,6 +325,7 @@ pub fn written(class_name: []const u8, name: []const u8) ?Written {
 /// The methods that use a member or say whether that is allowed.
 pub fn asksCaller(class_name: []const u8, name: []const u8) bool {
     for ([_][]const u8{ "Method", "Field", "Constructor", "AccessibleObject" }) |of| if (std.mem.startsWith(u8, class_name, "java/lang/reflect/") and std.mem.eql(u8, class_name["java/lang/reflect/".len..], of)) return true;
+    if (std.mem.eql(u8, name, "newUpdater")) return std.mem.startsWith(u8, class_name, concurrent ++ "atomic/Atomic");
     return std.mem.eql(u8, class_name, class) and std.mem.eql(u8, name, "newInstance");
 }
 
