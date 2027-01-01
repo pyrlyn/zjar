@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1577,6 +1578,18 @@ struct throwable *zjar_throw_size(int32_t size) {
 enum { stack_reserve = 1 << 20 };
 // A method that can call itself throws when the stack pointer is below this.
 uintptr_t zjar_stack_limit;
+
+// Where a signal goes that ends the program, when it has shutdown hooks.
+static int signal_pipe[2];
+static volatile bool has_listener;
+
+// The terminal as it was before the program asked for a password.
+static struct termios shown_console;
+static volatile bool is_console_silent;
+
+static void restore_console(void) {
+    if (is_console_silent) tcsetattr(STDIN_FILENO, TCSANOW, &shown_console);
+}
 
 #ifdef ZJAR_THREADS
 #include "threads.c"
@@ -3620,7 +3633,35 @@ SEARCH(zjar_search_double, double, double_at, compare_doubles)
 
 // Objects that are left are no leaks: the program can still use them.
 void zjar_exit(int32_t status) {
+    restore_console();
     exit(status);
+}
+
+// Runs no hooks and removes no files.
+void zjar_halt(int32_t status) {
+    fflush(NULL);
+    restore_console();
+    _exit(status);
+}
+
+int32_t zjar_console_exists(void) {
+    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+}
+
+// Whether the terminal shows what is typed. Returns whether it did, or an error.
+int32_t zjar_console_echo(int32_t on) {
+    struct termios now;
+    if (tcgetattr(STDIN_FILENO, &now) != 0) return -errno;
+    int32_t before = (now.c_lflag & ECHO) != 0;
+    if (before == on) return before;
+    if (!on) {
+        shown_console = now;
+        is_console_silent = true;
+    }
+    now.c_lflag = on ? now.c_lflag | ECHO : now.c_lflag & ~(tcflag_t)ECHO;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &now) != 0) return -errno;
+    if (on) is_console_silent = false;
+    return before;
 }
 
 int64_t zjar_nano_time(void) {
@@ -3895,11 +3936,13 @@ int32_t zjar_file_may(const struct array *path, int32_t what) {
     return may;
 }
 
-static char **removed_at_exit;
-static size_t removed_count;
+// A signal can come at any time, so an entry is complete before it is in the list.
+static struct removed { struct removed *next; char *path; } *volatile removed_at_exit;
 
 static void remove_files(void) {
-    while (removed_count > 0) remove(removed_at_exit[--removed_count]);
+    for (const struct removed *it = removed_at_exit; it != NULL; it = it->next) {
+        if (unlink(it->path) != 0) rmdir(it->path);
+    }
 }
 
 int32_t zjar_file_change(const struct array *path, int32_t what, int64_t value) {
@@ -3912,11 +3955,35 @@ int32_t zjar_file_change(const struct array *path, int32_t what, int64_t value) 
         return failure(text, utimensat(AT_FDCWD, text, times, 0) != 0);
     }
     if (removed_at_exit == NULL) atexit(remove_files);
-    char **more = realloc(removed_at_exit, (removed_count + 1) * sizeof *more);
+    struct removed *more = malloc(sizeof *more);
     if (more == NULL) out_of_memory();
+    *more = (struct removed){ .next = removed_at_exit, .path = text };
     removed_at_exit = more;
-    removed_at_exit[removed_count++] = text;
     return 0;
+}
+
+// As in Java, these signals end the program in order: its hooks run, and its
+// files for `deleteOnExit` go. Calls only what a handler may call.
+static void end_by_signal(int number) {
+    int error = errno;
+    restore_console();
+    if (!has_listener) {
+        remove_files();
+        _exit(128 + number);
+    }
+    char which = (char)number;
+    (void)!write(signal_pipe[1], &which, 1);
+    errno = error;
+}
+
+// A signal that whoever started the program ignores, as `nohup` does, stays ignored.
+static void handle_signals(void) {
+    static const int ending[] = { SIGHUP, SIGINT, SIGTERM };
+    struct sigaction now, ours = { .sa_handler = end_by_signal, .sa_flags = SA_RESTART };
+    sigfillset(&ours.sa_mask);
+    for (size_t i = 0; i < sizeof ending / sizeof *ending; i++) {
+        if (sigaction(ending[i], NULL, &now) == 0 && now.sa_handler != SIG_IGN) sigaction(ending[i], &ours, NULL);
+    }
 }
 
 int32_t zjar_file_rename(const struct array *from, const struct array *to) {
@@ -5086,6 +5153,7 @@ int main(int argc, char **argv) {
     arguments = argv;
     // As in Java, text that nobody reads does not end the program.
     signal(SIGPIPE, SIG_IGN);
+    handle_signals();
     // The stack has 16 MB, which the linker of Zig writes into the program,
     // whatever `ulimit -s` says.
     pthread_t self = pthread_self();

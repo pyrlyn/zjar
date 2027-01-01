@@ -1186,6 +1186,48 @@ exec 8>&-
 wait
 echo "fixtures: ok: HTTPS"
 
+# A terminal, where type.exp answers the program, and signals, which send.pl sends.
+for name in console signals; do
+    mkdir -p "$out/$name/classes"
+    javac --release 17 -encoding UTF-8 -d "$out/$name/classes" "$root/fixtures/$name/src/com/example/Main.java"
+    jar --create --file "$out/$name/app.jar" --date "$jar_date" --main-class com.example.Main -C "$out/$name/classes" .
+    for level in none speed; do
+        bounded "$zjar" build "$out/$name/app.jar" -o "$out/$name/$level" --opt "$level" || fail "$name: build failed"
+        check_binary "$out/$name/$level" "$name"
+    done
+done
+# One of these starts the program, in the sandbox of the program.
+drivers="$no_java"'
+    (allow process-exec* (subpath "/bin") (subpath "/usr/bin") (literal (param "PROGRAM")))'
+# driven <label> <driver and its arguments, then PROGRAM>... compares with Java.
+driven() {
+    label=$1
+    shift
+    here=$(printf '%s' "$*" | sed "s|PROGRAM|java -Xint -jar $out/$label/app.jar|")
+    # shellcheck disable=SC2086
+    LC_ALL=en_US.UTF-8 bounded $here >"$out/$label/oracle" 2>"$out/$label/error" || fail "$label: Java failed: $(cat "$out/$label/error")"
+    for level in none speed; do
+        here=$(printf '%s' "$*" | sed "s|PROGRAM|$out/$label/$level|")
+        # shellcheck disable=SC2086
+        bounded env -i /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=/usr/bin/true" -D "PROGRAM=$out/$label/$level" -p "$drivers" \
+            $here >"$out/$label/stdout" 2>"$out/$label/error" || fail "$label: exit $?: $(cat "$out/$label/error")"
+        diff -a "$out/$label/oracle" "$out/$label/stdout" && [ ! -s "$out/$label/error" ] || fail "$label: $*: differs from the JVM at --opt $level: $(cat "$out/$label/error")"
+    done
+}
+driven console /usr/bin/expect "$root/fixtures/console/type.exp" PROGRAM
+for way in 'TERM plain' 'INT plain' 'HUP plain' 'TERM hook' 'INT hook' 'HUP hook' 'TERM hook-read' 'TERM read' 'TERM hook-busy' 'TERM busy' \
+    'TERM,TERM slow' 'TERM,INT slow' '-HUP,TERM plain' '-INT,TERM hook' 'TERM exit-hook' 'TERM halt-hook'; do
+    rm -f "$out/signals/left"
+    driven signals /usr/bin/perl "$root/fixtures/signals/send.pl" "${way% *}" PROGRAM "${way#* }" "$out/signals/left"
+    left=no
+    if [ -e "$out/signals/left" ]; then left=yes; fi
+    case $way in
+    *halt*) [ "$left" = yes ] || fail "signals: halt removed the file" ;;
+    *) [ "$left" = no ] || fail "signals: $way left the file" ;;
+    esac
+done
+echo "fixtures: ok: a terminal and signals"
+
 # Resources: the program reads the files that its arguments name, from JARs
 # with and without compression, from directories and in any order.
 files="$out/resources"

@@ -166,6 +166,11 @@ final class SystemValues {
         return Environment.all.get(name);
     }
 
+    static String mapLibraryName(String name) {
+        if (name == null) throw new NullPointerException();
+        return "lib" + name + ".dylib";
+    }
+
     static Map<String, String> getenv() {
         return Environment.all;
     }

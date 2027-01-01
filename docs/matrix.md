@@ -112,7 +112,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
 | `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
 | `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
-| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` cannot write a file |
+| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` reads and writes files, also as XML |
 | `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`, their arrays, adders and accumulators | tested | [[support#Atomic values]]. No field updaters |
 | `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. A parallel one works in the thread that calls it |
 | `java.lang.ref` with `Cleaner`, `WeakHashMap` | tested | [[support#References]]. Objects go when their count is zero, soft references too |
@@ -167,7 +167,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but not in a stream of objects |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No security manager |
+| `System.exit`, `console`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]] |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]] |
@@ -176,7 +176,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]] |
-| `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. One thread runs at a time, so they do not make a program faster |
+| `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. Hooks also run when a signal ([[support#System]]) ends the program. One thread runs at a time, so they do not make a program faster |
 | `java/util/concurrent` with its locks, queues, pools and futures | tested | [[support#Threads]] lists what is there and what is not |
 | Virtual threads | unsupported | They are not part of Java 17 |
 | JNI | unsupported | plan.md section 3.6 |

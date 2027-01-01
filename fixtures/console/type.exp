@@ -1,0 +1,39 @@
+# type.exp <command>... runs the program at a terminal, types the answers, and
+# prints all that the terminal shows. An answer waits for its question.
+encoding system utf-8
+set timeout 60
+proc fail {why} { puts stderr "type.exp: $why"; exit 1 }
+proc answer {question text} {
+    expect -ex $question {} timeout { fail "no question $question" } eof { fail "the end before $question" }
+    send -- $text
+}
+# Runs the command below a shell, to see how it leaves the terminal.
+proc start {command} {
+    global spawn_id
+    set shell {trap : INT; "$@"; echo "status $?"; stty -a | tr ' ;' '\n\n' | grep 'echo$'}
+    spawn -noecho /bin/sh -c $shell sh {*}$command
+}
+proc finish {} {
+    expect eof {} timeout { fail "no end" }
+    wait
+}
+start $argv
+answer "name> " "Ann\r"
+answer "empty> " "\r"
+answer "secret 1> " "p\u00e4ss word\r"
+answer "secret 2> " "\r"
+answer "letters> " "h\u00e9\u20ac\r"
+answer "long> " "[string repeat x1 400]\r"
+answer "read> " "a line\r"
+answer "closed> " "yes\r"
+answer "end 1> " "\004"
+answer "end 2> " "\004"
+answer "end 3> " "\004"
+answer "after> " "more\r"
+finish
+# Who stops the program while it asks for a secret sees again what is typed.
+foreach way {plain hook} {
+    start [concat $argv $way]
+    answer "stop> " "\003"
+    finish
+}

@@ -965,11 +965,15 @@ const system_methods = [_]Method{
     valued("setProperties", "(Ljava/util/Properties;)V", &.{aload_0}, @"return"),
     valued("getenv", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
     valued("getenv", "()Ljava/util/Map;", &.{}, areturn),
+    valued("mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
+    computed("console", "()Ljava/io/Console;", &.{ staticOf("java/io/Console", "get", "()Ljava/io/Console;"), areturn }),
+    computed("inheritedChannel", "()Ljava/nio/channels/Channel;", &.{ staticOf("java/nio/channels/spi/SelectorProvider", "provider", "()Ljava/nio/channels/spi/SelectorProvider;"), .{ .call = .{ .opcode = 0xb6, .class = "java/nio/channels/spi/SelectorProvider", .name = "inheritedChannel", .descriptor = "()Ljava/nio/channels/Channel;" } }, areturn }),
     .{ .flags = acc.public | acc.static, .name = "getSecurityManager", .descriptor = "()Ljava/lang/SecurityManager;", .body = .{ .code = &.{ aconst_null, areturn } } },
     computed("getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;", &.{ aload_0, staticOf(system_logger, "getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;"), areturn }),
     computed("getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;", &.{ aload_0, aload_1, staticOf(system_logger, "getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;"), areturn }),
     // Objects are freed when nothing refers to them, so there is nothing to do.
     .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
+    .{ .flags = acc.public | acc.static, .name = "runFinalization", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
 };
 const system_values = "java/lang/SystemValues";
 const system_logger = "java/lang/SystemLogger";
@@ -995,7 +999,10 @@ const tls_calls = "sun/security/ssl/TlsCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
-    .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ "java/lang/Shutdown", "end", "(I)V", "zjar_exit" },
+    .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_halt" },
+    .{ "java/io/Console", "exists", "()Z", "zjar_console_exists" },
+    .{ "java/io/Console", "echo", "(Z)I", "zjar_console_echo" },
     .{ "java/lang/SecurityManager", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ class_links, "link", "(Ljava/lang/Class;I)Ljava/lang/Object;", "zjar_class_link" },
     .{ class_links, "modifiers", "(Ljava/lang/Class;)I", "zjar_class_modifiers" },
@@ -1007,6 +1014,8 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },
+    .{ thread, "awaitSignal", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_await_signal" },
+    .{ thread, "signal", "()I", "zjar_thread_signal" },
     .{ thread, "turn", "()V", "zjar_thread_turn" },
     .{ thread, "sleepFor", "(J)V", "zjar_thread_sleep" },
     .{ thread, "park", "(J)V", "zjar_thread_park" },

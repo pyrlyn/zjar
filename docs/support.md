@@ -1154,7 +1154,7 @@ A synchronized view locks itself, and the views that it gives, as `subList` and 
 
 `java/util/BitSet` has all its methods of Java 17. So have `java/util/Hashtable` and `java/util/Dictionary`, in the order of Java, and `java/util/IdentityHashMap`, whose order is another one in each run of Java and in zjar the one in which the keys came.
 
-`java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. `store` and `save` write what Java writes, with the date in its second comment. `storeToXML` and `loadFromXML` are refused.
+`java/util/Properties` reads files with `load` from bytes or characters, with all escapes, and has `list` and the methods for defaults. Its order is Java's. `store` and `save` write what Java writes, with the date in its second comment. `storeToXML` and `loadFromXML` (`library/properties-xml`) write and read the small part of XML that Java reads here, with its encodings, messages and mistakes: for instance, an entry ends with the first element in it.
 
 `java/util/concurrent/ConcurrentHashMap` and `ConcurrentMap` have all their methods of Java 17, also `reduce`, `search` and `forEach` with a threshold. The entries come in the order of Java. An iterator sees the changes that it sees in Java, and a function that changes the map while it computes a value for it gets the same `IllegalStateException: Recursive update`. Two threads never compute a value for the same key at the same time. A `reduce`, `search` or `forEach` does all its work in the thread that calls it.
 
@@ -1295,11 +1295,15 @@ A compiled program has no Java around it, so it has only these properties:
 
 Every other one is null until the program sets it, also `java.home` and `user.language`, which Java always has. There is no option such as `-Dname=value`: all arguments go to `main`.
 
-`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory`, `freeMemory` and `exec` ([processes](#processes)). `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
+`Runtime` has `getRuntime`, `exit`, `halt`, `addShutdownHook`, `removeShutdownHook`, `gc`, `availableProcessors`, `maxMemory`, `totalMemory`, `freeMemory`, `runFinalization`, which does nothing, and `exec` ([processes](#processes)). `maxMemory` is the memory of the computer, as nothing else limits the program, and `totalMemory` is what the program has from the system. Java gives other numbers for these. `Runtime.version` is `17`, without the numbers of an update or a build, and `Runtime.Version` has all its methods.
 
-`System.getLogger` gives a [logger](#logs). Every other method of the two, as `System.console` and `Runtime.load`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+`SIGTERM`, `SIGINT` (Ctrl-C) and `SIGHUP` end a program as in Java: its shutdown hooks run, in a thread named after the signal the program waits for them, the files of `deleteOnExit` go, and the exit status is 143, 130 or 129. A second signal changes nothing. A signal that was ignored when the program started, as with `nohup`, stays ignored. `halt` does none of this. `SIGQUIT` ends a program at once; Java prints the stacks of its threads and goes on.
 
-The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls` and `library/security-stops`, and the refusals `system-method` and `runtime-load`.
+`System.console` gives a `java/io/Console` when a terminal is both the input and the output, and otherwise null. It has all its methods. What someone types for `readPassword` is not shown, and a signal that ends the program then leaves the terminal as it was.
+
+`System.getLogger` gives a [logger](#logs), `mapLibraryName` the name of a library on macOS, and `inheritedChannel` null. Every other method of the two, as `System.load` and `Runtime.load`, is refused (`UnsupportedInvoke` or `UnsupportedSignature`).
+
+The tests are the fixtures [`library/system-properties`](../fixtures/library/system-properties/src/com/example/Main.java), `library/runtime-version`, with random texts of versions, `library/old-calls`, `library/system-methods` and `library/security-stops`, the programs `fixtures/console` and `fixtures/signals`, which `scripts/fixtures.sh` runs at a terminal and sends signals, and the refusals `system-method` and `runtime-load`.
 
 #### Processes
 
@@ -1371,7 +1375,9 @@ These things differ from Java:
 - The names of [lambda classes](#lambdas) differ, also in the text of a pool that refuses a task.
 - An uncaught exception in a thread is reported with the thread's name and without the methods of `java.base`, like [any other](#stack-traces).
 
-These are refused: `Thread.stop`, `suspend`, `resume`, `countStackFrames`, the methods of `ThreadGroup` that count, list or stop groups, `SubmissionPublisher`, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
+`ThreadGroup` has its old methods too: `destroy`, `list`, and what counts and lists groups (`threads/groups`).
+
+These are refused: `stop`, `suspend` and `resume` of `Thread` and `ThreadGroup`, `SubmissionPublisher`, the constructor of `ForkJoinPool` with ten arguments and the methods of `Executors` for access control.
 
 The tests are the fixtures in [fixtures/threads](../fixtures/threads/) and the refusals `thread-cycle` and `thread-stop`.
 
@@ -1508,8 +1514,7 @@ The object that a `FilterInputStream` reads from is a [field that can form a cyc
 
 These are refused:
 
-- `toString` of a `ByteArrayOutputStream` with a number (`UnsupportedInvoke`). With a [charset](#bytes-and-charsets) or its name it works.
-- `ObjectInputFilter`, `SerializablePermission`, `Console`, and `FilePermission`.
+- `ObjectInputFilter`, `SerializablePermission` and `FilePermission`.
 
 The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`, `writers` and `standard-input`, which reads its file `input`, and the refusals `stream-*`.
 
@@ -1553,7 +1558,7 @@ The tests are the library fixtures `data-streams`, `random-access-file`, `more-s
 - A relative path begins at the directory where the program starts. A later change of the property `user.dir` changes nothing, as in Java.
 - `FileDescriptor.in`, `out` and `err` are the standard input, output and error. What goes to a `FileOutputStream` for one of them is written at once.
 - `getTotalSpace`, `getFreeSpace` and `getUsableSpace` ask the system, `listRoots` is `/`, and `toURL` is there too.
-- `deleteOnExit` deletes when the program ends, also after an uncaught exception, but not when a signal ends it.
+- `deleteOnExit` deletes when the program ends, also after an uncaught exception or [a signal](#system).
 
 One thing differs: a stream that the program does not close keeps its file open until the program ends. Java closes it when it collects the stream.
 

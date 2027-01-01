@@ -12,6 +12,7 @@ import java.util.function.Supplier;
  */
 public final class System {
     public static final PrintStream err = null;
+    public static final PrintStream out = null;
 
     private System() {}
 

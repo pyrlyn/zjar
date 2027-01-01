@@ -11,8 +11,12 @@ import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.StreamCorruptedException;
+import java.io.UnsupportedEncodingException;
 import java.io.Writer;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnsupportedCharsetException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -219,6 +223,33 @@ public class Properties extends Hashtable<Object, Object> {
 
     public void store(OutputStream out, String comments) throws IOException {
         store(new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.ISO_8859_1)), comments, true);
+    }
+
+    public void storeToXML(OutputStream out, String comment) throws IOException {
+        storeToXML(out, comment, StandardCharsets.UTF_8);
+    }
+
+    public void storeToXML(OutputStream out, String comment, String encoding) throws IOException {
+        Objects.requireNonNull(out);
+        Objects.requireNonNull(encoding);
+        Charset charset;
+        try {
+            charset = Charset.forName(encoding);
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
+            throw new UnsupportedEncodingException(encoding);
+        }
+        storeToXML(out, comment, charset);
+    }
+
+    public void storeToXML(OutputStream out, String comment, Charset charset) throws IOException {
+        Objects.requireNonNull(out, "OutputStream");
+        Objects.requireNonNull(charset, "Charset");
+        XmlProperties.store(this, out, comment, charset);
+    }
+
+    public synchronized void loadFromXML(InputStream in) throws IOException, InvalidPropertiesFormatException {
+        Objects.requireNonNull(in);
+        XmlProperties.load(this, in);
     }
 
     private void store(BufferedWriter out, String comments, boolean escaped) throws IOException {
