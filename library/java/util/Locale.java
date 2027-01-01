@@ -358,6 +358,106 @@ public final class Locale implements Cloneable, Serializable {
         abstract Set<String> all();
     }
 
+    public static List<Locale> filter(List<LanguageRange> priorityList, Collection<Locale> locales, FilteringMode mode) {
+        return LanguageRanges.filter(priorityList, locales, mode);
+    }
+
+    public static List<Locale> filter(List<LanguageRange> priorityList, Collection<Locale> locales) {
+        return filter(priorityList, locales, FilteringMode.AUTOSELECT_FILTERING);
+    }
+
+    public static List<String> filterTags(List<LanguageRange> priorityList, Collection<String> tags, FilteringMode mode) {
+        return LanguageRanges.filterTags(priorityList, tags, mode);
+    }
+
+    public static List<String> filterTags(List<LanguageRange> priorityList, Collection<String> tags) {
+        return filterTags(priorityList, tags, FilteringMode.AUTOSELECT_FILTERING);
+    }
+
+    public static Locale lookup(List<LanguageRange> priorityList, Collection<Locale> locales) {
+        return LanguageRanges.lookup(priorityList, locales);
+    }
+
+    public static String lookupTag(List<LanguageRange> priorityList, Collection<String> tags) {
+        return LanguageRanges.lookupTag(priorityList, tags);
+    }
+
+    public static enum FilteringMode {
+        AUTOSELECT_FILTERING, EXTENDED_FILTERING, IGNORE_EXTENDED_RANGES, MAP_EXTENDED_RANGES, REJECT_EXTENDED_RANGES
+    }
+
+    public static final class LanguageRange {
+        public static final double MAX_WEIGHT = 1.0;
+        public static final double MIN_WEIGHT = 0.0;
+
+        private final String range;
+        private final double weight;
+
+        public LanguageRange(String range) {
+            this(range, MAX_WEIGHT);
+        }
+
+        public LanguageRange(String range, double weight) {
+            if (range == null) throw new NullPointerException();
+            if (weight < MIN_WEIGHT || weight > MAX_WEIGHT) throw new IllegalArgumentException("weight=" + weight);
+            range = range.toLowerCase(ROOT);
+            String[] parts = range.split("-");
+            boolean good = isPart(parts[0], false) && !range.endsWith("-");
+            for (int i = 1; i < parts.length; i++) good &= isPart(parts[i], true);
+            if (!good) throw new IllegalArgumentException("range=" + range);
+            this.range = range;
+            this.weight = weight;
+        }
+
+        private static boolean isPart(String part, boolean digits) {
+            if (part.equals("*")) return true;
+            if (part.isEmpty() || part.length() > 8) return false;
+            for (int i = 0; i < part.length(); i++) {
+                char one = part.charAt(i);
+                if (!(one >= 'a' && one <= 'z' || digits && one >= '0' && one <= '9')) return false;
+            }
+            return true;
+        }
+
+        public String getRange() {
+            return range;
+        }
+
+        public double getWeight() {
+            return weight;
+        }
+
+        public static List<LanguageRange> parse(String ranges) {
+            return LanguageRanges.parse(ranges);
+        }
+
+        public static List<LanguageRange> parse(String ranges, Map<String, List<String>> map) {
+            return mapEquivalents(parse(ranges), map);
+        }
+
+        public static List<LanguageRange> mapEquivalents(List<LanguageRange> priorityList, Map<String, List<String>> map) {
+            return LanguageRanges.mapEquivalents(priorityList, map);
+        }
+
+        @Override
+        public int hashCode() {
+            return 37 * (37 * 17 + range.hashCode()) + Double.hashCode(weight);
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof LanguageRange)) return false;
+            LanguageRange other = (LanguageRange) obj;
+            return range.equals(other.range) && weight == other.weight;
+        }
+
+        @Override
+        public String toString() {
+            return weight == MAX_WEIGHT ? range : range + ";q=" + weight;
+        }
+    }
+
     public static final class Builder {
         private final LocaleParts parts = new LocaleParts();
 

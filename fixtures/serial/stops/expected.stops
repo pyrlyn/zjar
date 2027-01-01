@@ -3,10 +3,10 @@ proxy an object of jdk.proxy1.$Proxy1 in a stream of objects
 format an object of java.text.SimpleDateFormat in a stream of objects
 queue an object of java.util.concurrent.ArrayBlockingQueue in a stream of objects
 stream a circle of objects in a stream of objects
-field a circle with objects from a stream
-fields a circle with objects from a stream
-element a circle with objects from a stream
-elements a circle with objects from a stream
-list a circle with objects from a stream
-map a circle with objects from a stream
-exception a circle with objects from a stream
+field a circle with objects from a stream or from reflection
+fields a circle with objects from a stream or from reflection
+element a circle with objects from a stream or from reflection
+elements a circle with objects from a stream or from reflection
+list a circle with objects from a stream or from reflection
+map a circle with objects from a stream or from reflection
+exception a circle with objects from a stream or from reflection

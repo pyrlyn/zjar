@@ -10,6 +10,7 @@ import java.util.Spliterators;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import sun.text.CharacterGroups;
 
 public final class Matcher implements MatchResult {
     private Pattern pattern;
@@ -699,6 +700,15 @@ public final class Matcher implements MatchResult {
                 case Compiler.BEHIND:
                     goes = behind(pc, at);
                     pc += code[pc + 4];
+                    break;
+                case Compiler.GRAPHEME:
+                    if (at < to) {
+                        at = CharacterGroups.graphemeEnd(text, at, to);
+                        pc++;
+                    } else {
+                        hitEnd = true;
+                        goes = false;
+                    }
                     break;
                 case Compiler.REFERENCE:
                     at = again(code[pc + 1], code[pc + 2], at);

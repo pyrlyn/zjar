@@ -38,6 +38,12 @@ final class Members {
     /** Reads the field with this number if {@code value} is null, or else writes what the array has. */
     static native Object field(Class<?> of, int number, Object target, Object[] value);
 
+    /**
+     * From now on each write that could close a circle of objects looks for one. For
+     * {@link #call} and {@link #field} the compiler does it.
+     */
+    static native void follow();
+
     /** The same number for all classes of a nest. */
     private static native int nest(Class<?> of);
 
@@ -154,7 +160,34 @@ final class Members {
         return text.isEmpty() || text.endsWith(" ") ? text : text + " ";
     }
 
+    // For Linked.java
+
+    /** The list ends with null if there can be others, and it is null if nothing is known. */
+    static Member[] declared(Class<?> of, int kind) {
+        if (isEmpty(of)) return new Member[0];
+        return kind == 0 ? fields(of) : kind == 1 ? methods(of) : constructors(of);
+    }
+
+    static boolean isNest(Class<?> a, Class<?> b) {
+        return !isEmpty(a) && !isEmpty(b) && nest(a) == nest(b);
+    }
+
+    static boolean isModule(Class<?> a, Class<?> b) {
+        return module(a) == module(b);
+    }
+
+    /** The name of the module, or null if it has none. */
+    static String moduleName(Class<?> of) {
+        int module = module(of);
+        if (module == 1) return null;
+        return module != 0 ? Names.modules().split(" ")[module - 2] : of.getName().startsWith("java.util.logging.") ? "java.logging" : "java.base";
+    }
+
     // Access (JLS 6.6)
+
+    static boolean isUnnamed(Class<?> of) {
+        return module(of) == 1;
+    }
 
     static void checkModule(Class<?> caller, Class<?> declaring) {
         if (caller != null && declaring.getClassLoader() != null && module(caller) != module(declaring))
@@ -175,9 +208,8 @@ final class Members {
     }
 
     private static String inModule(Class<?> of) {
-        int module = module(of);
-        if (module == 1) return "";
-        return " (in module " + (module != 0 ? Names.modules().split(" ")[module - 2] : of.getName().startsWith("java.util.logging.") ? "java.logging" : "java.base") + ")";
+        String module = moduleName(of);
+        return module == null ? "" : " (in module " + module + ")";
     }
 
     static void check(Class<?> caller, Class<?> declaring, Class<?> target, int modifiers) throws IllegalAccessException {
@@ -373,6 +405,33 @@ final class Members {
         if (found != null) return found;
         if (all.unknown != null) throw stop("the method " + text(all.unknown, name, parameters));
         throw new NoSuchMethodException(text(of, name, parameters));
+    }
+
+    /** The methods that a proxy for the interface has to run, without those of Object. */
+    static List<Method> abstracts(Class<?> of) {
+        List<Method> found = new ArrayList<>();
+        instance(of, found);
+        found.removeIf(one -> !Modifier.isAbstract(one.getModifiers()) || isOfObject(one));
+        return found;
+    }
+
+    private static void instance(Class<?> of, List<Method> all) {
+        Method[] own = methods(of);
+        if (own == null) throw stop("the methods of " + of.getName());
+        for (Method one : own) if (one != null && (one.getModifiers() & (Modifier.PUBLIC | Modifier.STATIC)) == Modifier.PUBLIC) Public.add(all, one);
+        for (Class<?> above : of.getInterfaces()) instance(above, all);
+    }
+
+    private static boolean isOfObject(Method one) {
+        switch (one.getName()) {
+            case "equals":
+                return one.parameters.length == 1 && one.parameters[0] == Object.class;
+            case "hashCode":
+            case "toString":
+                return one.parameters.length == 0;
+            default:
+                return false;
+        }
     }
 
     /** The public methods that a class has, or those with one name and these parameters. */

@@ -1,7 +1,9 @@
 package java.io;
 
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -107,6 +109,34 @@ public class File implements Serializable, Comparable<File> {
         } catch (URISyntaxException e) {
             throw new Error(e);
         }
+    }
+
+    @Deprecated
+    public URL toURL() throws MalformedURLException {
+        if (isInvalid()) throw new MalformedURLException("Invalid file path");
+        String text = getAbsolutePath();
+        if (!text.endsWith("/") && isDirectory()) text += "/";
+        return new URL("file", "", text);
+    }
+
+    public static File[] listRoots() {
+        return new File[] {new File("/")};
+    }
+
+    private long space(int which) {
+        return isInvalid() ? 0 : FileCalls.state(path, which);
+    }
+
+    public long getTotalSpace() {
+        return space(FileCalls.TOTAL_SPACE);
+    }
+
+    public long getFreeSpace() {
+        return space(FileCalls.FREE_SPACE);
+    }
+
+    public long getUsableSpace() {
+        return space(FileCalls.USABLE_SPACE);
     }
 
     public File getAbsoluteFile() {

@@ -3,8 +3,10 @@ package java.nio.file;
 import java.io.IOException;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -55,6 +57,10 @@ final class FileState implements PosixFileAttributes {
         return new long[] {state[PathCalls.ACCESSED], state[PathCalls.ACCESSED + 1], state[PathCalls.MODIFIED], state[PathCalls.MODIFIED + 1]};
     }
 
+    long number(int at) {
+        return state[at];
+    }
+
     int mode() {
         return (int) state[PathCalls.MODE] & 07777;
     }
@@ -77,6 +83,18 @@ final class FileState implements PosixFileAttributes {
 
     public FileTime creationTime() {
         return time(PathCalls.CREATED);
+    }
+
+    FileTime changeTime() {
+        return time(PathCalls.CHANGED);
+    }
+
+    public UserPrincipal owner() {
+        return Owners.user((int) state[PathCalls.USER]);
+    }
+
+    public GroupPrincipal group() {
+        return Owners.group((int) state[PathCalls.OF_GROUP]);
     }
 
     public boolean isRegularFile() {

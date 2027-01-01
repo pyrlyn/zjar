@@ -6,7 +6,7 @@ package java.io;
  */
 final class FileCalls {
     static final int READ = 0, WRITE = 1, APPEND = 2, CREATE = 3, READ_WRITE = 4, READ_WRITE_SYNC = 5, READ_WRITE_DATA_SYNC = 6;
-    static final int KIND = 0, LENGTH = 1, MODIFIED = 2, MODE = 3;
+    static final int KIND = 0, LENGTH = 1, MODIFIED = 2, MODE = 3, TOTAL_SPACE = 4, FREE_SPACE = 5, USABLE_SPACE = 6;
     static final int NOTHING = 0, OTHER = 1, REGULAR = 2, DIRECTORY = 3;
     static final int MAKE = 0, REMOVE = 1, SET_MODE = 2, SET_MODIFIED = 3, REMOVE_AT_EXIT = 4;
     static final int EXISTS = 17;

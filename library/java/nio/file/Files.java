@@ -3,12 +3,14 @@ package java.nio.file;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.UncheckedIOException;
+import java.net.URLConnection;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -16,28 +18,35 @@ import java.nio.charset.CharsetEncoder;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnmappableCharacterException;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileOwnerAttributeView;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import sun.nio.ch.OpenFile;
 import sun.nio.ch.FileChannelImpl;
+import sun.net.www.Handlers;
 
 public final class Files {
     private static final int BUFFER = 8192;
@@ -397,6 +406,56 @@ public final class Files {
         return (A) FileState.of(its, FileState.follows(options));
     }
 
+    public static Map<String, Object> readAttributes(Path path, String attributes, LinkOption... options) throws IOException {
+        return FileView.read(UnixPath.own(path), attributes, options);
+    }
+
+    public static Object getAttribute(Path path, String attribute, LinkOption... options) throws IOException {
+        if (attribute.indexOf('*') >= 0 || attribute.indexOf(',') >= 0) throw new IllegalArgumentException(attribute);
+        return readAttributes(path, attribute, options).get(attribute.substring(attribute.indexOf(':') + 1));
+    }
+
+    public static Path setAttribute(Path path, String attribute, Object value, LinkOption... options) throws IOException {
+        FileView.write(UnixPath.own(path), attribute, value, options);
+        return path;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <V extends FileAttributeView> V getFileAttributeView(Path path, Class<V> type, LinkOption... options) {
+        FileView view = new FileView(UnixPath.own(path), FileState.follows(options));
+        if (type == null) throw new NullPointerException();
+        Object found = null;
+        if (type == (Object) BasicFileAttributeView.class) found = new FileView.Basic(view);
+        else if (type == (Object) PosixFileAttributeView.class) found = view;
+        else if (type == (Object) FileOwnerAttributeView.class) found = new FileView.Owner(view);
+        else if (type == (Object) UserDefinedFileAttributeView.class) found = new UserView(UnixPath.own(path), FileState.follows(options));
+        return (V) found;
+    }
+
+    public static UserPrincipal getOwner(Path path, LinkOption... options) throws IOException {
+        return state(path, options).owner();
+    }
+
+    public static Path setOwner(Path path, UserPrincipal owner) throws IOException {
+        new FileView(UnixPath.own(path), true).setOwner(owner);
+        return path;
+    }
+
+    public static FileStore getFileStore(Path path) throws IOException {
+        return SystemStore.of(UnixPath.own(path));
+    }
+
+    /** As in Java, macOS says it first, for what is after the first dot of the name. */
+    public static String probeContentType(Path path) throws IOException {
+        Path file = Objects.requireNonNull(path, "'file' is null").getFileName();
+        if (file == null) return null;
+        String name = file.toString();
+        if (new File(System.getProperty("user.home"), ".mime.types").exists()) Handlers.stop("Files.probeContentType with a file .mime.types in the directory of the user");
+        int dot = name.indexOf('.');
+        String found = dot < 0 || dot == name.length() - 1 ? null : PathCalls.contentType(name.substring(dot + 1));
+        return found != null ? found : URLConnection.guessContentTypeFromName(name);
+    }
+
     private static FileState state(Path path, LinkOption... options) throws IOException {
         return FileState.of(UnixPath.own(path), FileState.follows(options));
     }
@@ -438,9 +497,7 @@ public final class Files {
         UnixPath its = UnixPath.own(path);
         Objects.requireNonNull(time);
         long[] times = FileState.of(its, true).times();
-        long nanos = time.to(TimeUnit.NANOSECONDS);
-        times[2] = Math.floorDiv(nanos, 1_000_000_000L);
-        times[3] = Math.floorMod(nanos, 1_000_000_000L);
+        FileView.put(time, times, 2);
         PathCalls.done(PathCalls.times(its.path, true, times), path);
         return path;
     }

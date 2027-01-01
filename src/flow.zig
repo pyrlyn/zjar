@@ -95,6 +95,9 @@ pub const Input = struct {
     fields: []const usize = &.{},
     proxies: []const usize = &.{},
     changing: *const construction.Changing,
+    /// Leaves out what the methods in `calls` and `fields` do, and what this one
+    /// stores in arrays.
+    without: ?struct { stores: ?usize } = null,
     /// How many nodes there may be. With more, the objects of a class count as
     /// one, as do the arrays of a type that one class makes.
     /// That is reached with about 4 GB.
@@ -547,6 +550,7 @@ const Following = struct {
                 }
                 return;
             }
+            if (f.in.without != null and (m.written == .call or m.written == .field)) return;
             if (m.written) |written| switch (written) {
                 .call => return for (f.in.calls) |used| try f.enter(used, .none, args[2..], to),
                 .field => return for (f.in.fields) |used| try f.enter(used, .none, args[2..], to),
@@ -651,6 +655,7 @@ const Following = struct {
     fn instruction(f: *Following, key: struct { usize, Context }, i: usize, used: []const ?Node) Error!?Node {
         const op = f.in.methods[key[0]].insts[i].op;
         const fills = key[1].fills();
+        if (op == .array_store) if (f.in.without) |it| if (it.stores == key[0]) return null;
         if (!fills and f.in.changing.stores.contains(.{ .method = key[0], .inst = i })) try f.late.append(f.arena, used[if (op == .call) 2 else 0].?);
         switch (op) {
             .null => return try f.node(),

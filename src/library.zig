@@ -203,6 +203,20 @@ const class_fields = fields: {
     break :fields fields ++ [_]classfile.Field{ hidden("super", "Ljava/lang/Class;"), hidden("component", "Ljava/lang/Class;"), hidden("instances", "J"), hidden("links", "J"), hidden("flags", "I"), hidden("number", "I") };
 };
 
+const type_descriptor = "java/lang/invoke/TypeDescriptor";
+fn bridge(comptime name: []const u8) Method {
+    return .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = name, .descriptor = "()L" ++ type_descriptor ++ "$OfField;", .body = .{ .code = &.{ aload_0, call(name, "()Ljava/lang/Class;"), areturn } } };
+}
+
+/// Java describes the numbers and the texts by themselves and the others by
+/// classes of java.lang.constant that are not here.
+const constable = "java/lang/constant/Constable";
+fn described(comptime what: ?[]const u8, comptime flags: u16) Method {
+    return .{ .flags = flags, .name = "describeConstable", .descriptor = "()Ljava/util/Optional;", .body = .{ .code = if (what) |of| &.{
+        .{ .string = "describeConstable of " ++ of }, staticOf("sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V"), aconst_null, areturn,
+    } else &.{ aload_0, staticOf("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;"), areturn } } };
+}
+
 const constants: Op = staticOf(class, constants_of, "(Ljava/lang/Class;)[Ljava/lang/Enum;");
 const get_name: Op = .{ .call = .{ .opcode = 0xb6, .class = class, .name = "getName", .descriptor = "()Ljava/lang/String;" } };
 const get_class: Op = .{ .call = .{ .opcode = 0xb6, .class = object, .name = "getClass", .descriptor = "()Ljava/lang/Class;" } };
@@ -233,6 +247,10 @@ const class_methods = methods: {
         linked("getDeclaringClass", "()Ljava/lang/Class;", "declaring", areturn),
         linked("getEnclosingClass", "()Ljava/lang/Class;", "enclosing", areturn),
         linked("getModifiers", "()I", "modifiers", ireturn),
+        linked("getPackage", "()Ljava/lang/Package;", "inPackage", areturn),
+        linked("descriptorString", "()Ljava/lang/String;", "descriptor", areturn),
+        // Only what a program makes while it runs is hidden.
+        .{ .name = "isHidden", .descriptor = "()Z", .body = .{ .code = &.{ iconst_0, ireturn } } },
         linked("isAssignableFrom", "(Ljava/lang/Class;)Z", "isAssignable", ireturn),
         linked("asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", "asSubclass", areturn),
         .{ .name = "cast", .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .body = .{ .code = [_]Op{
@@ -273,6 +291,8 @@ const class_methods = methods: {
         member("getGenericInterfaces", "()[Ljava/lang/reflect/Type;"),
         member("toGenericString", "()Ljava/lang/String;"),
         member("arrayType", "()Ljava/lang/Class;"),
+        bridge("arrayType"),
+        bridge("componentType"),
         member("getDeclaredClasses", "()[Ljava/lang/Class;"),
         member("getClasses", "()[Ljava/lang/Class;"),
         member("getEnclosingMethod", "()Ljava/lang/reflect/Method;"),
@@ -322,6 +342,9 @@ pub fn written(class_name: []const u8, name: []const u8) ?Written {
 /// The methods that use a member or say whether that is allowed.
 pub fn asksCaller(class_name: []const u8, name: []const u8) bool {
     for ([_][]const u8{ "Method", "Field", "Constructor", "AccessibleObject" }) |of| if (std.mem.startsWith(u8, class_name, "java/lang/reflect/") and std.mem.eql(u8, class_name["java/lang/reflect/".len..], of)) return true;
+    if (std.mem.eql(u8, name, "newUpdater")) return std.mem.startsWith(u8, class_name, concurrent ++ "atomic/Atomic");
+    if (std.mem.eql(u8, name, "invokeDefault")) return std.mem.eql(u8, class_name, "java/lang/reflect/InvocationHandler");
+    if (std.mem.eql(u8, name, "lookup")) return std.mem.eql(u8, class_name, "java/lang/invoke/MethodHandles");
     return std.mem.eql(u8, class_name, class) and std.mem.eql(u8, name, "newInstance");
 }
 
@@ -405,7 +428,7 @@ fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ textEdits() ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
     wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
     wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
@@ -618,8 +641,9 @@ const search_methods = [_]Method{
         need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, bipush, utf_8, decoded, areturn }) } },
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_3, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), iload_1, iload_2 } ++
-        need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_3, coding_of, branch(ifnonnull, 1), aload_0, iload_1, iload_2, aload_3, kind_of, decoded, areturn, target(1),
-        aload_3, coding_of,   aload_3,      aload_0, iload_1, iload_2, .{ .call = .{ .opcode = 0xb6, .class = coding_name, .name = "decode", .descriptor = "(Ljava/nio/charset/Charset;[BII)Ljava/lang/String;" } }, areturn,
+        need(aload_0, no_bytes) ++ [_]Op{
+        arraylength, offset_count, aload_3, coding_of, branch(ifnonnull, 1), aload_0, iload_1,                                                                                                                                      iload_2, aload_3, kind_of, decoded, areturn, target(1),
+        aload_3,     coding_of,    aload_3, aload_0,   iload_1,              iload_2, .{ .call = .{ .opcode = 0xb6, .class = coding_name, .name = "decode", .descriptor = "(Ljava/nio/charset/Charset;[BII)Ljava/lang/String;" } }, areturn,
     } } },
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
         [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/lang/String;)Ljava/lang/String;"), areturn }) } },
@@ -665,6 +689,19 @@ const kind_of: Op = .{ .call = .{ .opcode = 0xb6, .class = charset, .name = "-ki
 const sequence = "java/lang/CharSequence";
 const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
 const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
+
+/// Lines and escapes. They are written in Java, in library/java/lang/TextEdits.java.
+fn textEdits() [5]Method {
+    const edits = "java/lang/TextEdits";
+    const text = "Ljava/lang/String;";
+    return .{
+        .{ .name = "indent", .descriptor = "(I)" ++ text, .body = .{ .code = &.{ aload_0, iload_1, staticOf(edits, "indent", "(" ++ text ++ "I)" ++ text), areturn } } },
+        .{ .name = "stripIndent", .descriptor = "()" ++ text, .body = .{ .code = &.{ aload_0, staticOf(edits, "stripIndent", "(" ++ text ++ ")" ++ text), areturn } } },
+        .{ .name = "translateEscapes", .descriptor = "()" ++ text, .body = .{ .code = &.{ aload_0, staticOf(edits, "translateEscapes", "(" ++ text ++ ")" ++ text), areturn } } },
+        .{ .name = "transform", .descriptor = "(Ljava/util/function/Function;)Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, aload_1, staticOf(edits, "transform", "(" ++ text ++ "Ljava/util/function/Function;)Ljava/lang/Object;"), areturn } } },
+        .{ .name = "getBytes", .descriptor = "(II[BI)V", .body = .{ .code = &.{ aload_0, iload_1, iload_2, aload_3, .{ .byte = 0x15 }, .{ .byte = 4 }, staticOf(edits, "getBytes", "(" ++ text ++ "II[BI)V"), @"return" } } },
+    };
+}
 
 /// The streams of a text. They are written in Java, in library/java/lang/TextStreams.java.
 fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime names: []const []const u8) [names.len]Method {
@@ -946,11 +983,19 @@ const system_methods = [_]Method{
     valued("setProperties", "(Ljava/util/Properties;)V", &.{aload_0}, @"return"),
     valued("getenv", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
     valued("getenv", "()Ljava/util/Map;", &.{}, areturn),
+    valued("mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
+    computed("console", "()Ljava/io/Console;", &.{ staticOf("java/io/Console", "get", "()Ljava/io/Console;"), areturn }),
+    computed("inheritedChannel", "()Ljava/nio/channels/Channel;", &.{ staticOf("java/nio/channels/spi/SelectorProvider", "provider", "()Ljava/nio/channels/spi/SelectorProvider;"), .{ .call = .{ .opcode = 0xb6, .class = "java/nio/channels/spi/SelectorProvider", .name = "inheritedChannel", .descriptor = "()Ljava/nio/channels/Channel;" } }, areturn }),
     .{ .flags = acc.public | acc.static, .name = "getSecurityManager", .descriptor = "()Ljava/lang/SecurityManager;", .body = .{ .code = &.{ aconst_null, areturn } } },
+    computed("getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;", &.{ aload_0, staticOf(system_logger, "getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;"), areturn }),
+    computed("getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;", &.{ aload_0, aload_1, staticOf(system_logger, "getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;"), areturn }),
     // Objects are freed when nothing refers to them, so there is nothing to do.
     .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
+    .{ .flags = acc.public | acc.static, .name = "runFinalization", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
 };
 const system_values = "java/lang/SystemValues";
+const system_logger = "java/lang/SystemLogger";
+pub const logger_interface = "java/lang/System$Logger";
 
 fn decodes(comptime of: []const u8) Method {
     const descriptor = "(Ljava/lang/String;)Ljava/lang/" ++ of ++ ";";
@@ -972,7 +1017,10 @@ const tls_calls = "sun/security/ssl/TlsCalls";
 
 /// The `native` methods of the classes in library/java.
 const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
-    .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_exit" },
+    .{ "java/lang/Shutdown", "end", "(I)V", "zjar_exit" },
+    .{ "java/lang/Shutdown", "halt", "(I)V", "zjar_halt" },
+    .{ "java/io/Console", "exists", "()Z", "zjar_console_exists" },
+    .{ "java/io/Console", "echo", "(Z)I", "zjar_console_echo" },
     .{ "java/lang/SecurityManager", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ class_links, "link", "(Ljava/lang/Class;I)Ljava/lang/Object;", "zjar_class_link" },
     .{ class_links, "modifiers", "(Ljava/lang/Class;)I", "zjar_class_modifiers" },
@@ -981,9 +1029,12 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "java/io/Forms", "begin", "()V", "zjar_stream_begins" },
+    .{ members, "follow", "()V", "zjar_stream_begins" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },
+    .{ thread, "awaitSignal", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_await_signal" },
+    .{ thread, "signal", "()I", "zjar_thread_signal" },
     .{ thread, "turn", "()V", "zjar_thread_turn" },
     .{ thread, "sleepFor", "(J)V", "zjar_thread_sleep" },
     .{ thread, "park", "(J)V", "zjar_thread_park" },
@@ -993,6 +1044,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "state", "(J)I", "zjar_thread_state" },
     .{ thread, "everyone", "([Ljava/lang/Thread;)I", "zjar_thread_all" },
     .{ thread, "trace", "(Ljava/lang/Throwable;J)V", "zjar_thread_trace" },
+    .{ "java/lang/StackWalker", "fill", "(Ljava/lang/Throwable;)Z", "zjar_walk" },
     .{ thread, "waitForOthers", "()V", "zjar_thread_finish" },
     .{ thread, "isLocked", "(Ljava/lang/Object;)Z", "zjar_thread_has_locked" },
     .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },
@@ -1046,6 +1098,16 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ path_calls, "state", "(Ljava/lang/String;Z[J)I", "zjar_path_state" },
     .{ path_calls, "access", "(Ljava/lang/String;I)I", "zjar_path_access" },
     .{ path_calls, "change", "(Ljava/lang/String;II)I", "zjar_path_change" },
+    .{ path_calls, "set", "(Ljava/lang/String;IIZ)I", "zjar_path_set" },
+    .{ path_calls, "contentType", "(Ljava/lang/String;)Ljava/lang/String;", "zjar_path_content_type" },
+    .{ "java/nio/file/Owners", "name", "(IZ)Ljava/lang/String;", "zjar_owner_name" },
+    .{ "java/nio/file/Owners", "number", "(Ljava/lang/String;Z)J", "zjar_owner_number" },
+    .{ "java/nio/file/UserView", "names", "(Ljava/lang/String;Z[I)Ljava/lang/String;", "zjar_attribute_names" },
+    .{ "java/nio/file/UserView", "get", "(Ljava/lang/String;ZLjava/lang/String;[B)I", "zjar_attribute_get" },
+    .{ "java/nio/file/UserView", "put", "(Ljava/lang/String;ZLjava/lang/String;[B)I", "zjar_attribute_put" },
+    .{ "java/nio/file/UserView", "remove", "(Ljava/lang/String;ZLjava/lang/String;)I", "zjar_attribute_remove" },
+    .{ "java/nio/file/SystemStore", "about", "(Ljava/lang/String;[J[I)Ljava/lang/String;", "zjar_store_about" },
+    .{ "java/nio/file/SystemStore", "places", "()Ljava/lang/String;", "zjar_store_places" },
     .{ path_calls, "times", "(Ljava/lang/String;Z[J)I", "zjar_path_times" },
     .{ path_calls, "both", "(Ljava/lang/String;Ljava/lang/String;I)I", "zjar_path_both" },
     .{ path_calls, "names", "(Ljava/lang/String;[I)Ljava/lang/String;", "zjar_path_names" },
@@ -1488,8 +1550,11 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
             'Z' => [_]classfile.Field{ box_named(name, "TRUE"), box_named(name, "FALSE") },
             else => [_]classfile.Field{cache(name)},
         }),
-        .methods = wrapperMethods(of, name) ++ own,
-        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ serializable, "java/lang/Comparable" },
+        .methods = wrapperMethods(of, name) ++ own ++ [_]Method{described(switch (of) {
+            'I', 'J', 'F', 'D' => null,
+            else => "a value of " ++ name,
+        }, acc.public)},
+        .interfaces = if (is_number) &.{ "java/lang/Comparable", constable } else &.{ serializable, "java/lang/Comparable", constable },
         .flags = acc.public | acc.super | acc.final,
     };
 }
@@ -1593,6 +1658,15 @@ fn wrapperMethods(comptime of: u8, comptime name: []const u8) []const Method {
             else => [_]Op{ iload_0, i2b, iload_0, branch(if_icmpne, 0), field(0xb2, cache(name)), iload_0 } ++ sipush(128) ++ [_]Op{ iadd, aaload, areturn, target(0) } ++ make,
         } } },
     };
+    if (of != 'C') {
+        const parse = "parse" ++ .{std.ascii.toUpper(primitive[0])} ++ primitive[1..];
+        methods = methods ++ [_]Method{.{ .name = "<init>", .descriptor = "(Ljava/lang/String;)V", .body = .{ .code = &.{
+            aload_0, aload_1, static(parse, "(Ljava/lang/String;)" ++ p), .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(" ++ p ++ ")V" } }, @"return",
+        } } }};
+    }
+    if (of == 'F') methods = methods ++ [_]Method{.{ .name = "<init>", .descriptor = "(D)V", .body = .{ .code = &.{
+        aload_0, .{ .byte = 0x27 }, .{ .byte = 0x90 }, .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(F)V" } }, @"return",
+    } } }};
     if (of == 'C' or of == 'Z') {
         methods = methods ++ [_]Method{.{ .name = primitive ++ "Value", .descriptor = "()" ++ p, .body = .{ .code = &.{ aload_0, value, return_it } } }};
     } else for ([_][]const u8{ "byte", "short", "int", "long", "float", "double" }, "BSIJFD", 0..) |to, d, i| {
@@ -1670,6 +1744,7 @@ fn parses(comptime of: u8, comptime name: []const u8, comptime parse: []const u8
             [_]Op{ athrow, target(0), aload_0, iload_1, parse_int, if (of == 'B') i2b else i2s, ireturn }),
         helper("-outside", bad, .{ .symbol = "zjar_outside" }),
         computed("toUnsignedInt", "(" ++ p ++ ")I", if (of == 'B') &([_]Op{iload_0} ++ sipush(0xFF) ++ [_]Op{ iand, ireturn }) else &.{ iload_0, i2c, ireturn }),
+        computed("compareUnsigned", "(" ++ p ++ p ++ ")I", &.{ iload_0, static("toUnsignedInt", "(" ++ p ++ ")I"), iload_1, static("toUnsignedInt", "(" ++ p ++ ")I"), isub, ireturn }),
         computed("toUnsignedLong", "(" ++ p ++ ")J", &.{ iload_0, static("toUnsignedInt", "(" ++ p ++ ")I"), i2l, .{ .byte = 0xad } }),
     });
 }
@@ -1776,6 +1851,7 @@ fn floating(comptime of: u8, comptime name: []const u8, comptime primitive: []co
         .{ .name = "isNaN", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isNaN", test_it), ireturn } } },
         .{ .name = "isInfinite", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isInfinite", test_it), ireturn } } },
         computed("sum", "(" ++ p ++ p ++ ")" ++ p, &.{ load, load_next, .{ .byte = if (of == 'F') 0x62 else 0x63 }, return_it }),
+        computed("toHexString", "(" ++ p ++ ")Ljava/lang/String;", &.{ load, staticOf("java/lang/HexNumbers", "toHexString", "(" ++ p ++ ")Ljava/lang/String;"), areturn }),
         function("max", "(" ++ p ++ p ++ ")" ++ p, "zjar_max_" ++ primitive),
         function("min", "(" ++ p ++ p ++ ")" ++ p, "zjar_min_" ++ primitive),
     };
@@ -1909,6 +1985,14 @@ fn hiddenMethod(comptime name: []const u8, comptime descriptor: []const u8, comp
 }
 
 const character = "java/lang/Character";
+const character_names = "sun/text/CharacterNames";
+
+/// What looks for a character by its name in a program that has no pattern with one.
+pub fn withoutNames(class_name: []const u8, name: []const u8) ?Native {
+    if (!std.mem.eql(u8, class_name, "java/util/regex/Compiler") or !std.mem.eql(u8, name, "named")) return null;
+    return .{ .symbol = "zjar_no_names" };
+}
+
 const character_methods = pair_methods ++ [_]Method{
     function("digit", "(CI)I", "zjar_digit"),
     function("digit", "(II)I", "zjar_digit"),
@@ -1919,6 +2003,8 @@ const character_methods = pair_methods ++ [_]Method{
     function("forDigit", "(II)C", "zjar_for_digit"),
     function("isAlphabetic", "(I)Z", "zjar_character_is_alphabetic"),
     function("isIdeographic", "(I)Z", "zjar_character_is_ideographic"),
+    computed("getName", "(I)Ljava/lang/String;", &.{ iload_0, staticOf(character_names, "name", "(I)Ljava/lang/String;"), areturn }),
+    computed("codePointOf", "(Ljava/lang/String;)I", &.{ aload_0, staticOf(character_names, "codePointOf", "(Ljava/lang/String;)I"), ireturn }),
     function("isJavaLetter", "(C)Z", "zjar_character_starts_java"),
     function("isJavaLetterOrDigit", "(C)Z", "zjar_character_continues_java"),
 } ++ ofCharacter("isLetter", "Z", "is_letter") ++ ofCharacter("isLetterOrDigit", "Z", "is_letter_or_digit") ++
@@ -1979,8 +2065,9 @@ const charset_methods = [_]Method{
     .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, charset_name), aload_0, iload_2, field(0xb5, charset_kind), @"return" } } },
     // Of the charsets that have a decoder and an encoder of their own.
     .{ .flags = acc.protected, .name = "<init>", .descriptor = "(Ljava/lang/String;[Ljava/lang/String;)V", .body = .{ .code = [_]Op{
-        aload_0, make_object, aload_0, aload_1, aload_2, staticOf("java/nio/charset/OtherCharsets", "named", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/util/Set;"), field(0xb5, charset_aliases),
-        aload_0, aload_1,     field(0xb5, charset_name), aload_0, bipush, .{ .byte = charsets.len }, field(0xb5, charset_kind), aload_0,
+        aload_0, make_object, aload_0,                   aload_1, aload_2, staticOf("java/nio/charset/OtherCharsets", "named", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/util/Set;"), field(0xb5, charset_aliases),
+        aload_0, aload_1,     field(0xb5, charset_name), aload_0, bipush,  .{ .byte = charsets.len },                                                                                     field(0xb5, charset_kind),
+        aload_0,
     } ++ new("java/nio/charset/CharsetCoding", "()V", &.{}) ++ [_]Op{ field(0xb5, charset_coding), @"return" } } },
     .{ .name = "-kind", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), ireturn } } },
     .{ .name = "-coding", .descriptor = "()Ljava/nio/charset/Coding;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_coding), areturn } } },
@@ -2225,7 +2312,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ serializable, "java/lang/Comparable", sequence, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings ++ [_]Method{described(null, acc.public)}), .interfaces = &.{ serializable, "java/lang/Comparable", sequence, constable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
@@ -2237,10 +2324,10 @@ const entries = [_]Entry{
     .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{ serializable, "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = class, .fields = class_fields, .methods = class_methods ++ [_]Method{described("a class", acc.public)}, .interfaces = &.{ serializable, "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type", "java/lang/reflect/AnnotatedElement", type_descriptor ++ "$OfField", constable }, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &(enum_methods ++ [_]Method{described("an enum constant", acc.public | acc.final)}), .interfaces = &.{ constable, "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte") ++ [_]Method{decodes("Byte")}),
     wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort") ++ [_]Method{ decodes("Short"), function("reverseBytes", "(S)S", "zjar_reverse_bytes_short") }),
@@ -2941,7 +3028,7 @@ fn inheritedBy(class_name: []const u8) usize {
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
     // They are in library/java, and the classes here have all their methods.
-    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }) |name| if (std.mem.eql(u8, interface, name)) return 0;
+    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type", "java/lang/reflect/AnnotatedElement", type_descriptor ++ "$OfField", constable }) |name| if (std.mem.eql(u8, interface, name)) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;
     for (from.methods) |m| {

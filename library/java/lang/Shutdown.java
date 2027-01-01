@@ -15,7 +15,7 @@ final class Shutdown {
     /** What calls this while the hooks run waits for ever, as in Java. */
     static synchronized void exit(int status) {
         begin();
-        halt(status);
+        end(status);
     }
 
     static synchronized void begin() {
@@ -25,7 +25,19 @@ final class Shutdown {
         if (all != null) all.run();
     }
 
+    private static native void end(int status);
+
+    /** At once, without what a program does at its end. */
     static native void halt(int status);
+
+    /** What the program does when a signal wants it to end. */
+    private static final class Signal implements Runnable {
+        public void run() {
+            int number = Thread.signal();
+            Thread.currentThread().setName((number == 1 ? "SIGHUP" : number == 2 ? "SIGINT" : "SIGTERM") + " handler");
+            exit(128 + number);
+        }
+    }
 
     static final class Hooks implements Runnable {
         private static IdentityHashMap<Thread, Thread> all = new IdentityHashMap<>();
@@ -35,7 +47,9 @@ final class Shutdown {
             if (all.containsKey(hook)) throw new IllegalArgumentException("Hook previously registered");
             if (hook.isAlive()) throw new IllegalArgumentException("Hook already running");
             all.put(hook, hook);
-            if (hooks == null) hooks = new Hooks();
+            if (hooks != null) return;
+            hooks = new Hooks();
+            Thread.onSignal(new Signal());
         }
 
         static synchronized boolean remove(Thread hook) {

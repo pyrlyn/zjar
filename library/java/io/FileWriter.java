@@ -19,6 +19,10 @@ public class FileWriter extends OutputStreamWriter {
         super(new FileOutputStream(file, append));
     }
 
+    public FileWriter(FileDescriptor fd) {
+        super(new FileOutputStream(fd));
+    }
+
     public FileWriter(String fileName, Charset charset) throws IOException {
         super(new FileOutputStream(fileName), charset);
     }

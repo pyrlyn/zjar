@@ -1,6 +1,8 @@
 package java.util.regex;
 
 import java.util.Arrays;
+import sun.text.CharacterGroups;
+import sun.text.CharacterNames;
 
 /**
  * Reads a pattern and writes the instructions that `Matcher` runs. All jumps are relative, so an instruction can be put
@@ -47,6 +49,9 @@ final class Compiler {
     static final int LAST_MATCH = 20;
     /** 1 when there may be no boundary, and 1 when words are those of Unicode. */
     static final int BOUNDARY = 21;
+
+    /** What a reader sees as one character. */
+    static final int GRAPHEME = 23;
 
     /** The end of a part that has to end where a look behind began. */
     static final int ACCEPT_BEHIND = 22;
@@ -261,6 +266,7 @@ final class Compiler {
             case ACCEPT_BEHIND:
             case BEGIN:
             case END:
+            case GRAPHEME:
             case LAST_MATCH: return 1;
             case CLOSE:
             case AHEAD:
@@ -800,7 +806,10 @@ final class Compiler {
                 measure.add(1, 2);
                 return false;
             case 'X':
-                throw unsupported("\\X");
+                // Java gives it no greatest length, so a look behind never finds one.
+                emit(GRAPHEME);
+                measure.add(1, 0);
+                return false;
             case 'k':
                 if (read() != '<') throw error("\\k is not followed by '<' for named capturing group");
                 String name = name(read());
@@ -906,15 +915,24 @@ final class Compiler {
                     at++;
                     throw error("Illegal character name escape sequence");
                 }
-                next();
+                int first = ++at;
                 while (at < length && text[at] != '}') at++;
-                at++;
-                if (at > length) throw error("Unclosed character name escape sequence");
-                throw unsupported("\\N{...}");
+                if (at == first && at == length) at++;
+                if (at >= length) throw error("Unclosed character name escape sequence");
+                String name = new String(text, first, at++ - first);
+                int named = named(name);
+                if (named == -2) throw unsupported("\\N{...}");
+                if (named < 0) throw error("Unknown character name [" + name + "]");
+                return named;
             default:
                 if (isLetter(c) || c >= '1' && c <= '9') throw error("Illegal/unsupported escape sequence");
                 return c;
         }
+    }
+
+    /** In a program without a text that has `\N`, -2 comes instead of this (src/program.zig). So it has no names. */
+    private static int named(String name) {
+        return CharacterNames.find(name);
     }
 
     private int octal() {
@@ -985,15 +1003,15 @@ final class Compiler {
             String value = name.substring(equals + 1);
             name = name.substring(0, equals).toLowerCase();
             int[] set = null;
-            if (name.equals("sc") || name.equals("script")) set = Scripts.script(value);
-            else if (name.equals("blk") || name.equals("block")) set = Scripts.block(value);
+            if (name.equals("sc") || name.equals("script")) set = CharacterGroups.script(value);
+            else if (name.equals("blk") || name.equals("block")) set = CharacterGroups.block(value);
             else if (name.equals("gc") || name.equals("general_category")) set = property(value);
             if (set == null) throw error("Unknown Unicode property {name=<" + name + ">, value=<" + value + ">}");
             return set;
         }
         int[] set = null;
         if (name.startsWith("In")) {
-            set = Scripts.block(name.substring(2));
+            set = CharacterGroups.block(name.substring(2));
         } else if (name.startsWith("Is")) {
             String rest = name.substring(2);
             String property = rest.toUpperCase();
@@ -1001,7 +1019,7 @@ final class Compiler {
             if (set == null) set = Ranges.ofUnicodePosix(rest);
             set = anyCase(set);
             if (set == null) set = property(rest);
-            if (set == null) set = Scripts.script(rest);
+            if (set == null) set = CharacterGroups.script(rest);
         } else {
             if (has(Pattern.UNICODE_CHARACTER_CLASS)) set = anyCase(Ranges.ofUnicodePosix(name));
             if (set == null) {

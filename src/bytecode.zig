@@ -451,6 +451,9 @@ pub const Call = struct {
     init: ?Init = null,
     /// As in `Access`. Not for a static method or a constructor.
     message: []const u8 = "",
+    /// For a static method that dynamic.zig wrote for a call of an object, its
+    /// first argument: what the program calls.
+    named: ?Named = null,
     /// Only for a constructor of `String`.
     made: ?Made = null,
     /// The number of the module that calls, if the method depends on it.
@@ -460,6 +463,8 @@ pub const Call = struct {
     /// pushes null, and a static method of library.zig makes the string for
     /// the constructor. These locals and stack slots get it.
     pub const Made = struct { locals: []const usize, stack: []const usize };
+
+    pub const Named = struct { class_name: []const u8, method_name: []const u8, descriptor: []const u8 };
 
     /// The object is below the arguments, except for a static method.
     /// `special` is `invokespecial` of a method.
@@ -478,7 +483,7 @@ pub const Call = struct {
 
     /// Whether the object can be null.
     pub fn throws(c: Call) bool {
-        return c.how == .special or c.how == .virtual;
+        return c.how == .special or c.how == .virtual or c.named != null;
     }
 };
 
@@ -1250,6 +1255,7 @@ fn exec(
                 try w.push(.{ .object = library.string });
                 return .{ .string = .{ .text = cf.utf8(cf.constants[index].string) } };
             }
+            if (try lateConstant(world, cf, index, &w, spot, code, in)) |it| return it;
             if (classNameAt(cf, index)) |name| {
                 // Before Java 5 the constant was only for other instructions.
                 if (cf.major < 49) return mark(spot, code, in, error.BadConstant);
@@ -1277,7 +1283,7 @@ fn exec(
                     try w.pushPrim(.double);
                     return .{ .dconst = bits };
                 },
-                .dynamic => return mark(spot, code, in, error.UnsupportedConstant),
+                .dynamic => return try lateConstant(world, cf, index, &w, spot, code, in) orelse mark(spot, code, in, error.BadConstant),
                 else => return mark(spot, code, in, error.BadConstant),
             }
         },
@@ -1635,6 +1641,8 @@ fn exec(
             if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
             if (!std.mem.eql(u8, m.name, "<init>")) {
                 if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+                // Members.java calls a method of any object so.
+                if (cf.is_trusted and cf.host != null) return .{ .call = try w.instanceCall(m, .special, m.class_name) };
                 const above = if (m.interface) world.directInterface(cf, m.class_name) else world.superclass(cf, m.class_name) != null;
                 if (!above) return mark(spot, code, in, error.BadStack);
                 return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
@@ -1679,6 +1687,15 @@ fn exec(
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            for (cf.calls) |call| if (call.constant == in.cp.?) {
+                _ = try w.instanceCall(m, .virtual, m.class_name);
+                return .{ .call = .{
+                    .class_name = call.class_name,
+                    .method_name = dynamic_zig.method_name,
+                    .descriptor = try std.fmt.allocPrint(arena, "(L{s};{s}", .{ m.class_name, m.descriptor[1..] }),
+                    .named = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor },
+                } };
+            };
             // `javac` names the array only for the method that every array has.
             const clones = m.class_name[0] == '[' and std.mem.eql(u8, m.name, "clone") and std.mem.eql(u8, m.descriptor, "()Ljava/lang/Object;");
             if (!(if (clones) tyOf(world, m.class_name) != .foreign else world.has(m.class_name))) return mark(spot, code, in, error.UnsupportedInvoke);
@@ -1693,7 +1710,7 @@ fn exec(
             const dynamic = cf.constants[cp].invoke_dynamic;
             const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
             const takes = try paramDescriptors(arena, descriptor);
-            for (cf.calls) |call| if (call.constant == cp) {
+            for (cf.calls) |call| if (call.constant == cp and (call.at == null or call.at.? == code.code_offset + in.at)) {
                 if (!acceptsDescriptor(world, descriptor)) return mark(spot, code, in, error.UnsupportedSignature);
                 for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
                 for (call.fits) |pair| if (try fits(world, tyOf(world, pair[0]), tyOf(world, pair[1])) != .yes) return mark(spot, code, in, error.UnsupportedOpcode);
@@ -1745,6 +1762,9 @@ fn exec(
 
 pub const concat_class = "java/lang/invoke/StringConcatFactory";
 pub const concat_name = "makeConcatWithConstants";
+/// `javac` writes this one if the user asks for it.
+const plain_concat_name = "makeConcat";
+const plain_concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;";
 pub const concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
 
 /// Whether a concatenation can give its text as this type. `javac` writes that of
@@ -1756,8 +1776,21 @@ fn takesText(descriptor: []const u8) bool {
     return std.mem.eql(u8, descriptor, "Ljava/io/Serializable;");
 }
 
-/// What an `invokedynamic` puts together if its bootstrap method is
-/// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
+/// The limit of the bootstrap method. `javac` splits what is longer.
+const max_slots = 200;
+
+/// Whether the compiler itself does what this bootstrap method would.
+pub fn isConcatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef) error{OutOfMemory}!bool {
+    const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
+    const takes = try paramDescriptors(arena, descriptor);
+    const kinds = try arena.alloc(Text.Kind, takes.len);
+    for (takes, kinds) |param, *kind| kind.* = Text.Kind.ofDescriptor(param) orelse return false;
+    const parts = concatenation(arena, cf, dynamic, descriptor, kinds) catch return error.OutOfMemory;
+    return parts != null;
+}
+
+/// What an `invokedynamic` puts together if its bootstrap method is one of
+/// `StringConcatFactory`, as `javac` writes it for `+`.
 /// Null if it is another one, or if that one would refuse the call.
 fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef, descriptor: []const u8, args: []const Text.Kind) VerifyError!?[]Text.Part {
     const bootstrap = cf.bootstrap_methods[dynamic.bootstrap];
@@ -1766,10 +1799,14 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
     if (handle.kind != invoke_static or cf.constants[handle.reference] != .methodref) return null;
     const method = cf.constants[handle.reference].methodref;
     const signature = cf.constants[method.name_and_type].name_and_type;
-    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or
-        !std.mem.eql(u8, cf.utf8(signature.name), concat_name) or
-        !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor) or
-        !takesText(resultDescriptor(descriptor))) return null;
+    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or !takesText(resultDescriptor(descriptor))) return null;
+    if (std.mem.eql(u8, cf.utf8(signature.name), plain_concat_name) and std.mem.eql(u8, cf.utf8(signature.descriptor), plain_concat_descriptor)) {
+        if ((Text{ .parts = &.{}, .args = args }).slots() > max_slots or bootstrap.arguments.len != 0) return null;
+        const all = try arena.alloc(Text.Part, args.len);
+        for (all, 0..) |*part, i| part.* = .{ .arg = i };
+        return all;
+    }
+    if (!std.mem.eql(u8, cf.utf8(signature.name), concat_name) or !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor)) return null;
     var constants = bootstrap.arguments;
     if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
     // Modified UTF-8 has these two characters as they are.
@@ -1795,8 +1832,6 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
         }
         from += 1;
     }
-    // The limit of the bootstrap method. `javac` splits what is longer.
-    const max_slots = 200;
     const text: Text = .{ .args = args, .parts = parts.items };
     if (next != args.len or text.slots() > max_slots or constants.len != 0) return null;
     return parts.items;
@@ -2053,6 +2088,26 @@ fn member(
         .descriptor = descriptor,
         .interface = cf.constants[index] == .interface_methodref,
     };
+}
+
+/// The call that gives a constant which Java finds out when an instruction first
+/// needs it. Null for others.
+fn lateConstant(world: *const program.Classes, cf: *const classfile.ClassFile, index: u16, w: *Work, spot: *Spot, code: classfile.Code, in: Raw) VerifyError!?InstOp {
+    for (cf.calls) |call| if (call.constant == index) {
+        if (index >= cf.constants.len) break;
+        const is = switch (cf.constants[index]) {
+            .method_handle => "Ljava/lang/invoke/MethodHandle;",
+            .method_type => "Ljava/lang/invoke/MethodType;",
+            .dynamic => |of| cf.utf8(cf.constants[of.name_and_type].name_and_type.descriptor),
+            else => return null,
+        };
+        // `ldc2_w` is for these two, and the others are not.
+        if ((in.op == 0x14) != (is[0] == 'J' or is[0] == 'D')) return mark(spot, code, in, error.BadConstant);
+        for (call.types) |ty| if (!acceptsDescriptor(world, ty)) return mark(spot, code, in, error.UnsupportedSignature);
+        try w.pushDescriptor(is);
+        return .{ .call = .{ .class_name = call.class_name, .method_name = dynamic_zig.constant_name, .descriptor = try std.mem.concat(w.arena, u8, &.{ "()", is }), .interface = false } };
+    };
+    return null;
 }
 
 fn intConstant(

@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <ifaddrs.h>
 #include <limits.h>
 #include <malloc/malloc.h>
@@ -29,11 +30,13 @@
 #include <sys/event.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -958,10 +961,15 @@ static void clear_references(struct object *object) {
 }
 #endif
 
-// Whether objects can come from a stream.
+// Whether objects can come from a stream or from a member that the program found
+// by its name.
 static bool streaming;
 
 void zjar_stream_begins(void) {
+    streaming = true;
+}
+
+void zjar_reflects(void) {
     streaming = true;
 }
 
@@ -985,8 +993,8 @@ static void see(struct object *object) {
     seen[seen_count++] = object;
 }
 
-// The compiler cannot tell whether objects from a stream get into a circle, which
-// would keep them forever. So whatever could close one asks here: whether `into`
+// The compiler cannot tell whether objects from a stream or from reflection get into
+// a circle, which would keep them forever. So whatever could close one asks here: whether `into`
 // is in what these lead to.
 static void no_circle(struct object *into, struct object *const *objects, int32_t count) {
     if (!streaming || into == NULL) return;
@@ -997,7 +1005,7 @@ static void no_circle(struct object *into, struct object *const *objects, int32_
     while (seen_count != 0) seen[--seen_count]->count -= (int64_t)1 << seen_bit;
     if (!found) return;
     fflush(stdout);
-    fputs("zjar: not supported: a circle with objects from a stream\n", stderr);
+    fputs("zjar: not supported: a circle with objects from a stream or from reflection\n", stderr);
     exit(70);
 }
 
@@ -1277,18 +1285,19 @@ static int32_t value_of(const struct place *place) {
 enum { most_frames = 1024 };
 static const struct type trace_type = {.name = "long[]", .size = sizeof(int64_t)};
 
-static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside);
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside, int32_t limit);
 
 // Where the program is now, without the methods that make the exception. If an
 // initializer failed and nothing can catch that, `outside` leaves it out too.
 static struct array *trace_for(const struct throwable *exception, bool outside) {
-    return trace_from(__builtin_frame_address(0), exception, outside);
+    return trace_from(__builtin_frame_address(0), exception, outside, most_frames);
 }
 
 // The same from this place on a stack, and with all methods if there is no
 // exception.
-static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside) {
-    static int64_t frames[most_frames];
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside, int32_t limit) {
+    static int64_t *frames;
+    static int32_t room;
     int32_t count = 0;
     enum { filling, constructing, running } skipped = exception == NULL ? running : filling;
     if (calls.all == NULL) read_records();
@@ -1298,7 +1307,7 @@ static struct array *trace_from(void *const *frame, const struct throwable *exce
         const struct record *record = calls.all[slot_of((uint64_t)frame[1])].record;
         if (record == NULL) continue;
         // The first three places are LLVM's own. The method of the call is last.
-        for (uint16_t at = record->count; at > 3 && count < most_frames; at -= 2) {
+        for (uint16_t at = record->count; at > 3 && count < limit; at -= 2) {
             int32_t method = value_of(&record->places[at - 2]), line = value_of(&record->places[at - 1]);
             const struct frame *of = &zjar_frames[method];
             if (outside) {
@@ -1307,11 +1316,17 @@ static struct array *trace_from(void *const *frame, const struct throwable *exce
             }
             if (skipped == filling && !(strcmp(of->method, "fillInStackTrace") == 0 && is_a(&exception->object, of->class_name))) skipped = constructing;
             if (skipped == constructing && !(strcmp(of->method, "<init>") == 0 && is_a(&exception->object, of->class_name))) skipped = running;
-            if (skipped == running) frames[count++] = (int64_t)((uint64_t)method << 32 | (uint32_t)line);
+            if (skipped != running) continue;
+            if (count == room) {
+                room = room == 0 ? most_frames : room * 2;
+                frames = realloc(frames, (size_t)room * sizeof *frames);
+                if (frames == NULL) out_of_memory();
+            }
+            frames[count++] = (int64_t)((uint64_t)method << 32 | (uint32_t)line);
         }
     }
     struct array *trace = zjar_new_array(&trace_type, count);
-    memcpy(trace->elements, frames, (size_t)count * sizeof *frames);
+    if (count != 0) memcpy(trace->elements, frames, (size_t)count * sizeof *frames);
     return trace;
 }
 
@@ -1576,6 +1591,18 @@ enum { stack_reserve = 1 << 20 };
 // A method that can call itself throws when the stack pointer is below this.
 uintptr_t zjar_stack_limit;
 
+// Where a signal goes that ends the program, when it has shutdown hooks.
+static int signal_pipe[2];
+static volatile bool has_listener;
+
+// The terminal as it was before the program asked for a password.
+static struct termios shown_console;
+static volatile bool is_console_silent;
+
+static void restore_console(void) {
+    if (is_console_silent) tcsetattr(STDIN_FILENO, TCSANOW, &shown_console);
+}
+
 #ifdef ZJAR_THREADS
 #include "threads.c"
 #else
@@ -1620,6 +1647,20 @@ void zjar_unlock(struct object *object) {
     object->count--;
 }
 #endif
+
+// All methods that run now, however many, without those of the library.
+// Returns whether this is the first thread.
+int32_t zjar_walk(struct throwable *into) {
+    drop((struct object *)into->trace);
+    drop((struct object *)into->elements);
+    into->elements = NULL;
+    into->trace = trace_from(__builtin_frame_address(0), NULL, false, INT32_MAX);
+#ifdef ZJAR_THREADS
+    return current == &first_thread;
+#else
+    return true;
+#endif
+}
 
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;
@@ -3618,7 +3659,35 @@ SEARCH(zjar_search_double, double, double_at, compare_doubles)
 
 // Objects that are left are no leaks: the program can still use them.
 void zjar_exit(int32_t status) {
+    restore_console();
     exit(status);
+}
+
+// Runs no hooks and removes no files.
+void zjar_halt(int32_t status) {
+    fflush(NULL);
+    restore_console();
+    _exit(status);
+}
+
+int32_t zjar_console_exists(void) {
+    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+}
+
+// Whether the terminal shows what is typed. Returns whether it did, or an error.
+int32_t zjar_console_echo(int32_t on) {
+    struct termios now;
+    if (tcgetattr(STDIN_FILENO, &now) != 0) return -errno;
+    int32_t before = (now.c_lflag & ECHO) != 0;
+    if (before == on) return before;
+    if (!on) {
+        shown_console = now;
+        is_console_silent = true;
+    }
+    now.c_lflag = on ? now.c_lflag | ECHO : now.c_lflag & ~(tcflag_t)ECHO;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &now) != 0) return -errno;
+    if (on) is_console_silent = false;
+    return before;
 }
 
 int64_t zjar_nano_time(void) {
@@ -3860,7 +3929,19 @@ int32_t zjar_file_available(int32_t file) {
     return there < 0 ? -errno : there;
 }
 
+static int64_t bytes_of(uint64_t blocks, uint32_t size) {
+    uint64_t all;
+    return __builtin_mul_overflow(blocks, (uint64_t)size, &all) || all > INT64_MAX ? INT64_MAX : (int64_t)all;
+}
+
 int64_t zjar_file_state(const struct array *path, int32_t which) {
+    if (which > 3) {
+        struct statfs store;
+        char *place = path_of(path);
+        bool known = statfs(place, &store) == 0;
+        free(place);
+        return known ? bytes_of(which == 4 ? store.f_blocks : which == 5 ? store.f_bfree : store.f_bavail, store.f_bsize) : 0;
+    }
     struct stat status;
     char *text = path_of(path);
     bool there = stat(text, &status) == 0;
@@ -3881,11 +3962,13 @@ int32_t zjar_file_may(const struct array *path, int32_t what) {
     return may;
 }
 
-static char **removed_at_exit;
-static size_t removed_count;
+// A signal can come at any time, so an entry is complete before it is in the list.
+static struct removed { struct removed *next; char *path; } *volatile removed_at_exit;
 
 static void remove_files(void) {
-    while (removed_count > 0) remove(removed_at_exit[--removed_count]);
+    for (const struct removed *it = removed_at_exit; it != NULL; it = it->next) {
+        if (unlink(it->path) != 0) rmdir(it->path);
+    }
 }
 
 int32_t zjar_file_change(const struct array *path, int32_t what, int64_t value) {
@@ -3898,11 +3981,35 @@ int32_t zjar_file_change(const struct array *path, int32_t what, int64_t value) 
         return failure(text, utimensat(AT_FDCWD, text, times, 0) != 0);
     }
     if (removed_at_exit == NULL) atexit(remove_files);
-    char **more = realloc(removed_at_exit, (removed_count + 1) * sizeof *more);
+    struct removed *more = malloc(sizeof *more);
     if (more == NULL) out_of_memory();
+    *more = (struct removed){ .next = removed_at_exit, .path = text };
     removed_at_exit = more;
-    removed_at_exit[removed_count++] = text;
     return 0;
+}
+
+// As in Java, these signals end the program in order: its hooks run, and its
+// files for `deleteOnExit` go. Calls only what a handler may call.
+static void end_by_signal(int number) {
+    int error = errno;
+    restore_console();
+    if (!has_listener) {
+        remove_files();
+        _exit(128 + number);
+    }
+    char which = (char)number;
+    (void)!write(signal_pipe[1], &which, 1);
+    errno = error;
+}
+
+// A signal that whoever started the program ignores, as `nohup` does, stays ignored.
+static void handle_signals(void) {
+    static const int ending[] = { SIGHUP, SIGINT, SIGTERM };
+    struct sigaction now, ours = { .sa_handler = end_by_signal, .sa_flags = SA_RESTART };
+    sigfillset(&ours.sa_mask);
+    for (size_t i = 0; i < sizeof ending / sizeof *ending; i++) {
+        if (sigaction(ending[i], NULL, &now) == 0 && now.sa_handler != SIG_IGN) sigaction(ending[i], &ours, NULL);
+    }
 }
 
 int32_t zjar_file_rename(const struct array *from, const struct array *to) {
@@ -4005,6 +4112,7 @@ int32_t zjar_path_state(const struct array *path, int32_t follow, struct array *
     const int64_t all[] = {
         status.st_mode, status.st_size, status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec, status.st_atimespec.tv_sec, status.st_atimespec.tv_nsec,
         status.st_birthtimespec.tv_sec, status.st_birthtimespec.tv_nsec, status.st_dev, (int64_t)status.st_ino,
+        status.st_uid, status.st_gid, status.st_nlink, status.st_rdev, status.st_ctimespec.tv_sec, status.st_ctimespec.tv_nsec,
     };
     memcpy(into->elements, all, sizeof all);
     return 0;
@@ -4025,10 +4133,184 @@ int32_t zjar_path_change(const struct array *path, int32_t what, int32_t mode) {
     }
 }
 
+int32_t zjar_path_set(const struct array *path, int32_t what, int32_t value, int32_t follow) {
+    char *text = place_of(path);
+    if (what == 0 && !follow) {
+        int file = opened(text, O_RDONLY | O_NOFOLLOW, 0);
+        int32_t failed = file < 0 || fchmod(file, (mode_t)value & 07777) != 0 ? -errno : 0;
+        if (file >= 0) close(file);
+        free(text);
+        return failed;
+    }
+    if (what == 0) return failure(text, chmod(text, (mode_t)value & 07777) != 0);
+    uid_t user = what == 1 ? (uid_t)value : (uid_t)-1;
+    gid_t group = what == 2 ? (gid_t)value : (gid_t)-1;
+    return failure(text, (follow ? chown : lchown)(text, user, group) != 0);
+}
+
+struct array *zjar_owner_name(int32_t id, int32_t group) {
+    char text[16384];
+    struct passwd user, *known_user = NULL;
+    struct group it, *known = NULL;
+    if (group) return text_of(getgrgid_r((gid_t)id, &it, text, sizeof text, &known) == 0 && known != NULL ? it.gr_name : NULL);
+    return text_of(getpwuid_r((uid_t)id, &user, text, sizeof text, &known_user) == 0 && known_user != NULL ? user.pw_name : NULL);
+}
+
+int64_t zjar_owner_number(const struct array *name, int32_t group) {
+    char text[16384];
+    struct passwd user, *known_user = NULL;
+    struct group it, *known = NULL;
+    char *wanted = path_of(name);
+    int64_t found = INT64_MIN;
+    if (group) {
+        if (getgrnam_r(wanted, &it, text, sizeof text, &known) == 0 && known != NULL) found = (int32_t)it.gr_gid;
+    } else if (getpwnam_r(wanted, &user, text, sizeof text, &known_user) == 0 && known_user != NULL) found = (int32_t)user.pw_uid;
+    free(wanted);
+    return found;
+}
+
+// Of <sys/xattr.h>, which the compiler does not bring along.
+ssize_t flistxattr(int file, char *names, size_t size, int options);
+ssize_t fgetxattr(int file, const char *name, void *value, size_t size, uint32_t position, int options);
+int fsetxattr(int file, const char *name, const void *value, size_t size, uint32_t position, int options);
+int fremovexattr(int file, const char *name, int options);
+
+// An error of the attribute, and not of the file, is a thousand further down.
+static int32_t of_it(int file, ssize_t result) {
+    int error = errno;
+    close(file);
+    return result < 0 ? -error - 1000 : (int32_t)result;
+}
+
+static int with_attributes(const struct array *path, int32_t follow) {
+    char *text = place_of(path);
+    int file = opened(text, O_RDONLY | (follow ? 0 : O_NOFOLLOW), 0);
+    int32_t failed = failure(text, file < 0);
+    return file < 0 ? failed : file;
+}
+
+struct array *zjar_attribute_names(const struct array *path, int32_t follow, struct array *error) {
+    int32_t *failed = (int32_t *)error->elements;
+    int file = with_attributes(path, follow);
+    if (file < 0) {
+        *failed = file;
+        return NULL;
+    }
+    char *names = NULL;
+    ssize_t size;
+    do {
+        size = flistxattr(file, NULL, 0, 0);
+        if (size < 0) break;
+        free(names);
+        names = malloc((size_t)size + 1);
+        if (names == NULL) out_of_memory();
+        size = flistxattr(file, names, (size_t)size, 0);
+    } while (size < 0 && errno == ERANGE);
+    *failed = of_it(file, size);
+    struct array *result = size < 0 ? NULL : decode((const unsigned char *)names, (const unsigned char *)names + size, utf_8);
+    free(names);
+    return result;
+}
+
+int32_t zjar_attribute_get(const struct array *path, int32_t follow, const struct array *name, struct array *into) {
+    int file = with_attributes(path, follow);
+    if (file < 0) return file;
+    char *text = path_of(name);
+    // For a length of 0 the system gives the size, which is more than there is place.
+    ssize_t size = fgetxattr(file, text, into == NULL ? NULL : into->elements, into == NULL ? 0 : (size_t)into->length, 0, 0);
+    int error = errno;
+    if (into != NULL && size > into->length) {
+        size = -1;
+        error = ERANGE;
+    }
+    free(text);
+    errno = error;
+    return of_it(file, size);
+}
+
+int32_t zjar_attribute_put(const struct array *path, int32_t follow, const struct array *name, const struct array *bytes) {
+    int file = with_attributes(path, follow);
+    if (file < 0) return file;
+    char *text = path_of(name);
+    int result = fsetxattr(file, text, bytes->elements, (size_t)bytes->length, 0, 0);
+    int error = errno;
+    free(text);
+    errno = error;
+    return of_it(file, result);
+}
+
+int32_t zjar_attribute_remove(const struct array *path, int32_t follow, const struct array *name) {
+    int file = with_attributes(path, follow);
+    if (file < 0) return file;
+    char *text = path_of(name);
+    int result = fremovexattr(file, text, 0);
+    int error = errno;
+    free(text);
+    errno = error;
+    return of_it(file, result);
+}
+
+struct array *zjar_store_about(const struct array *path, struct array *numbers, struct array *error) {
+    struct statfs store;
+    char *text = place_of(path);
+    int32_t failed = failure(text, statfs(text, &store) != 0);
+    *(int32_t *)error->elements = failed;
+    if (failed != 0) return NULL;
+    const int64_t all[] = {
+        bytes_of(store.f_blocks, store.f_bsize), bytes_of(store.f_bavail, store.f_bsize), bytes_of(store.f_bfree, store.f_bsize), store.f_bsize, (store.f_flags & MNT_RDONLY) != 0,
+    };
+    memcpy(numbers->elements, all, sizeof all);
+    char texts[2 * MAXPATHLEN + MFSTYPENAMELEN + 3];
+    int size = snprintf(texts, sizeof texts, "%s%c%s%c%s", store.f_mntonname, 0, store.f_mntfromname, 0, store.f_fstypename);
+    return decode((const unsigned char *)texts, (const unsigned char *)texts + size, utf_8);
+}
+
+struct array *zjar_store_places(void) {
+    struct statfs *all;
+    int count = getmntinfo_r_np(&all, MNT_NOWAIT);
+    size_t size = 0;
+    for (int i = 0; i < count; i++) size += strlen(all[i].f_mntonname) + 1;
+    char *places = malloc(size + 1), *at = places;
+    if (places == NULL) out_of_memory();
+    for (int i = 0; i < count; i++) at = stpcpy(at, all[i].f_mntonname) + 1;
+    if (count > 0) free(all);
+    struct array *result = decode((const unsigned char *)places, (const unsigned char *)places + size, utf_8);
+    free(places);
+    return result;
+}
+
+// Only loaded for a program that asks.
+struct array *zjar_path_content_type(const struct array *after) {
+    void *library = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+    if (library == NULL) return NULL;
+    const void *(*make)(const void *, const uint16_t *, long) = (const void *(*)(const void *, const uint16_t *, long))dlsym(library, "CFStringCreateWithCharacters");
+    long (*length)(const void *) = (long (*)(const void *))dlsym(library, "CFStringGetLength");
+    bool (*get)(const void *, char *, long, uint32_t) = (bool (*)(const void *, char *, long, uint32_t))dlsym(library, "CFStringGetCString");
+    void (*release)(const void *) = (void (*)(const void *))dlsym(library, "CFRelease");
+    const void *(*type_of)(const void *, const void *, const void *) = (const void *(*)(const void *, const void *, const void *))dlsym(library, "UTTypeCreatePreferredIdentifierForTag");
+    const void *(*tag_of)(const void *, const void *) = (const void *(*)(const void *, const void *))dlsym(library, "UTTypeCopyPreferredTagWithClass");
+    const void **extension = dlsym(library, "kUTTagClassFilenameExtension"), **mime = dlsym(library, "kUTTagClassMIMEType");
+    if (make == NULL || length == NULL || get == NULL || release == NULL || type_of == NULL || tag_of == NULL || extension == NULL || mime == NULL) return NULL;
+    const void *text = make(NULL, units_of(after), after->length);
+    const void *type = text == NULL ? NULL : type_of(*extension, text, NULL);
+    const void *tag = type == NULL ? NULL : tag_of(type, *mime);
+    struct array *result = NULL;
+    char found[1024];
+    enum { as_utf_8 = 0x08000100 };
+    if (tag != NULL && length(tag) > 0 && get(tag, found, sizeof found, as_utf_8)) result = text_of(found);
+    if (tag != NULL) release(tag);
+    if (type != NULL) release(type);
+    if (text != NULL) release(text);
+    return result;
+}
+
 int32_t zjar_path_times(const struct array *path, int32_t follow, const struct array *times) {
     const int64_t *all = (const int64_t *)times->elements;
     struct timespec both[2] = { { .tv_sec = all[0], .tv_nsec = all[1] }, { .tv_sec = all[2], .tv_nsec = all[3] } };
+    // As in Java, a time of a link itself has no more than microseconds.
     char *text = place_of(path);
+    struct stat status;
+    if (!follow && lstat(text, &status) == 0 && S_ISLNK(status.st_mode)) for (int i = 0; i < 2; i++) both[i].tv_nsec -= both[i].tv_nsec % 1000;
     return failure(text, utimensat(AT_FDCWD, text, both, follow ? 0 : AT_SYMLINK_NOFOLLOW) != 0);
 }
 
@@ -4898,6 +5180,7 @@ int main(int argc, char **argv) {
     arguments = argv;
     // As in Java, text that nobody reads does not end the program.
     signal(SIGPIPE, SIG_IGN);
+    handle_signals();
     // The stack has 16 MB, which the linker of Zig writes into the program,
     // whatever `ulimit -s` says.
     pthread_t self = pthread_self();
@@ -5381,6 +5664,12 @@ struct array *zjar_no_date(int32_t conversion, const struct object *time, const 
     fflush(stdout);
     fprintf(stderr, "zjar: a format has %%t%c, but no text in the classes of the program has `%%t`\n", (char)conversion);
     exit(70);
+}
+
+// In place of looking for the name of a character (library/java/util/regex/Compiler.java).
+int32_t zjar_no_names(const struct array *name) {
+    (void)name;
+    return -2;
 }
 
 static void put_many(struct text *text, char character, int64_t count) {

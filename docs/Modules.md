@@ -163,7 +163,7 @@ depends on `classfile.zig`, `library.zig`, `arrays.zig`, `streams.zig` and `writ
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
-a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. `classes` returns them
+a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. For any other bootstrap method, and for a constant that is found late ([[support#Bootstrap methods]]), it writes one that calls `java.lang.invoke.LateConstant` of the library. `classes` returns them
 and notes in the class with the instruction which one belongs to which constant. `bytecode.zig` then
 decodes the instruction as a static call. It depends on `bytecode.zig`, `classfile.zig`, `library.zig` and `program.zig`.
 
@@ -273,7 +273,8 @@ location and an error in the form both commands use.
 | [scripts/bench.sh](../scripts/bench.sh) | Measures the programs in `benchmarks/` with Java and as built by zjar ([[Benchmarks]]) |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
-| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
+| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/sun/text/GroupTable.java`: the scripts and blocks of Unicode and what each character is in a grapheme, from what `Character` and `Pattern` of the pinned Java say. `library.sh` compares the two |
+| [scripts/CharacterNames.java](../scripts/CharacterNames.java) | Prints `library/sun/text/NameTable.java`: the names of all characters, from what `Character.getName` of the pinned Java says. `library.sh` compares the two |
 | [scripts/Buffers.java](../scripts/Buffers.java) | Writes the 14 classes of `library/java/nio` for the buffers of seven types from its templates. `library.sh` compares the two |
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/CharsetList.java`: the names of all charsets that Java has. `library.sh` compares the two |
 | [scripts/CharsetTables.java](../scripts/CharsetTables.java) | Prints `library/java/nio/charset/CharsetTables.java`: the characters of each charset, from what the decoders and encoders of the pinned Java say. `library.sh` compares the two |
@@ -316,6 +317,8 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |
 | `fixtures/versions/` | Programs compiled for an older Java: the file `release` says which |
 | `fixtures/nested-jars/` | A program for a JAR that has its libraries in it |
+| `fixtures/console/` | A program that asks questions at a terminal, and `type.exp`, which answers |
+| `fixtures/signals/` | A program that waits for a signal, and `send.pl`, which sends it |
 | `fixtures/https/` | Clients of TLS and HTTPS, their server and the certificates |
 | `fixtures/classpath/` | A program with libraries. Each line of `cases.txt` is a `Class-Path` and a `--class-path`, with the same output as Java or a refusal |
 | `fixtures/modules/` | `cases.txt` has programs of small modules, which `Make.java` writes with the ASM of the JDK, and what Java and zjar do with them. The other directories are the modules of one program |

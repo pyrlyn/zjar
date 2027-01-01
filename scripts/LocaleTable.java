@@ -1,4 +1,3 @@
-import java.lang.reflect.Field;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
@@ -56,6 +55,12 @@ public class LocaleTable {
         return all;
     }
 
+    /** The variants that the IANA has registered, and some older ones of Java. Those without a name are left out. */
+    private static final String VARIANTS = "1606NICT 1694ACAD 1901 1959ACAD 1994 1996 ABL1943 ALALC97 ALUKU AO1990 AREVELA AREVMDA B BAKU1926 BALANKA BARLA"
+        + " BISKE BOHORIC BOONT COLB1945 DAJNKO EKAVSK EMODENG EURO FONIPA FONUPA HEPBURN IJEKAVSK KKCOR KSCOR LIPAW METELKO MONOTON NDYUKA NEDIS NJIVA"
+        + " NULIK NY OSOJS OXENDICT PAMAKA PINYIN POLYTON POSIX REVISED RIGIK ROZAJ SAAHO SCOTLAND SCOUSE SOLBA SOTAV TARASK UCCOR UCRCOR UNIFON"
+        + " VALENCIA WADEGILE";
+
     private static Currency currency(String country) {
         try {
             return Currency.getInstance(new Locale("", country));
@@ -87,18 +92,14 @@ public class LocaleTable {
         parts.clear();
         for (int length = 2; length <= 3; length++) for (String code : words("abcdefghijklmnopqrstuvwxyz", length)) if (new Locale(code).getLanguage().equals(code)) names(parts, "", code, in -> new Locale(code).getDisplayLanguage(in));
         for (String code : countries()) names(parts, "", code, in -> new Locale("", code).getDisplayCountry(in));
-        // The old names of variants are not in CLDR.
-        TreeSet<String> scripts = new TreeSet<>(), variants = new TreeSet<>(List.of("B", "EURO", "NY"));
-        for (String key : new sun.util.resources.LocaleData(sun.util.locale.provider.LocaleProviderAdapter.Type.CLDR).getLocaleNames(Locale.ENGLISH).keySet()) {
-            if (key.startsWith("%%")) variants.add(key.substring(2));
-            else if (key.length() == 4 && Character.isUpperCase(key.charAt(0)) && Character.isLowerCase(key.charAt(1))) scripts.add(key);
-        }
-        for (String code : scripts) {
+        for (String word : words("abcdefghijklmnopqrstuvwxyz", 4)) {
+            String code = Character.toUpperCase(word.charAt(0)) + word.substring(1);
             Locale locale = new Locale.Builder().setLanguage("zh").setScript(code).build();
+            if (locale.getDisplayScript(Locale.ENGLISH).equals(code)) continue;
             names(parts, "", code, locale::getDisplayScript);
             if (!locale.getDisplayName(Locale.ENGLISH).equals("Chinese (" + locale.getDisplayScript(Locale.ENGLISH) + ")")) throw new IllegalStateException(code);
         }
-        for (String code : variants) names(parts, "%", code, in -> new Locale("", "", code).getDisplayVariant(in));
+        for (String code : VARIANTS.split(" ")) names(parts, "%", code, in -> new Locale("", "", code).getDisplayVariant(in));
         table("NAMES", "English names of languages, countries, scripts and, after %, variants. Before = are those of other locales.", parts, "\n");
 
         parts.clear();
@@ -116,11 +117,6 @@ public class LocaleTable {
         }
         table("CURRENCIES", "Each country with its currency.", parts, "\n");
 
-        Field[] texts = new Field[3];
-        for (int i = 0; i < 3; i++) {
-            texts[i] = DecimalFormatSymbols.class.getDeclaredField(new String[] {"percentText", "perMillText", "minusSignText"}[i]);
-            texts[i].setAccessible(true);
-        }
         List<String> symbols = new ArrayList<>(), patterns = new ArrayList<>(), symbolsOfMoney = new ArrayList<>();
         TreeSet<Currency> currencies = new TreeSet<>(Comparator.comparing(Currency::getCurrencyCode));
         currencies.addAll(Currency.getAvailableCurrencies());
@@ -134,7 +130,7 @@ public class LocaleTable {
             if (of.getDigit() != '#') throw new IllegalStateException(locale.toString());
             String set = "" + of.getZeroDigit() + of.getDecimalSeparator() + of.getGroupingSeparator() + of.getPercent() + of.getPerMill() + of.getMinusSign() + of.getMonetaryDecimalSeparator()
                 + of.getMonetaryGroupingSeparator() + of.getPatternSeparator() + '|' + of.getInfinity() + '|' + of.getNaN() + '|' + of.getExponentSeparator();
-            for (Field text : texts) set += "|" + text.get(of);
+            for (String sign : new String[] {"%", "\u2030", "-"}) set += "|" + new DecimalFormat(sign + "0", of).getPositivePrefix();
             String number = pattern(NumberFormat.getInstance(locale));
             if (!pattern(NumberFormat.getIntegerInstance(locale)).equals(number.substring(0, number.indexOf('.')))) throw new IllegalStateException(locale + number);
             StringBuilder money = new StringBuilder("|");

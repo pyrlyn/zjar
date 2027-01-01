@@ -3,7 +3,7 @@ declared all methods of java.util.ArrayList
 fields all fields of java.util.ArrayList
 constructors all constructors of java.util.ArrayList
 constant the field MAX_VALUE of java.lang.Integer
-method the method java.lang.CharSequence.methods()
+method the method java.lang.constant.Constable.methods()
 private the method java.util.ArrayList.grow()
 constructor the constructor java.lang.Thread.<init>(java.lang.StringBuilder)
 com.example.Main$Unnamed Class.forName of com.example.Main$Unnamed, because the program has the name in no string and no file of --reflect has it

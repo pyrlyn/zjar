@@ -387,6 +387,8 @@ pub const Classes = struct {
     graph: ?*const modules.Graph = null,
     /// A text of the program can be a format with a date.
     has_dates: bool = false,
+    /// A text of the program can be a pattern with the name of a character.
+    has_names: bool = false,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -659,6 +661,15 @@ const Plan = struct {
         return known.index;
     }
 
+    /// The number of this method of the library, or null if the program does not call it.
+    fn methodOf(p: *const Plan, world: *const Classes, class_name: []const u8, name: []const u8) ?usize {
+        const class = world.find(class_name) orelse return null;
+        for (world.list[class].cf.methods, 0..) |m, i| {
+            if (std.mem.eql(u8, m.name, name)) return p.job_at.get(.{ .class_index = class, .method_index = i });
+        }
+        return null;
+    }
+
     /// Whether the program can call this method of the library.
     fn reaches(p: *const Plan, world: *const Classes, class_name: []const u8, name: []const u8) bool {
         const class = world.find(class_name).?;
@@ -697,7 +708,7 @@ const Plan = struct {
                     library.arrayOfPrimitive(name) orelse continue
                 else if (name[0] == '[') of_array: {
                     // There is one more of these for each, without end.
-                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys() }) |known| for (known) |deeper| {
+                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys(), p.class_objects.keys() }) |known| for (known) |deeper| {
                         if (deeper.len > name.len and deeper[0] == '[' and std.mem.endsWith(u8, deeper, name)) break :of_array try std.mem.concat(p.arena, u8, &.{ "[", name });
                     };
                     continue;
@@ -1104,6 +1115,9 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         if (next_class == classes.items.len) {
             if (next_asked != classes.items.len and usesReflection(classes.items)) {
                 const context: Named = .{ .arena = arena, .names = &names };
+                if (usesPackages(classes.items)) {
+                    for (classes.items) |*class| if (try packageInfo(arena, class.cf.thisName())) |name| try names.put(arena, name, {});
+                }
                 for (classes.items[next_asked..]) |*class| {
                     const cf = &class.cf;
                     try reflection.namedIn(cf, cf.attributes, context);
@@ -1162,8 +1176,10 @@ const Named = struct {
 
 /// Adds the class that a text names as `Class.forName` reads it, if it does.
 fn addNamed(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), text: []const u8) !void {
-    const name = try reflection.classIn(arena, text) orelse return;
-    if (name[0] == '[') try addNames(arena, names, name) else try names.put(arena, name, {});
+    for (try reflection.namesIn(arena, text)) |of| {
+        const name = try reflection.classIn(arena, of) orelse continue;
+        if (name[0] == '[') try addNames(arena, names, name) else try names.put(arena, name, {});
+    }
 }
 
 fn namesClass(classes: []const Loaded, name: []const u8) bool {
@@ -1198,6 +1214,68 @@ fn usesReflection(classes: []const Loaded) bool {
     return false;
 }
 
+fn usesClasses(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesClasses(constant)) return true;
+    return false;
+}
+
+fn usesPackages(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesPackages(constant)) return true;
+    return false;
+}
+
+/// The name of the class file that has the annotations of a package.
+fn packageInfo(arena: Allocator, name: []const u8) !?[]const u8 {
+    const package = modules.packageOf(name);
+    return if (package.len == 0) null else try std.mem.concat(arena, u8, &.{ package, "/package-info" });
+}
+
+const no_texts = "\x01\x01\x01\x01\x01\x01\x01";
+
+/// What the manifests say about the packages of the classes, for PackageNotes.java:
+/// each has a name with a space on both sides, and then the seven texts that it asks for.
+/// Each of these ends with U+0001, and begins with a `=` if it is there.
+fn packageVersions(arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, in_path: usize) ![]const u8 {
+    var all: std.ArrayList(u8) = .empty;
+    var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
+    for (world.list[0..in_path], 0..) |*class, i| {
+        const package = modules.packageOf(class.cf.thisName());
+        if (package.len == 0 or class.library or world.moduleNumber(i) != 1) continue;
+        const manifest = path.elements[class.element].manifest;
+        var texts: std.ArrayList(u8) = .empty;
+        if (manifest) |*mf| for ([_][]const u8{
+            "Specification-Title",    "Specification-Version", "Specification-Vendor", "Implementation-Title",
+            "Implementation-Version", "Implementation-Vendor", "Sealed",
+        }) |name| {
+            if (mf.ofPackage(package, name)) |value| {
+                try texts.append(arena, '=');
+                try texts.appendSlice(arena, value);
+            }
+            try texts.append(arena, 1);
+        } else try texts.appendSlice(arena, no_texts);
+        const known = try seen.getOrPut(arena, package);
+        if (!known.found_existing) known.value_ptr.* = texts.items;
+        // It depends on the class that the program uses first.
+        if (known.found_existing and !std.mem.eql(u8, known.value_ptr.*, texts.items)) known.value_ptr.* = "?";
+    }
+    var packages = seen.iterator();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (packages.next()) |it| {
+        if (std.mem.eql(u8, it.value_ptr.*, no_texts)) continue;
+        const name = try std.mem.concat(arena, u8, &.{ " ", it.key_ptr.*, " ", it.value_ptr.* });
+        std.mem.replaceScalar(u8, name[0 .. it.key_ptr.len + 2], '/', '.');
+        try names.append(arena, name);
+    }
+    // The same order for each build.
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lessThan);
+    for (names.items) |name| try all.appendSlice(arena, name);
+    return all.items;
+}
+
 /// Whether the classes can ask for a class with a name.
 fn usesNames(classes: []const Loaded) bool {
     for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesNames(constant)) return true;
@@ -1207,18 +1285,26 @@ fn usesNames(classes: []const Loaded) bool {
 /// Adds what reflection.zig makes: the members of each class, and the classes
 /// whose names the program has as strings or, already in `found`, in the file of
 /// `--reflect`.
-fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), in_path: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), diag: *Diag) !void {
+fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), in_path: usize, in_program: usize, found: *std.StringArrayHashMapUnmanaged([]const u8), diag: *Diag) !void {
     var named: reflection.Named = .{};
-    for (world.list[0..in_path]) |*class| try named.add(arena, &class.cf);
+    for (world.list[0..in_program]) |*class| try named.add(arena, &class.cf);
     if (usesNames(world.list[0..in_path])) {
         var strings = named.strings.keyIterator();
-        while (strings.next()) |text| {
-            const name = try reflection.classIn(arena, text.*) orelse continue;
+        while (strings.next()) |text| for (try reflection.namesIn(arena, text.*)) |of| {
+            const name = try reflection.classIn(arena, of) orelse continue;
             const element = if (name[0] == '[') bytecode.leafClass(name) else name;
             if (element) |it| if (!world.has(it)) continue;
-            try found.put(arena, text.*, name);
-        }
+            try found.put(arena, of, name);
+        };
     }
+    const uses_packages = usesPackages(world.list[0..in_path]);
+    if (uses_packages) for (world.list[0..in_path]) |*class| {
+        const name = try packageInfo(arena, class.cf.thisName()) orelse continue;
+        if (!world.has(name)) continue;
+        const dotted = try arena.dupe(u8, name);
+        std.mem.replaceScalar(u8, dotted, '/', '.');
+        try found.put(arena, dotted, name);
+    };
     for (found.values()) |name| try named.types.put(arena, name, {});
     // The same order for each build.
     const Order = struct {
@@ -1230,6 +1316,15 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     found.sort(Order{ .keys = found.keys() });
     const all = try arena.alloc(reflection.Found, found.count());
     for (all, found.keys(), found.values()) |*it, name, class| it.* = .{ .name = name, .class = class };
+
+    var each_class: std.ArrayList(reflection.Found) = .empty;
+    if (usesClasses(world.list[0..in_path])) for (world.list[0..in_path], 0..) |*class, i| {
+        const name = class.cf.thisName();
+        if (world.find(name) != i or class.cf.host != null) continue;
+        const dotted = try arena.dupe(u8, name);
+        std.mem.replaceScalar(u8, dotted, '/', '.');
+        try each_class.append(arena, .{ .name = dotted, .class = name });
+    };
 
     var others: std.ArrayList(u8) = .empty;
     try others.append(arena, ' ');
@@ -1258,25 +1353,31 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         else => c.*,
     };
     var proxies: reflection.Proxies = .{ .arena = arena };
-    const uses_proxies = for (world.list[0..in_path]) |*class| {
-        if (reflection.Proxies.isUsed(&class.cf)) break true;
-    } else false;
+    var uses_proxies = false;
+    for (world.list[0..in_path]) |*class| if (try proxies.isUsed(&class.cf)) {
+        uses_proxies = true;
+    };
     for (world.list, 0..) |*class, i| {
         if (world.find(class.cf.thisName()) != i) continue;
         // Annotations are proxies.
         if (class.cf.access_flags & classfile.acc.annotation != 0) try proxies.add(world, &.{class.cf.thisName()});
         if (uses_proxies and i < in_path) try proxies.addFrom(world, &class.cf);
     }
+    const has_special = proxies.is_listed or for (world.list[0..in_program]) |*class| {
+        if (for (class.cf.constants) |constant| {
+            if (reflection.usesSpecial(constant)) break true;
+        } else false) break true;
+    } else false;
     var made: std.ArrayList(classfile.ClassFile) = .empty;
     for (proxies.list.items) |of| if (try reflection.proxyClass(arena, world, of)) |cf| try made.append(arena, cf);
     for (world.list, 0..) |*class, i| {
         const name = class.cf.thisName();
         if (world.find(name) != i or class.cf.host != null) continue;
         errdefer publish(gpa, diag, .{ .class = class }) catch {};
-        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies));
+        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies, has_special));
     }
     // `world.list` is the list that these make longer.
-    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " })) });
+    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, each_class.items, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " }), if (uses_packages) try packageVersions(arena, path, world, in_path) else "") });
     for (made.items) |cf| try classes.append(arena, .{ .entry_name = "java.base", .cf = cf });
 }
 
@@ -1320,6 +1421,15 @@ fn servicesOf(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath
         try publishFile(gpa, diag, pdiag.at, "");
         return err;
     };
+}
+
+/// Java asks a class of the program for the loggers of `System` if there is one.
+fn checkLoggers(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, diag: *Diag) !void {
+    const finder = library.logger_interface ++ "Finder";
+    const all = try servicesOf(gpa, arena, path, finder, diag) orelse return;
+    if (all.len == 0) return;
+    try publish(gpa, diag, .{ .entry = services.directory ++ finder, .class_name = all[0].name });
+    return error.UnsupportedProvider;
 }
 
 /// Adds the classes that `services.zig` makes, for a program that names
@@ -1570,12 +1680,19 @@ fn loadInner(
     try checkSealed(gpa, arena, path, classes.items, diag);
     const in_path = classes.items.len;
     try addDynamic(arena, &classes);
+    // Those of `dynamic.zig` name members too.
+    const in_program = classes.items.len;
     try classes.appendSlice(arena, try libraryClasses(gpa));
     var world: Classes = .{ .arena = arena, .list = classes.items, .graph = if (path.graph) |*g| g else null };
     world.has_dates = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             // Each message of a log has a date.
-            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging))) break true;
+            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging) or std.mem.eql(u8, constant.utf8, library.logger_interface))) break true;
+        } else false) break true;
+    } else false;
+    world.has_names = for (classes.items[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (constant == .utf8 and std.mem.find(u8, constant.utf8, "\\N") != null) break true;
         } else false) break true;
     } else false;
     for (classes.items, 0..) |*c, i| {
@@ -1587,9 +1704,10 @@ fn loadInner(
         if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
+    if (namesClass(classes.items[0..in_path], library.logger_interface)) try checkLoggers(gpa, arena, path, diag);
     const has_services = namesClass(classes.items[0..in_path], services.loader);
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
-    const has_reflection = for (classes.items[0..in_path]) |*c| {
+    const has_reflection = usesReflection(classes.items[in_path..in_program]) or for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             // A stream has names of classes.
             if (reflection.uses(constant) or serial.uses(constant)) break true;
@@ -1610,7 +1728,7 @@ fn loadInner(
         const known = classes.items.len;
         if (has_services) try addServices(gpa, arena, path, &world, &classes, diag);
         if (has_bundles) try addBundles(arena, &world, &classes);
-        if (has_reflection) try addReflection(gpa, arena, path, &world, &classes, in_path, &found, diag);
+        if (has_reflection) try addReflection(gpa, arena, path, &world, &classes, in_path, in_program, &found, diag);
         world.list = classes.items;
         // The answers so far do not have the new classes.
         for (world.list) |*class| class.supers = null;
@@ -1784,7 +1902,7 @@ fn loadInner(
             // instruction does not need that.
             const uninitialized = switch (in.op) {
                 .class, .check_cast, .instance_of, .new_array => true,
-                .call => |call| call.throws(),
+                .call => |call| call.how == .special or call.how == .virtual,
                 else => false,
             };
             if (uninitialized) {
@@ -2215,7 +2333,7 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
 /// object: a field or an array that is written late, or what `addSuppressed`
 /// and `initCause` write. The result names the fields in the first one.
 ///
-/// What only objects from streams make possible is not refused: `Plan.circles` gets
+/// What only objects from streams or reflection make possible is not refused: `Plan.circles` gets
 /// the writes that could close such a cycle, and those look for one.
 fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMethod) !?Cycle {
     const arena = world.arena;
@@ -2230,7 +2348,7 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
         // Annotations have texts, numbers and classes, and lead to nothing.
         if (members.makes_proxy) |maker| if (world.list[world.find(object.name).?].cf.access_flags & classfile.acc.annotation == 0) try proxies.append(arena, maker);
     };
-    const objects = try flow.follow(arena, .{
+    var input: flow.Input = .{
         .world = world,
         .methods = methods,
         .owners = owners,
@@ -2242,43 +2360,27 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
         .fields = fields.items,
         .proxies = proxies.items,
         .changing = &changing,
-    });
-    const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);
-    @memset(edges, .empty);
-    for (objects.held, edges, 0..) |all, *to, i| {
-        // What cannot be in a cycle needs no edge to anything.
-        if (try isAcyclic(world, objects.objects[i])) continue;
-        for (all) |held| if (counts(world, held)) try to.appendSlice(arena, held.objects);
-    }
-    // Exceptions, and which of these edges come late.
-    const throwable = world.find(library.throwable).?;
-    var links = false;
+    };
+    const objects = try flow.follow(arena, input);
+    const edges = try edgesOf(world, plan, objects);
     // The cause that a constructor takes was known before the new object.
     const links_late = changing.links;
-    for (world.list[throwable].cf.methods, 0..) |*method, i| {
-        if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
-        if (library.links(method.name, method.descriptor)) links = true;
-    }
-    for (objects.objects, edges) |from, *to| {
-        if (!isThrown(world, from) or try isAcyclic(world, from)) continue;
-        for (objects.objects, 0..) |other, j| {
-            if (isThrown(world, other) and (links or wraps(world, from.class.?, other.class.?))) try to.append(arena, j);
-        }
-    }
     const component = try components(arena, edges);
     const possible = try possibleIn(world, objects, edges, component, links_late);
-    // Any object from a stream can be in any other one, as far as is known here.
-    // Without them the program must have no possible cycle, and what could close
-    // one with them looks for it when it runs.
+    // Any object from a stream can be in any other one, as far as is known here, and
+    // so can what a program stores by reflection. Without them the program must have
+    // no possible cycle, and what could close one with them looks for it when it runs.
     const streamed = try arena.alloc(bool, component.len);
     @memset(streamed, false);
     for (objects.objects, component) |is, in| streamed[in] = streamed[in] or is.streamed;
+    const filler = plan.methodOf(world, "java/lang/reflect/Array", "put");
+    const reflects = calls.items.len + fields.items.len != 0 or filler != null;
     for (possible, streamed) |is, with| {
-        if (is and with) break;
+        if (is and (with or reflects)) break;
     } else return nameCycle(world, owners[0], objects, component, possible);
     const circles = &plan.circles;
     var arrays = false;
-    for (objects.held, 0..) |all, i| if (possible[component[i]] and streamed[component[i]]) for (all) |held| {
+    for (objects.held, 0..) |all, i| if (possible[component[i]] and (streamed[component[i]] or reflects)) for (all) |held| {
         // The library fills in an object that others may know already.
         if (!held.late and !objects.objects[i].streamed) continue;
         if (held.field) |field| try circles.fields.put(arena, field, {}) else arrays = true;
@@ -2297,16 +2399,44 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
             try circles.stores.put(arena, .{ .method = i, .inst = at }, {});
         };
     }
-    for (objects.objects, edges) |from, *to| {
+    input.without = .{ .stores = filler };
+    const others = if (reflects) try flow.follow(arena, input) else objects;
+    const between = if (reflects) try edgesOf(world, plan, others) else edges;
+    for (others.objects, between) |from, *to| {
         var kept: usize = 0;
-        for (to.items) |j| if (!from.streamed and !objects.objects[j].streamed) {
+        for (to.items) |j| if (!from.streamed and !others.objects[j].streamed) {
             to.items[kept] = j;
             kept += 1;
         };
         to.shrinkRetainingCapacity(kept);
     }
-    const apart = try components(arena, edges);
-    return nameCycle(world, owners[0], objects, apart, try possibleIn(world, objects, edges, apart, links_late));
+    const apart = try components(arena, between);
+    return nameCycle(world, owners[0], others, apart, try possibleIn(world, others, between, apart, links_late));
+}
+
+/// Where what each object can refer to leads, by number.
+fn edgesOf(world: *const Classes, plan: *const Plan, objects: flow.Flow) ![]std.ArrayList(usize) {
+    const arena = world.arena;
+    const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);
+    @memset(edges, .empty);
+    for (objects.held, edges, 0..) |all, *to, i| {
+        // What cannot be in a cycle needs no edge to anything.
+        if (try isAcyclic(world, objects.objects[i])) continue;
+        for (all) |held| if (counts(world, held)) try to.appendSlice(arena, held.objects);
+    }
+    const throwable = world.find(library.throwable).?;
+    var links = false;
+    for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
+        if (library.links(method.name, method.descriptor)) links = true;
+    }
+    for (objects.objects, edges) |from, *to| {
+        if (!isThrown(world, from) or try isAcyclic(world, from)) continue;
+        for (objects.objects, 0..) |other, j| {
+            if (isThrown(world, other) and (links or wraps(world, from.class.?, other.class.?))) try to.append(arena, j);
+        }
+    }
+    return edges;
 }
 
 /// Which components are possible cycles.
@@ -2568,6 +2698,7 @@ fn nativeOf(world: *const Classes, job: Job) ?library.Native {
     const method = &class.cf.methods[job.method_index];
     if (!class.library) return null;
     if (!world.has_dates) if (formatter.withoutDates(class.cf.thisName(), method.name)) |it| return it;
+    if (!world.has_names) if (library.withoutNames(class.cf.thisName(), method.name)) |it| return it;
     return library.native(class.cf.thisName(), method.name, method.descriptor);
 }
 
@@ -2602,7 +2733,7 @@ fn selectInClass(world: *const Classes, index: usize, method: Job, wanted: *cons
 /// After that the interfaces are searched.
 fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
     const caller = &world.list[caller_index].cf;
-    const start = if (call.interface or std.mem.eql(u8, call.class_name, caller.thisName()))
+    const start = if (call.interface or caller.is_trusted or std.mem.eql(u8, call.class_name, caller.thisName()))
         world.find(call.class_name).?
     else
         world.find(caller.superName().?).?;

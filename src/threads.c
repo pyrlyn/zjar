@@ -373,6 +373,14 @@ int64_t zjar_thread_adopt(struct object *object, struct array *name) {
 // llvm_emit.zig makes it from `Thread.enter`.
 struct throwable *zjar_thread_enter(struct object *object);
 
+static void link_thread(struct thread *made) {
+    retain(made->object);
+    retain(&made->name->object);
+    made->next = &first_thread;
+    made->previous = first_thread.previous;
+    made->previous->next = first_thread.previous = made;
+}
+
 static void *run_thread(void *made) {
     struct thread *self = made;
     pthread_mutex_lock(&gate);
@@ -390,7 +398,7 @@ static void *run_thread(void *made) {
     return NULL;
 }
 
-int64_t zjar_thread_begin(struct object *object, struct array *name, int32_t daemon, int64_t stack) {
+static struct thread *make_thread(struct object *object, struct array *name, int32_t daemon, int64_t stack, void *(*run)(void *)) {
     static bool watched;
     pthread_attr_t with;
     pthread_t id;
@@ -405,20 +413,50 @@ int64_t zjar_thread_begin(struct object *object, struct array *name, int32_t dae
     made->daemon = daemon != 0;
     pthread_attr_init(&with);
     pthread_attr_setdetachstate(&with, PTHREAD_CREATE_DETACHED);
-    if ((!watched && pthread_create(&id, &with, watch, NULL) != 0) || pthread_attr_setstacksize(&with, size) != 0 || pthread_create(&id, &with, run_thread, made) != 0)
+    if ((!watched && pthread_create(&id, &with, watch, NULL) != 0) || pthread_attr_setstacksize(&with, size) != 0 || pthread_create(&id, &with, run, made) != 0)
         end_without("unable to create native thread: possibly out of memory or process/resource limits reached");
     watched = true;
     pthread_attr_destroy(&with);
-    retain(object);
-    retain(&name->object);
-    if (!made->daemon) others++;
-    made->next = &first_thread;
-    made->previous = first_thread.previous;
-    made->previous->next = first_thread.previous = made;
     made->limit = (uintptr_t)pthread_get_stackaddr_np(id) - size + stack_reserve;
+    return made;
+}
+
+int64_t zjar_thread_begin(struct object *object, struct array *name, int32_t daemon, int64_t stack) {
+    struct thread *made = make_thread(object, name, daemon, stack, run_thread);
+    if (!made->daemon) others++;
+    link_thread(made);
     pthread_mutex_lock(&gate);
     line_up(made);
     pthread_mutex_unlock(&gate);
+    return (int64_t)made;
+}
+
+static int32_t signal_number;
+
+int32_t zjar_thread_signal(void) {
+    return signal_number;
+}
+
+// A thread of the program from when a signal comes.
+static void *await_signal(void *made) {
+    struct thread *self = made;
+    char number;
+    ssize_t size;
+    do size = read(signal_pipe[0], &number, 1);
+    while (size < 0 && errno == EINTR);
+    if (size != 1) return NULL;
+    enter_turn(self);
+    signal_number = number;
+    link_thread(self);
+    return run_thread(self);
+}
+
+int64_t zjar_thread_await_signal(struct object *object, struct array *name) {
+    if (pipe(signal_pipe) != 0) return 0;
+    for (int i = 0; i < 2; i++) fcntl(signal_pipe[i], F_SETFD, FD_CLOEXEC);
+    fcntl(signal_pipe[1], F_SETFL, O_NONBLOCK);
+    struct thread *made = make_thread(object, name, true, 0, await_signal);
+    has_listener = true;
     return (int64_t)made;
 }
 
@@ -486,7 +524,7 @@ void zjar_thread_trace(struct throwable *into, int64_t place) {
     drop((struct object *)into->trace);
     drop((struct object *)into->elements);
     into->elements = NULL;
-    into->trace = trace_from(((const struct thread *)place)->frame, NULL, false);
+    into->trace = trace_from(((const struct thread *)place)->frame, NULL, false, most_frames);
 }
 
 void zjar_thread_finish(void) {

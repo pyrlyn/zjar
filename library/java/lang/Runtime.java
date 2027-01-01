@@ -85,6 +85,9 @@ public class Runtime {
         return SystemValues.number(SystemValues.MEMORY);
     }
 
+    @Deprecated
+    public void runFinalization() {}
+
     public void gc() {
         System.gc();
     }

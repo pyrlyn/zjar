@@ -53,8 +53,8 @@ public class Proxy implements Serializable {
     }
 
     /** What the classes throw for an exception that the method does not declare. */
-    static RuntimeException undeclared(Throwable thrown) {
-        return new UndeclaredThrowableException(thrown);
+    static Throwable undeclared(Throwable thrown, Object proxy) {
+        return ((Proxy) proxy).h instanceof Linked.Body ? thrown : new UndeclaredThrowableException(thrown);
     }
 
     public static boolean isProxyClass(Class<?> cl) {

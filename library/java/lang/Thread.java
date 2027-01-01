@@ -36,6 +36,7 @@ public class Thread implements Runnable {
     private static long last = 1;
     private static int unnamed;
     private static UncaughtExceptionHandler all;
+    private static Thread listener;
 
     private String name;
     private final long number;
@@ -68,6 +69,23 @@ public class Thread implements Runnable {
         contextClassLoader = ClassLoader.getSystemClassLoader();
         status = begun;
         place = adopt(this, name);
+    }
+
+    /** One that runs when a signal comes, and that nobody sees before. */
+    private Thread(Runnable target, boolean daemon) {
+        group = ThreadGroup.first.getParent();
+        name = "signals";
+        number = 0;
+        stack = 0;
+        priority = 9;
+        this.daemon = daemon;
+        this.target = target;
+        status = begun;
+        place = awaitSignal(this, name);
+    }
+
+    static void onSignal(Runnable target) {
+        listener = new Thread(target, true);
     }
 
     public Thread() {
@@ -106,6 +124,7 @@ public class Thread implements Runnable {
         if (name == null) throw new NullPointerException("name cannot be null");
         Thread parent = currentThread();
         if (group == null) group = parent.group;
+        group.add();
         this.group = group;
         this.name = name;
         this.target = target;
@@ -139,6 +158,9 @@ public class Thread implements Runnable {
 
     /** Never gives 0. */
     private static native long begin(Thread it, String name, boolean daemon, long stack);
+    private static native long awaitSignal(Thread it, String name);
+    /** The number of the signal that came. */
+    static native int signal();
     private static native void turn();
     private static native void sleepFor(long nanos);
     private static native void park(long nanos);
@@ -157,6 +179,7 @@ public class Thread implements Runnable {
 
     public synchronized void start() {
         if (status != 0) throw new IllegalThreadStateException();
+        group.begin();
         long at = begin(this, name, daemon, stack);
         // The new thread begins with this call, which nothing makes here.
         if (at == 0) enter(this);
@@ -198,6 +221,7 @@ public class Thread implements Runnable {
         blocker = null;
         synchronized (this) {
             status = ended;
+            group.leave();
             notifyAll();
         }
     }
@@ -316,11 +340,6 @@ public class Thread implements Runnable {
         return status == ended ? null : group;
     }
 
-    /** That of a thread that has ended too. */
-    final boolean isIn(ThreadGroup group) {
-        return isAlive() && group.parentOf(this.group);
-    }
-
     final boolean isDirectlyIn(ThreadGroup group) {
         return isAlive() && group == this.group;
     }
@@ -369,6 +388,11 @@ public class Thread implements Runnable {
         return currentThread().group.enumerate(tarray);
     }
 
+    @Deprecated(since = "1.2", forRemoval = true)
+    public int countStackFrames() {
+        throw new UnsupportedOperationException();
+    }
+
     public static void dumpStack() {
         new Exception("Stack trace").printStackTrace();
     }
@@ -396,10 +420,7 @@ public class Thread implements Runnable {
 
     public static Map<Thread, StackTraceElement[]> getAllStackTraces() {
         Map<Thread, StackTraceElement[]> traces = new HashMap<>();
-        for (Thread it : all()) {
-            StackTraceElement[] trace = it.getStackTrace();
-            if (trace.length > 0) traces.put(it, trace);
-        }
+        for (Thread it : all()) traces.put(it, it.getStackTrace());
         return traces;
     }
 

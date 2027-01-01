@@ -186,8 +186,9 @@ pub const BootstrapMethod = struct { method_ref: u16, arguments: []const u16 };
 /// The class that dynamic.zig wrote for a `CONSTANT_InvokeDynamic` entry. Java
 /// refuses the entry unless the first type of each pair is a subtype of the
 /// second one. They are descriptors. It also loads the classes that the
-/// descriptors of methods in `types` name.
-pub const WrittenCall = struct { constant: u16, class_name: []const u8, fits: []const [2][]const u8 = &.{}, types: []const []const u8 = &.{} };
+/// descriptors of methods in `types` name. With `at`, the class is only for the
+/// instruction there in the file. Also for constants that Java finds out late.
+pub const WrittenCall = struct { constant: u16, at: ?usize = null, class_name: []const u8, fits: []const [2][]const u8 = &.{}, types: []const []const u8 = &.{} };
 
 pub const ClassFile = struct {
     minor: u16,

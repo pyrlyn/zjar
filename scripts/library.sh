@@ -10,9 +10,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cd "$root"
-java --add-opens java.base/java.lang=ALL-UNNAMED scripts/PatternTables.java >"$work/Scripts.java"
-cmp "$work/Scripts.java" library/java/util/regex/Scripts.java || {
-    echo "library: library/java/util/regex/Scripts.java is not what scripts/PatternTables.java prints" >&2
+java scripts/PatternTables.java >"$work/GroupTable.java"
+cmp "$work/GroupTable.java" library/sun/text/GroupTable.java || {
+    echo "library: library/sun/text/GroupTable.java is not what scripts/PatternTables.java prints" >&2
+    exit 1
+}
+java scripts/CharacterNames.java >"$work/NameTable.java"
+cmp "$work/NameTable.java" library/sun/text/NameTable.java || {
+    echo "library: library/sun/text/NameTable.java is not what scripts/CharacterNames.java prints" >&2
     exit 1
 }
 java scripts/CharsetNames.java >"$work/CharsetList.java"
@@ -40,6 +45,11 @@ cmp "$work/BreakTable.java" library/sun/text/BreakTable.java || {
     echo "library: library/sun/text/BreakTable.java is not what scripts/BreakTable.java prints" >&2
     exit 1
 }
+java scripts/LanguageEquivalents.java >"$work/LanguageEquivalents.java"
+cmp "$work/LanguageEquivalents.java" library/java/util/LanguageEquivalents.java || {
+    echo "library: library/java/util/LanguageEquivalents.java is not what scripts/LanguageEquivalents.java prints" >&2
+    exit 1
+}
 java scripts/ZoneTable.java >"$work/ZoneTable.java"
 cmp "$work/ZoneTable.java" library/java/time/zone/ZoneTable.java || {
     echo "library: library/java/time/zone/ZoneTable.java is not what scripts/ZoneTable.java prints" >&2
@@ -55,13 +65,12 @@ cmp "$work/Currencies.java" library/sun/util/resources/Currencies.java || {
     echo "library: library/sun/util/resources/Currencies.java is not what scripts/Currencies.java prints" >&2
     exit 1
 }
-java --add-opens java.base/java.text=ALL-UNNAMED --add-exports java.base/sun.util.locale.provider=ALL-UNNAMED --add-exports java.base/sun.util.resources=ALL-UNNAMED \
-    scripts/LocaleTable.java >"$work/LocaleTable.java"
+java scripts/LocaleTable.java >"$work/LocaleTable.java"
 cmp "$work/LocaleTable.java" library/sun/util/resources/LocaleTable.java || {
     echo "library: library/sun/util/resources/LocaleTable.java is not what scripts/LocaleTable.java prints" >&2
     exit 1
 }
-java --add-opens java.base/java.text=ALL-UNNAMED scripts/CompactTable.java >"$work/CompactTable.java"
+java scripts/CompactTable.java >"$work/CompactTable.java"
 cmp "$work/CompactTable.java" library/sun/util/resources/CompactTable.java || {
     echo "library: library/sun/util/resources/CompactTable.java is not what scripts/CompactTable.java prints" >&2
     exit 1
@@ -84,8 +93,8 @@ find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # module, also what Java has in another one, as java.util.logging.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --limit-modules java.base --patch-module java.base=library -d "$work/classes" "@$work/sources"
 cd "$work/classes"
-# These are in src/arrays.zig and src/streams.zig.
-rm java/util/Arrays.class java/lang/Resources.class
+# These are in src/arrays.zig, src/streams.zig and src/library.zig.
+rm 'java/lang/invoke/VarHandle$VarHandleDesc.class' java/util/Arrays.class java/lang/Character.class java/lang/Resources.class java/lang/System.class
 find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
 jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
 java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar" "$root/src/signatures.txt"
