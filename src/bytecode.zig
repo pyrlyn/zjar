@@ -451,6 +451,9 @@ pub const Call = struct {
     init: ?Init = null,
     /// As in `Access`. Not for a static method or a constructor.
     message: []const u8 = "",
+    /// For a static method that dynamic.zig wrote for a call of an object, its
+    /// first argument: what the program calls.
+    named: ?Named = null,
     /// Only for a constructor of `String`.
     made: ?Made = null,
     /// The number of the module that calls, if the method depends on it.
@@ -460,6 +463,8 @@ pub const Call = struct {
     /// pushes null, and a static method of library.zig makes the string for
     /// the constructor. These locals and stack slots get it.
     pub const Made = struct { locals: []const usize, stack: []const usize };
+
+    pub const Named = struct { class_name: []const u8, method_name: []const u8, descriptor: []const u8 };
 
     /// The object is below the arguments, except for a static method.
     /// `special` is `invokespecial` of a method.
@@ -478,7 +483,7 @@ pub const Call = struct {
 
     /// Whether the object can be null.
     pub fn throws(c: Call) bool {
-        return c.how == .special or c.how == .virtual;
+        return c.how == .special or c.how == .virtual or c.named != null;
     }
 };
 
@@ -1635,6 +1640,8 @@ fn exec(
             if (!world.has(m.class_name)) return mark(spot, code, in, error.UnsupportedInvoke);
             if (!std.mem.eql(u8, m.name, "<init>")) {
                 if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+                // Members.java calls a method of any object so.
+                if (cf.is_trusted and cf.host != null) return .{ .call = try w.instanceCall(m, .special, m.class_name) };
                 const above = if (m.interface) world.directInterface(cf, m.class_name) else world.superclass(cf, m.class_name) != null;
                 if (!above) return mark(spot, code, in, error.BadStack);
                 return .{ .call = try w.instanceCall(m, .special, cf.thisName()) };
@@ -1679,6 +1686,15 @@ fn exec(
         0xb6 => {
             const m = try member(cf, in.cp orelse return mark(spot, code, in, error.BadConstant), .method, spot, code, in);
             if (m.name[0] == '<') return mark(spot, code, in, error.BadConstant);
+            for (cf.calls) |call| if (call.constant == in.cp.?) {
+                _ = try w.instanceCall(m, .virtual, m.class_name);
+                return .{ .call = .{
+                    .class_name = call.class_name,
+                    .method_name = dynamic_zig.method_name,
+                    .descriptor = try std.fmt.allocPrint(arena, "(L{s};{s}", .{ m.class_name, m.descriptor[1..] }),
+                    .named = .{ .class_name = m.class_name, .method_name = m.name, .descriptor = m.descriptor },
+                } };
+            };
             // `javac` names the array only for the method that every array has.
             const clones = m.class_name[0] == '[' and std.mem.eql(u8, m.name, "clone") and std.mem.eql(u8, m.descriptor, "()Ljava/lang/Object;");
             if (!(if (clones) tyOf(world, m.class_name) != .foreign else world.has(m.class_name))) return mark(spot, code, in, error.UnsupportedInvoke);

@@ -14,6 +14,14 @@ public final class Array {
         return made;
     }
 
+    /** With these elements. Nothing else knows it before it has them. */
+    static Object of(Class<?> componentType, Object[] values) {
+        Object made = Members.array(componentType, values.length);
+        if (made == null) throw stop(componentType);
+        System.arraycopy(values, 0, made, 0, values.length);
+        return made;
+    }
+
     private static Error stop(Class<?> componentType) {
         return Members.stop("an array of " + componentType.getTypeName() + ", because the program does not have its type");
     }
@@ -118,7 +126,7 @@ public final class Array {
         if (array instanceof Object[] all) {
             check(array, index);
             if (value != null && !array.getClass().getComponentType().isInstance(value)) throw new IllegalArgumentException("array element type mismatch");
-            all[index] = value;
+            put(all, index, value);
             return;
         }
         getLength(array);
@@ -126,6 +134,17 @@ public final class Array {
         check(array, index);
         Object fits = Members.widen(array.getClass().getComponentType(), value);
         if (fits == null) throw new IllegalArgumentException("argument type mismatch");
+        setNumber(array, index, fits);
+    }
+
+    /** src/program.zig knows this one. */
+    static void put(Object[] array, int index, Object value) {
+        Members.follow();
+        array[index] = value;
+    }
+
+    /** Or a char or a boolean. */
+    static void setNumber(Object array, int index, Object fits) {
         if (array instanceof int[] all) all[index] = (Integer) fits;
         else if (array instanceof long[] all) all[index] = (Long) fits;
         else if (array instanceof byte[] all) all[index] = (Byte) fits;

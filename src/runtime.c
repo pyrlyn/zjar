@@ -961,10 +961,15 @@ static void clear_references(struct object *object) {
 }
 #endif
 
-// Whether objects can come from a stream.
+// Whether objects can come from a stream or from a member that the program found
+// by its name.
 static bool streaming;
 
 void zjar_stream_begins(void) {
+    streaming = true;
+}
+
+void zjar_reflects(void) {
     streaming = true;
 }
 
@@ -988,8 +993,8 @@ static void see(struct object *object) {
     seen[seen_count++] = object;
 }
 
-// The compiler cannot tell whether objects from a stream get into a circle, which
-// would keep them forever. So whatever could close one asks here: whether `into`
+// The compiler cannot tell whether objects from a stream or from reflection get into
+// a circle, which would keep them forever. So whatever could close one asks here: whether `into`
 // is in what these lead to.
 static void no_circle(struct object *into, struct object *const *objects, int32_t count) {
     if (!streaming || into == NULL) return;
@@ -1000,7 +1005,7 @@ static void no_circle(struct object *into, struct object *const *objects, int32_
     while (seen_count != 0) seen[--seen_count]->count -= (int64_t)1 << seen_bit;
     if (!found) return;
     fflush(stdout);
-    fputs("zjar: not supported: a circle with objects from a stream\n", stderr);
+    fputs("zjar: not supported: a circle with objects from a stream or from reflection\n", stderr);
     exit(70);
 }
 

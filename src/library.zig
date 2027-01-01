@@ -343,6 +343,7 @@ pub fn written(class_name: []const u8, name: []const u8) ?Written {
 pub fn asksCaller(class_name: []const u8, name: []const u8) bool {
     for ([_][]const u8{ "Method", "Field", "Constructor", "AccessibleObject" }) |of| if (std.mem.startsWith(u8, class_name, "java/lang/reflect/") and std.mem.eql(u8, class_name["java/lang/reflect/".len..], of)) return true;
     if (std.mem.eql(u8, name, "newUpdater")) return std.mem.startsWith(u8, class_name, concurrent ++ "atomic/Atomic");
+    if (std.mem.eql(u8, name, "lookup")) return std.mem.eql(u8, class_name, "java/lang/invoke/MethodHandles");
     return std.mem.eql(u8, class_name, class) and std.mem.eql(u8, name, "newInstance");
 }
 
@@ -1027,6 +1028,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "java/util/jar/JarFile", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V", "zjar_not_supported" },
     .{ "java/io/Forms", "begin", "()V", "zjar_stream_begins" },
+    .{ members, "follow", "()V", "zjar_stream_begins" },
     .{ thread, "current", "()Ljava/lang/Thread;", "zjar_thread_current" },
     .{ thread, "adopt", "(Ljava/lang/Thread;Ljava/lang/String;)J", "zjar_thread_adopt" },
     .{ thread, "begin", "(Ljava/lang/Thread;Ljava/lang/String;ZJ)J", "zjar_thread_begin" },

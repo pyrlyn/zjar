@@ -1,7 +1,8 @@
 //! Writes a class for each `invokedynamic` instruction whose bootstrap method
 //! zjar knows, except for `+`, which bytecode.zig reads itself. The instruction
 //! becomes a call of a static method of that class. The JVM makes such classes
-//! while the program runs.
+//! while the program runs. The same is done for the calls of a `MethodHandle`
+//! or `VarHandle`, which have the types of their arguments.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -24,6 +25,10 @@ pub fn classes(arena: Allocator, cf: *classfile.ClassFile) error{OutOfMemory}![]
     var made: std.ArrayList(classfile.ClassFile) = .empty;
     var calls: std.ArrayList(classfile.WrittenCall) = .empty;
     for (cf.constants, 0..) |constant, index| {
+        if (constant == .methodref) if (try handleCall(arena, cf, .of(cf, constant.methodref), made.items.len)) |class| {
+            try calls.append(arena, .{ .constant = @intCast(index), .class_name = class.thisName() });
+            try made.append(arena, class);
+        };
         if (constant != .invoke_dynamic) continue;
         const site = Site.of(cf, constant.invoke_dynamic) orelse continue;
         const written: Written = if (try recordMethod(arena, cf, site)) |class| .{ .class = class } else try function(arena, cf, site, made.items.len) orelse continue;
@@ -89,6 +94,119 @@ const Member = struct {
         return .{ .field = .{ .opcode = 0xb4, .class = field.class_name, .name = field.name, .descriptor = field.descriptor } };
     }
 };
+
+const method_handle = "java/lang/invoke/MethodHandle";
+const var_handle = "java/lang/invoke/VarHandle";
+const method_type = "Ljava/lang/invoke/MethodType;";
+
+/// The methods of `VarHandle` that take any arguments, in the order of
+/// `VarHandle.AccessMode`.
+pub const access_modes = [_][]const u8{
+    "get",                       "set",                     "getVolatile",             "setVolatile",
+    "getAcquire",                "setRelease",              "getOpaque",               "setOpaque",
+    "compareAndSet",             "compareAndExchange",      "compareAndExchangeAcquire", "compareAndExchangeRelease",
+    "weakCompareAndSetPlain",    "weakCompareAndSet",       "weakCompareAndSetAcquire", "weakCompareAndSetRelease",
+    "getAndSet",                 "getAndSetAcquire",        "getAndSetRelease",        "getAndAdd",
+    "getAndAddAcquire",          "getAndAddRelease",        "getAndBitwiseOr",         "getAndBitwiseOrRelease",
+    "getAndBitwiseOrAcquire",    "getAndBitwiseAnd",        "getAndBitwiseAndRelease", "getAndBitwiseAndAcquire",
+    "getAndBitwiseXor",          "getAndBitwiseXorRelease", "getAndBitwiseXorAcquire",
+};
+
+/// Whether the method takes any arguments, so that it has no code.
+pub fn isPolymorphic(class_name: []const u8, name: []const u8) bool {
+    if (std.mem.eql(u8, class_name, method_handle)) return std.mem.eql(u8, name, "invoke") or std.mem.eql(u8, name, "invokeExact");
+    return std.mem.eql(u8, class_name, var_handle) and for (access_modes) |mode| {
+        if (std.mem.eql(u8, name, mode)) break true;
+    } else false;
+}
+
+/// A call with the types of its arguments (JVMS 2.9.3). Its method puts them
+/// into an array for one that Java code can have. Null for other methods.
+fn handleCall(arena: Allocator, cf: *const classfile.ClassFile, m: Member, number: usize) error{OutOfMemory}!?classfile.ClassFile {
+    const has_type = "(" ++ method_type ++ "[Ljava/lang/Object;)Ljava/lang/Object;";
+    var ops: std.ArrayList(Op) = .empty;
+    const type_field = "TYPE";
+    try ops.appendSlice(arena, &.{ aload_0, .{ .field = .{ .opcode = 0xb2, .name = type_field, .descriptor = method_type } } });
+    const does: Op = if (std.mem.eql(u8, m.class_name, method_handle)) does: {
+        const exact = std.mem.eql(u8, m.name, "invokeExact");
+        if (!exact and !std.mem.eql(u8, m.name, "invoke")) return null;
+        break :does .{ .call = .{ .opcode = 0xb6, .class = method_handle, .name = if (exact) "exact" else "plain", .descriptor = has_type } };
+    } else if (std.mem.eql(u8, m.class_name, var_handle)) does: {
+        const mode = for (access_modes, 0..) |name, i| {
+            if (std.mem.eql(u8, m.name, name)) break i;
+        } else return null;
+        try pushInt(arena, &ops, mode);
+        break :does .{ .call = .{ .opcode = 0xb6, .class = var_handle, .name = "access", .descriptor = "(" ++ method_type ++ "I[Ljava/lang/Object;)Ljava/lang/Object;" } };
+    } else return null;
+    const takes = try bytecode.paramDescriptors(arena, m.descriptor);
+    const gives = bytecode.resultDescriptor(m.descriptor);
+    if (width(takes) > 254) return null;
+
+    try newArray(arena, &ops, takes.len, library.object);
+    var slot: u8 = 1;
+    for (takes, 0..) |have, i| {
+        try ops.append(arena, dup);
+        try pushInt(arena, &ops, i);
+        try load(arena, &ops, have[0], slot);
+        slot += slotsOf(have[0]);
+        try convert(arena, &ops, have, have, "Ljava/lang/Object;");
+        try ops.append(arena, .{ .byte = 0x53 }); // aastore
+    }
+    try ops.append(arena, does);
+    if (gives[0] == 'V') {
+        try ops.appendSlice(arena, &.{ .{ .byte = 0x57 }, .{ .byte = 0xb1 } }); // pop, return
+    } else {
+        try convert(arena, &ops, "Ljava/lang/Object;", gives, gives);
+        try ops.append(arena, .{ .byte = 0xac + kindOf(gives[0]) });
+    }
+
+    var start: std.ArrayList(Op) = .empty;
+    try start.append(arena, typeObject(gives));
+    try newArray(arena, &start, takes.len, library.class);
+    for (takes, 0..) |have, i| {
+        try start.append(arena, dup);
+        try pushInt(arena, &start, i);
+        try start.appendSlice(arena, &.{ typeObject(have), .{ .byte = 0x53 } });
+    }
+    try start.appendSlice(arena, &.{
+        .{ .call = .{ .opcode = 0xb8, .class = method_type[1 .. method_type.len - 1], .name = "methodType", .descriptor = "(Ljava/lang/Class;[Ljava/lang/Class;)" ++ method_type } },
+        .{ .field = .{ .opcode = 0xb3, .name = type_field, .descriptor = method_type } },
+        .{ .byte = 0xb1 },
+    });
+    const own = cf.thisName();
+    var out = try library.classOf(arena, .{
+        .name = try std.fmt.allocPrint(arena, "{s}$$Handle.{d}", .{ own, number }),
+        .flags = acc.super | acc.final | acc.synthetic,
+        .max_stack = 9,
+        .fields = &.{.{ .access_flags = acc.private | acc.static | acc.final, .name = type_field, .descriptor = method_type, .attributes = &.{} }},
+        .methods = &.{
+            .{ .flags = acc.static, .name = "<clinit>", .descriptor = "()V", .body = .{ .code = start.items } },
+            .{ .flags = acc.static, .name = method_name, .descriptor = try std.fmt.allocPrint(arena, "(L{s};{s}", .{ m.class_name, m.descriptor[1..] }), .body = .{ .code = ops.items } },
+        },
+    });
+    out.host = own;
+    out.is_trusted = true;
+    return out;
+}
+
+/// The object of `Class` for this descriptor.
+fn typeObject(of: []const u8) Op {
+    return if (of[0] == 'V' or isPrimitive(of))
+        .{ .field = .{ .opcode = 0xb2, .class = if (of[0] == 'V') "java/lang/Void" else library.boxOf(of[0]), .name = "TYPE", .descriptor = "Ljava/lang/Class;" } }
+    else
+        .{ .class = .{ .opcode = 0x13, .name = nameOf(of) } }; // ldc_w
+}
+
+fn newArray(arena: Allocator, ops: *std.ArrayList(Op), count: usize, of: []const u8) !void {
+    try pushInt(arena, ops, count);
+    try ops.append(arena, .{ .class = .{ .opcode = 0xbd, .name = of } });
+}
+
+/// `bipush` or `sipush`
+fn pushInt(arena: Allocator, ops: *std.ArrayList(Op), value: usize) !void {
+    if (value < 128) return ops.appendSlice(arena, &.{ .{ .byte = 0x10 }, .{ .byte = @intCast(value) } });
+    try ops.appendSlice(arena, &.{ .{ .byte = 0x11 }, .{ .byte = @intCast(value >> 8) }, .{ .byte = @truncate(value) } });
+}
 
 const record_bootstrap = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;";
 

@@ -38,6 +38,12 @@ final class Members {
     /** Reads the field with this number if {@code value} is null, or else writes what the array has. */
     static native Object field(Class<?> of, int number, Object target, Object[] value);
 
+    /**
+     * From now on each write that could close a circle of objects looks for one. For
+     * {@link #call} and {@link #field} the compiler does it.
+     */
+    static native void follow();
+
     /** The same number for all classes of a nest. */
     private static native int nest(Class<?> of);
 
@@ -154,6 +160,29 @@ final class Members {
         return text.isEmpty() || text.endsWith(" ") ? text : text + " ";
     }
 
+    // For Linked.java
+
+    /** The list ends with null if there can be others, and it is null if nothing is known. */
+    static Member[] declared(Class<?> of, int kind) {
+        if (isEmpty(of)) return new Member[0];
+        return kind == 0 ? fields(of) : kind == 1 ? methods(of) : constructors(of);
+    }
+
+    static boolean isNest(Class<?> a, Class<?> b) {
+        return !isEmpty(a) && !isEmpty(b) && nest(a) == nest(b);
+    }
+
+    static boolean isModule(Class<?> a, Class<?> b) {
+        return module(a) == module(b);
+    }
+
+    /** The name of the module, or null if it has none. */
+    static String moduleName(Class<?> of) {
+        int module = module(of);
+        if (module == 1) return null;
+        return module != 0 ? Names.modules().split(" ")[module - 2] : of.getName().startsWith("java.util.logging.") ? "java.logging" : "java.base";
+    }
+
     // Access (JLS 6.6)
 
     static boolean isUnnamed(Class<?> of) {
@@ -179,9 +208,8 @@ final class Members {
     }
 
     private static String inModule(Class<?> of) {
-        int module = module(of);
-        if (module == 1) return "";
-        return " (in module " + (module != 0 ? Names.modules().split(" ")[module - 2] : of.getName().startsWith("java.util.logging.") ? "java.logging" : "java.base") + ")";
+        String module = moduleName(of);
+        return module == null ? "" : " (in module " + module + ")";
     }
 
     static void check(Class<?> caller, Class<?> declaring, Class<?> target, int modifiers) throws IllegalAccessException {

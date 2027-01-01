@@ -156,7 +156,7 @@ fn belowObject(arena: Allocator, op: bytecode.InstOp) error{OutOfMemory}!?usize 
         .array_load => 1,
         .array_store => |access| 1 + @as(usize, access.elem.prim().slots()),
         .put_field => |field| field.elem().prim().slots(),
-        .call => |c| if (c.throws()) try argumentSlots(arena, c) else null,
+        .call => |c| if (c.throws()) try argumentSlots(arena, c) - @intFromBool(c.named != null) else null,
         else => null,
     };
 }
@@ -319,6 +319,7 @@ const Namer = struct {
     }
 
     fn called(n: *Namer, call: bytecode.Call) error{OutOfMemory}!void {
+        if (call.named) |named| return appendMethod(n.arena, &n.out, named.class_name, named.method_name, named.descriptor);
         try appendMethod(n.arena, &n.out, call.class_name, call.method_name, call.descriptor);
     }
 };

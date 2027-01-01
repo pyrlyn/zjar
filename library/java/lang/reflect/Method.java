@@ -92,13 +92,21 @@ public final class Method extends Executable {
         if (!open) Members.check(caller, declaring, isStatic ? null : obj.getClass(), modifiers);
         if (!isStatic && !declaring.isAssignableFrom(obj.getClass())) throw new IllegalArgumentException("object is not an instance of declaring class");
         Object[] all = checked(args);
-        if (number < 0) throw Members.stop("a call of " + this + "");
+        if (number < 0) throw uncalled();
         if (isStatic) Members.initialize(declaring);
         try {
             return Members.call(declaring, number, isStatic ? null : obj, all);
         } catch (Throwable e) {
             throw new InvocationTargetException(e);
         }
+    }
+
+    private InvocationTargetException uncalled() {
+        boolean isHandle = declaring.getName().equals("java.lang.invoke.MethodHandle");
+        if (!Modifier.isNative(modifiers) || !isHandle && !declaring.getName().equals("java.lang.invoke.VarHandle")) throw Members.stop("a call of " + this);
+        return new InvocationTargetException(isHandle
+            ? new UnsupportedOperationException("MethodHandle." + name + " cannot be invoked reflectively")
+            : new UnsatisfiedLinkError("'" + result.getTypeName() + " " + declaring.getName() + "." + name + "(java.lang.Object[])'"));
     }
 
     @Override

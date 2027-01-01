@@ -81,6 +81,7 @@ const object_code =
     \\declare noalias nonnull ptr @zjar_arguments(ptr) nounwind
     \\declare void @zjar_free(ptr) nounwind
     \\declare void @zjar_no_circle(ptr, ptr) nounwind
+    \\declare void @zjar_reflects() nounwind
     \\declare ptr @zjar_load_weak(ptr, ptr) nounwind
     \\declare void @zjar_store_weak(ptr, ptr) nounwind
     \\declare ptr @zjar_load_referent(ptr) nounwind
@@ -670,7 +671,7 @@ fn emitWritten(ir: *const lower.Ir, w: *std.Io.Writer, index: usize, written: li
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) try w.print(" i32 {d}, label %k{d}", .{ i, i });
             try w.writeAll(" ]\nnone:\n  unreachable\n");
             for (ir.class_objects, 0..) |object, i| if (object.members) |m| if (m.accesses.len != 0) {
-                try w.print("k{d}:\n  switch i32 %member, label %none [", .{i});
+                try w.print("k{d}:\n  call void @zjar_reflects()\n  switch i32 %member, label %none [", .{i});
                 for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields) try w.print(" i32 {d}, label %k{d}.{d}", .{ access.number, i, n });
                 try w.writeAll(" ]\n");
                 for (m.accesses, 0..) |access, n| if ((access.number < 0) == of_fields)

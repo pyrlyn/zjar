@@ -661,6 +661,15 @@ const Plan = struct {
         return known.index;
     }
 
+    /// The number of this method of the library, or null if the program does not call it.
+    fn methodOf(p: *const Plan, world: *const Classes, class_name: []const u8, name: []const u8) ?usize {
+        const class = world.find(class_name) orelse return null;
+        for (world.list[class].cf.methods, 0..) |m, i| {
+            if (std.mem.eql(u8, m.name, name)) return p.job_at.get(.{ .class_index = class, .method_index = i });
+        }
+        return null;
+    }
+
     /// Whether the program can call this method of the library.
     fn reaches(p: *const Plan, world: *const Classes, class_name: []const u8, name: []const u8) bool {
         const class = world.find(class_name).?;
@@ -1353,13 +1362,18 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         if (class.cf.access_flags & classfile.acc.annotation != 0) try proxies.add(world, &.{class.cf.thisName()});
         if (uses_proxies and i < in_path) try proxies.addFrom(world, &class.cf);
     }
+    const has_special = for (world.list[0..in_path]) |*class| {
+        if (for (class.cf.constants) |constant| {
+            if (reflection.usesSpecial(constant)) break true;
+        } else false) break true;
+    } else false;
     var made: std.ArrayList(classfile.ClassFile) = .empty;
     for (proxies.list.items) |of| if (try reflection.proxyClass(arena, world, of)) |cf| try made.append(arena, cf);
     for (world.list, 0..) |*class, i| {
         const name = class.cf.thisName();
         if (world.find(name) != i or class.cf.host != null) continue;
         errdefer publish(gpa, diag, .{ .class = class }) catch {};
-        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies));
+        try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies, has_special));
     }
     // `world.list` is the list that these make longer.
     try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, each_class.items, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " }), if (uses_packages) try packageVersions(arena, path, world, in_path) else "") });
@@ -1885,7 +1899,7 @@ fn loadInner(
             // instruction does not need that.
             const uninitialized = switch (in.op) {
                 .class, .check_cast, .instance_of, .new_array => true,
-                .call => |call| call.throws(),
+                .call => |call| call.how == .special or call.how == .virtual,
                 else => false,
             };
             if (uninitialized) {
@@ -2316,7 +2330,7 @@ fn declare(world: *Classes, text: []const u8, line: *usize) !void {
 /// object: a field or an array that is written late, or what `addSuppressed`
 /// and `initCause` write. The result names the fields in the first one.
 ///
-/// What only objects from streams make possible is not refused: `Plan.circles` gets
+/// What only objects from streams or reflection make possible is not refused: `Plan.circles` gets
 /// the writes that could close such a cycle, and those look for one.
 fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMethod) !?Cycle {
     const arena = world.arena;
@@ -2331,7 +2345,7 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
         // Annotations have texts, numbers and classes, and lead to nothing.
         if (members.makes_proxy) |maker| if (world.list[world.find(object.name).?].cf.access_flags & classfile.acc.annotation == 0) try proxies.append(arena, maker);
     };
-    const objects = try flow.follow(arena, .{
+    var input: flow.Input = .{
         .world = world,
         .methods = methods,
         .owners = owners,
@@ -2343,43 +2357,27 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
         .fields = fields.items,
         .proxies = proxies.items,
         .changing = &changing,
-    });
-    const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);
-    @memset(edges, .empty);
-    for (objects.held, edges, 0..) |all, *to, i| {
-        // What cannot be in a cycle needs no edge to anything.
-        if (try isAcyclic(world, objects.objects[i])) continue;
-        for (all) |held| if (counts(world, held)) try to.appendSlice(arena, held.objects);
-    }
-    // Exceptions, and which of these edges come late.
-    const throwable = world.find(library.throwable).?;
-    var links = false;
+    };
+    const objects = try flow.follow(arena, input);
+    const edges = try edgesOf(world, plan, objects);
     // The cause that a constructor takes was known before the new object.
     const links_late = changing.links;
-    for (world.list[throwable].cf.methods, 0..) |*method, i| {
-        if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
-        if (library.links(method.name, method.descriptor)) links = true;
-    }
-    for (objects.objects, edges) |from, *to| {
-        if (!isThrown(world, from) or try isAcyclic(world, from)) continue;
-        for (objects.objects, 0..) |other, j| {
-            if (isThrown(world, other) and (links or wraps(world, from.class.?, other.class.?))) try to.append(arena, j);
-        }
-    }
     const component = try components(arena, edges);
     const possible = try possibleIn(world, objects, edges, component, links_late);
-    // Any object from a stream can be in any other one, as far as is known here.
-    // Without them the program must have no possible cycle, and what could close
-    // one with them looks for it when it runs.
+    // Any object from a stream can be in any other one, as far as is known here, and
+    // so can what a program stores by reflection. Without them the program must have
+    // no possible cycle, and what could close one with them looks for it when it runs.
     const streamed = try arena.alloc(bool, component.len);
     @memset(streamed, false);
     for (objects.objects, component) |is, in| streamed[in] = streamed[in] or is.streamed;
+    const filler = plan.methodOf(world, "java/lang/reflect/Array", "put");
+    const reflects = calls.items.len + fields.items.len != 0 or filler != null;
     for (possible, streamed) |is, with| {
-        if (is and with) break;
+        if (is and (with or reflects)) break;
     } else return nameCycle(world, owners[0], objects, component, possible);
     const circles = &plan.circles;
     var arrays = false;
-    for (objects.held, 0..) |all, i| if (possible[component[i]] and streamed[component[i]]) for (all) |held| {
+    for (objects.held, 0..) |all, i| if (possible[component[i]] and (streamed[component[i]] or reflects)) for (all) |held| {
         // The library fills in an object that others may know already.
         if (!held.late and !objects.objects[i].streamed) continue;
         if (held.field) |field| try circles.fields.put(arena, field, {}) else arrays = true;
@@ -2398,16 +2396,44 @@ fn possibleCycle(world: *const Classes, plan: *Plan, methods: []const VerifiedMe
             try circles.stores.put(arena, .{ .method = i, .inst = at }, {});
         };
     }
-    for (objects.objects, edges) |from, *to| {
+    input.without = .{ .stores = filler };
+    const others = if (reflects) try flow.follow(arena, input) else objects;
+    const between = if (reflects) try edgesOf(world, plan, others) else edges;
+    for (others.objects, between) |from, *to| {
         var kept: usize = 0;
-        for (to.items) |j| if (!from.streamed and !objects.objects[j].streamed) {
+        for (to.items) |j| if (!from.streamed and !others.objects[j].streamed) {
             to.items[kept] = j;
             kept += 1;
         };
         to.shrinkRetainingCapacity(kept);
     }
-    const apart = try components(arena, edges);
-    return nameCycle(world, owners[0], objects, apart, try possibleIn(world, objects, edges, apart, links_late));
+    const apart = try components(arena, between);
+    return nameCycle(world, owners[0], others, apart, try possibleIn(world, others, between, apart, links_late));
+}
+
+/// Where what each object can refer to leads, by number.
+fn edgesOf(world: *const Classes, plan: *const Plan, objects: flow.Flow) ![]std.ArrayList(usize) {
+    const arena = world.arena;
+    const edges = try arena.alloc(std.ArrayList(usize), objects.objects.len);
+    @memset(edges, .empty);
+    for (objects.held, edges, 0..) |all, *to, i| {
+        // What cannot be in a cycle needs no edge to anything.
+        if (try isAcyclic(world, objects.objects[i])) continue;
+        for (all) |held| if (counts(world, held)) try to.appendSlice(arena, held.objects);
+    }
+    const throwable = world.find(library.throwable).?;
+    var links = false;
+    for (world.list[throwable].cf.methods, 0..) |*method, i| {
+        if (!plan.job_at.contains(.{ .class_index = throwable, .method_index = i })) continue;
+        if (library.links(method.name, method.descriptor)) links = true;
+    }
+    for (objects.objects, edges) |from, *to| {
+        if (!isThrown(world, from) or try isAcyclic(world, from)) continue;
+        for (objects.objects, 0..) |other, j| {
+            if (isThrown(world, other) and (links or wraps(world, from.class.?, other.class.?))) try to.append(arena, j);
+        }
+    }
+    return edges;
 }
 
 /// Which components are possible cycles.
@@ -2704,7 +2730,7 @@ fn selectInClass(world: *const Classes, index: usize, method: Job, wanted: *cons
 /// After that the interfaces are searched.
 fn selectSpecial(world: *const Classes, caller_index: usize, call: bytecode.Call) !Job {
     const caller = &world.list[caller_index].cf;
-    const start = if (call.interface or std.mem.eql(u8, call.class_name, caller.thisName()))
+    const start = if (call.interface or caller.is_trusted or std.mem.eql(u8, call.class_name, caller.thisName()))
         world.find(call.class_name).?
     else
         world.find(caller.superName().?).?;

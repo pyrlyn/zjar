@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const bytecode = @import("bytecode.zig");
 const classfile = @import("classfile.zig");
+const dynamic = @import("dynamic.zig");
 const library = @import("library.zig");
 const modules = @import("modules.zig");
 const acc = classfile.acc;
@@ -69,13 +70,30 @@ pub fn uses(constant: classfile.Constant) bool {
         "getAnnotationsByType", "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "getClasses",
         "getDeclaredClasses",   "toGenericString",       "newUpdater",             "getPackage",                   retain_classes,
     }) |name| if (std.mem.eql(u8, text, name)) return true;
-    if (usesNames(constant)) return true;
+    if (usesNames(constant) or usesLookup(constant)) return true;
     for ([_][]const u8{ package ++ "Modifier", package ++ "InvocationTargetException" }) |name| if (std.mem.eql(u8, text, name)) return false;
     return std.mem.indexOf(u8, text, package) != null;
 }
 
 /// The option of `StackWalker` with which each method of the program has its class.
 const retain_classes = "RETAIN_CLASS_REFERENCE";
+
+/// What `MethodHandles.lookup` and `publicLookup` return. Each lambda has the
+/// class in its bootstrap method.
+fn usesLookup(constant: classfile.Constant) bool {
+    return constant == .utf8 and std.mem.eql(u8, constant.utf8, "()Ljava/lang/invoke/MethodHandles$Lookup;");
+}
+
+/// Whether the program calls methods of other classes as `super` does.
+pub fn usesSpecial(constant: classfile.Constant) bool {
+    if (constant != .utf8) return false;
+    return for ([_][]const u8{ "findSpecial", "unreflectSpecial", "invokeDefault" }) |name| {
+        if (std.mem.eql(u8, constant.utf8, name)) break true;
+    } else false;
+}
+
+/// What Linked.java adds to the number of a method for such a call.
+const special = 1 << 16;
 
 pub fn usesClasses(constant: classfile.Constant) bool {
     return constant == .utf8 and std.mem.eql(u8, constant.utf8, retain_classes);
@@ -87,7 +105,7 @@ pub fn usesPackages(constant: classfile.Constant) bool {
 
 pub fn usesNames(constant: classfile.Constant) bool {
     if (constant != .utf8) return false;
-    return for ([_][]const u8{ "forName", "loadClass", "fromMethodDescriptorString" }) |name| {
+    return for ([_][]const u8{ "forName", "loadClass", "findClass", "fromMethodDescriptorString" }) |name| {
         if (std.mem.eql(u8, constant.utf8, name)) break true;
     } else false;
 }
@@ -638,6 +656,8 @@ pub fn proxyClass(arena: Allocator, world: anytype, of: Proxies.Proxy) !?classfi
 }
 
 pub const Writer = struct {
+    /// Whether the program asks for calls that are not virtual.
+    has_special: bool = false,
     arena: Allocator,
     cf: *const classfile.ClassFile,
     /// The name of the new class.
@@ -799,23 +819,33 @@ pub const Writer = struct {
             "(Ljava/lang/Class;Ljava/lang/String;I[Ljava/lang/Class;[Ljava/lang/Class;I[Ljava/lang/String;Ljava/lang/Class;)V"), areturn });
         try w.finish(try makerName(w.arena, if (is_constructor) "constructors" else "methods", index), if (is_constructor) "()L" ++ package ++ "Constructor;" else "()L" ++ package ++ "Method;");
         if (!has_access) return;
+        try w.access(m, index, false);
+        if (w.has_special and !is_constructor and m.access_flags & (acc.static | acc.private | acc.abstract) == 0) try w.access(m, index, true);
+    }
 
+    /// The method that calls this one.
+    fn access(w: *Writer, m: *const classfile.Method, index: usize, is_special: bool) !void {
+        const is_constructor = std.mem.eql(u8, m.name, "<init>");
         const is_static = m.access_flags & acc.static != 0;
         const in_interface = w.cf.access_flags & acc.interface != 0;
         const class_name = w.cf.thisName();
         if (is_constructor) try w.add(&.{ .{ .class = .{ .opcode = new, .name = class_name } }, dup }) else if (!is_static) try w.target();
-        for (types.items, 0..) |descriptor, i| try w.argument(i, descriptor);
+        var it: Types = .{ .rest = m.descriptor[1..] };
+        var i: usize = 0;
+        while (it.next()) |descriptor| : (i += 1) try w.argument(i, descriptor);
         try w.add(&.{if (is_constructor)
             constructor(class_name, m.descriptor)
         else if (is_static)
             .{ .call = .{ .opcode = invokestatic, .class = class_name, .name = m.name, .descriptor = m.descriptor, .in_interface = in_interface } }
+        else if (is_special)
+            .{ .call = .{ .opcode = invokespecial, .class = class_name, .name = m.name, .descriptor = m.descriptor, .in_interface = in_interface } }
         else if (in_interface)
             .{ .interface = .{ .class = class_name, .name = m.name, .descriptor = m.descriptor } }
         else
             .{ .call = .{ .opcode = invokevirtual, .class = class_name, .name = m.name, .descriptor = m.descriptor } }});
-        if (!is_constructor) try w.box_(result);
+        if (!is_constructor) try w.box_(it.rest[1..]);
         try w.add(&.{areturn});
-        try w.finish(try std.fmt.allocPrint(w.arena, "{d}", .{index}), access_descriptor);
+        try w.finish(try std.fmt.allocPrint(w.arena, "{d}", .{if (is_special) index + special else index}), access_descriptor);
     }
 
     /// Their modifiers and names, or null if the class file has none.
@@ -1227,7 +1257,7 @@ fn shown(arena: Allocator, cf: *const classfile.ClassFile, m: *const classfile.M
     var out: Shown = .{ .flags = m.access_flags, .exceptions = &.{} };
     if (of_library) {
         // The library does not have the methods that are native in Java as such.
-        out.flags &= ~@as(u16, acc.native | acc.synchronized);
+        out.flags &= ~@as(u16, if (dynamic.isPolymorphic(cf.thisName(), m.name)) acc.synchronized else acc.native | acc.synchronized);
         if (std.mem.eql(u8, cf.thisName(), library.object)) {
             for ([_][]const u8{ "hashCode", "getClass", "notify", "notifyAll" }) |name| if (std.mem.eql(u8, m.name, name)) {
                 out.flags |= acc.native;
@@ -1256,9 +1286,9 @@ fn shown(arena: Allocator, cf: *const classfile.ClassFile, m: *const classfile.M
 
 /// The class with the members of this one. `world` knows which classes there
 /// are.
-pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.ClassFile, of_library: bool, named: *const Named, proxies: *const Proxies) !classfile.ClassFile {
+pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.ClassFile, of_library: bool, named: *const Named, proxies: *const Proxies, has_special: bool) !classfile.ClassFile {
     const all = !of_library or isWhole(cf.thisName());
-    var w: Writer = .{ .arena = arena, .cf = cf, .name = try className(arena, cf.thisName()) };
+    var w: Writer = .{ .arena = arena, .cf = cf, .name = try className(arena, cf.thisName()), .has_special = has_special };
     var numbers: [lists.len]std.ArrayList(usize) = @splat(.empty);
     // The list of each kind ends with null if one is left out.
     var more: [lists.len]bool = @splat(!all);
@@ -1296,7 +1326,7 @@ pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.Class
         }
         const has_access = if (!is_listed) true else if (of_library)
             // These need threads.
-            is_named or !(std.mem.eql(u8, m.name, "wait") or std.mem.startsWith(u8, m.name, "notify"))
+            (is_named or !(std.mem.eql(u8, m.name, "wait") or std.mem.startsWith(u8, m.name, "notify"))) and !dynamic.isPolymorphic(cf.thisName(), m.name)
         else
             m.access_flags & acc.native == 0;
         // Java makes no objects of these.
