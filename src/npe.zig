@@ -319,15 +319,20 @@ const Namer = struct {
     }
 
     fn called(n: *Namer, call: bytecode.Call) error{OutOfMemory}!void {
-        try appendClass(n.arena, &n.out, call.class_name);
-        try n.out.print(n.arena, ".{s}(", .{call.method_name});
-        for (try bytecode.paramDescriptors(n.arena, call.descriptor), 0..) |param, i| {
-            if (i != 0) try n.out.appendSlice(n.arena, ", ");
-            try appendType(n.arena, &n.out, param);
-        }
-        try n.out.appendSlice(n.arena, ")");
+        try appendMethod(n.arena, &n.out, call.class_name, call.method_name, call.descriptor);
     }
 };
+
+/// Such as `com.example.Main.copy(int[], String)`.
+pub fn appendMethod(arena: Allocator, out: *std.ArrayList(u8), class: []const u8, method: []const u8, descriptor: []const u8) error{OutOfMemory}!void {
+    try appendClass(arena, out, class);
+    try out.print(arena, ".{s}(", .{method});
+    for (try bytecode.paramDescriptors(arena, descriptor), 0..) |param, i| {
+        if (i != 0) try out.appendSlice(arena, ", ");
+        try appendType(arena, out, param);
+    }
+    try out.appendSlice(arena, ")");
+}
 
 /// The name in the LocalVariableTable at the load, else its number: among the
 /// parameters while the local still holds one, or among the locals.

@@ -540,7 +540,7 @@ The tests are the object fixtures `weak-fields`, `acyclic`, `set-once` and `set-
 - A static method of an interface is called with `invokestatic` and initializes the interface.
 - The object comes before the arguments, and all of them are evaluated before a null object throws a `NullPointerException` with the message of Java 17, `Cannot invoke "com.example.Shape.area(int)" because "<local1>" is null`.
 
-All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. Otherwise it goes through a table behind the type of the object. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
+All classes are known when zjar compiles. It collects the classes that reachable code makes objects of, and the methods that these can select at each call. If that is one method, the call is direct. If they are two, the program compares the one in the table behind the type of the object with the first and calls either directly, so LLVM can make both a part of the caller. Otherwise the call goes through the table. No method runs that is not compiled, so a method that only an object which is never made would select is neither verified nor refused.
 
 These are refused:
 
@@ -549,7 +549,7 @@ These are refused:
 - A call that names an exception class of the program and finds only a default method of an interface of the program (`UnsupportedInvoke`): `Throwable` could have a method that zjar does not know, and Java would call that one. A call that names the interface works.
 - A call that could select a method that is `abstract`, `native` or less visible than the one in the interface, or that finds two default methods of which neither is more specific (`MissingCode`). Java throws an error when it runs such a call.
 
-The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces` and `interface-rules`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
+The tests are [the object fixtures](../fixtures/objects/) `calls`, `special-calls`, `interfaces`, `interface-rules` and `two-versions`, and [the failing programs](../fixtures/throws/) `null-call*` and `null-interface-call`.
 
 #### Methods of Object
 

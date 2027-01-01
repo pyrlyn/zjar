@@ -11,6 +11,7 @@ const library = @import("library.zig");
 const program = @import("program.zig");
 const lower = @import("lower.zig");
 const llvm_emit = @import("llvm_emit.zig");
+const debug = @import("debug.zig");
 const link = @import("link.zig");
 const diagnostic = @import("diagnostic.zig");
 
@@ -38,6 +39,7 @@ pub fn compile(
     reflect: ?program.Declarations,
     output_path: []const u8,
     level: link.Level,
+    debug_info: bool,
     zig_exe: []const u8,
     diag: *Diag,
 ) !void {
@@ -50,14 +52,21 @@ pub fn compile(
 
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const ir = try lower.lower(arena.allocator(), &loaded);
+    var ir = try lower.lower(arena.allocator(), &loaded);
     var text: Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
+    ir.debug = debug_info;
     llvm_emit.emit(&ir, &text.writer) catch return error.OutOfMemory;
+    if (debug_info) {
+        var marked = text;
+        text = .init(gpa);
+        defer marked.deinit();
+        debug.annotate(arena.allocator(), &ir, marked.written(), &text.writer) catch return error.OutOfMemory;
+    }
     // Only a program that can ask for a resource has them.
     const resources = if (std.mem.indexOf(u8, text.written(), "@zjar_find_resource") == null) null else try program.resources(gpa, path, std.mem.indexOf(u8, text.written(), "@zjar_next_resource") != null, &diag.program);
     const references = for (ir.classes) |class| {
         if (std.mem.eql(u8, class.name, library.reference)) break true;
     } else false;
-    try link.link(gpa, io, zig_exe, text.written(), resources, output_path, level, ir.weak.len != 0, references, &diag.detail);
+    try link.link(gpa, io, zig_exe, text.written(), resources, output_path, level, debug_info, ir.weak.len != 0, references, &diag.detail);
 }

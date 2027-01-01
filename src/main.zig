@@ -20,12 +20,13 @@ const usage =
     \\                    [--class-path <file>:...] [--module-path <file>:...]
     \\       zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
     \\                  [--class-path <file>:...] [--module-path <file>:...]
-    \\                  [--reflect <file>] [--opt none|speed]
+    \\                  [--reflect <file>] [--opt none|speed] [--debug]
     \\       zjar --version
     \\       zjar --help
     \\
     \\`build` writes an arm64 Mach-O for the milestone 1 subset. It does not
     \\fall back to a JVM. `--opt` defaults to none; speed is -O2.
+    \\`--debug` also writes <output>.dSYM for debuggers.
     \\
 ;
 
@@ -109,6 +110,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     var class_path: ?[]const u8 = null;
     var module_path: ?[]const u8 = null;
     var level: link.Level = .none;
+    var debug_info = false;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -139,6 +141,8 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
                 try stderr.writeAll(usage);
                 return .usage_or_io;
             }
+        } else if (std.mem.eql(u8, args[i], "--debug")) {
+            debug_info = true;
         } else if (jar == null and !std.mem.startsWith(u8, args[i], "-")) {
             jar = args[i];
         } else {
@@ -181,7 +185,7 @@ fn buildCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stderr: 
     defer diag.deinit(gpa);
     const declared: ?program.Declarations = if (text) |t| .{ .path = ownership.?, .text = t } else null;
     const reflected: ?program.Declarations = if (reflect_text) |t| .{ .path = reflect.?, .text = t } else null;
-    compile.compile(gpa, io, &path, main_class, declared, reflected, out_path, level, build_options.zig_exe, &diag) catch |err| {
+    compile.compile(gpa, io, &path, main_class, declared, reflected, out_path, level, debug_info, build_options.zig_exe, &diag) catch |err| {
         const code = try reportError(stderr, jar_path, diag.location(), err, main_class);
         const detail = std.mem.trimEnd(u8, diag.detail.items, "\n");
         if (detail.len != 0) try stderr.print("{s}\n", .{detail});
@@ -308,6 +312,7 @@ test {
     _ = @import("text.zig");
     _ = @import("diagnostic.zig");
     _ = @import("link.zig");
+    _ = @import("debug.zig");
     _ = @import("compile.zig");
     _ = @import("classpath.zig");
     _ = @import("modules.zig");

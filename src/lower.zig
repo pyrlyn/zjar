@@ -153,6 +153,9 @@ pub const Target = union(enum) {
     func: usize,
     /// Index into `Class.table` of the first argument.
     slot: usize,
+    /// The same, but there are only these two functions in that place.
+    /// `selector` is an index into `Ir.selectors`.
+    either: struct { selector: usize, slot: usize, funcs: [2]usize },
 };
 
 /// A local or a stack slot.
@@ -271,6 +274,7 @@ pub const Func = struct {
 pub const Ir = struct {
     /// The process entry calls the first one, which is `main`.
     funcs: []const Func,
+    selectors: []const program.Selector = &.{},
     /// `clinit` in `inits` is an index into `funcs`.
     fields: []const program.StaticField = &.{},
     classes: []const program.Class = &.{},
@@ -291,6 +295,8 @@ pub const Ir = struct {
     catches: bool = false,
     report: ?usize = null,
     threads: ?program.Threads = null,
+    /// Whether llvm_emit.zig marks functions and lines for debug.zig.
+    debug: bool = false,
 };
 
 /// What `lowerFunc` needs to know about the rest of the program.
@@ -316,6 +322,7 @@ const Context = struct {
         return switch (target) {
             .func => |func| c.throwing[func],
             .slot => true,
+            .either => |two| c.throwing[two.funcs[0]] or c.throwing[two.funcs[1]],
         };
     }
 
@@ -392,6 +399,7 @@ pub fn lower(arena: Allocator, loaded: *const program.Program) LowerError!Ir {
     }
     return .{
         .funcs = funcs,
+        .selectors = loaded.selectors,
         .fields = loaded.fields,
         .classes = loaded.classes,
         .arrays = loaded.arrays,

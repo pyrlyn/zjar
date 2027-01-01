@@ -41,7 +41,8 @@ flowchart TD
 4. `lower.lower` turns the verified instructions into a small SSA IR.
 5. `llvm_emit.emit` writes that IR as textual LLVM IR.
 6. `link.link` compiles the IR with `zig clang`, compiles `src/runtime.c` (and `src/fdlibm.c` and `src/characters.c` if needed) and links with
-   `zig cc`, then moves the result to the output path.
+   `zig cc`, then moves the result to the output path. With `--debug`, `debug.annotate` adds the places in the Java sources to the IR first, and the
+   debug information goes to a `.dSYM` next to the output.
 
 `inspect` (`src/inspect.zig`) uses the same class path, manifest parser, class-file parser
 and `program.load`, without the Java 17 policy, and buffers its report so that nothing reaches
@@ -85,7 +86,7 @@ stdout when inspection fails.
   and only after it has been checked to be a 64-bit arm64 Mach-O executable. The scratch
   directory is removed either way.
 - **Builds are repeatable.** The runtime and object are linked with `-g0`, which keeps paths and
-  timestamps of the build machine out of the executable.
+  timestamps of the build machine out of the executable. With `--debug` they are removed after the debug information is in its own file.
 - **No silent fallback.** Nothing selects a JVM, a JIT or another mode because compilation
   failed.
 

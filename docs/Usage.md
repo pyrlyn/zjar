@@ -18,7 +18,7 @@ usage: zjar inspect <app.jar> [--main-class <name>] [--ownership <file>]
                     [--class-path <file>:...] [--module-path <file>:...]
        zjar build <app.jar> -o <output> [--main-class <name>] [--ownership <file>]
                   [--class-path <file>:...] [--module-path <file>:...]
-                  [--reflect <file>] [--opt none|speed]
+                  [--reflect <file>] [--opt none|speed] [--debug]
        zjar --version
        zjar --help
 ```
@@ -66,6 +66,7 @@ status 0 and does not guarantee a successful build.
 | `--module-path <list>` | Compile the JAR as a module, with the modules that it needs from these JARs and directories: [[support#Modules]]. |
 | `--opt none` | No optimization. This is the default. |
 | `--opt speed` | Optimize with `-O2`. |
+| `--debug` | Also write `<output>.dSYM`, from which a debugger knows the files, the lines and the methods of Java: [[Usage#Debugging]]. |
 
 ```bash
 zjar build app.jar -o app
@@ -85,6 +86,27 @@ zjar build app.jar -o app --module-path lib
 
 A failed build prints one error on stderr, creates no output file and leaves an existing one
 unchanged. The same JAR, class path, module path, ownership file, zjar and toolchain give byte-identical executables.
+
+### Debugging
+
+```bash
+zjar build app.jar -o app --debug
+```
+
+The program is the same as without the option, but for the identifier that it shares with `app.dSYM`. LLDB finds that directory next to the program. It needs the sources in the directories of their packages, so start it where `com/example/Main.java` is, or name that place with `settings set target.source-map . <directory>`.
+
+```bash
+lldb app
+```
+
+```text
+(lldb) breakpoint set -f Main.java -l 16
+(lldb) breakpoint set -n com.example.Main.main
+(lldb) run
+(lldb) bt
+```
+
+`bt`, `next`, `step` and `finish` work with the lines of Java. With `--opt speed` a method can be part of its caller, which LLDB marks with `[inlined]`, and lines can run in another order. The lines are those of the class files, so a JAR that was compiled with `-g:none` has methods without lines. Variables are not described: LLDB does not show their values. The option needs `dsymutil` and `strip` of the command line tools of Xcode.
 
 ## From a JAR to a running program
 

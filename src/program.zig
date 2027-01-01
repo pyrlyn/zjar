@@ -506,7 +506,9 @@ pub const Called = struct {
     /// What objects of exactly this class run, for each class that the program
     /// makes objects of. `class` is null for all arrays. `func` is null when
     /// there is no code to run.
-    versions: std.ArrayList(struct { class: ?usize, func: ?usize }) = .empty,
+    versions: std.ArrayList(Version) = .empty,
+
+    const Version = struct { class: ?usize, func: ?usize };
 };
 
 /// What the reachable code needs, in the order in which it was found.
@@ -588,23 +590,39 @@ const Plan = struct {
         // The last one is of the arrays.
         const tables = try p.arena.alloc(std.ArrayList(?usize), p.classes.items.len + 1);
         @memset(tables, .empty);
-        for (p.called.items, out) |called, *selector| {
+        for (p.called.items, out, 0..) |called, *selector, i| {
             const versions = called.versions.items;
             const same = for (versions) |v| {
                 if (v.func != versions[0].func) break false;
             } else versions.len != 0;
             selector.target = if (same) .{ .func = versions[0].func.? } else .{ .slot = 0 };
             if (same) continue;
-            for (versions) |v| selector.target.slot = @max(selector.target.slot, tables[p.tableOf(world, v.class)].items.len);
+            var slot: usize = 0;
+            for (versions) |v| slot = @max(slot, tables[p.tableOf(world, v.class)].items.len);
             for (versions) |v| {
                 const table = &tables[p.tableOf(world, v.class)];
-                try table.appendNTimes(p.arena, null, selector.target.slot - table.items.len);
+                try table.appendNTimes(p.arena, null, slot - table.items.len);
                 try table.append(p.arena, v.func);
             }
+            selector.target = if (twoOf(versions)) |funcs| .{ .either = .{ .selector = i, .slot = slot, .funcs = funcs } } else .{ .slot = slot };
         }
         for (p.classes.items, tables[0..p.classes.items.len]) |*class, table| class.table = table.items;
         array_table.* = tables[p.classes.items.len].items;
         return out;
+    }
+
+    /// The functions of these versions if there are two.
+    fn twoOf(versions: []const Called.Version) ?[2]usize {
+        if (versions.len == 0) return null;
+        const first = versions[0].func orelse return null;
+        var second: ?usize = null;
+        for (versions) |v| {
+            const func = v.func orelse return null;
+            if (func == first or func == second) continue;
+            if (second != null) return null;
+            second = func;
+        }
+        return .{ first, second orelse return null };
     }
 
     fn tableOf(p: *const Plan, world: *const Classes, class: ?usize) usize {
@@ -2979,6 +2997,16 @@ test "a failure in main names the method and the bytecode offset" {
     try t.expectEqualStrings("monitorenter", diag.opcode_name.?);
     try t.expect(std.mem.indexOf(u8, diag.entry.?, "com/example/Main.class") != null);
     try t.expectEqualStrings("main", diag.method_name.?);
+}
+
+test "two versions of a method are told apart from one and from more" {
+    const V = Called.Version;
+    try t.expectEqual(null, Plan.twoOf(&.{}));
+    try t.expectEqual(null, Plan.twoOf(&.{.{ .class = 1, .func = 5 }}));
+    try t.expectEqual([2]usize{ 5, 6 }, Plan.twoOf(&.{ V{ .class = 1, .func = 5 }, .{ .class = 2, .func = 5 }, .{ .class = 3, .func = 6 }, .{ .class = 4, .func = 5 } }));
+    try t.expectEqual(null, Plan.twoOf(&.{ V{ .class = 1, .func = 5 }, .{ .class = 2, .func = 6 }, .{ .class = 3, .func = 7 } }));
+    // One of them has no code.
+    try t.expectEqual(null, Plan.twoOf(&.{ V{ .class = 1, .func = 5 }, .{ .class = 2, .func = null }, .{ .class = 3, .func = 6 } }));
 }
 
 test "the library has each class once" {

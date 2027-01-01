@@ -21,7 +21,7 @@ pub const LinkError = error{
     BadMachO,
     OutOfMemory,
 } || Io.Dir.WriteFileError || Io.Dir.ReadFileAllocError ||
-    Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.RenameError ||
+    Io.Dir.DeleteTreeError || Io.Dir.CreateDirError || Io.Dir.CreateDirPathError || Io.Dir.RenameError ||
     Io.Cancelable || Io.UnexpectedError;
 
 const runtime = @embedFile("runtime.c");
@@ -47,6 +47,7 @@ pub fn link(
     resources: ?[]const u8,
     output_path: []const u8,
     level: Level,
+    debug_info: bool,
     weak_fields: bool,
     references: bool,
     detail: *std.ArrayList(u8),
@@ -132,7 +133,63 @@ pub fn link(
         else => return err,
     };
     if (!isArm64Executable(start)) return error.BadMachO;
+    if (debug_info) try writeSymbols(gpa, io, scratch, output_path, ir, opt, detail);
     try cwd.rename(bin, cwd, output_path, io);
+}
+
+/// Moves the debug information to `<output>.dSYM`, where debuggers look for
+/// it. What the linker wrote only names object files that are about to go.
+fn writeSymbols(gpa: Allocator, io: Io, scratch: []const u8, output_path: []const u8, ir: []const u8, opt: []const u8, detail: *std.ArrayList(u8)) LinkError!void {
+    try runTool(gpa, io, scratch, detail, &.{ "/usr/bin/dsymutil", "linked", "-o", "symbols" });
+    const cwd = Io.Dir.cwd();
+    // A debugger takes the file with the identifier of the program. The linker
+    // made it from the path and the time of the object files too, and the same
+    // input has to give the same executable.
+    var hash: std.crypto.hash.sha2.Sha256 = .init(.{});
+    for ([_][]const u8{ ir, runtime, opt }) |bytes| hash.update(bytes);
+    const digest = hash.finalResult();
+    for ([_][]const u8{ "linked", "symbols/Contents/Resources/DWARF/linked" }) |name| {
+        const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ scratch, name });
+        defer gpa.free(path);
+        const bytes = try cwd.readFileAlloc(io, path, gpa, .unlimited);
+        defer gpa.free(bytes);
+        const id = identifier(bytes) orelse return error.BadMachO;
+        @memcpy(id, digest[0..16]);
+        // The bits that say that it was made from a hash.
+        id[6] = id[6] & 0x0f | 0x80;
+        id[8] = id[8] & 0x3f | 0x80;
+        // Into the same file, which can be executed.
+        try cwd.writeFile(io, .{ .sub_path = path, .data = bytes, .flags = .{ .truncate = false } });
+    }
+    // This signs the program again too.
+    try runTool(gpa, io, scratch, detail, &.{ "/usr/bin/strip", "-S", "linked" });
+    const folder = try std.fmt.allocPrint(gpa, "{s}.dSYM/Contents/Resources/DWARF", .{output_path});
+    defer gpa.free(folder);
+    try cwd.createDirPath(io, folder);
+    // The file has the name of the program.
+    for ([_][]const u8{ "Resources/DWARF/linked", "Info.plist" }, [_][]const u8{ "Resources/DWARF/", "Info.plist" }, [_][]const u8{ std.fs.path.basename(output_path), "" }) |from, to, name| {
+        const source = try std.fmt.allocPrint(gpa, "{s}/symbols/Contents/{s}", .{ scratch, from });
+        defer gpa.free(source);
+        const target = try std.fmt.allocPrint(gpa, "{s}.dSYM/Contents/{s}{s}", .{ output_path, to, name });
+        defer gpa.free(target);
+        try cwd.rename(source, cwd, target, io);
+    }
+}
+
+/// The UUID in a Mach-O file.
+fn identifier(bytes: []u8) ?*[16]u8 {
+    const header = 32;
+    const uuid = 0x1b;
+    if (bytes.len < header) return null;
+    var at: usize = header;
+    for (0..std.mem.readInt(u32, bytes[16..20], .little)) |_| {
+        if (bytes.len - at < 8) return null;
+        const size = std.mem.readInt(u32, bytes[at + 4 ..][0..4], .little);
+        if (size < 8 or size > bytes.len - at) return null;
+        if (std.mem.readInt(u32, bytes[at..][0..4], .little) == uuid) return if (size < 24) null else bytes[at + 8 ..][0..16];
+        at += size;
+    }
+    return null;
 }
 
 fn runTool(
@@ -202,7 +259,7 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     }) |c| {
         var detail: std.ArrayList(u8) = .empty;
         defer detail.deinit(t.allocator);
-        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", null, output, .none, false, false, &detail));
+        try t.expectError(c.err, link(t.allocator, t.io, c.tool, "", null, output, .none, false, false, false, &detail));
     }
 
     const kept = try tmp.dir.readFileAlloc(t.io, "app", t.allocator, .limited(64));
@@ -212,4 +269,21 @@ test "a toolchain failure keeps the existing output and leaves no scratch files"
     var files: usize = 0;
     while (try it.next(t.io)) |_| files += 1;
     try t.expectEqual(@as(usize, 1), files);
+}
+
+test "the identifier is found in a Mach-O file and in no other bytes" {
+    var file: [72]u8 = @splat(0);
+    std.mem.writeInt(u32, file[16..20], 2, .little);
+    // A command of 16 bytes, then the UUID.
+    std.mem.writeInt(u32, file[36..40], 16, .little);
+    std.mem.writeInt(u32, file[48..52], 0x1b, .little);
+    std.mem.writeInt(u32, file[52..56], 24, .little);
+    try t.expectEqual(file[56..72], identifier(&file).?);
+    try t.expectEqual(null, identifier(file[0..71]));
+    try t.expectEqual(null, identifier(file[0..20]));
+    std.mem.writeInt(u32, file[52..56], 16, .little);
+    try t.expectEqual(null, identifier(&file));
+    // A command without a length would be read for ever.
+    std.mem.writeInt(u32, file[36..40], 0, .little);
+    try t.expectEqual(null, identifier(&file));
 }
