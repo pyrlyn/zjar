@@ -203,6 +203,20 @@ const class_fields = fields: {
     break :fields fields ++ [_]classfile.Field{ hidden("super", "Ljava/lang/Class;"), hidden("component", "Ljava/lang/Class;"), hidden("instances", "J"), hidden("links", "J"), hidden("flags", "I"), hidden("number", "I") };
 };
 
+const type_descriptor = "java/lang/invoke/TypeDescriptor";
+fn bridge(comptime name: []const u8) Method {
+    return .{ .flags = acc.public | acc.bridge | acc.synthetic, .name = name, .descriptor = "()L" ++ type_descriptor ++ "$OfField;", .body = .{ .code = &.{ aload_0, call(name, "()Ljava/lang/Class;"), areturn } } };
+}
+
+/// Java describes the numbers and the texts by themselves and the others by
+/// classes of java.lang.constant that are not here.
+const constable = "java/lang/constant/Constable";
+fn described(comptime what: ?[]const u8, comptime flags: u16) Method {
+    return .{ .flags = flags, .name = "describeConstable", .descriptor = "()Ljava/util/Optional;", .body = .{ .code = if (what) |of| &.{
+        .{ .string = "describeConstable of " ++ of }, staticOf("sun/util/resources/Texts", "stop", "(Ljava/lang/String;)V"), aconst_null, areturn,
+    } else &.{ aload_0, staticOf("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;"), areturn } } };
+}
+
 const constants: Op = staticOf(class, constants_of, "(Ljava/lang/Class;)[Ljava/lang/Enum;");
 const get_name: Op = .{ .call = .{ .opcode = 0xb6, .class = class, .name = "getName", .descriptor = "()Ljava/lang/String;" } };
 const get_class: Op = .{ .call = .{ .opcode = 0xb6, .class = object, .name = "getClass", .descriptor = "()Ljava/lang/Class;" } };
@@ -277,6 +291,8 @@ const class_methods = methods: {
         member("getGenericInterfaces", "()[Ljava/lang/reflect/Type;"),
         member("toGenericString", "()Ljava/lang/String;"),
         member("arrayType", "()Ljava/lang/Class;"),
+        bridge("arrayType"),
+        bridge("componentType"),
         member("getDeclaredClasses", "()[Ljava/lang/Class;"),
         member("getClasses", "()[Ljava/lang/Class;"),
         member("getEnclosingMethod", "()Ljava/lang/reflect/Method;"),
@@ -1531,8 +1547,11 @@ fn wrapper(comptime of: u8, comptime name: []const u8, comptime own: []const Met
             'Z' => [_]classfile.Field{ box_named(name, "TRUE"), box_named(name, "FALSE") },
             else => [_]classfile.Field{cache(name)},
         }),
-        .methods = wrapperMethods(of, name) ++ own,
-        .interfaces = if (is_number) &.{"java/lang/Comparable"} else &.{ serializable, "java/lang/Comparable" },
+        .methods = wrapperMethods(of, name) ++ own ++ [_]Method{described(switch (of) {
+            'I', 'J', 'F', 'D' => null,
+            else => "a value of " ++ name,
+        }, acc.public)},
+        .interfaces = if (is_number) &.{ "java/lang/Comparable", constable } else &.{ serializable, "java/lang/Comparable", constable },
         .flags = acc.public | acc.super | acc.final,
     };
 }
@@ -2290,7 +2309,7 @@ pub const of_arrays = [_][]const u8{ "java/lang/Cloneable", serializable };
 
 const entries = [_]Entry{
     .{ .name = object, .super = null, .methods = &object_methods },
-    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings), .interfaces = &.{ serializable, "java/lang/Comparable", sequence, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = string, .methods = &(string_methods ++ search_methods ++ pattern_methods ++ formatter.of_strings ++ [_]Method{described(null, acc.public)}), .interfaces = &.{ serializable, "java/lang/Comparable", sequence, constable, functions.case_order_constant.name }, .flags = acc.public | acc.super | acc.final },
     .{ .name = sequence, .methods = &sequence_methods, .flags = acc.public | acc.interface | acc.abstract },
     .{ .name = "java/lang/Appendable", .methods = &.{
         .{ .name = "append", .descriptor = "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", .body = .abstract },
@@ -2302,10 +2321,10 @@ const entries = [_]Entry{
     .{ .name = buffer, .super = "java/lang/AbstractStringBuilder", .fields = &.{ units, count }, .methods = &buffer_methods, .interfaces = &.{ serializable, "java/lang/Comparable", sequence }, .flags = acc.public | acc.super | acc.final },
     // Only for the objects of `Class` of annotation types.
     .{ .name = "java/lang/Comparable", .methods = &.{.{ .name = "compareTo", .descriptor = "(Ljava/lang/Object;)I", .body = .abstract }}, .flags = acc.public | acc.interface | acc.abstract },
-    .{ .name = class, .fields = class_fields, .methods = class_methods, .interfaces = &.{ serializable, "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }, .flags = acc.public | acc.super | acc.final },
+    .{ .name = class, .fields = class_fields, .methods = class_methods ++ [_]Method{described("a class", acc.public)}, .interfaces = &.{ serializable, "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type", "java/lang/reflect/AnnotatedElement", type_descriptor ++ "$OfField", constable }, .flags = acc.public | acc.super | acc.final },
     .{ .name = "java/lang/Void", .fields = &.{type_field}, .flags = acc.public | acc.super | acc.final },
     .{ .name = record, .methods = &record_methods, .flags = acc.public | acc.super | acc.abstract },
-    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &enum_methods, .interfaces = &.{ "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
+    .{ .name = enumeration, .fields = &.{ enum_name, ordinal }, .methods = &(enum_methods ++ [_]Method{described("an enum constant", acc.public | acc.final)}), .interfaces = &.{ constable, "java/lang/Comparable", serializable }, .flags = acc.public | acc.super | acc.abstract },
     .{ .name = any_number, .methods = &number_methods, .interfaces = &.{serializable}, .flags = acc.public | acc.super | acc.abstract },
     wrapper('B', "java/lang/Byte", parses('B', "java/lang/Byte", "parseByte") ++ [_]Method{decodes("Byte")}),
     wrapper('S', "java/lang/Short", parses('S', "java/lang/Short", "parseShort") ++ [_]Method{ decodes("Short"), function("reverseBytes", "(S)S", "zjar_reverse_bytes_short") }),
@@ -3006,7 +3025,7 @@ fn inheritedBy(class_name: []const u8) usize {
 
 fn inheritedFrom(class_name: []const u8, interface: []const u8) usize {
     // They are in library/java, and the classes here have all their methods.
-    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type" }) |name| if (std.mem.eql(u8, interface, name)) return 0;
+    for ([_][]const u8{ "java/lang/Readable", "java/lang/reflect/GenericDeclaration", "java/lang/reflect/Type", "java/lang/reflect/AnnotatedElement", type_descriptor ++ "$OfField", constable }) |name| if (std.mem.eql(u8, interface, name)) return 0;
     const from = entryOf(interface).?;
     var total: usize = 0;
     for (from.methods) |m| {

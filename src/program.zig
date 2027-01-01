@@ -699,7 +699,7 @@ const Plan = struct {
                     library.arrayOfPrimitive(name) orelse continue
                 else if (name[0] == '[') of_array: {
                     // There is one more of these for each, without end.
-                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys() }) |known| for (known) |deeper| {
+                    for ([_][]const []const u8{ p.test_at.keys(), p.array_at.keys(), p.class_objects.keys() }) |known| for (known) |deeper| {
                         if (deeper.len > name.len and deeper[0] == '[' and std.mem.endsWith(u8, deeper, name)) break :of_array try std.mem.concat(p.arena, u8, &.{ "[", name });
                     };
                     continue;
@@ -1167,8 +1167,10 @@ const Named = struct {
 
 /// Adds the class that a text names as `Class.forName` reads it, if it does.
 fn addNamed(arena: Allocator, names: *std.StringArrayHashMapUnmanaged(void), text: []const u8) !void {
-    const name = try reflection.classIn(arena, text) orelse return;
-    if (name[0] == '[') try addNames(arena, names, name) else try names.put(arena, name, {});
+    for (try reflection.namesIn(arena, text)) |of| {
+        const name = try reflection.classIn(arena, of) orelse continue;
+        if (name[0] == '[') try addNames(arena, names, name) else try names.put(arena, name, {});
+    }
 }
 
 fn namesClass(classes: []const Loaded, name: []const u8) bool {
@@ -1279,12 +1281,12 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     for (world.list[0..in_path]) |*class| try named.add(arena, &class.cf);
     if (usesNames(world.list[0..in_path])) {
         var strings = named.strings.keyIterator();
-        while (strings.next()) |text| {
-            const name = try reflection.classIn(arena, text.*) orelse continue;
+        while (strings.next()) |text| for (try reflection.namesIn(arena, text.*)) |of| {
+            const name = try reflection.classIn(arena, of) orelse continue;
             const element = if (name[0] == '[') bytecode.leafClass(name) else name;
             if (element) |it| if (!world.has(it)) continue;
-            try found.put(arena, text.*, name);
-        }
+            try found.put(arena, of, name);
+        };
     }
     const uses_packages = usesPackages(world.list[0..in_path]);
     if (uses_packages) for (world.list[0..in_path]) |*class| {

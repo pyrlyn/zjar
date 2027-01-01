@@ -571,7 +571,7 @@ An `enum` is a class below `java/lang/Enum` with a static field for each constan
 
 - `name`, `ordinal`, `toString`, `equals`, `hashCode` and `compareTo` of `java/lang/Enum` are there. `compareTo` throws a `ClassCastException` for a constant of another `enum`, as in Java.
 - `valueOf` and `getDeclaringClass` are there, with the exceptions and messages of Java 17. As in Java, `valueOf` finds no constants while the initializer of the `enum` still runs. `EnumMap` and `EnumSet` are not there.
-- `Enum` implements `Comparable`, and `Serializable`, but not `Constable`.
+- `Enum` implements `Constable`, `Comparable` and `Serializable`. `describeConstable` of a constant [ends the program](#types-of-methods).
 - An `enum` with a field that can hold one of its own constants can form a [cycle](#objects), unless the field is [set once](#fields-that-are-set-once).
 
 The tests are the fixtures [`enums`](../fixtures/objects/enums/src/com/example/Main.java), [`enum-names`](../fixtures/objects/enum-names/src/com/example/Main.java) and [`arrays/clone`](../fixtures/arrays/clone/src/com/example/Main.java), the program [`enum-name`](../fixtures/throws/enum-name/src/com/example/Main.java), and the refusals `array-clone-*` and `array-method` in [fixtures/negative](../fixtures/negative/).
@@ -617,7 +617,7 @@ The tests are [the lambda fixtures](../fixtures/lambdas/), the refusals `lambda*
 
 - The names are there: `getName`, `getSimpleName`, `getTypeName`, `getCanonicalName`, `getPackageName` and `toString`. So are `getSuperclass`, `getComponentType`, `componentType`, `isInterface`, `isArray`, `isPrimitive`, `isEnum`, `isAnnotation`, `isSynthetic`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and [`isRecord`](#records). What Java reads from the attributes `InnerClasses` and `EnclosingMethod` (JVMS 4.7.6 and 4.7.7) comes from there too.
 - `isInstance`, `cast` and `getEnumConstants` work as in Java. `getEnumConstants` initializes the class.
-- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `Constable` and `ConstantDesc` of `java.lang.constant` are missing from `String`, the wrapper classes, `Class` and `Enum`, and `Class` has no `TypeDescriptor.OfField` either.
+- `isAssignableFrom`, `asSubclass`, `getInterfaces`, `getDeclaringClass`, `getEnclosingClass` and `getModifiers` do too, with `java.lang.reflect.Modifier`. The outer class need not be in the JAR: then the two that would give it throw the `NoClassDefFoundError` of Java. The classes of Java have the interfaces of Java, but `ConstantDesc` of `java.lang.constant` is missing from `String`, `Integer`, `Long`, `Float` and `Double`.
 - `getResource` and `getResourceAsStream` find [resources](#resources), and `getClassLoader` gives one of the two [class loaders](#class-loaders).
 - `desiredAssertionStatus` is always false, so `assert` is compiled and does nothing, as in Java without `-ea`.
 - A class that zjar does not have is refused (`UnsupportedType`).
@@ -676,6 +676,14 @@ Annotated types (`getAnnotatedType` and the others) are missing, so zjar refuses
 
 A program that never names these methods has no tables for them. The tests are `fixtures/reflect` and `fixtures/plugins`, whose plugins are in other files.
 
+### Types of methods
+
+`MethodType` of `java.lang.invoke` has all methods of Java 17, with the messages of their exceptions. As in Java there is one object for each type, so `==` compares them, and one that `ObjectInputStream` reads is that object too. `fromMethodDescriptorString` finds the classes that `Class.forName` [would find](#reflection): the strings of the program are read as descriptors for this.
+
+`Constable` of `java.lang.constant` is there, but not the classes that describe constants. So `describeConstable` ends the program with `zjar: not supported` and exit code 70 where its result would hold one of them: that is all but `String`, `Integer`, `Long`, `Float` and `Double`.
+
+The test is `fixtures/reflect/method-types`.
+
 ### Wrapper classes
 
 `Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`, `Character`, `Boolean` and their superclass `Number` are there. `javac` writes boxing as a call of `valueOf`, and unboxing as one of `intValue` and so on (JLS 5.1.7, 5.1.8), so a null that is unboxed throws a `NullPointerException` with Java's message.
@@ -686,8 +694,9 @@ A program that never names these methods has no tables for them. The tests are `
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `toHexString`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
-- Every other method is refused (`UnsupportedInvoke`), as `describeConstable`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
-- They implement `Comparable` and `Serializable`, but not `Constable` or `ConstantDesc`.
+- `describeConstable` gives the value itself for `Integer`, `Long`, `Float` and `Double`. For the others it [ends the program](#types-of-methods).
+- Every other method is refused (`UnsupportedInvoke`), as `resolveConstantDesc`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
+- They implement `Comparable`, `Constable` and `Serializable`, but not `ConstantDesc`.
 
 The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusal [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
 
@@ -1409,7 +1418,7 @@ These constructors of `String` are there: without arguments, and from a `String`
 
 `split`, `matches`, `replaceAll` and `replaceFirst` take a [regular expression](#patterns).
 
-`chars`, `codePoints` and `lines` give streams. Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `describeConstable`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence` and `Serializable`. Its interfaces `Constable` and `ConstantDesc` are not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
+`chars`, `codePoints` and `lines` give streams. `describeConstable` gives the string itself. Every other method and constructor of `String` is refused (`UnsupportedInvoke`), as `resolveConstantDesc`. `format` and `formatted` are [below](#formats). `String` implements `Comparable`, `CharSequence`, `Constable` and `Serializable`. Its interface `ConstantDesc` is not there: a method that takes one is refused (`UnsupportedSignature`). `CASE_INSENSITIVE_ORDER` is there, and orders as `compareToIgnoreCase` does.
 
 `intern` returns the constant of the program with the same text, or else the first string with this text that it was called for and that is still in use. zjar has all constants from the start (JVMS 5.4 allows that), so `s.intern() == s` is false for a new string `s` whose text is a constant anywhere in the program. Java makes a constant when its instruction first runs, so there it can be true before that, and false for texts that only classes of the JDK contain.
 

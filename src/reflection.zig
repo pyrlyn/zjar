@@ -86,7 +86,10 @@ pub fn usesPackages(constant: classfile.Constant) bool {
 }
 
 pub fn usesNames(constant: classfile.Constant) bool {
-    return constant == .utf8 and (std.mem.eql(u8, constant.utf8, "forName") or std.mem.eql(u8, constant.utf8, "loadClass"));
+    if (constant != .utf8) return false;
+    return for ([_][]const u8{ "forName", "loadClass", "fromMethodDescriptorString" }) |name| {
+        if (std.mem.eql(u8, constant.utf8, name)) break true;
+    } else false;
 }
 
 /// Classes of Java whose public members are all here.
@@ -1341,6 +1344,25 @@ pub fn classIn(arena: Allocator, text: []const u8) error{OutOfMemory}!?[]const u
     return if (std.mem.indexOfAny(u8, name, ";[") == null) name else null;
 }
 
+/// The names of classes in a text, as `Class.forName` reads them: those in the
+/// descriptor of a method, with the arrays, and otherwise the text.
+pub fn namesIn(arena: Allocator, text: []const u8) error{OutOfMemory}![]const []const u8 {
+    if (classfile.methodDescriptorSlots(text) == null) return arena.dupe([]const u8, &.{text});
+    var found: std.ArrayList([]const u8) = .empty;
+    var it: Types = .{ .rest = text[1..] };
+    while (it.next()) |of| try addLeaf(arena, &found, of);
+    try addLeaf(arena, &found, it.rest[1..]);
+    return found.items;
+}
+
+fn addLeaf(arena: Allocator, found: *std.ArrayList([]const u8), descriptor: []const u8) !void {
+    const dotted = try arena.dupe(u8, descriptor);
+    std.mem.replaceScalar(u8, dotted, '/', '.');
+    const leaf = std.mem.trimStart(u8, dotted, "[");
+    if (leaf.len < dotted.len) try found.append(arena, dotted);
+    if (leaf[0] == 'L') try found.append(arena, leaf[1 .. leaf.len - 1]);
+}
+
 /// `Names` that finds these classes, and for methods `each_class`. The others
 /// and the packages have a space on both sides.
 pub fn namesClass(arena: Allocator, named: []const Found, each_class: []const Found, others: []const u8, module_names: []const u8, packages: []const u8, versions: []const u8) !classfile.ClassFile {
@@ -1424,6 +1446,21 @@ test classIn {
     try std.testing.expectEqualStrings("[[La/B;", (try classIn(a, "[[La.B;")).?);
     try std.testing.expectEqualStrings("[I", (try classIn(a, "[I")).?);
     for ([_][]const u8{ "", "a/B", "a b", "[", "[La.B", "La.B;" }) |text| try std.testing.expectEqual(null, try classIn(a, text));
+}
+
+test namesIn {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "", "a.B", "(La.B;", "()", "(V)V" }) |text| {
+        const found = try namesIn(a, text);
+        try std.testing.expectEqual(1, found.len);
+        try std.testing.expectEqualStrings(text, found[0]);
+    }
+    const found = try namesIn(a, "(I[[La/B;J)La/C$D;");
+    try std.testing.expectEqual(3, found.len);
+    for ([_][]const u8{ "[[La.B;", "a.B", "a.C$D" }, found) |want, name| try std.testing.expectEqualStrings(want, name);
+    try std.testing.expectEqual(0, (try namesIn(a, "(I)V")).len);
 }
 
 test Signature {
