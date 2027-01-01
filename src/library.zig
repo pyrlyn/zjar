@@ -965,10 +965,14 @@ const system_methods = [_]Method{
     valued("getenv", "(Ljava/lang/String;)Ljava/lang/String;", &.{aload_0}, areturn),
     valued("getenv", "()Ljava/util/Map;", &.{}, areturn),
     .{ .flags = acc.public | acc.static, .name = "getSecurityManager", .descriptor = "()Ljava/lang/SecurityManager;", .body = .{ .code = &.{ aconst_null, areturn } } },
+    computed("getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;", &.{ aload_0, staticOf(system_logger, "getLogger", "(Ljava/lang/String;)Ljava/lang/System$Logger;"), areturn }),
+    computed("getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;", &.{ aload_0, aload_1, staticOf(system_logger, "getLogger", "(Ljava/lang/String;Ljava/util/ResourceBundle;)Ljava/lang/System$Logger;"), areturn }),
     // Objects are freed when nothing refers to them, so there is nothing to do.
     .{ .flags = acc.public | acc.static, .name = "gc", .descriptor = "()V", .body = .{ .code = &.{@"return"} } },
 };
 const system_values = "java/lang/SystemValues";
+const system_logger = "java/lang/SystemLogger";
+pub const logger_interface = "java/lang/System$Logger";
 
 fn decodes(comptime of: []const u8) Method {
     const descriptor = "(Ljava/lang/String;)Ljava/lang/" ++ of ++ ";";

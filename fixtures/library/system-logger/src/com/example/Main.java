@@ -1,0 +1,28 @@
+package com.example;
+
+import java.util.*; import java.util.logging.*;
+/** The loggers of System, which pass all on to java.util.logging. */
+public class Main {
+ public static class N extends ListResourceBundle { protected Object[][] getContents() { return new Object[][] {{"k", "named bundle {0}"}}; } }
+ static class H extends Handler { public void publish(LogRecord r) { System.out.println("H " + r.getLevel() + "|" + r.getLoggerName() + "|" + r.getSourceClassName() + "|" + r.getSourceMethodName() + "|" + r.getMessage() + "|" + Arrays.toString(r.getParameters()) + "|" + r.getThrown() + "|" + (r.getResourceBundle() != null) + r.getResourceBundleName() + "|" + new SimpleFormatter().formatMessage(r)); } public void flush() {} public void close() {} }
+ static class B extends ListResourceBundle { protected Object[][] getContents() { return new Object[][] {{"k", "value {0}"}, {"p", "plain"}}; } }
+ static void t(Runnable r) { try { r.run(); } catch (Throwable e) { System.out.println(e); } }
+ public static void main(String[] a) {
+  System.setProperty("java.util.logging.SimpleFormatter.format", "%4$s %2$s %3$s: %5$s%6$s%n");
+  System.Logger l = System.getLogger("my.log"); Logger u = Logger.getLogger("my.log"); u.setUseParentHandlers(false); u.addHandler(new H()); u.setLevel(java.util.logging.Level.ALL);
+  System.out.println(l.getName() + " " + (l == System.getLogger("my.log")) + " " + Arrays.toString(System.Logger.Level.values()));
+  for (System.Logger.Level v : System.Logger.Level.values()) { System.out.println(v.getName() + " " + v.getSeverity() + " " + l.isLoggable(v)); l.log(v, "m " + v); }
+  System.Logger.Level I = System.Logger.Level.INFO, E = System.Logger.Level.ERROR;
+  l.log(I, "a {0} {1}", 1, "x"); l.log(I, () -> "sup"); l.log(I, new StringBuilder("obj")); l.log(E, "t", new RuntimeException("r")); l.log(E, () -> "ts", new RuntimeException("r")); l.log(I, (String) null); l.log(I, "nul", (Object[]) null); l.log(I, "nul", (Throwable) null); l.log(I, "one {0}", new Object[] {null}); l.log(I, "none {0}");
+  ResourceBundle b = new B(); l.log(I, b, "k", 5); l.log(I, b, "p", new RuntimeException("z")); l.log(I, b, "missing", 1); l.log(I, (ResourceBundle) null, "k", 5); t(() -> l.log(I, b, null, 5));
+  System.Logger lb = System.getLogger("my.log", b); System.out.println(lb.getName() + (lb == l)); lb.log(I, "k", 7); lb.log(I, "p"); lb.log(I, () -> "k"); lb.log(E, "k", new RuntimeException("q")); lb.log(I, (ResourceBundle) null, "k", 5); lb.log(I, new StringBuilder("k"));
+  u.setLevel(java.util.logging.Level.WARNING); for (System.Logger.Level v : System.Logger.Level.values()) System.out.print(l.isLoggable(v) + " "); System.out.println(); l.log(I, "no"); l.log(I, () -> { System.out.println("never"); return ""; }); l.log(System.Logger.Level.OFF, "off"); l.log(System.Logger.Level.ALL, "all"); u.setLevel(java.util.logging.Level.OFF); System.out.println(l.isLoggable(System.Logger.Level.OFF) + " " + l.isLoggable(E)); l.log(System.Logger.Level.OFF, "off2"); u.setLevel(java.util.logging.Level.ALL);
+  t(() -> System.getLogger(null)); t(() -> System.getLogger("x", null)); t(() -> l.log(null, "x")); t(() -> l.isLoggable(null)); t(() -> l.log(I, (Object) null)); t(() -> l.log(I, (java.util.function.Supplier<String>) null)); t(() -> l.log(I, (java.util.function.Supplier<String>) null, null)); t(() -> l.log(null, (ResourceBundle) null, "a", 1)); t(() -> l.log(null, null, "a", (Throwable) null));
+  System.Logger r = System.getLogger("other"); System.out.println(r.isLoggable(I) + " " + r.isLoggable(System.Logger.Level.DEBUG) + " " + System.getLogger("").getName() + "|"); Logger.getLogger("other").setLevel(java.util.logging.Level.FINE); System.out.println(r.isLoggable(System.Logger.Level.DEBUG));
+  r.log(I, "to the console {0}", 3); r.log(E, "bad", new IllegalStateException("s"));
+  System.Logger own = new System.Logger() { public String getName() { return "own"; } public boolean isLoggable(Level v) { return v != Level.TRACE; } public void log(Level v, ResourceBundle q, String m, Throwable t) { System.out.println("T " + v + q + m + t); } public void log(Level v, ResourceBundle q, String m, Object... p) { System.out.println("P " + v + q + m + Arrays.toString(p)); } };
+  own.log(I, "a"); own.log(I, () -> "s"); own.log(I, (Object) 5); own.log(I, "a", new Error("e")); own.log(I, () -> "s", new Error("e")); own.log(I, "a", 1, 2); own.log(System.Logger.Level.TRACE, () -> "s"); own.log(System.Logger.Level.TRACE, "q"); t(() -> own.log(I, (Object) null)); t(() -> own.log(I, (java.util.function.Supplier<String>) null));
+  Logger w = Logger.getLogger("w", "com.example.Main$N"); w.setUseParentHandlers(false); w.addHandler(new H()); System.Logger lw = System.getLogger("w"); lw.log(I, "k"); lw.log(I, "k", 4); lw.log(I, "k", new Error("e")); lw.log(I, () -> "k"); lw.log(I, () -> "k", new Error("e")); lw.log(I, new StringBuilder("k")); lw.log(I, (ResourceBundle) null, "k", 5); lw.log(I, (ResourceBundle) null, "k", new Error("q")); lw.log(I, "k", new Object[0]); lw.log(I, "k", (Object[]) null);
+  System.Logger lx = System.getLogger("w", b); lx.log(I, "k"); lx.log(I, () -> "k"); lx.log(I, "k", new Object[0]); lx.log(I, "k", 1); lx.log(I, () -> "k", new Error("x")); lx.log(I, new StringBuilder("k"));
+  t(() -> l.log(null, (Object) null)); t(() -> l.log(null, (Object) "x")); t(() -> l.log(null, () -> "x")); t(() -> l.log(null, () -> "x", null)); t(() -> l.log(null, "x", 5)); t(() -> l.log(null, "x", new Error())); t(() -> own.log(null, () -> "x")); t(() -> own.log(null, (Object) "x")); t(() -> System.getLogger(null, b)); t(() -> System.getLogger(null, null));
+ }}

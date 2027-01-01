@@ -84,8 +84,8 @@ find library -name '*.java' | LC_ALL=C sort >"$work/sources"
 # module, also what Java has in another one, as java.util.logging.
 javac --release 17 -g -encoding UTF-8 -Xlint:all -Werror --limit-modules java.base --patch-module java.base=library -d "$work/classes" "@$work/sources"
 cd "$work/classes"
-# These are in src/arrays.zig and src/streams.zig.
-rm java/util/Arrays.class java/lang/Resources.class
+# These are in src/arrays.zig, src/streams.zig and src/library.zig.
+rm java/util/Arrays.class java/lang/Resources.class java/lang/System.class
 find . -name '*.class' | sed 's|^\./||' | LC_ALL=C sort >"$work/names"
 jar --create --file "$work/library.jar" --no-manifest --no-compress --date 1980-01-01T00:00:02Z "@$work/names"
 java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/LibraryApi.java" "$work/library.jar" "$root/src/signatures.txt"

@@ -1390,6 +1390,15 @@ fn servicesOf(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath
     };
 }
 
+/// Java asks a class of the program for the loggers of `System` if there is one.
+fn checkLoggers(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, diag: *Diag) !void {
+    const finder = library.logger_interface ++ "Finder";
+    const all = try servicesOf(gpa, arena, path, finder, diag) orelse return;
+    if (all.len == 0) return;
+    try publish(gpa, diag, .{ .entry = services.directory ++ finder, .class_name = all[0].name });
+    return error.UnsupportedProvider;
+}
+
 /// Adds the classes that `services.zig` makes, for a program that names
 /// `ServiceLoader`.
 fn addServices(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, classes: *std.ArrayList(Loaded), diag: *Diag) !void {
@@ -1643,7 +1652,7 @@ fn loadInner(
     world.has_dates = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             // Each message of a log has a date.
-            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging))) break true;
+            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging) or std.mem.eql(u8, constant.utf8, library.logger_interface))) break true;
         } else false) break true;
     } else false;
     for (classes.items, 0..) |*c, i| {
@@ -1655,6 +1664,7 @@ fn loadInner(
         if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
+    if (namesClass(classes.items[0..in_path], library.logger_interface)) try checkLoggers(gpa, arena, path, diag);
     const has_services = namesClass(classes.items[0..in_path], services.loader);
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
     const has_reflection = for (classes.items[0..in_path]) |*c| {
