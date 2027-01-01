@@ -84,7 +84,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `StackOverflowError` | tested | [[support#Stack overflow]] |
 | `OutOfMemoryError` | tested | [[support#Exceptions]]. A program can throw and catch one, but without memory it ends |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
+| Static and instance fields | tested | Of all types whose classes zjar has |
 | Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String`, wrapper classes and arrays of them and of primitive types |
@@ -167,9 +167,9 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but not in a stream of objects |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
+| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
-| `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
+| `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]] |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]] |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. Numbers in all locales, the words of dates in English |

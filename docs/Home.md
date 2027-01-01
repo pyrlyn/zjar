@@ -28,14 +28,13 @@ JAR into a native arm64 Mach-O executable through LLVM. This note is the map of 
 - [[support|What zjar compiles and what it refuses]]: the supported input, the instruction table,
   floating-point and division semantics, error kinds and CLI exit codes. A unit test and the
   fixture scripts read its instruction tables.
-
 - [[Benchmarks]]: what programs cost in time and memory, next to the reference JVM.
 
 ## Decisions
 
-- [[arc-weak-policy|Policy: weak fields and cycles under ARC]]: how the AOT path will treat weak
-  fields and reference cycles. Adopted and implemented, but for
-  the declarations of library classes, which zjar does not have yet.
+- [[arc-weak-policy|Policy: weak fields and cycles under ARC]]: how the AOT path treats weak
+  fields and reference cycles. Adopted and implemented. It says which fields of library
+  classes the check leaves out.
 
 ## Research
 

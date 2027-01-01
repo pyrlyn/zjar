@@ -9,11 +9,11 @@ tags:
 
 This note is the following slice. It is not a decision, and it does not implement anything.
 
-Standalone AOT stays the primary path. It uses reference counting with weak references and no garbage collector once objects exist. Milestone 1 allocates nothing, so that runtime is not in the current compiler. How a field becomes weak is plan.md open question 13 and is not chosen here.
+Standalone AOT stays the primary path. It uses reference counting with weak references and no garbage collector ([[support#Objects]], [[arc-weak-policy]]).
 
 JIT is a separate variant: LLVM together with [ZJIT](https://github.com/pyrlyn/zjit) and [ZGC](https://github.com/pyrlyn/zgc). On that path a garbage collector is added. It does not replace AOT. Nothing selects AOT, JIT, or a JVM because another mode failed. The choice has to be explicit.
 
-plan.md open question 12 is still open: the JIT milestones, and whether the JIT shares the milestone 1 subset. Until that boundary is chosen, this slice does not add a mode flag, a dependency, or a test. The parity test, once the boundary exists, is the same corpus as the AOT fixtures: stdout, stderr, and exit status against `java -jar`.
+plan.md open question 12 is still open: the JIT milestones, and whether the JIT starts with everything that AOT supports. Until that boundary is chosen, this slice does not add a mode flag, a dependency, or a test. The parity test, once the boundary exists, is the same corpus as the AOT fixtures: stdout, stderr, and exit status against `java -jar`.
 
 ## What ZJIT offers today
 
@@ -28,9 +28,9 @@ A throwaway program outside this repository used ZJIT as a Zig package with Zig 
 
 ## What the owner has to decide first
 
-1. **Subset** (open question 12): does the JIT start from the same supported subset as AOT, [plan.md](../plan.md) section 2? Sharing it would let both use one decoder, one verifier (`src/bytecode.zig`) and one IR (`src/lower.zig`).
+1. **Subset** (open question 12): does the JIT start from everything that AOT supports ([[support]]), or from the integers and static calls of [plan.md](../plan.md) section 2? Sharing it would let both use one decoder, one verifier (`src/bytecode.zig`) and one IR (`src/lower.zig`).
 2. **The role of LLVM.** ZJIT alone can compile the subset. The plan says "LLVM together with ZJIT". Is LLVM a second, optimizing tier, a reference to test against, or not part of the first slice? The first two need a pinned `libLLVM`.
 3. **The command.** The mode has to be explicit and marked as experimental, for example `zjar run --jit app.jar`. The name is not chosen.
-4. **The garbage collector** can wait: nothing in the subset allocates.
+4. **The garbage collector.** Programs allocate now, so a JIT for all of them needs ZGC from the start. Only a slice with the integers and static calls of section 2 could do without.
 
-If the answers are "the same subset" and "ZJIT alone first", the first slice is a backend that turns the existing IR into ZJIT's IR, plus the AOT fixtures run through it.
+If the answers are "section 2 first" and "ZJIT alone first", the first slice is a backend that turns the existing IR into ZJIT's IR, plus the fixtures in `fixtures/m1` run through it.

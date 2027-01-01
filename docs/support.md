@@ -7,7 +7,7 @@ tags:
 
 # What zjar compiles and what it refuses
 
-This is the support table for milestone 1 of [plan.md](../plan.md) and for the parts of its section 3 that are done. "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
+This is the support table for what is done of [plan.md](../plan.md): milestone 1 and much of its section 3. "Supported" means: implemented and compared with the reference JVM by `mise run test`. It is not support for Java, Kotlin or Scala in general, nor for the JDK.
 
 ## From a JAR to a running program
 
@@ -38,9 +38,9 @@ It prints `95` and `3628800`, the same as `java -jar` on that JAR. The JDK is ne
 | Manifest | `Main-Class`, or `--main-class`, with `.` or `/` between the packages; [`Multi-Release`](#multi-release-jars) | `Launcher-Agent-Class` and `JavaFX-Application-Class`, with which `java -jar` starts something else |
 | Class files | [Versions 45 to 61](#class-file-versions) (Java 1.1 to 17), every class in the JAR and every class that the program uses from the class path | Every other version, preview features |
 | Entry point | `public static void main(String[])`, declared or inherited | Anything else |
-| Reachable classes | Superclasses and interfaces from the same JAR, or `java/lang/Object`. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Other superclasses |
-| Static calls | Methods in the JAR whose parameters are of the eight primitive types, [arrays](#arrays) of one of them or [classes in the JAR](#objects), with such a result or `void`: recursive, inherited, private between nestmates, in another package when accessible | Other signatures, library methods, native methods |
-| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Borders of words, texts in two directions |
+| Reachable classes | Superclasses and interfaces from the class path or of the library. [Objects](#objects) of them with instance fields and constructors. Static fields and [static initializers](#static-fields-and-initialization) | Superclasses that the library does not have, final classes |
+| Calls | Methods on the class path and those of the library that the sections below list: recursive, inherited, private between nestmates, in another package when accessible | Other methods of the JDK, native methods |
+| Output | [`System.out` and `System.err`](#printing), `setOut`, streams of bytes, [`PrintStream` and writers](#writers-and-print-streams), [`printf` and `format`](#formats), [`java.text`](#formats-of-javatext) | Words of other languages than English |
 | Logs | [`java.util.logging`](#logs) | Beans for management, log managers of the program |
 | Other programs | [`ProcessBuilder`, `ProcessHandle`, `Runtime.exec`](#processes) | |
 | Input | [`System.in`, streams of bytes](#streams-of-bytes), [readers](#readers) and [`Scanner`](#scanner), [files](#files), [paths](#paths) [sockets](#sockets), [datagrams](#datagrams-and-network-interfaces) and [their channels](#channels-of-sockets), [HTTP](#http) with `HttpURLConnection`, [HTTPS and TLS](#https-and-tls) for clients, [`java.net.http`](#javanethttp) | TLS for servers, HTTP/2, `WebSocket` |

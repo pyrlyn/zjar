@@ -7,9 +7,9 @@
 
 # Zjar
 
-Zjar is a planned ahead-of-time compiler, written in Zig, that turns the JVM bytecode of an application JAR into a native executable through LLVM. The first target is macOS on Apple Silicon (arm64 Mach-O). The produced executable must not start, embed or link a JVM.
+Zjar is an ahead-of-time compiler, written in Zig, that turns the JVM bytecode of an application JAR into a native executable through LLVM. The first target is macOS on Apple Silicon (arm64 Mach-O). The produced executable must not start, embed or link a JVM.
 
-**Status:** early development; milestone 1 is complete. `zjar build` compiles one small subset of a Java 17 JAR to an arm64 Mach-O. [docs/support.md](docs/support.md) lists what is supported, what is refused, and the commands from a JAR to a running program. No general Java compatibility or performance claim is made. The roadmap, scope and decisions are in [plan.md](plan.md).
+**Status:** early development, nothing is released. `zjar build` compiles programs for Java 17 that stay inside the supported part of Java and of its library to an arm64 Mach-O. [docs/Overview.md](docs/Overview.md) says in short what works and what is missing. [docs/support.md](docs/support.md) lists what is supported, what is refused, and the commands from a JAR to a running program. No general Java compatibility or performance claim is made. The roadmap, scope and decisions are in [plan.md](plan.md).
 
 The documentation is an Obsidian vault that starts at [docs/Home.md](docs/Home.md).
 
