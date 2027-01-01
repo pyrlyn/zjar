@@ -1,4 +1,2 @@
-grapheme: zjar does not support \X in a pattern
 grapheme boundary: zjar does not support \b{g} in a pattern
-name of a character: zjar does not support \N{...} in a pattern
 canonical equivalence: zjar does not support CANON_EQ in a pattern

@@ -18,9 +18,7 @@ public final class Main {
     }
 
     public static void main(String[] args) throws Exception {
-        show("grapheme", () -> Pattern.compile("\\X"));
         show("grapheme boundary", () -> Pattern.compile("\\b{g}"));
-        show("name of a character", () -> Pattern.compile("\\N{DIGIT ONE}"));
         show("canonical equivalence", () -> Pattern.compile("a", Pattern.CANON_EQ));
     }
 }

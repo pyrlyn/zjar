@@ -4,7 +4,7 @@ import java.util.function.Function;
 
 public final class Main {
     public static void main(String[] args) {
-        Function<Integer, String> name = Character::getName;
-        System.out.println(name.apply(65));
+        Function<String, Package> name = Package::getPackage;
+        System.out.println(name.apply("com.example"));
     }
 }

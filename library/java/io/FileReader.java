@@ -11,6 +11,10 @@ public class FileReader extends InputStreamReader {
         super(new FileInputStream(file));
     }
 
+    public FileReader(FileDescriptor fd) {
+        super(new FileInputStream(fd));
+    }
+
     public FileReader(String fileName, Charset charset) throws IOException {
         super(new FileInputStream(fileName), charset);
     }

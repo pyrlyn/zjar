@@ -16,6 +16,17 @@ final class ClassLinks {
 
     static native int modifiers(Class<?> of);
 
+    static String descriptor(Class<?> of) {
+        if (of.isArray()) return of.getName().replace('.', '/');
+        if (!of.isPrimitive()) return "L" + of.getName().replace('.', '/') + ";";
+        if (of == long.class) return "J";
+        return of == boolean.class ? "Z" : of.getName().substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    static Package inPackage(Class<?> of) {
+        return Package.of(of);
+    }
+
     static Class<?> declaring(Class<?> of) {
         return found(link(of, DECLARING));
     }

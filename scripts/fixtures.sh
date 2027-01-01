@@ -107,7 +107,9 @@ fixture_jar() {
     if [ "$release" -lt 7 ]; then
         java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED "$root/scripts/Older.java" "$2/classes" "$((release + 44))"
     fi
-    jar --create --file "$2/$3.jar" --date "$jar_date" \
+    manifest=/dev/null
+    [ ! -f "$1/manifest" ] || manifest=$1/manifest
+    jar --create --file "$2/$3.jar" --date "$jar_date" --manifest "$manifest" \
         --main-class com.example.Main -C "$2/classes" .
 }
 
@@ -259,6 +261,7 @@ if [ "$extra" = 0 ]; then
 fi
 # Every positive fixture is in one of the two parts. The first has those that a later stage uses, so
 # the ones with coverage or stops and the ones that this script names, and it alone has the later stages.
+# So it gets only a quarter of the others, and both take about as long.
 if [ -n "$part" ]; then
     turn=0
     for dir do
@@ -267,7 +270,7 @@ if [ -n "$part" ]; then
         if [ ! -f "$dir/coverage.txt" ] && [ ! -f "$dir/expected.stops" ] \
             && ! grep -qwF -e "$(basename "$dir")" "$root/scripts/fixtures.sh"; then
             turn=$((turn + 1))
-            its_part=$((turn % 2 + 1))
+            [ $((turn % 4)) = 0 ] || its_part=2
         fi
         [ "$its_part" != "$part" ] || set -- "$@" "$dir"
     done
@@ -370,7 +373,7 @@ check_fixture() {
     fi
 
     # Repeatability: a second JAR build must be byte-identical.
-    jar --create --file "$work/again.jar" --date "$jar_date" \
+    jar --create --file "$work/again.jar" --date "$jar_date" --manifest "$manifest" \
         --main-class com.example.Main -C "$work/classes" .
     cmp -s "$work/$name.jar" "$work/again.jar" || fail "$suite/$name: JAR build is not repeatable"
 
@@ -544,8 +547,8 @@ echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
 for opt in none speed; do
-    sandboxed "$work/native-$opt" 'a\X' '\N{SPACE}' '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
-    printf 'zjar does not support %s in a pattern\n' '\X' '\N{...}' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
+    sandboxed "$work/native-$opt" '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
+    printf 'zjar does not support %s in a pattern\n' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
         || fail "library/regex-syntax: refused patterns gave $(cat "$work/refused.stdout")"
 done
 echo "fixtures: ok: patterns that zjar does not know are refused"
@@ -1209,6 +1212,48 @@ as_java_https who "${12}" "$trust" password "$https/no-such-file" password
 exec 8>&-
 wait
 echo "fixtures: ok: HTTPS"
+
+# A terminal, where type.exp answers the program, and signals, which send.pl sends.
+for name in console signals; do
+    mkdir -p "$out/$name/classes"
+    javac --release 17 -encoding UTF-8 -d "$out/$name/classes" "$root/fixtures/$name/src/com/example/Main.java"
+    jar --create --file "$out/$name/app.jar" --date "$jar_date" --main-class com.example.Main -C "$out/$name/classes" .
+    for level in none speed; do
+        bounded "$zjar" build "$out/$name/app.jar" -o "$out/$name/$level" --opt "$level" || fail "$name: build failed"
+        check_binary "$out/$name/$level" "$name"
+    done
+done
+# One of these starts the program, in the sandbox of the program.
+drivers="$no_java"'
+    (allow process-exec* (subpath "/bin") (subpath "/usr/bin") (literal (param "PROGRAM")))'
+# driven <label> <driver and its arguments, then PROGRAM>... compares with Java.
+driven() {
+    label=$1
+    shift
+    here=$(printf '%s' "$*" | sed "s|PROGRAM|java -Xint -jar $out/$label/app.jar|")
+    # shellcheck disable=SC2086
+    LC_ALL=en_US.UTF-8 bounded $here >"$out/$label/oracle" 2>"$out/$label/error" || fail "$label: Java failed: $(cat "$out/$label/error")"
+    for level in none speed; do
+        here=$(printf '%s' "$*" | sed "s|PROGRAM|$out/$label/$level|")
+        # shellcheck disable=SC2086
+        bounded env -i /usr/bin/sandbox-exec -D "JDK=$java_home" -D "BIN=/usr/bin/true" -D "PROGRAM=$out/$label/$level" -p "$drivers" \
+            $here >"$out/$label/stdout" 2>"$out/$label/error" || fail "$label: exit $?: $(cat "$out/$label/error")"
+        diff -a "$out/$label/oracle" "$out/$label/stdout" && [ ! -s "$out/$label/error" ] || fail "$label: $*: differs from the JVM at --opt $level: $(cat "$out/$label/error")"
+    done
+}
+driven console /usr/bin/expect "$root/fixtures/console/type.exp" PROGRAM
+for way in 'TERM plain' 'INT plain' 'HUP plain' 'TERM hook' 'INT hook' 'HUP hook' 'TERM hook-read' 'TERM read' 'TERM hook-busy' 'TERM busy' \
+    'TERM,TERM slow' 'TERM,INT slow' '-HUP,TERM plain' '-INT,TERM hook' 'TERM exit-hook' 'TERM halt-hook'; do
+    rm -f "$out/signals/left"
+    driven signals /usr/bin/perl "$root/fixtures/signals/send.pl" "${way% *}" PROGRAM "${way#* }" "$out/signals/left"
+    left=no
+    if [ -e "$out/signals/left" ]; then left=yes; fi
+    case $way in
+    *halt*) [ "$left" = yes ] || fail "signals: halt removed the file" ;;
+    *) [ "$left" = no ] || fail "signals: $way left the file" ;;
+    esac
+done
+echo "fixtures: ok: a terminal and signals"
 
 # Resources: the program reads the files that its arguments name, from JARs
 # with and without compression, from directories and in any order.

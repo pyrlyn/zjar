@@ -1,13 +1,22 @@
 package java.util;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.StreamCorruptedException;
+import java.io.UnsupportedEncodingException;
+import java.io.Writer;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnsupportedCharsetException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -196,6 +205,112 @@ public class Properties extends Hashtable<Object, Object> {
             }
             return text.toString();
         }
+    }
+
+    /** As {@link #store(OutputStream, String)}, but nobody hears of a stream that is full. */
+    @Deprecated
+    public void save(OutputStream out, String comments) {
+        try {
+            store(out, comments);
+        } catch (IOException e) {
+            // Java says nothing either.
+        }
+    }
+
+    public void store(Writer writer, String comments) throws IOException {
+        store(writer instanceof BufferedWriter ? (BufferedWriter) writer : new BufferedWriter(writer), comments, false);
+    }
+
+    public void store(OutputStream out, String comments) throws IOException {
+        store(new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.ISO_8859_1)), comments, true);
+    }
+
+    public void storeToXML(OutputStream out, String comment) throws IOException {
+        storeToXML(out, comment, StandardCharsets.UTF_8);
+    }
+
+    public void storeToXML(OutputStream out, String comment, String encoding) throws IOException {
+        Objects.requireNonNull(out);
+        Objects.requireNonNull(encoding);
+        Charset charset;
+        try {
+            charset = Charset.forName(encoding);
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
+            throw new UnsupportedEncodingException(encoding);
+        }
+        storeToXML(out, comment, charset);
+    }
+
+    public void storeToXML(OutputStream out, String comment, Charset charset) throws IOException {
+        Objects.requireNonNull(out, "OutputStream");
+        Objects.requireNonNull(charset, "Charset");
+        XmlProperties.store(this, out, comment, charset);
+    }
+
+    public synchronized void loadFromXML(InputStream in) throws IOException, InvalidPropertiesFormatException {
+        Objects.requireNonNull(in);
+        XmlProperties.load(this, in);
+    }
+
+    private void store(BufferedWriter out, String comments, boolean escaped) throws IOException {
+        StringBuilder text = new StringBuilder();
+        if (comments != null) {
+            comment(comments, text);
+            out.write(text.toString());
+            out.newLine();
+        }
+        out.write("#" + new Date());
+        out.newLine();
+        synchronized (this) {
+            for (Map.Entry<Object, Object> entry : entrySet()) {
+                text.setLength(0);
+                escape((String) entry.getKey(), true, escaped, text);
+                text.append('=');
+                escape((String) entry.getValue(), false, escaped, text);
+                out.write(text.toString());
+                out.newLine();
+            }
+        }
+        out.flush();
+    }
+
+    /** Each line begins with one of the characters for a comment. */
+    private static void comment(String comments, StringBuilder text) {
+        text.append('#');
+        int length = comments.length();
+        for (int i = 0; i < length; i++) {
+            char c = comments.charAt(i);
+            if (c == '\r' || c == '\n') {
+                if (c == '\r' && i + 1 < length && comments.charAt(i + 1) == '\n') i++;
+                text.append(System.lineSeparator());
+                if (i + 1 == length || comments.charAt(i + 1) != '#' && comments.charAt(i + 1) != '!') text.append('#');
+            } else if (c > 0xff) code(c, text);
+            else text.append(c);
+        }
+    }
+
+    /** Only the first space of a value has a backslash. */
+    private static void escape(String from, boolean key, boolean escaped, StringBuilder text) {
+        for (int i = 0; i < from.length(); i++) {
+            char c = from.charAt(i);
+            switch (c) {
+                case ' ' -> text.append(key || i == 0 ? "\\ " : " ");
+                case '\t' -> text.append("\\t");
+                case '\n' -> text.append("\\n");
+                case '\r' -> text.append("\\r");
+                case '\f' -> text.append("\\f");
+                case '=', ':', '#', '!', '\\' -> text.append('\\').append(c);
+                default -> {
+                    if (escaped && (c < ' ' || c > '~')) code(c, text);
+                    else text.append(c);
+                }
+            }
+        }
+    }
+
+    private static void code(char c, StringBuilder text) {
+        text.append("\\u");
+        for (int shift = 12; shift >= 0; shift -= 4) text.append("0123456789ABCDEF".charAt(c >> shift & 15));
     }
 
     public String getProperty(String key) {

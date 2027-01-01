@@ -80,11 +80,11 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 30 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
-| Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
+| Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`, `StackWalker`. Without the methods of `java.base` |
 | `StackOverflowError` | tested | [[support#Stack overflow]] |
 | `OutOfMemoryError` | tested | [[support#Exceptions]]. A program can throw and catch one, but without memory it ends |
 | Class initialization | tested | [[support#Static fields and initialization]] |
-| Static and instance fields | tested | Of primitive types, their wrapper classes, classes in the JAR, `Object`, `String` and arrays of them. Other types are unsupported |
+| Static and instance fields | tested | Of all types whose classes zjar has |
 | Arrays | tested | [[support#Arrays]]. Of primitive types, their wrapper classes, `String` and classes in the JAR. `Object[]` could hold itself, so one whose elements change late needs an answer in an [[support#Ownership file]] |
 | Objects and constructors | tested | [[support#Objects]]. Of classes in the JAR and `java/lang/Object`, unless they could form a cycle that no [[support#Ownership file]] answers |
 | Casts and `instanceof` | tested | [[support#Casts and instanceof]]. To classes in the JAR, `Object`, `String`, wrapper classes and arrays of them and of primitive types |
@@ -96,7 +96,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]` with a charset | tested | [[support#Bytes and charsets]] |
-| `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are refused when the program runs |
+| `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\b{g}` and `CANON_EQ` are refused when the program runs |
 | `Charset.forName`, `isSupported`, `aliases`, `availableCharsets`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. All 173 charsets of Java, and those of the program. No `CharsetProvider` |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
@@ -106,13 +106,13 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Annotations, generic types, `Proxy`, `java/lang/reflect/Array`, classes in classes, sealed classes | tested | [[support#Reflection]]. No annotated types |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
-| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods. No `parallelPrefix` |
+| `java/util/Arrays`, `System.arraycopy` | tested | [[support#Methods for arrays]] lists their methods |
 | `ArrayList`, `List.of`, `Arrays.asList`, `Iterable`, `Iterator`, `Collection`, `List`, `AbstractList` | tested | [[support#Collections]]. A list that could hold itself needs an answer in an [[support#Ownership file]] |
 | `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `Collections`, `Map`, `Set`, `Map.of`, `Set.of`, `AbstractMap`, `AbstractSet` | tested | [[support#Collections]]. In the order of Java |
 | `ArrayDeque`, `LinkedList`, `PriorityQueue`, `Queue`, `Deque`, `AbstractQueue`, `AbstractSequentialList` | tested | [[support#Collections]] |
 | `TreeMap`, `TreeSet`, `SortedMap`, `NavigableMap`, `SortedSet`, `NavigableSet` | tested | [[support#Collections]]. With the comparator calls of Java |
 | `EnumMap`, `EnumSet`, `Vector`, `Stack` | tested | [[support#Collections]] |
-| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` cannot write a file |
+| `BitSet`, `Hashtable`, `Dictionary`, `Properties`, `IdentityHashMap`, `ConcurrentHashMap`, `ConcurrentMap` | tested | [[support#Collections]]. `Properties` reads and writes files, also as XML |
 | `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`, their arrays, adders and accumulators | tested | [[support#Atomic values]]. No field updaters |
 | `java/util/stream`, `Spliterator`, `Spliterators`, `PrimitiveIterator`, `chars` and `lines` of texts | tested | [[support#Streams]]. A parallel one works in the thread that calls it |
 | `java.lang.ref` with `Cleaner`, `WeakHashMap` | tested | [[support#References]]. Objects go when their count is zero, soft references too |
@@ -158,7 +158,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` |
 | `java.util.logging` | tested | [[support#Logs]]. No classes of the program by name, no beans |
 | `ProcessBuilder`, `Process`, `ProcessHandle`, `Runtime.exec` | tested | [[support#Processes]] |
-| Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
+| Letters, upper and lower case, names, blocks, scripts and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `clone` of other objects | tested | [[support#Objects]] |
@@ -167,16 +167,16 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but not in a stream of objects |
 | Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
-| `System.exit`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No processes, no security manager |
+| `System.exit`, `console`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
-| `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]]. No files |
+| `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]] |
 | `Reader`, `InputStreamReader`, `BufferedReader`, `StringReader`, `Appendable` | tested | [[support#Readers]] |
 | `Writer`, `OutputStreamWriter`, `BufferedWriter`, `StringWriter`, `PrintWriter`, `PrintStream`, `System.setOut`, `System.setErr` | tested | [[support#Writers and print streams]] |
 | `String.format`, `formatted`, `printf`, `Formatter`, `Formattable` | tested | [[support#Formats]]. Numbers in all locales, the words of dates in English |
 | Any other JDK method | unsupported | |
 | Program arguments | tested | [[support#Strings]]. Read as UTF-8 whatever the locale |
 | `synchronized` | tested | [[support#Monitors]] |
-| `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. One thread runs at a time, so they do not make a program faster |
+| `Thread`, `ThreadLocal`, `wait` and `notify`, `Timer`, shutdown hooks | tested | [[support#Threads]]. Hooks also run when a signal ([[support#System]]) ends the program. One thread runs at a time, so they do not make a program faster |
 | `java/util/concurrent` with its locks, queues, pools and futures | tested | [[support#Threads]] lists what is there and what is not |
 | Virtual threads | unsupported | They are not part of Java 17 |
 | JNI | unsupported | plan.md section 3.6 |

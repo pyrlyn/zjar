@@ -100,6 +100,8 @@ public class Arrays {
 
     public static native void fill(byte[] a, int fromIndex, int toIndex, byte val);
 
+    public static native void fill(char[] a, int fromIndex, int toIndex, char val);
+
     public static native void fill(char[] a, char val);
 
     public static native void fill(boolean[] a, boolean val);

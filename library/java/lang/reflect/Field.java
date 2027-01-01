@@ -18,6 +18,10 @@ public final class Field extends AccessibleObject implements Member {
         this.number = number;
     }
 
+    int number() {
+        return number;
+    }
+
     @Override
     public void setAccessible(boolean flag) {
         if (flag) Members.checkModule(Members.caller(), declaring);

@@ -24,9 +24,16 @@ pub const Attribute = struct {
     value: []const u8,
 };
 
+pub const Section = struct {
+    about: []const u8,
+    attributes: []const Attribute,
+};
+
 pub const Manifest = struct {
     arena: std.heap.ArenaAllocator,
     attributes: []const Attribute,
+    /// The attributes of a section come in order, after the name of what it is about.
+    sections: []const Section = &.{},
     /// Whether any section says that a package is sealed.
     sealed: bool = false,
 
@@ -42,6 +49,19 @@ pub const Manifest = struct {
         return null;
     }
 
+    /// What counts for a package, whose name has slashes: of several that say it, the last.
+    pub fn ofPackage(m: *const Manifest, package: []const u8, name: []const u8) ?[]const u8 {
+        var found = m.get(name);
+        for (m.sections) |section| {
+            const about = section.about;
+            if (about.len != package.len + 1 or about[package.len] != '/' or !std.mem.startsWith(u8, about, package)) continue;
+            for (section.attributes) |a| if (std.ascii.eqlIgnoreCase(a.name, name)) {
+                found = a.value;
+            };
+        }
+        return found;
+    }
+
     /// `Main-Class` as the Java launcher uses it: without the whitespace
     /// and control characters around the name (`String.trim`).
     pub fn mainClass(m: *const Manifest) ?[]const u8 {
@@ -52,7 +72,6 @@ pub const Manifest = struct {
     }
 };
 
-/// Also true for a value that goes on in the next line.
 fn seals(name: []const u8, value: []const u8) bool {
     return std.ascii.eqlIgnoreCase(name, "Sealed") and !std.ascii.eqlIgnoreCase(value, "false");
 }
@@ -130,11 +149,41 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, err_line: ?*usize) Error
 
     var sealed = false;
     for (attrs.items) |attr| sealed = sealed or seals(attr.name, attr.value);
-    while (it.next()) |line| {
-        const colon = std.mem.indexOf(u8, line, ": ") orelse continue;
-        sealed = sealed or seals(line[0..colon], line[colon + 2 ..]);
+    const main = try attrs.toOwnedSlice(a);
+    var sections: std.ArrayList(Section) = .empty;
+    var inside = false;
+    var about: []const u8 = "";
+    while (true) {
+        const line = it.next() orelse "";
+        if (line.len == 0 or !it.terminated) {
+            if (inside) try sections.append(a, .{ .about = about, .attributes = try attrs.toOwnedSlice(a) });
+            inside = false;
+            if (it.pos >= bytes.len) break;
+            continue;
+        }
+        if (line[0] == ' ') {
+            if (!inside) return error.ContinuationWithoutHeader;
+            try value.appendSlice(a, line[1..]);
+            if (attrs.items.len == 0) about = value.items else attrs.items[attrs.items.len - 1].value = value.items;
+            continue;
+        }
+        const colon = std.mem.indexOf(u8, line, ": ") orelse return error.InvalidHeader;
+        const name = line[0..colon];
+        if (!validName(name)) return error.InvalidHeaderName;
+        value = .empty;
+        try value.appendSlice(a, line[colon + 2 ..]);
+        if (inside) {
+            try attrs.append(a, .{ .name = name, .value = value.items });
+        } else {
+            if (!std.ascii.eqlIgnoreCase(name, "Name")) return error.InvalidHeader;
+            inside = true;
+            about = value.items;
+        }
     }
-    return .{ .arena = arena, .attributes = try attrs.toOwnedSlice(a), .sealed = sealed };
+    for (sections.items) |section| for (section.attributes) |attr| {
+        sealed = sealed or seals(attr.name, attr.value);
+    };
+    return .{ .arena = arena, .attributes = main, .sections = try sections.toOwnedSlice(a), .sealed = sealed };
 }
 
 const t = std.testing;
@@ -185,6 +234,26 @@ test "Main-Class is trimmed as the Java launcher trims it" {
     var none = try parse(t.allocator, "Created-By: x\n", null);
     defer none.deinit();
     try t.expect(none.mainClass() == null);
+}
+
+test "a section says more about a package" {
+    var m = try parse(t.allocator, "A: main\nSealed: false\n\n\nName: com/\r\n b/\na: one\nA: t\n wo\n\nName: com/b\nA: no\n\nName: com/b/\nSealed: true\n", null);
+    defer m.deinit();
+    try t.expectEqualStrings("two", m.ofPackage("com/b", "A").?);
+    try t.expectEqualStrings("true", m.ofPackage("com/b", "sealed").?);
+    try t.expectEqualStrings("main", m.ofPackage("com/c", "A").?);
+    try t.expect(m.ofPackage("com/b", "B") == null);
+    try t.expect(m.sealed);
+    // Java does not start such a JAR.
+    for ([_][]const u8{ "garbage\n", "A: no name\n", "Name: a\ngarbage\n", "Name: a\nA:no space\n" }) |section| {
+        const text = try std.mem.concat(t.allocator, u8, &.{ "A: main\n\n", section });
+        defer t.allocator.free(text);
+        if (parse(t.allocator, text, null)) |found| {
+            var wrong = found;
+            wrong.deinit();
+            return error.TestUnexpectedResult;
+        } else |_| {}
+    }
 }
 
 test "multiple continuation lines are joined" {

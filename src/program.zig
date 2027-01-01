@@ -387,6 +387,8 @@ pub const Classes = struct {
     graph: ?*const modules.Graph = null,
     /// A text of the program can be a format with a date.
     has_dates: bool = false,
+    /// A text of the program can be a pattern with the name of a character.
+    has_names: bool = false,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -1104,6 +1106,9 @@ fn addReferenced(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         if (next_class == classes.items.len) {
             if (next_asked != classes.items.len and usesReflection(classes.items)) {
                 const context: Named = .{ .arena = arena, .names = &names };
+                if (usesPackages(classes.items)) {
+                    for (classes.items) |*class| if (try packageInfo(arena, class.cf.thisName())) |name| try names.put(arena, name, {});
+                }
                 for (classes.items[next_asked..]) |*class| {
                     const cf = &class.cf;
                     try reflection.namedIn(cf, cf.attributes, context);
@@ -1198,6 +1203,68 @@ fn usesReflection(classes: []const Loaded) bool {
     return false;
 }
 
+fn usesClasses(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesClasses(constant)) return true;
+    return false;
+}
+
+fn usesPackages(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesPackages(constant)) return true;
+    return false;
+}
+
+/// The name of the class file that has the annotations of a package.
+fn packageInfo(arena: Allocator, name: []const u8) !?[]const u8 {
+    const package = modules.packageOf(name);
+    return if (package.len == 0) null else try std.mem.concat(arena, u8, &.{ package, "/package-info" });
+}
+
+const no_texts = "\x01\x01\x01\x01\x01\x01\x01";
+
+/// What the manifests say about the packages of the classes, for PackageNotes.java:
+/// each has a name with a space on both sides, and then the seven texts that it asks for.
+/// Each of these ends with U+0001, and begins with a `=` if it is there.
+fn packageVersions(arena: Allocator, path: *const classpath.ClassPath, world: *const Classes, in_path: usize) ![]const u8 {
+    var all: std.ArrayList(u8) = .empty;
+    var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
+    for (world.list[0..in_path], 0..) |*class, i| {
+        const package = modules.packageOf(class.cf.thisName());
+        if (package.len == 0 or class.library or world.moduleNumber(i) != 1) continue;
+        const manifest = path.elements[class.element].manifest;
+        var texts: std.ArrayList(u8) = .empty;
+        if (manifest) |*mf| for ([_][]const u8{
+            "Specification-Title",    "Specification-Version", "Specification-Vendor", "Implementation-Title",
+            "Implementation-Version", "Implementation-Vendor", "Sealed",
+        }) |name| {
+            if (mf.ofPackage(package, name)) |value| {
+                try texts.append(arena, '=');
+                try texts.appendSlice(arena, value);
+            }
+            try texts.append(arena, 1);
+        } else try texts.appendSlice(arena, no_texts);
+        const known = try seen.getOrPut(arena, package);
+        if (!known.found_existing) known.value_ptr.* = texts.items;
+        // It depends on the class that the program uses first.
+        if (known.found_existing and !std.mem.eql(u8, known.value_ptr.*, texts.items)) known.value_ptr.* = "?";
+    }
+    var packages = seen.iterator();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (packages.next()) |it| {
+        if (std.mem.eql(u8, it.value_ptr.*, no_texts)) continue;
+        const name = try std.mem.concat(arena, u8, &.{ " ", it.key_ptr.*, " ", it.value_ptr.* });
+        std.mem.replaceScalar(u8, name[0 .. it.key_ptr.len + 2], '/', '.');
+        try names.append(arena, name);
+    }
+    // The same order for each build.
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lessThan);
+    for (names.items) |name| try all.appendSlice(arena, name);
+    return all.items;
+}
+
 /// Whether the classes can ask for a class with a name.
 fn usesNames(classes: []const Loaded) bool {
     for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesNames(constant)) return true;
@@ -1219,6 +1286,14 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
             try found.put(arena, text.*, name);
         }
     }
+    const uses_packages = usesPackages(world.list[0..in_path]);
+    if (uses_packages) for (world.list[0..in_path]) |*class| {
+        const name = try packageInfo(arena, class.cf.thisName()) orelse continue;
+        if (!world.has(name)) continue;
+        const dotted = try arena.dupe(u8, name);
+        std.mem.replaceScalar(u8, dotted, '/', '.');
+        try found.put(arena, dotted, name);
+    };
     for (found.values()) |name| try named.types.put(arena, name, {});
     // The same order for each build.
     const Order = struct {
@@ -1230,6 +1305,15 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     found.sort(Order{ .keys = found.keys() });
     const all = try arena.alloc(reflection.Found, found.count());
     for (all, found.keys(), found.values()) |*it, name, class| it.* = .{ .name = name, .class = class };
+
+    var each_class: std.ArrayList(reflection.Found) = .empty;
+    if (usesClasses(world.list[0..in_path])) for (world.list[0..in_path], 0..) |*class, i| {
+        const name = class.cf.thisName();
+        if (world.find(name) != i or class.cf.host != null) continue;
+        const dotted = try arena.dupe(u8, name);
+        std.mem.replaceScalar(u8, dotted, '/', '.');
+        try each_class.append(arena, .{ .name = dotted, .class = name });
+    };
 
     var others: std.ArrayList(u8) = .empty;
     try others.append(arena, ' ');
@@ -1276,7 +1360,7 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies));
     }
     // `world.list` is the list that these make longer.
-    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " })) });
+    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, each_class.items, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " }), if (uses_packages) try packageVersions(arena, path, world, in_path) else "") });
     for (made.items) |cf| try classes.append(arena, .{ .entry_name = "java.base", .cf = cf });
 }
 
@@ -1320,6 +1404,15 @@ fn servicesOf(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath
         try publishFile(gpa, diag, pdiag.at, "");
         return err;
     };
+}
+
+/// Java asks a class of the program for the loggers of `System` if there is one.
+fn checkLoggers(gpa: Allocator, arena: Allocator, path: *const classpath.ClassPath, diag: *Diag) !void {
+    const finder = library.logger_interface ++ "Finder";
+    const all = try servicesOf(gpa, arena, path, finder, diag) orelse return;
+    if (all.len == 0) return;
+    try publish(gpa, diag, .{ .entry = services.directory ++ finder, .class_name = all[0].name });
+    return error.UnsupportedProvider;
 }
 
 /// Adds the classes that `services.zig` makes, for a program that names
@@ -1575,7 +1668,12 @@ fn loadInner(
     world.has_dates = for (classes.items[0..in_path]) |*c| {
         if (for (c.cf.constants) |constant| {
             // Each message of a log has a date.
-            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging))) break true;
+            if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging) or std.mem.eql(u8, constant.utf8, library.logger_interface))) break true;
+        } else false) break true;
+    } else false;
+    world.has_names = for (classes.items[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (constant == .utf8 and std.mem.find(u8, constant.utf8, "\\N") != null) break true;
         } else false) break true;
     } else false;
     for (classes.items, 0..) |*c, i| {
@@ -1587,6 +1685,7 @@ fn loadInner(
         if (isPlatform(name)) continue;
         if (std.mem.eql(u8, c.file[0 .. c.file.len - ".class".len], name)) try world.by_name.put(arena, name, i);
     }
+    if (namesClass(classes.items[0..in_path], library.logger_interface)) try checkLoggers(gpa, arena, path, diag);
     const has_services = namesClass(classes.items[0..in_path], services.loader);
     const has_bundles = world.graph == null and usesBundles(classes.items[0..in_path]);
     const has_reflection = for (classes.items[0..in_path]) |*c| {
@@ -2568,6 +2667,7 @@ fn nativeOf(world: *const Classes, job: Job) ?library.Native {
     const method = &class.cf.methods[job.method_index];
     if (!class.library) return null;
     if (!world.has_dates) if (formatter.withoutDates(class.cf.thisName(), method.name)) |it| return it;
+    if (!world.has_names) if (library.withoutNames(class.cf.thisName(), method.name)) |it| return it;
     return library.native(class.cf.thisName(), method.name, method.descriptor);
 }
 
