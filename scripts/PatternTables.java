@@ -1,19 +1,19 @@
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
+import java.util.TreeMap;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 
 /**
  * Prints library/java/util/regex/Scripts.java: the scripts and blocks of Unicode as Java 17 knows them, with their names.
  *
- * <p>java --add-opens java.base/java.lang=ALL-UNNAMED scripts/PatternTables.java
+ * <p>java scripts/PatternTables.java
  */
 public final class PatternTables {
     private static final int END = Character.MAX_CODE_POINT + 1;
 
-    public static void main(String[] args) throws ReflectiveOperationException {
+    public static void main(String[] args) {
         System.out.println("package java.util.regex;");
         System.out.println();
         System.out.println("import java.util.Arrays;");
@@ -24,11 +24,9 @@ public final class PatternTables {
         System.out.println(" */");
         System.out.println("final class Scripts {");
         List<String> names = new ArrayList<>();
-        Map<?, ?> codes = map(Character.UnicodeScript.class, "aliases");
+        Map<Character.UnicodeScript, String> codes = codes();
         for (Character.UnicodeScript script : Character.UnicodeScript.values()) {
-            String name = script.name();
-            for (Map.Entry<?, ?> code : codes.entrySet()) if (code.getValue() == script) name += "=" + code.getKey();
-            names.add(name);
+            names.add(script.name() + codes.getOrDefault(script, ""));
         }
         print("The names of the scripts, each with its code.", "SCRIPT_NAMES", names);
         runs("SCRIPTS", c -> Character.UnicodeScript.of(c).ordinal());
@@ -37,12 +35,11 @@ public final class PatternTables {
         blocks.add(null);
         names.clear();
         names.add("");
-        Map<?, ?> known = map(Character.UnicodeBlock.class, "map");
         for (int c = 0; c < END; c++) {
             Character.UnicodeBlock block = Character.UnicodeBlock.of(c);
             if (blocks.contains(block)) continue;
             blocks.add(block);
-            names.add(blockNames(block, known));
+            names.add(blockNames(block));
         }
         print("The names of the blocks. Each can also have no spaces, and the first _ for all but letters and digits.", "BLOCK_NAMES", names);
         runs("BLOCKS", c -> blocks.indexOf(Character.UnicodeBlock.of(c)));
@@ -90,29 +87,45 @@ public final class PatternTables {
         System.out.println("}");
     }
 
-    private static Map<?, ?> map(Class<?> owner, String name) throws ReflectiveOperationException {
-        Field field = owner.getDeclaredField(name);
-        field.setAccessible(true);
-        return (Map<?, ?>) field.get(null);
+    /** Each code of four letters that Java knows, with a = before it. */
+    private static Map<Character.UnicodeScript, String> codes() {
+        Map<Character.UnicodeScript, String> all = new TreeMap<>();
+        for (int i = 0; i < 26 * 26 * 26 * 26; i++) {
+            String code = "" + (char) ('A' + i / (26 * 26 * 26)) + (char) ('A' + i / (26 * 26) % 26) + (char) ('A' + i / 26 % 26) + (char) ('A' + i % 26);
+            try {
+                Character.UnicodeScript script = Character.UnicodeScript.forName(code);
+                // The name of a script can have four letters too, and need not be its code.
+                all.merge(script, "=" + code, (one, other) -> one.substring(1).equals(script.name()) ? other : one);
+            } catch (IllegalArgumentException e) {
+                // Not the code of a script.
+            }
+        }
+        return all;
     }
 
+    /** The names that Unicode has for blocks whose constant in Java has an older one. */
+    private static final List<String> OTHER = List.of("GREEK AND COPTIC", "CYRILLIC SUPPLEMENT", "COMBINING DIACRITICAL MARKS FOR SYMBOLS");
+
     /** The names from which `Scripts.find` gets all that Java knows. */
-    private static String blockNames(Character.UnicodeBlock block, Map<?, ?> known) {
-        TreeSet<String> all = new TreeSet<>();
-        for (Map.Entry<?, ?> entry : known.entrySet()) if (entry.getValue() == block) all.add((String) entry.getKey());
-        String id = block.toString();
-        String first = id;
-        for (String name : all) if (!name.equals(id) && name.replace(' ', '_').replace('-', '_').equals(id)) first = name;
-        String names = first;
-        TreeSet<String> found = new TreeSet<>(List.of(id, first, first.replace(" ", "")));
-        for (String name : all) {
-            if (name.indexOf(' ') < 0 || found.contains(name)) continue;
-            names += "=" + name;
-            found.add(name);
-            found.add(name.replace(" ", ""));
+    private static String blockNames(Character.UnicodeBlock block) {
+        String id = block.toString(), names = id;
+        // Each _ of the constant is a space or a hyphen in the name of Unicode.
+        int[] places = IntStream.range(0, id.length()).filter(i -> id.charAt(i) == '_').toArray();
+        for (int set = 0; set < 1 << places.length; set++) {
+            StringBuilder name = new StringBuilder(id);
+            for (int i = 0; i < places.length; i++) name.setCharAt(places[i], (set >> i & 1) == 0 ? ' ' : '-');
+            if (is(name.toString(), block)) names = name.toString();
         }
-        if (!found.equals(all)) throw new AssertionError(all);
+        for (String other : OTHER) if (!other.equals(names) && is(other, block)) names += "=" + other;
         return names;
+    }
+
+    private static boolean is(String name, Character.UnicodeBlock block) {
+        try {
+            return Character.UnicodeBlock.forName(name) == block;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static void print(String comment, String name, List<String> names) {

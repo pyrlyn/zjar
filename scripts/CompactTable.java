@@ -1,5 +1,10 @@
-import java.lang.reflect.Field;
-import java.text.CompactNumberFormat;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
+import java.io.Serializable;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,7 +16,7 @@ import java.util.TreeMap;
 /**
  * Prints library/sun/util/resources/CompactTable.java: how each locale of the Java that runs this writes short numbers.
  *
- * <p>java --add-opens java.base/java.text=ALL-UNNAMED scripts/CompactTable.java
+ * <p>java scripts/CompactTable.java
  */
 public class CompactTable {
     private static final StringBuilder RESULT = new StringBuilder();
@@ -35,10 +40,20 @@ public class CompactTable {
         return all.indexOf(one);
     }
 
-    private static Object get(NumberFormat format, String name) throws ReflectiveOperationException {
-        Field field = CompactNumberFormat.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(format);
+    /** What its serialized form tells, which the documentation of Java describes. */
+    private static CompactNumberFormat read(NumberFormat format) throws IOException, ClassNotFoundException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(format);
+        }
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())) {
+            @Override
+            protected Class<?> resolveClass(ObjectStreamClass type) throws IOException, ClassNotFoundException {
+                return type.getName().equals("java.text.CompactNumberFormat") ? CompactNumberFormat.class : super.resolveClass(type);
+            }
+        }) {
+            return (CompactNumberFormat) in.readObject();
+        }
     }
 
     /** The names of the locales whose rows count for a locale, the nearest first, as `Numbers.row` looks for them. */
@@ -63,16 +78,16 @@ public class CompactTable {
             String line = "";
             Object rule = null;
             for (NumberFormat.Style style : NumberFormat.Style.values()) {
-                NumberFormat format = NumberFormat.getCompactNumberInstance(locale, style);
+                CompactNumberFormat format = read(NumberFormat.getCompactNumberInstance(locale, style));
                 StringBuilder row = new StringBuilder();
                 int power = 0;
-                for (String pattern : (String[]) get(format, "compactPatterns")) {
+                for (String pattern : format.compactPatterns) {
                     if (pattern.indexOf('@') >= 0) throw new IllegalStateException(pattern);
                     // Most patterns have as many zeros as the numbers have digits before their thousands.
                     row.append((char) ('0' + index(patterns, pattern.replaceAll("(?<!0)0{" + (power++ % 3 + 1) + "}(?!0)", "@"))));
                 }
                 line += "|" + index(rows, row.toString());
-                rule = get(format, "pluralRules");
+                rule = format.pluralRules;
             }
             locales.put(locale.toString(), line + "|" + index(rules, (String) rule));
         }
@@ -100,4 +115,12 @@ public class CompactTable {
             + "        for (int i = 0; i < row.length(); i++) result[i] = all[row.charAt(i) - '0' + 1].replace(\"@\", \"000\".substring(2 - i % 3));\n        result[row.length()] = Texts.cut(RULES, '\\n')[Integer.parseInt(parts[3]) + 1];\n        return result;\n    }\n";
         for (char c : (text + RESULT.append("}\n")).toCharArray()) System.out.print(c < 128 ? String.valueOf(c) : String.format("\\u%04x", (int) c));
     }
+}
+
+/** A class for the fields of the one in java.text. Only the last part of its name has to be the same. */
+final class CompactNumberFormat implements Serializable {
+    private static final long serialVersionUID = 7128367218649234678L;
+
+    String[] compactPatterns;
+    String pluralRules;
 }

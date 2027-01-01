@@ -10,7 +10,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cd "$root"
-java --add-opens java.base/java.lang=ALL-UNNAMED scripts/PatternTables.java >"$work/Scripts.java"
+java scripts/PatternTables.java >"$work/Scripts.java"
 cmp "$work/Scripts.java" library/java/util/regex/Scripts.java || {
     echo "library: library/java/util/regex/Scripts.java is not what scripts/PatternTables.java prints" >&2
     exit 1
@@ -60,13 +60,12 @@ cmp "$work/Currencies.java" library/sun/util/resources/Currencies.java || {
     echo "library: library/sun/util/resources/Currencies.java is not what scripts/Currencies.java prints" >&2
     exit 1
 }
-java --add-opens java.base/java.text=ALL-UNNAMED --add-exports java.base/sun.util.locale.provider=ALL-UNNAMED --add-exports java.base/sun.util.resources=ALL-UNNAMED \
-    scripts/LocaleTable.java >"$work/LocaleTable.java"
+java scripts/LocaleTable.java >"$work/LocaleTable.java"
 cmp "$work/LocaleTable.java" library/sun/util/resources/LocaleTable.java || {
     echo "library: library/sun/util/resources/LocaleTable.java is not what scripts/LocaleTable.java prints" >&2
     exit 1
 }
-java --add-opens java.base/java.text=ALL-UNNAMED scripts/CompactTable.java >"$work/CompactTable.java"
+java scripts/CompactTable.java >"$work/CompactTable.java"
 cmp "$work/CompactTable.java" library/sun/util/resources/CompactTable.java || {
     echo "library: library/sun/util/resources/CompactTable.java is not what scripts/CompactTable.java prints" >&2
     exit 1
