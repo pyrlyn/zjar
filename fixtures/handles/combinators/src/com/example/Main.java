@@ -125,8 +125,6 @@ public class Main {
     }
 
     public static void main(String[] a) throws Throwable {
-        Loops.main(a);
-        Counted.main(a);
         MethodHandles.Lookup l = MethodHandles.lookup();
         Map<String, MethodHandle> h = new HashMap<>();
         for (java.lang.reflect.Method m : Main.class.getDeclaredMethods()) if (!m.isSynthetic()) h.put(m.getName(), l.unreflect(m));

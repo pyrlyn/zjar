@@ -4,7 +4,7 @@ import java.lang.invoke.*;
 import java.util.*;
 
 /** Loops, with every wrong kind of part. */
-public class Loops {
+public class Main {
     static MethodHandle e(Class<?> r, Class<?>... p) {
         return MethodHandles.empty(MethodType.methodType(r, p));
     }
@@ -25,7 +25,8 @@ public class Loops {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Throwable {
+        Counted.main(args);
         Class<?> I = int.class, V = void.class, S = String.class, B = boolean.class, L = long.class;
         MethodHandle[] inits = {
             null, e(V)
