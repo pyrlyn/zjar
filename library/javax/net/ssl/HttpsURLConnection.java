@@ -2,6 +2,9 @@ package javax.net.ssl;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.Principal;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.util.Optional;
 
 public abstract class HttpsURLConnection extends HttpURLConnection {
@@ -23,6 +26,19 @@ public abstract class HttpsURLConnection extends HttpURLConnection {
     }
 
     public abstract String getCipherSuite();
+
+    public abstract Certificate[] getLocalCertificates();
+
+    public abstract Certificate[] getServerCertificates() throws SSLPeerUnverifiedException;
+
+    public Principal getPeerPrincipal() throws SSLPeerUnverifiedException {
+        return ((X509Certificate) getServerCertificates()[0]).getSubjectX500Principal();
+    }
+
+    public Principal getLocalPrincipal() {
+        Certificate[] all = getLocalCertificates();
+        return all == null ? null : ((X509Certificate) all[0]).getSubjectX500Principal();
+    }
 
     public Optional<SSLSession> getSSLSession() {
         throw new UnsupportedOperationException();

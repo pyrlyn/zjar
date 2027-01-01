@@ -48,12 +48,16 @@ public class SSLContext {
         return protocol;
     }
 
-    /** What decides about certificates is that of the system or of the trust store alone. */
+    private static X509TrustManager first(TrustManager[] managers) {
+        for (TrustManager one : managers) if (one instanceof X509TrustManager manager) return manager;
+        return new NoTrustManager();
+    }
+
+    /** Without a manager, the system or the trust store decides about certificates. */
     public final void init(KeyManager[] km, TrustManager[] tm, SecureRandom random) throws KeyManagementException {
         if (protocol.equalsIgnoreCase("Default")) throw new KeyManagementException("Default SSLContext is initialized automatically");
         if (km != null && km.length > 0) Handlers.stop("a KeyManager");
-        if (tm != null) Handlers.stop("a TrustManager");
-        trust = new Trust();
+        trust = tm == null ? new Trust() : new Trust(first(tm));
     }
 
     public final SSLSocketFactory getSocketFactory() {

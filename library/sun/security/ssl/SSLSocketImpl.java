@@ -3,6 +3,7 @@ package sun.security.ssl;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -71,6 +72,13 @@ public final class SSLSocketImpl extends SSLSocket {
     SSLSocketImpl(Trust trust, Socket socket, String host, boolean closesSocket) {
         this.socket = socket;
         tls = new Tls(trust, socket, host, closesSocket);
+        tls.itself = new WeakReference<>(this);
+    }
+
+    /** For what the program says about certificates, if only the streams are left. */
+    SSLSocketImpl(Tls tls) {
+        this.tls = tls;
+        socket = tls.socket;
     }
 
     private void needOpen() throws SocketException {

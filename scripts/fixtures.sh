@@ -527,7 +527,7 @@ done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
 # What zjar does not know about a locale, a JAR, a policy, a member or an object in a stream. A program never gets a wrong answer.
-for name in library/locale-stops library/jar-stops library/security-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
+for name in library/locale-stops library/jar-stops library/security-stops library/certificate-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
     work="$out/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -1154,8 +1154,7 @@ one_https 120 0 socket "${8}" "$trust"
 one_https 'java.io.IOException: Keystore was tampered with, or password was incorrect' 0 get "$good" "$trust" other
 one_https 'zjar: not supported: a trust store that is not of the type JKS' 70 get "$good" "$https/other"
 one_https 'zjar: not supported: HTTPS through a proxy' 70 proxy "$good" "$trust"
-one_https 'zjar: not supported: a TrustManager' 70 manager "$good" "$trust"
-one_https 'javax.net.ssl.SSLHandshakeException: Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
+one_https 'javax.net.ssl.SSLHandshakeException: (protocol_version) Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
 exec 8>&-
 wait
 echo "fixtures: ok: HTTPS"

@@ -937,15 +937,33 @@ Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) i
 - A `HostnameVerifier` is asked only if the certificate is for another name, as in Java. An `SSLSocket` alone checks no name, as in Java, unless its `SSLParameters` say `HTTPS`.
 - The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that file are trusted. It must have the type JKS. `javax.net.ssl.trustStorePassword` checks it.
 - Time limits, threads and other sockets below (`createSocket(socket, host, port, autoClose)`) work as for [sockets](#sockets).
+- A `TrustManager` of the program decides instead of the system, if it is an `X509TrustManager` or an `X509ExtendedTrustManager`. As in Java, zjar still checks the name for the first kind, and refuses signatures with MD2 or MD5, RSA keys below 1024 bits and EC keys below 224 bits.
+- `getServerCertificates`, `getPeerCertificates` and `getPeerPrincipal` give the certificates of the server.
 
 What differs:
 
-- The only version is TLS 1.2. The system has no newer one for programs in C, and zjar takes no older one. A server that only speaks TLS 1.3 gives `Received fatal alert: protocol_version`. `getEnabledProtocols` names both, as Java does.
+- The only version is TLS 1.2. The system has no newer one for programs in C, and zjar takes no older one. A server that only speaks TLS 1.3 gives `(protocol_version) Received fatal alert: protocol_version`. `getEnabledProtocols` names both, as Java does.
 - macOS has more rules for certificates than Java, for example on their size and how long they are valid. If it refuses one for a reason that Java does not know, the message has the number of its error.
-- These end the program with exit status 70 and a message: a `TrustManager` or a `KeyManager`, a trust store of another type, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
-- These are refused when zjar builds: certificates as objects (`getServerCertificates`, `getPeerCertificates`, `X509Certificate`), `KeyStore`, `TrustManagerFactory` and `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
+- There is no resumption of sessions, so a `TrustManager` is asked for every connection. Java does not ask it again for a server that it knows.
+- The system does not connect to servers whose keys are of Ed25519 or RSA-PSS.
+- A warning of the server that has no place in a handshake can give another message than in Java.
+- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, a trust store of another type, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
+- These are refused when zjar builds: `KeyStore`, `TrustManagerFactory` and `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
 
 The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign.
+
+#### Certificates
+
+`CertificateFactory` reads certificates of the type X.509, as text (PEM) or bytes (DER), one or many. `X509Certificate` gives all their parts, `X500Principal` reads and writes names, and `java.security.interfaces` and `java.security.spec` have the public keys of RSA and EC. zjar reads them with its own classes. `verify` asks the system (Security.framework) about the signature: RSA, RSA-PSS and ECDSA on the curves P-256, P-384 and P-521.
+
+What differs:
+
+- The message about a damaged certificate can be another one. The class of the exception is that of Java.
+- Java gives the same object for a certificate that it has read before. zjar gives a new one, which is equal.
+- These end the program with exit status 70 and a message: `toString` of a certificate, a key that is not of RSA or EC when the program asks for it, a curve that zjar does not know, `verify` with a key of a class of the program or with a named provider, certificates in a message of PKCS #7, a critical extension of a known kind that zjar does not read, and the methods of `X509Certificate` that a subclass of the program does not have (`getSubjectX500Principal` and others).
+- These are refused when zjar builds: `CertPath`, `CRL`, `CertPathValidator`, `CertificateFactory.getInstance` with a provider, `verify` with a `Provider`, and `Principal.implies`. A stream of objects cannot hold certificates, keys or principals.
+
+The tests are the library fixtures `certificates` and `certificate-stops`.
 
 #### java.net.http
 

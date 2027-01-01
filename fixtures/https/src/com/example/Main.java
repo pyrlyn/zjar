@@ -393,6 +393,7 @@ public class Main {
         wrong(ports);
         sockets(ports);
         contexts(ports);
+        Trusts.all(ports);
         Client.all(ports);
         HttpURLConnection plain = (HttpURLConnection) new URL("http://localhost:" + ports[6] + "/").openConnection();
         System.out.println(plain.getResponseCode() + " " + (plain instanceof HttpsURLConnection));

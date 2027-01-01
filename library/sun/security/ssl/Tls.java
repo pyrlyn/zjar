@@ -5,24 +5,35 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.Socket;
 import java.net.SocketException;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.X509ExtendedTrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /** What a socket and its streams share. So the streams do not lead back to the socket. The object itself is the lock for the connection of the system, which one thread reads from while another one writes. */
 final class Tls {
     private static final String VERSION = "TLSv1.2";
     /** The first byte of what a server can say. */
+    private static final int CHANGE = 20;
     private static final int ALERT = 21;
     private static final int HANDSHAKE = 22;
+    private static final int HEAD = 5;
+    private static final int FATAL = 2;
 
     private final Trust trust;
     /** What the bytes come and go through. */
     final Socket socket;
     private final boolean closesSocket;
+    /** The one of the program. */
+    WeakReference<SSLSocketImpl> itself;
     /** For the name in the certificate, and for the server. Null if it is not known. */
     String host;
     /** Whether the certificate must be for `host`. */
@@ -37,6 +48,13 @@ final class Tls {
     private SSLSessionImpl session;
     private SSLException problem;
     private boolean heard;
+    // The record of the server that `listen` is in: how many bytes of it there were, its type and size, and the first byte in it.
+    private int known;
+    private int type;
+    private int left;
+    private int level;
+    /** What comes now is encrypted. */
+    private boolean secret;
     boolean closed;
     /** The server said that this is the end. */
     boolean ended;
@@ -109,19 +127,86 @@ final class Tls {
             heard = true;
             if (from[0] != HANDSHAKE && from[0] != ALERT) throw new SSLException("Unsupported or unrecognized SSL message");
         }
+        listen(count);
         feed(count);
     }
 
+    /** The system does not say which alert it was, so this looks for one in what is not encrypted. */
+    private void listen(int count) throws SSLException {
+        for (int i = 0; i < count && !secret; i++) {
+            int one = from[i] & 0xFF;
+            if (known == 0) type = one;
+            else if (known == 3) left = one << 8;
+            else if (known == 4) left |= one;
+            else if (known == 5) level = one;
+            else if (known == 6 && type == ALERT && left == 2) {
+                SSLException problem = Names.handshakeAlert(level == FATAL, one);
+                if (problem != null) throw problem;
+            }
+            if (++known >= HEAD && known == HEAD + left) {
+                known = 0;
+                left = 0;
+                secret = type == CHANGE;
+            }
+        }
+    }
+
+    /** As the server sent them. */
+    private synchronized List<byte[]> certificates() {
+        List<byte[]> all = new ArrayList<>();
+        while (true) {
+            byte[] one = new byte[tls == 0 ? 0 : TlsCalls.certificate(tls, all.size(), new byte[0])];
+            if (one.length == 0) return all;
+            TlsCalls.certificate(tls, all.size(), one);
+            all.add(one);
+        }
+    }
+
     private void check() throws IOException {
+        if (trust.manager != null) {
+            check(trust.manager);
+            return;
+        }
         byte[] anchors = trust.anchors();
         int code;
         synchronized (this) {
             if (tls == 0) throw new SocketException("Socket is closed");
             code = TlsCalls.check(tls, anchors, null);
             if (code != 0) throw Names.untrusted(code);
-            if (identification == null || identification.isEmpty()) return;
         }
-        if (!identification.equalsIgnoreCase("HTTPS") && !identification.equalsIgnoreCase("LDAPS")) throw new SSLHandshakeException("(certificate_unknown) Unknown identification algorithm: " + identification);
+        checkName();
+    }
+
+    /** What the program says about them. */
+    private void check(X509TrustManager manager) throws IOException {
+        X509Certificate[] chain = SSLSessionImpl.chain(certificates());
+        String suite;
+        synchronized (this) {
+            if (tls == 0) throw new SocketException("Socket is closed");
+            suite = Suites.name(TlsCalls.suite(tls));
+        }
+        String how = suite.substring(suite.indexOf('_') + 1, suite.indexOf("_WITH_"));
+        try {
+            if (manager instanceof X509ExtendedTrustManager all) {
+                // As in Java, such a one does all of it.
+                SSLSocketImpl one = itself.get();
+                all.checkServerTrusted(chain, how, one != null ? one : new SSLSocketImpl(this));
+                return;
+            }
+            manager.checkServerTrusted(chain, how);
+            checkName();
+            CertificateException limit = Limits.problem(chain, manager.getAcceptedIssuers());
+            if (limit != null) throw Names.problem("unsupported_certificate", limit);
+        } catch (CertificateException e) {
+            throw Names.problem("certificate_unknown", e);
+        } catch (RuntimeException e) {
+            throw new SSLException("(internal_error) " + e.getMessage(), e);
+        }
+    }
+
+    private void checkName() throws IOException {
+        if (identification == null || identification.isEmpty()) return;
+        if (!identification.equalsIgnoreCase("HTTPS") && !identification.equalsIgnoreCase("LDAPS")) throw Names.problem("certificate_unknown", new CertificateException("Unknown identification algorithm: " + identification));
         SSLException other = otherName(host);
         if (other != null) throw other;
     }
@@ -131,10 +216,9 @@ final class Tls {
         if (host == null) return new SSLHandshakeException("(certificate_unknown) the name of the server is not known");
         if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
         if (tls == 0) throw new SocketException("Socket is closed");
+        if (trust.manager != null) return Names.otherName(host, SSLSessionImpl.chain(certificates())[0]);
         if (TlsCalls.check(tls, trust.anchors(), host) == 0) return null;
-        byte[] certificate = new byte[TlsCalls.certificate(tls, new byte[0])];
-        TlsCalls.certificate(tls, certificate);
-        return Names.otherName(host, certificate);
+        return Names.otherName(host, certificates().get(0));
     }
 
     void handshake() throws IOException {
@@ -154,7 +238,7 @@ final class Tls {
                 }
                 shake();
                 synchronized (this) {
-                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort());
+                    session = new SSLSessionImpl(VERSION, Suites.name(TlsCalls.suite(tls)), host, socket.getPort(), certificates());
                 }
             } catch (InterruptedIOException e) {
                 fail();
@@ -180,8 +264,8 @@ final class Tls {
             } else if (code == TlsCalls.CHECKS) {
                 check();
             } else {
-                String alert = Names.alert(code);
-                if (alert != null) throw new SSLHandshakeException("Received fatal alert: " + alert);
+                int alert = Names.alert(code);
+                if (alert >= 0) throw Names.fatal(alert);
                 if (code != TlsCalls.ENDED && code != TlsCalls.CUT && code != -9806) throw new SSLHandshakeException("macOS ends the handshake with error " + code);
                 SSLException problem = new SSLHandshakeException("Remote host terminated the handshake");
                 problem.initCause(new EOFException("SSL peer shut down incorrectly"));
@@ -216,8 +300,8 @@ final class Tls {
                 end();
                 flush();
             } else {
-                String alert = Names.alert(count);
-                SSLException problem = new SSLException(alert != null ? "Received fatal alert: " + alert : "macOS cannot read the data and gives error " + count);
+                int alert = Names.alert(count);
+                SSLException problem = alert >= 0 ? Names.fatal(alert) : new SSLException("macOS cannot read the data and gives error " + count);
                 fail();
                 throw problem;
             }

@@ -1,5 +1,8 @@
 package javax.net.ssl;
 
+import java.security.Principal;
+import java.security.cert.Certificate;
+
 public interface SSLSession {
     byte[] getId();
 
@@ -18,6 +21,14 @@ public interface SSLSession {
     void removeValue(String name);
 
     String[] getValueNames();
+
+    Certificate[] getPeerCertificates() throws SSLPeerUnverifiedException;
+
+    Certificate[] getLocalCertificates();
+
+    Principal getPeerPrincipal() throws SSLPeerUnverifiedException;
+
+    Principal getLocalPrincipal();
 
     String getCipherSuite();
 

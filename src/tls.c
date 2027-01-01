@@ -1,4 +1,4 @@
-// TLS for clients, by the Security framework of macOS. runtime.c includes this
+// TLS for clients and signatures of certificates, by the Security framework of macOS. runtime.c includes this
 // file if a program can use it. zjar has no headers of the system's frameworks,
 // so the functions are looked up when the first connection needs them.
 //
@@ -35,7 +35,10 @@ static struct {
     status (*SecTrustSetAnchorCertificates)(cf, cf);
     status (*SecTrustSetAnchorCertificatesOnly)(cf, unsigned char);
     bool (*SecTrustEvaluateWithError)(cf, cf *);
-    cf (*SecTrustCopyCertificateChain)(cf);
+    status (*SSLCopyPeerCertificates)(cf, cf *);
+    cf (*SecKeyCreateWithData)(cf, cf, cf *);
+    unsigned char (*SecKeyVerifySignature)(cf, cf, cf, cf, cf *);
+    cf (*CFDictionaryCreate)(cf, const cf *, const cf *, long, cf, cf);
     cf (*CFDataCreate)(cf, const void *, long);
     const unsigned char *(*CFDataGetBytePtr)(cf);
     long (*CFDataGetLength)(cf);
@@ -46,7 +49,8 @@ static struct {
     cf (*CFStringCreateWithCString)(cf, const char *, uint32_t);
     long (*CFErrorGetCode)(cf);
     void (*CFRelease)(cf);
-    cf kCFTypeArrayCallBacks;
+    cf kCFTypeArrayCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks;
+    cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic;
 } tls_calls;
 
 static bool find_tls(void) {
@@ -76,7 +80,10 @@ static bool find_tls(void) {
     FIND(SecTrustSetAnchorCertificates);
     FIND(SecTrustSetAnchorCertificatesOnly);
     FIND(SecTrustEvaluateWithError);
-    FIND(SecTrustCopyCertificateChain);
+    FIND(SSLCopyPeerCertificates);
+    FIND(SecKeyCreateWithData);
+    FIND(SecKeyVerifySignature);
+    FIND(CFDictionaryCreate);
     FIND(CFDataCreate);
     FIND(CFDataGetBytePtr);
     FIND(CFDataGetLength);
@@ -88,6 +95,13 @@ static bool find_tls(void) {
     FIND(CFErrorGetCode);
     FIND(CFRelease);
     FIND(kCFTypeArrayCallBacks);
+    FIND(kCFTypeDictionaryKeyCallBacks);
+    FIND(kCFTypeDictionaryValueCallBacks);
+    FIND(kSecAttrKeyType);
+    FIND(kSecAttrKeyTypeRSA);
+    FIND(kSecAttrKeyTypeECSECPrimeRandom);
+    FIND(kSecAttrKeyClass);
+    FIND(kSecAttrKeyClassPublic);
 #undef FIND
     found = 1;
     return true;
@@ -203,19 +217,18 @@ int32_t zjar_tls_suite(int64_t handle) {
     return tls_calls.SSLGetNegotiatedCipher(((struct tls *)handle)->context, &suite) == 0 ? suite : 0;
 }
 
-// The first certificate of the server. Returns its size, or 0.
-int32_t zjar_tls_certificate(int64_t handle, struct array *bytes) {
-    cf trust = NULL, all = NULL, data = NULL;
+// The certificate with that number, as the server sent them. Returns its size, or 0.
+int32_t zjar_tls_certificate(int64_t handle, int32_t number, struct array *bytes) {
+    cf all = NULL, data = NULL;
     long size = 0;
-    if (tls_calls.SSLCopyPeerTrust(((struct tls *)handle)->context, &trust) == 0 && trust != NULL) all = tls_calls.SecTrustCopyCertificateChain(trust);
-    if (all != NULL && tls_calls.CFArrayGetCount(all) > 0) data = tls_calls.SecCertificateCopyData(tls_calls.CFArrayGetValueAtIndex(all, 0));
+    if (tls_calls.SSLCopyPeerCertificates(((struct tls *)handle)->context, &all) != 0 || all == NULL) return 0;
+    if (number < tls_calls.CFArrayGetCount(all)) data = tls_calls.SecCertificateCopyData(tls_calls.CFArrayGetValueAtIndex(all, number));
     if (data != NULL) {
         size = tls_calls.CFDataGetLength(data);
         if (size <= bytes->length) memcpy(bytes->elements, tls_calls.CFDataGetBytePtr(data), (size_t)size);
         tls_calls.CFRelease(data);
     }
-    if (all != NULL) tls_calls.CFRelease(all);
-    if (trust != NULL) tls_calls.CFRelease(trust);
+    tls_calls.CFRelease(all);
     return (int32_t)size;
 }
 
@@ -264,5 +277,38 @@ int32_t zjar_tls_check(int64_t handle, const struct array *anchors, const struct
     if (policy != NULL) tls_calls.CFRelease(policy);
     if (text != NULL) tls_calls.CFRelease(text);
     tls_calls.CFRelease(trust);
+    return result;
+}
+
+static cf data_of(const struct array *bytes) {
+    return tls_calls.CFDataCreate(NULL, bytes->elements, bytes->length);
+}
+
+// Whether the public key made the signature of the bytes. The algorithm is the
+// end of a constant's name in the Security framework. Returns 1 or 0, or -1 if
+// the system does not know the algorithm or cannot use the key.
+int32_t zjar_tls_verify(int32_t is_rsa, const struct array *key, const struct array *algorithm, const struct array *bytes, const struct array *signature) {
+    if (!find_tls()) return -1;
+    char *text = path_of(algorithm), name[128];
+    snprintf(name, sizeof name, "kSecKeyAlgorithm%s", text);
+    free(text);
+    const cf *how = dlsym(RTLD_DEFAULT, name);
+    if (how == NULL) return -1;
+    int32_t result = -1;
+    const cf names[] = {*(const cf *)tls_calls.kSecAttrKeyType, *(const cf *)tls_calls.kSecAttrKeyClass};
+    const cf values[] = {*(const cf *)(is_rsa ? tls_calls.kSecAttrKeyTypeRSA : tls_calls.kSecAttrKeyTypeECSECPrimeRandom), *(const cf *)tls_calls.kSecAttrKeyClassPublic};
+    cf attributes = tls_calls.CFDictionaryCreate(NULL, names, values, 2, tls_calls.kCFTypeDictionaryKeyCallBacks, tls_calls.kCFTypeDictionaryValueCallBacks);
+    cf data = data_of(key), what = data_of(bytes), by = data_of(signature);
+    if (attributes != NULL && data != NULL && what != NULL && by != NULL) {
+        cf made = tls_calls.SecKeyCreateWithData(data, attributes, NULL);
+        if (made != NULL) {
+            result = tls_calls.SecKeyVerifySignature(made, *how, what, by, NULL);
+            tls_calls.CFRelease(made);
+        }
+    }
+    if (by != NULL) tls_calls.CFRelease(by);
+    if (what != NULL) tls_calls.CFRelease(what);
+    if (data != NULL) tls_calls.CFRelease(data);
+    if (attributes != NULL) tls_calls.CFRelease(attributes);
     return result;
 }

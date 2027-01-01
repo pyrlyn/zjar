@@ -1,8 +1,17 @@
 package sun.security.ssl;
 
+import java.security.Principal;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
+import sun.security.x509.X509CertImpl;
 
 final class SSLSessionImpl implements SSLSession {
     private static int made;
@@ -14,21 +23,64 @@ final class SSLSessionImpl implements SSLSession {
     private final String host;
     private final int port;
     private final Map<String, Object> values = new HashMap<>();
+    /** The certificates of the server, as it sent them. */
+    private final List<byte[]> peers;
+    private X509Certificate[] chain;
     private boolean valid;
 
     /** The one before there is a handshake, or after it failed. */
     SSLSessionImpl() {
-        this("NONE", "SSL_NULL_WITH_NULL_NULL", null, -1);
+        this("NONE", "SSL_NULL_WITH_NULL_NULL", null, -1, List.of());
         valid = false;
     }
 
-    SSLSessionImpl(String protocol, String suite, String host, int port) {
+    SSLSessionImpl(String protocol, String suite, String host, int port, List<byte[]> peers) {
         this.protocol = protocol;
         this.suite = suite;
         this.host = host;
         this.port = port;
+        this.peers = peers;
         valid = true;
         new java.security.SecureRandom().nextBytes(id);
+    }
+
+    static X509Certificate[] chain(List<byte[]> peers) throws SSLException {
+        X509Certificate[] chain = new X509Certificate[peers.size()];
+        try {
+            for (int i = 0; i < chain.length; i++) chain[i] = new X509CertImpl(peers.get(i));
+        } catch (CertificateException e) {
+            throw Names.problem("bad_certificate", e);
+        }
+        return chain;
+    }
+
+    private synchronized X509Certificate[] chain() throws SSLPeerUnverifiedException {
+        if (peers.isEmpty()) throw new SSLPeerUnverifiedException("peer not authenticated");
+        try {
+            if (chain == null) chain = chain(peers);
+        } catch (SSLException e) {
+            SSLPeerUnverifiedException problem = new SSLPeerUnverifiedException(e.getMessage());
+            problem.initCause(e);
+            throw problem;
+        }
+        return chain;
+    }
+
+    public Certificate[] getPeerCertificates() throws SSLPeerUnverifiedException {
+        return Arrays.copyOf(chain(), peers.size());
+    }
+
+    /** The client has none. */
+    public Certificate[] getLocalCertificates() {
+        return null;
+    }
+
+    public Principal getPeerPrincipal() throws SSLPeerUnverifiedException {
+        return chain()[0].getSubjectX500Principal();
+    }
+
+    public Principal getLocalPrincipal() {
+        return null;
     }
 
     public byte[] getId() {
