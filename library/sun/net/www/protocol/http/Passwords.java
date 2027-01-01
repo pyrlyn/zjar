@@ -2,6 +2,7 @@ package sun.net.www.protocol.http;
 
 import java.net.Authenticator;
 import java.net.InetAddress;
+import java.net.MalformedURLException;
 import java.net.PasswordAuthentication;
 import java.net.URL;
 import java.net.UnknownHostException;
@@ -14,14 +15,54 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** A name and a password that a server or a proxy took, and those of before. */
+/** A name and a password for a server or a proxy, and what they were asked for with. */
 final class Passwords {
-    /** The last one is at the begin. */
-    private static final List<Passwords> all = new ArrayList<>();
+    /** Where some are good, and those that a request found there. The last one is at the begin. */
+    static final class Known {
+        /** The kind and the place. */
+        private final String place;
+        /** What is asked for begins with this. */
+        private String path;
+        private final Passwords words;
+        /** Whether the program gave them for this request. */
+        private boolean isNew;
+
+        private Known(String place, String path, Passwords words) {
+            this.place = place;
+            this.path = path;
+            this.words = words;
+        }
+
+        String value(String method, String asked) {
+            return words.value(method, asked);
+        }
+
+        private boolean isFor(Challenge challenge) {
+            return words.challenge.scheme.equals(challenge.scheme) && words.challenge.get("realm").equals(challenge.get("realm"));
+        }
+
+        /** The nearest directory that has both, except that `/a/` and `/a` have `/a`. */
+        private void widen(String other) {
+            if (path.endsWith("/") && other.startsWith(path)) return;
+            int same = path.length() > other.length() && path.startsWith(other) ? other.length() : 0;
+            for (int i = 0; i < other.length() && same < other.length() && i < path.length() && other.charAt(i) == path.charAt(i); i++) if (other.charAt(i) == '/') same = i + 1;
+            path = path.substring(0, same);
+        }
+    }
+
+    /** The first one that fits is taken: one for more paths comes before the others, and a newer one before those for the same. */
+    private static final List<Known> all = new ArrayList<>();
+
+    private static void add(Known one) {
+        int at = 0;
+        while (at < all.size() && !(all.get(at).place.equals(one.place) && all.get(at).path.startsWith(one.path))) at++;
+        all.add(at, one);
+    }
 
     /** What a server wants: `Digest realm="x", nonce="y"`. */
     private static final class Challenge {
@@ -37,22 +78,31 @@ final class Passwords {
         }
     }
 
+    /** The schemes that a proxy may not ask for, in small letters. Java does not give a name and a password to a proxy that everybody could read, unless the program wants it. */
+    private static final List<String> NOT_FOR_TUNNELS = disabled("jdk.http.auth.tunneling.disabledSchemes", "Basic");
+    private static final List<String> NOT_FOR_PROXIES = disabled("jdk.http.auth.proxying.disabledSchemes", "");
+
     /** Null for the one of all. */
     private final Authenticator owner;
-    /** The kind and the place. */
-    private final String place;
     private final PasswordAuthentication words;
     private Challenge challenge;
-    /** What it is good for begins with this. */
-    private String directory;
     private String own;
     private int count;
 
-    private Passwords(Authenticator owner, String place, PasswordAuthentication words, String directory) {
+    private Passwords(Authenticator owner, PasswordAuthentication words, Challenge challenge) {
         this.owner = owner;
-        this.place = place;
         this.words = words;
-        this.directory = directory;
+        take(challenge);
+    }
+
+    private static List<String> disabled(String property, String usual) {
+        List<String> all = new ArrayList<>();
+        for (String one : System.getProperty(property, usual).split(",")) all.add(one.trim().toLowerCase(Locale.ROOT));
+        return all;
+    }
+
+    private static boolean mayAnswer(boolean proxy, boolean tunnel, String scheme) {
+        return !proxy || !(tunnel ? NOT_FOR_TUNNELS : NOT_FOR_PROXIES).contains(scheme);
     }
 
     private static boolean ofName(char c) {
@@ -112,10 +162,10 @@ final class Passwords {
     }
 
     /** The strongest that is known here, or null. */
-    private static Challenge best(List<String> fields) {
+    private static Challenge best(List<String> fields, boolean proxy, boolean tunnel) {
         Challenge best = null;
         for (String field : fields) {
-            for (Challenge one : parse(field)) if (known(one) && (best == null || best.scheme.equals("basic") && one.scheme.equals("digest"))) best = one;
+            for (Challenge one : parse(field)) if (known(one) && mayAnswer(proxy, tunnel, one.scheme) && (best == null || best.scheme.equals("basic") && one.scheme.equals("digest"))) best = one;
         }
         return best;
     }
@@ -125,45 +175,86 @@ final class Passwords {
     }
 
     /** What to send without being asked, or null. */
-    static Passwords before(Authenticator owner, String place, String path) {
-        if (path.isEmpty()) path = "/";
+    static Known before(Authenticator owner, String place, String path) {
         // It could be somewhere else.
         if (path.contains("/../") || path.endsWith("/..")) return null;
         synchronized (all) {
-            for (Passwords one : all) if (one.owner == owner && one.place.equals(place) && path.startsWith(one.directory)) return one;
+            for (Known one : all) if (one.words.owner == owner && one.place.equals(place) && path.startsWith(one.path)) return one;
         }
         return null;
     }
 
-    private void widen(String path) {
-        if (directory.startsWith(path)) return;
-        int same = 0;
-        for (int i = 0; i < path.length() && i < directory.length() && path.charAt(i) == directory.charAt(i); i++) if (path.charAt(i) == '/') same = i + 1;
-        directory = directory.substring(0, same);
-    }
-
     /** The answer to what a server wants, or null. `tried` is the one that it refused just now. */
-    static Passwords of(Authenticator owner, boolean proxy, String place, String host, int port, URL url, List<String> fields, Passwords tried) {
-        Challenge challenge = best(fields);
+    static Known of(Authenticator owner, boolean proxy, boolean tunnel, String place, String host, int port, URL url, List<String> fields, Known tried) {
+        Challenge challenge = best(fields, proxy, tunnel);
         if (challenge == null) return null;
         String path = proxy || url.getPath().isEmpty() ? "/" : url.getPath();
+        boolean basic = challenge.scheme.equals("basic");
         synchronized (all) {
-            if (tried != null) all.remove(tried);
-            for (Passwords one : all) {
-                if (one.owner != owner || !one.place.equals(place) || !one.challenge.scheme.equals(challenge.scheme) || !one.challenge.get("realm").equals(challenge.get("realm"))) continue;
-                one.widen(path);
-                one.take(challenge);
+            if (tried != null && !basic && challenge.get("stale").equals("true")) {
+                // They were right, but the server wants a new sum.
+                tried.words.take(challenge);
+                return tried;
+            }
+            refused(tried);
+            for (Known one : all) {
+                if (one.words.owner != owner || !one.place.equals(place) || !one.isFor(challenge)) continue;
+                one.words.take(challenge);
+                one.isNew = false;
+                if (basic) one.widen(path);
+                if (!basic && !proxy && challenge.values.containsKey("domain")) {
+                    if (tried == null) add(one.words, url);
+                } else {
+                    all.remove(one);
+                    add(one);
+                }
                 return one;
             }
         }
-        PasswordAuthentication words = Authenticator.requestPasswordAuthentication(owner, host, address(host), port, url.getProtocol(), challenge.get("realm"), challenge.scheme, url, proxy ? Authenticator.RequestorType.PROXY : Authenticator.RequestorType.SERVER);
+        PasswordAuthentication words = Authenticator.requestPasswordAuthentication(owner, host, address(host), port, proxy && basic ? "http" : url.getProtocol(), challenge.get("realm"), challenge.scheme, url, proxy ? Authenticator.RequestorType.PROXY : Authenticator.RequestorType.SERVER);
         if (words == null) return null;
-        Passwords its = new Passwords(owner, place, words, challenge.scheme.equals("digest") ? "/" : directory(path));
-        its.take(challenge);
+        Passwords its = new Passwords(owner, words, challenge);
+        Known known = new Known(place, basic ? directory(path) : path, its);
+        known.isNew = true;
         synchronized (all) {
-            all.add(0, its);
+            if (!proxy && challenge.values.containsKey("domain")) add(its, url);
+            else add(known);
         }
-        return its;
+        return known;
+    }
+
+    static void refused(Known tried) {
+        // New words are wrong for all of the server.
+        synchronized (all) {
+            if (tried != null) all.removeIf(known -> known == tried || tried.isNew && known.words == tried.words && known.place.equals(tried.place));
+        }
+    }
+
+    /** What a server says that they are good for too: `domain="/a http://other/b"`. */
+    private static void add(Passwords words, URL url) {
+        for (String one : words.challenge.get("domain").split(" ")) {
+            if (one.isEmpty()) continue;
+            URL other;
+            try {
+                other = new URL(url, one);
+            } catch (MalformedURLException e) {
+                continue;
+            }
+            String place = placeOf(other), path = other.getPath().isEmpty() ? "/" : other.getPath();
+            Known its = new Known(place, path, words);
+            for (Iterator<Known> i = all.iterator(); i.hasNext();) {
+                Known known = i.next();
+                if (!known.place.equals(place) || !known.path.equals(path)) continue;
+                if (known.words.owner != words.owner || !known.isFor(words.challenge)) continue;
+                i.remove();
+                if (known.words == words) its = known;
+            }
+            add(its);
+        }
+    }
+
+    static String placeOf(URL server) {
+        return "server " + server.getHost().toLowerCase(Locale.ROOT) + ":" + (server.getPort() == -1 ? server.getDefaultPort() : server.getPort());
     }
 
     private static InetAddress address(String host) {
@@ -175,16 +266,17 @@ final class Passwords {
     }
 
     private synchronized void take(Challenge challenge) {
+        boolean goesOn = this.challenge != null && this.challenge.get("nonce").equals(challenge.get("nonce"));
         this.challenge = challenge;
+        if (goesOn || !challenge.scheme.equals("digest")) return;
         count = 0;
-        if (!challenge.scheme.equals("digest")) return;
         byte[] random = new byte[20];
         new SecureRandom().nextBytes(random);
         own = HexFormat.of().formatHex(random);
     }
 
     /** The value of the field. */
-    synchronized String value(String method, String place) {
+    private synchronized String value(String method, String place) {
         Charset charset = challenge.get("charset").equalsIgnoreCase("UTF-8") ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
         String name = words.getUserName();
         String word = new String(words.getPassword());

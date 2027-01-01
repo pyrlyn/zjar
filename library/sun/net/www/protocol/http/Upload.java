@@ -83,8 +83,13 @@ abstract class Upload extends OutputStream {
             link.out.flush();
         }
 
-        void finish() throws IOException {
+        /** Whether all of it was written. */
+        void check() throws IOException {
             if (wrong || left > 0) throw new IOException("Incomplete output stream");
+        }
+
+        void finish() throws IOException {
+            check();
             close();
         }
     }

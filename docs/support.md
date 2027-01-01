@@ -921,11 +921,11 @@ The tests are the library fixtures `sockets`, with every method in each state of
 
 - Connections stay open for the next request, five for each server, for 5 seconds. A request whose connection ends without an answer is sent once more.
 - Redirects are followed up to 20 times, within one protocol. Other servers do not get `Authorization` and `Cookie`.
-- Passwords are asked for with `Basic` and `Digest` (MD5 and SHA-256), for servers and proxies. Those that a server took are sent to the same directory without a question.
+- Passwords are asked for with `Basic` and `Digest` (MD5 and SHA-256), for servers and proxies. Those that a server took are sent to the same directory without a question: for `Digest` to the same path, or to the places that `domain` names. After a redirect they are sent only when the server asks. Which of several passwords is sent, and when one is forgotten, is as in Java.
 - Data is sent at once, with a length (`setFixedLengthStreamingMode`), or in chunks (`setChunkedStreamingMode`), also after `Expect: 100-continue`.
-- A proxy comes from `openConnection(Proxy)` or the `ProxySelector`. The first selector reads the system properties `http.proxyHost`, `http.proxyPort`, `http.nonProxyHosts` and those like them, as in Java.
+- A proxy comes from `openConnection(Proxy)` or the `ProxySelector`. The first selector reads the system properties `http.proxyHost`, `http.proxyPort`, `http.nonProxyHosts` and those like them, as in Java. The answer 305 of a server names a proxy for this one request, which does not get the passwords for the server.
 
-Three things differ. `getPermission` is refused when zjar builds. A program that connects through a SOCKS proxy ends with exit status 70 and `zjar: not supported: a connection through a proxy`. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets.
+Some things differ. `getPermission` is refused when zjar builds. A program that connects through a SOCKS proxy ends with exit status 70 and `zjar: not supported: a connection through a proxy`. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets. A field `Proxy-Authorization` of the program goes only to a proxy that reads the request, while Java also sends it to some servers. And zjar uses an open connection again where Java sometimes opens another one.
 
 The tests are the library fixtures `http`, where a server in the program writes down every request, `proxy-properties` and `cookies`.
 
@@ -938,6 +938,7 @@ Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) i
 - The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that [key store](#key-stores-and-trust) are trusted, and `NONE` is a store without any. As in Java, a name without a file is as good as no property. `javax.net.ssl.trustStorePassword` checks the file and `javax.net.ssl.trustStoreType` says its type. If the file cannot be read, connections fail with the exceptions of Java.
 - Time limits, threads and other sockets below (`createSocket(socket, host, port, autoClose)`) work as for [sockets](#sockets).
 - A `TrustManager` of the program decides instead of the system, if it is an `X509TrustManager` or an `X509ExtendedTrustManager`. As in Java, zjar still checks the name for the first kind, and refuses signatures with MD2 or MD5, RSA keys below 1024 bits and EC keys below 224 bits.
+- Through a proxy an address with `https` gets a tunnel with `CONNECT`, which has only the address, `User-Agent` and the password for the proxy. The tunnel is used again for the same server. As in Java, a proxy that asks for a password with `Basic` gets none, unless the system property `jdk.http.auth.tunneling.disabledSchemes` is empty. A proxy that refuses gives `Unable to tunnel through proxy`.
 - `getServerCertificates`, `getPeerCertificates` and `getPeerPrincipal` give the certificates of the server.
 
 What differs:
@@ -946,12 +947,13 @@ What differs:
 - macOS has more rules for certificates than Java, for example on their size and how long they are valid. If it refuses one for a reason that Java does not know, the message has the number of its error.
 - A certificate chain has at most ten certificates, or as many as `jdk.tls.maxCertificateChainLength` says, as in Java.
 - There is no resumption of sessions, so a `TrustManager` is asked for every connection. Java does not ask it again for a server that it knows.
+- After a `connect()` that failed, for example since a proxy refused or the name in the certificate was another one, the next call connects again or throws. Java goes on with the connection that failed, and then a request can go to a proxy without TLS.
 - The system does not connect to servers whose keys are of Ed25519 or RSA-PSS.
 - A warning of the server that has no place in a handshake can give another message than in Java.
-- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, `javax.net.ssl.trustStoreProvider`, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
+- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, `javax.net.ssl.trustStoreProvider`, and HTTPS with sockets of another class than those of `SSLContext`.
 - These are refused when zjar builds: `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
 
-The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign.
+The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign. A proxy in the client writes down what it is asked for.
 
 #### Certificates
 

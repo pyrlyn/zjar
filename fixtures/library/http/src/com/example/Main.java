@@ -438,7 +438,7 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         try (Server one = new Server()) {
             server = one;
-            for (String part : args.length > 0 ? args : new String[] {"answers", "requests", "redirects", "details", "proxies", "life"}) {
+            for (String part : args.length > 0 ? args : new String[] {"answers", "requests", "redirects", "details", "proxies", "refused", "life"}) {
                 System.out.println("==== " + part);
                 switch (part) {
                     case "answers" -> answers();
@@ -446,6 +446,7 @@ public final class Main {
                     case "redirects" -> redirects();
                     case "details" -> Details.run(server);
                     case "proxies" -> Proxies.run(server);
+                    case "refused" -> Refused.run(server);
                     default -> {
                         try (Server other = new Server()) {
                             server = other;

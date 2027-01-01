@@ -1159,7 +1159,7 @@ as_java_https get "$good" "$trust" other
 one_https 200 0 get "$good" "$https/stores/trust.p12" password
 as_java_https get "$good" "$https/stores/trust.p12" other
 as_java_https get "$good" "$https/other"
-one_https 'zjar: not supported: HTTPS through a proxy' 70 proxy "$good" "$trust"
+as_java_https proxy "$good" "$trust"
 one_https 'javax.net.ssl.SSLHandshakeException: (protocol_version) Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
 exec 8>&-
 wait

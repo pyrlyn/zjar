@@ -14,11 +14,12 @@ final class Body extends InputStream {
     /** Null once nothing more comes. */
     private Link link;
     private final Fields answer;
-    private final boolean keep;
+    final boolean keep;
     private final boolean chunks;
     /** Of all, or of a chunk. */
     private long left;
     private boolean inChunk;
+    private final boolean isEmpty;
     private boolean closed;
 
     Body(Link link, Fields answer, long length, boolean keep) {
@@ -27,7 +28,8 @@ final class Body extends InputStream {
         this.keep = keep && length != UNTIL_THE_END;
         chunks = length == CHUNKS;
         left = chunks ? 0 : length == UNTIL_THE_END ? Long.MAX_VALUE : length;
-        if (length == 0) end(true);
+        isEmpty = length == 0;
+        if (isEmpty) end(true);
     }
 
     private void end(boolean whole) {
@@ -104,6 +106,11 @@ final class Body extends InputStream {
             // Then it is not kept.
         }
         abandon();
+    }
+
+    /** Nothing was to be read, or nobody reads any more. */
+    synchronized boolean isDone() {
+        return closed || isEmpty;
     }
 
     synchronized boolean isClosed() {

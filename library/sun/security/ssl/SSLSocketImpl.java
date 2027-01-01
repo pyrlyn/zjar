@@ -131,6 +131,11 @@ public final class SSLSocketImpl extends SSLSocket {
         return null;
     }
 
+    /** The name that was asked for, and not what its address looks like. */
+    public void nameOfServer(String host) {
+        tls.host = host;
+    }
+
     /** What is wrong if the certificate of the server is not for that name, or null. */
     public SSLException otherName(String host) throws IOException {
         return tls.otherName(host);
