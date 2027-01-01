@@ -403,6 +403,7 @@ const to_bytes: Entry = .{
             code("toByteArray", "()[B", flat(.{ load(buf), load(count), copy_of, areturn })),
             code("size", "()I", flat(.{ load(count), ireturn })),
             code("toString", "()" ++ S, flat(.{ new(library.string, "([BII)V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count))), areturn })),
+            code("toString", "(I)" ++ S, flat(.{ new(library.string, "([BIII)V", &(load(buf) ++ [_]Op{ i(1), iconst_0 } ++ load(count))), areturn })),
             code("toString", "(" ++ S ++ ")" ++ S, flat(.{ new(library.string, "([BII" ++ S ++ ")V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count) ++ [_]Op{a(1)})), areturn })),
             code("toString", "(Ljava/nio/charset/Charset;)" ++ S, flat(.{ new(library.string, "([BIILjava/nio/charset/Charset;)V", &(load(buf) ++ [_]Op{iconst_0} ++ load(count) ++ [_]Op{a(1)})), areturn })),
             code("close", "()V", &.{@"return"}),

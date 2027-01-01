@@ -233,6 +233,9 @@ const class_methods = methods: {
         linked("getDeclaringClass", "()Ljava/lang/Class;", "declaring", areturn),
         linked("getEnclosingClass", "()Ljava/lang/Class;", "enclosing", areturn),
         linked("getModifiers", "()I", "modifiers", ireturn),
+        linked("descriptorString", "()Ljava/lang/String;", "descriptor", areturn),
+        // Only what a program makes while it runs is hidden.
+        .{ .name = "isHidden", .descriptor = "()Z", .body = .{ .code = &.{ iconst_0, ireturn } } },
         linked("isAssignableFrom", "(Ljava/lang/Class;)Z", "isAssignable", ireturn),
         linked("asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", "asSubclass", areturn),
         .{ .name = "cast", .descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;", .body = .{ .code = [_]Op{
@@ -405,7 +408,7 @@ fn static(name: []const u8, descriptor: []const u8) Op {
     return .{ .call = .{ .opcode = 0xb8, .name = name, .descriptor = descriptor } };
 }
 
-const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
+const string_methods = pairs(&.{aload_0}, &.{ aload_0, length }) ++ textStreams(string, "", &.{ "chars", "codePoints", "lines" }) ++ textEdits() ++ wrapped("length", "()I", "(Ljava/lang/String;)I", &.{aload_0}, .{ .symbol = "zjar_length", .in_ir = true }) ++
     wrapped("isEmpty", "()Z", "(Ljava/lang/String;)Z", &.{aload_0}, .{ .symbol = "zjar_is_empty", .in_ir = true }) ++
     wrapped("charAt", "(I)C", "(Ljava/lang/String;I)C", &.{ aload_0, iload_1 }, .{ .symbol = "zjar_char_at", .in_ir = true, .fails = .{ .check = "zjar_has_no", .throw = "char_at" } }) ++
     wrapped("equals", "(Ljava/lang/Object;)Z", "(Ljava/lang/String;Ljava/lang/Object;)Z", &.{ aload_0, aload_1 }, .{ .symbol = "zjar_string_equals" }) ++
@@ -665,6 +668,19 @@ const kind_of: Op = .{ .call = .{ .opcode = 0xb6, .class = charset, .name = "-ki
 const sequence = "java/lang/CharSequence";
 const sequence_text: Op = .{ .interface = .{ .class = sequence, .name = "toString", .descriptor = "()Ljava/lang/String;" } };
 const valueOfInt: Op = static("valueOf", "(I)Ljava/lang/String;");
+
+/// Lines and escapes. They are written in Java, in library/java/lang/TextEdits.java.
+fn textEdits() [5]Method {
+    const edits = "java/lang/TextEdits";
+    const text = "Ljava/lang/String;";
+    return .{
+        .{ .name = "indent", .descriptor = "(I)" ++ text, .body = .{ .code = &.{ aload_0, iload_1, staticOf(edits, "indent", "(" ++ text ++ "I)" ++ text), areturn } } },
+        .{ .name = "stripIndent", .descriptor = "()" ++ text, .body = .{ .code = &.{ aload_0, staticOf(edits, "stripIndent", "(" ++ text ++ ")" ++ text), areturn } } },
+        .{ .name = "translateEscapes", .descriptor = "()" ++ text, .body = .{ .code = &.{ aload_0, staticOf(edits, "translateEscapes", "(" ++ text ++ ")" ++ text), areturn } } },
+        .{ .name = "transform", .descriptor = "(Ljava/util/function/Function;)Ljava/lang/Object;", .body = .{ .code = &.{ aload_0, aload_1, staticOf(edits, "transform", "(" ++ text ++ "Ljava/util/function/Function;)Ljava/lang/Object;"), areturn } } },
+        .{ .name = "getBytes", .descriptor = "(II[BI)V", .body = .{ .code = &.{ aload_0, iload_1, iload_2, aload_3, .{ .byte = 0x15 }, .{ .byte = 4 }, staticOf(edits, "getBytes", "(" ++ text ++ "II[BI)V"), @"return" } } },
+    };
+}
 
 /// The streams of a text. They are written in Java, in library/java/lang/TextStreams.java.
 fn textStreams(comptime of: []const u8, comptime suffix: []const u8, comptime names: []const []const u8) [names.len]Method {
@@ -1593,6 +1609,15 @@ fn wrapperMethods(comptime of: u8, comptime name: []const u8) []const Method {
             else => [_]Op{ iload_0, i2b, iload_0, branch(if_icmpne, 0), field(0xb2, cache(name)), iload_0 } ++ sipush(128) ++ [_]Op{ iadd, aaload, areturn, target(0) } ++ make,
         } } },
     };
+    if (of != 'C') {
+        const parse = "parse" ++ .{std.ascii.toUpper(primitive[0])} ++ primitive[1..];
+        methods = methods ++ [_]Method{.{ .name = "<init>", .descriptor = "(Ljava/lang/String;)V", .body = .{ .code = &.{
+            aload_0, aload_1, static(parse, "(Ljava/lang/String;)" ++ p), .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(" ++ p ++ ")V" } }, @"return",
+        } } }};
+    }
+    if (of == 'F') methods = methods ++ [_]Method{.{ .name = "<init>", .descriptor = "(D)V", .body = .{ .code = &.{
+        aload_0, .{ .byte = 0x27 }, .{ .byte = 0x90 }, .{ .call = .{ .opcode = 0xb7, .name = "<init>", .descriptor = "(F)V" } }, @"return",
+    } } }};
     if (of == 'C' or of == 'Z') {
         methods = methods ++ [_]Method{.{ .name = primitive ++ "Value", .descriptor = "()" ++ p, .body = .{ .code = &.{ aload_0, value, return_it } } }};
     } else for ([_][]const u8{ "byte", "short", "int", "long", "float", "double" }, "BSIJFD", 0..) |to, d, i| {
@@ -1670,6 +1695,7 @@ fn parses(comptime of: u8, comptime name: []const u8, comptime parse: []const u8
             [_]Op{ athrow, target(0), aload_0, iload_1, parse_int, if (of == 'B') i2b else i2s, ireturn }),
         helper("-outside", bad, .{ .symbol = "zjar_outside" }),
         computed("toUnsignedInt", "(" ++ p ++ ")I", if (of == 'B') &([_]Op{iload_0} ++ sipush(0xFF) ++ [_]Op{ iand, ireturn }) else &.{ iload_0, i2c, ireturn }),
+        computed("compareUnsigned", "(" ++ p ++ p ++ ")I", &.{ iload_0, static("toUnsignedInt", "(" ++ p ++ ")I"), iload_1, static("toUnsignedInt", "(" ++ p ++ ")I"), isub, ireturn }),
         computed("toUnsignedLong", "(" ++ p ++ ")J", &.{ iload_0, static("toUnsignedInt", "(" ++ p ++ ")I"), i2l, .{ .byte = 0xad } }),
     });
 }
@@ -1776,6 +1802,7 @@ fn floating(comptime of: u8, comptime name: []const u8, comptime primitive: []co
         .{ .name = "isNaN", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isNaN", test_it), ireturn } } },
         .{ .name = "isInfinite", .descriptor = "()Z", .body = .{ .code = &.{ aload_0, value, static("isInfinite", test_it), ireturn } } },
         computed("sum", "(" ++ p ++ p ++ ")" ++ p, &.{ load, load_next, .{ .byte = if (of == 'F') 0x62 else 0x63 }, return_it }),
+        computed("toHexString", "(" ++ p ++ ")Ljava/lang/String;", &.{ load, staticOf("java/lang/HexNumbers", "toHexString", "(" ++ p ++ ")Ljava/lang/String;"), areturn }),
         function("max", "(" ++ p ++ p ++ ")" ++ p, "zjar_max_" ++ primitive),
         function("min", "(" ++ p ++ p ++ ")" ++ p, "zjar_min_" ++ primitive),
     };

@@ -17,6 +17,30 @@ const objects = "[" ++ O;
 const comparables = "[Ljava/lang/Comparable;";
 const class_name = "java/util/Arrays";
 const builder = "java/lang/StringBuilder";
+/// Written in Java, in library/java/util/ArrayParts.java.
+const in_java = [_]Method{
+    code("compare", "([Ljava/lang/Comparable;[Ljava/lang/Comparable;)I", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "compare", .descriptor = "([Ljava/lang/Comparable;[Ljava/lang/Comparable;)I" } }, ireturn }),
+    code("compare", "([Ljava/lang/Comparable;II[Ljava/lang/Comparable;II)I", &.{ a(0), i(1), i(2), a(3), i(4), i(5), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "compare", .descriptor = "([Ljava/lang/Comparable;II[Ljava/lang/Comparable;II)I" } }, ireturn }),
+    code("mismatch", "(" ++ objects ++ objects ++ ")I", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "mismatch", .descriptor = "(" ++ objects ++ objects ++ ")I" } }, ireturn }),
+    code("mismatch", "(" ++ objects ++ "II" ++ objects ++ "II)I", &.{ a(0), i(1), i(2), a(3), i(4), i(5), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "mismatch", .descriptor = "(" ++ objects ++ "II" ++ objects ++ "II)I" } }, ireturn }),
+    code("compare", "(" ++ objects ++ objects ++ C ++ ")I", &.{ a(0), a(1), a(2), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "compare", .descriptor = "(" ++ objects ++ objects ++ C ++ ")I" } }, ireturn }),
+    code("compare", "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")I", &.{ a(0), i(1), i(2), a(3), i(4), i(5), a(6), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "compare", .descriptor = "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")I" } }, ireturn }),
+    code("mismatch", "(" ++ objects ++ objects ++ C ++ ")I", &.{ a(0), a(1), a(2), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "mismatch", .descriptor = "(" ++ objects ++ objects ++ C ++ ")I" } }, ireturn }),
+    code("mismatch", "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")I", &.{ a(0), i(1), i(2), a(3), i(4), i(5), a(6), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "mismatch", .descriptor = "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")I" } }, ireturn }),
+    code("equals", "(" ++ objects ++ objects ++ C ++ ")Z", &.{ a(0), a(1), a(2), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "equals", .descriptor = "(" ++ objects ++ objects ++ C ++ ")Z" } }, ireturn }),
+    code("equals", "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")Z", &.{ a(0), i(1), i(2), a(3), i(4), i(5), a(6), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "equals", .descriptor = "(" ++ objects ++ "II" ++ objects ++ "II" ++ C ++ ")Z" } }, ireturn }),
+    code("parallelPrefix", "(" ++ objects ++ "Ljava/util/function/BinaryOperator;)V", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "(" ++ objects ++ "Ljava/util/function/BinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "(" ++ objects ++ "IILjava/util/function/BinaryOperator;)V", &.{ a(0), i(1), i(2), a(3), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "(" ++ objects ++ "IILjava/util/function/BinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([ILjava/util/function/IntBinaryOperator;)V", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([ILjava/util/function/IntBinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([IIILjava/util/function/IntBinaryOperator;)V", &.{ a(0), i(1), i(2), a(3), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([IIILjava/util/function/IntBinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([JLjava/util/function/LongBinaryOperator;)V", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([JLjava/util/function/LongBinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([JIILjava/util/function/LongBinaryOperator;)V", &.{ a(0), i(1), i(2), a(3), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([JIILjava/util/function/LongBinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([DLjava/util/function/DoubleBinaryOperator;)V", &.{ a(0), a(1), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([DLjava/util/function/DoubleBinaryOperator;)V" } }, @"return" }),
+    code("parallelPrefix", "([DIILjava/util/function/DoubleBinaryOperator;)V", &.{ a(0), i(1), i(2), a(3), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "parallelPrefix", .descriptor = "([DIILjava/util/function/DoubleBinaryOperator;)V" } }, @"return" }),
+    code("copyOf", "(" ++ objects ++ "ILjava/lang/Class;)" ++ objects, &.{ a(0), i(1), a(2), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "copyOf", .descriptor = "(" ++ objects ++ "ILjava/lang/Class;)" ++ objects } }, areturn }),
+    code("copyOfRange", "(" ++ objects ++ "IILjava/lang/Class;)" ++ objects, &.{ a(0), i(1), i(2), a(3), .{ .call = .{ .opcode = 0xb8, .class = parts, .name = "copyOfRange", .descriptor = "(" ++ objects ++ "IILjava/lang/Class;)" ++ objects } }, areturn }),
+};
+const parts = "java/util/ArrayParts";
 const comparator = "java/util/Comparator";
 /// The order that `parallelSort` uses if it gets none. It is not the one of
 /// `Comparator.naturalOrder`: it calls its variables otherwise.
@@ -74,7 +98,7 @@ fn outer(opcode: u8) Op {
 
 const methods = methods: {
     @setEvalBranchQuota(100_000);
-    var all: []const Method = &(general ++ of_objects ++ sorting ++ deep);
+    var all: []const Method = &(general ++ in_java ++ of_objects ++ sorting ++ deep);
     for ("ZBCSIJFD") |of| all = all ++ primitive(of);
     all = all ++ streams(objects, "java/util/Spliterator", "java/util/stream/Stream");
     for ("IJD", [_][]const u8{ "Int", "Long", "Double" }) |of, name| all = all ++ streams("[" ++ .{of}, "java/util/Spliterator$Of" ++ name, "java/util/stream/" ++ name ++ "Stream");
