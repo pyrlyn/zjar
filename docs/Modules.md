@@ -163,7 +163,7 @@ depends on `classfile.zig`, `library.zig`, `arrays.zig`, `streams.zig` and `writ
 ### dynamic.zig
 
 [src/dynamic.zig](../src/dynamic.zig) writes a class for each `invokedynamic` constant that asks for a method of
-a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. `classes` returns them
+a record ([[support#Records]]) or for the object of a lambda ([[support#Lambdas]]), with the parts that `library.zig` makes its classes from. For any other bootstrap method, and for a constant that is found late ([[support#Bootstrap methods]]), it writes one that calls `java.lang.invoke.LateConstant` of the library. `classes` returns them
 and notes in the class with the instruction which one belongs to which constant. `bytecode.zig` then
 decodes the instruction as a static call. It depends on `bytecode.zig`, `classfile.zig`, `library.zig` and `program.zig`.
 

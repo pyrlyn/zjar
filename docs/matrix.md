@@ -57,7 +57,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `RuntimeVisibleTypeAnnotations` | ignored | Read only by methods for annotated types, which zjar refuses |
 | `RuntimeInvisibleTypeAnnotations` | ignored | Not visible at run time |
 | `AnnotationDefault` | tested | Read only by [[support#Reflection|reflection]] (JVMS 4.7.22) |
-| `BootstrapMethods` | checked | The constants that use it are unsupported in reachable code |
+| `BootstrapMethods` | tested | [[support#Bootstrap methods]] |
 | `MethodParameters` | checked | Read for [[support#Reflection|reflection]] |
 | `Module` | tested | [[support#Modules]]. Ignored without `--module-path`, as in Java |
 | `ModulePackages` | tested | As `Module` |
@@ -103,6 +103,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `enum` with `values()`, `valueOf`, `switch` and `compareTo` | tested | [[support#Enums]] |
 | `Main.class`, `getClass`, names of classes, `isInstance`, `cast`, `isAssignableFrom`, `getInterfaces`, `getModifiers` | tested | [[support#Class objects]] lists the methods |
 | `Class.forName`, `loadClass`, fields, methods, constructors and components of records, `--reflect` | tested | [[support#Reflection]] |
+| `java/lang/invoke`: handles, `VarHandle`, call sites, `LambdaMetafactory`, `StringConcatFactory`, and `java/lang/runtime/ObjectMethods` | tested | [[support#Method handles]]. No `defineClass`, no hidden classes |
 | Annotations, generic types, `Proxy`, `java/lang/reflect/Array`, classes in classes, sealed classes | tested | [[support#Reflection]]. No annotated types |
 | `assert` | tested | [[support#Class objects]]. Always off |
 | Boxing, unboxing, `Integer`, `Double` and the other wrapper classes | tested | [[support#Wrapper classes]] lists their methods |
@@ -166,7 +167,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Virtual, interface, private and superclass calls | tested | [[support#Method calls]]. Of methods in the JAR, with default methods |
 | Records | tested | [[support#Records]] |
 | Lambdas and method references | tested | [[support#Lambdas]]. `Serializable` ones too, but not in a stream of objects |
-| Other dynamic calls and dynamic constants | unsupported | bootstrap methods, plan.md section 3.2 |
+| Other dynamic calls, dynamic constants, constants of handles and types of methods | tested | [[support#Bootstrap methods]] |
 | `System.exit`, `console`, `nanoTime`, `currentTimeMillis`, `identityHashCode`, `lineSeparator`, `gc`, `getenv`, properties; `Runtime` | tested | [[support#System]] lists the properties and methods. No security manager |
 | `print` and `println` of `System.out` and `System.err` | tested | [[support#Printing]]. Of primitive types, objects and `char[]` |
 | `System.in`, `InputStream`, `OutputStream` and those with a filter, a buffer or an array | tested | [[support#Streams of bytes]] |

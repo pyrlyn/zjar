@@ -191,8 +191,8 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x08` | `iconst_5` | |
 | `0x10` | `bipush` | |
 | `0x11` | `sipush` | |
-| `0x12` | `ldc` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
-| `0x13` | `ldc_w` | `int`, `float`, [string](#strings) and [class](#class-objects) constants only |
+| `0x12` | `ldc` | `int`, `float`, [string](#strings) and [class](#class-objects) constants, and those that are [found late](#bootstrap-methods) |
+| `0x13` | `ldc_w` | as `ldc` |
 | `0x15` | `iload` | |
 | `0x1a` | `iload_0` | |
 | `0x1b` | `iload_1` | |
@@ -257,7 +257,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0x70` | `irem` | sign of the dividend; see [Division](#division) |
 | `0x09` | `lconst_0` | |
 | `0x0a` | `lconst_1` | |
-| `0x14` | `ldc2_w` | `long` and `double` constants only |
+| `0x14` | `ldc2_w` | `long` and `double` constants, and those that are [found late](#bootstrap-methods) |
 | `0x16` | `lload` | |
 | `0x1e` | `lload_0` | |
 | `0x1f` | `lload_1` | |
@@ -342,7 +342,7 @@ A unit test compares these lists with the table in `src/opcode.zig`. The instruc
 | `0xb5` | `putfield` | see [Objects](#objects) |
 | `0xb7` | `invokespecial` | constructors, see [Objects](#objects), and [private, superclass and interface methods](#method-calls) |
 | `0xb9` | `invokeinterface` | see [Method calls](#method-calls) |
-| `0xba` | `invokedynamic` | only for [`+` with a string](#text-of-values), [records](#records) and [lambdas](#lambdas) |
+| `0xba` | `invokedynamic` | [`+` with a string](#text-of-values), [records](#records), [lambdas](#lambdas) and [any other bootstrap method](#bootstrap-methods) |
 | `0xc0` | `checkcast` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xc1` | `instanceof` | see [Casts and instanceof](#casts-and-instanceof) |
 | `0xbb` | `new` | see [Objects](#objects); only for classes in the JAR and `java/lang/Object` |
@@ -666,7 +666,7 @@ The last line stands for all classes of that package, without those of the packa
 
 **Classes in classes.** `getClasses`, `getDeclaredClasses`, `getEnclosingMethod`, `getEnclosingConstructor`, `isSealed` and `getPermittedSubclasses` are there for the classes of the program.
 
-**Proxies.** `Proxy.newProxyInstance` makes an object for one interface of the program, for a list that some method writes as an array of class literals, and for the list of interfaces that a class of the program implements. Another list stops the program, and so does one without interfaces. The numbers in the names of the classes can differ from those of Java. `getProxyClass` and `InvocationHandler.invokeDefault` are missing.
+**Proxies.** `Proxy.newProxyInstance` makes an object for one interface of the program, for a list that some method writes as an array of class literals, and for the list of interfaces that a class of the program implements. Another list stops the program, and so does one without interfaces. The numbers in the names of the classes can differ from those of Java. `InvocationHandler.invokeDefault` calls default methods (`reflect/defaults`). `getProxyClass` is missing.
 
 **Arrays.** `java.lang.reflect.Array` has all its methods. `newInstance` makes an array of a type that the program has somewhere, or of one that has fewer dimensions. Another one stops the program.
 
@@ -683,6 +683,33 @@ A program that never names these methods has no tables for them. The tests are `
 `Constable` of `java.lang.constant` is there, but not the classes that describe constants. So `describeConstable` ends the program with `zjar: not supported` and exit code 70 where its result would hold one of them: that is all but `String`, `Integer`, `Long`, `Float` and `Double`.
 
 The test is `fixtures/reflect/method-types`.
+
+### Method handles
+
+`java.lang.invoke` is written in Java ([[Build#Library JAR]]), on top of the tables of [reflection](#reflection). A handle is an object that gets its arguments in an array. So a call through one is much slower than a direct call, and than one in the JVM once that has compiled it.
+
+- `MethodHandles.Lookup` has all its ways to find and unreflect methods, constructors, fields and special calls, `in`, `dropLookupMode`, `privateLookupIn`, `revealDirect`, `findClass` and `accessClass`, with the access rules and messages of Java. The program must name the members in its strings, as for reflection.
+- `invokeExact` and `invoke` check and convert as in Java, with the texts of `WrongMethodTypeException` and `ClassCastException`. All combinators of `MethodHandles` are there, loops and `tryFinally` too.
+- `VarHandle` has all its access modes for fields, static fields, arrays and views of `byte[]` and `ByteBuffer`.
+- `ConstantCallSite`, `MutableCallSite`, `VolatileCallSite`, `SwitchPoint`, `MethodHandleProxies` and `ConstantBootstraps` are there.
+- `StringConcatFactory`, `LambdaMetafactory` and `java.lang.runtime.ObjectMethods` can be called as methods. What `LambdaMetafactory` then makes is a [proxy](#reflection), and not a class like those of [lambdas](#lambdas). So `Proxy.isProxyClass` is true for it, its class has another name and is not hidden. Its interfaces must be a list that `Proxy` would take.
+
+Some things differ:
+
+- Missing are `defineClass`, `defineHiddenClass`, `classData` and `classDataAt`, which need classes that are made while the program runs, and `SerializedLambda`. `describeConstable` stops the program, except for the handles of `MethodHandles` that do not stand for a member, where it is empty as in Java.
+- A constant of a class that zjar has in its own form, as `Integer.MAX_VALUE`, and `Object.clone` of an object that is no array stop the program when a handle is made for them. So does `revealDirect` of a few handles that Java makes out of others.
+- The cause of an error of a lookup can have another text, since Java names there what its own classes did. A handle for `invokeExact` itself that is called for null gives a `NullPointerException`, and in Java an `UnsupportedOperationException`.
+- A `MutableCallSite` whose target refers to the call site, as an inline cache does, is a [possible cycle](#objects), and zjar refuses to build it (`PossibleCycle`).
+
+The tests are `fixtures/handles`.
+
+#### Bootstrap methods
+
+An `invokedynamic` that is not one of `+`, records or lambdas calls its bootstrap method when it first runs, and keeps the call site or the error (JVMS 5.4.3.6, 6.5). The same is true for the constants of `ldc` that are handles, types of methods or dynamic (`CONSTANT_MethodHandle`, `CONSTANT_MethodType`, `CONSTANT_Dynamic`). `javac` writes few of them, but other compilers do. For each of them zjar writes a small class next to the one that has the instruction.
+
+An error that the JVM remembers is the same object each time. In Java its cause is a new one.
+
+The tests are `fixtures/handles/instructions`, which writes such class files itself, and `fixtures/handles/joins`.
 
 ### Wrapper classes
 
@@ -1491,7 +1518,7 @@ A constant is part of the program's data and is never freed. Its reference count
 - For `+=` on a variable of a type above `String`, such as `Object` or `CharSequence`, the call gives its text as this type.
 - The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
 
-Each other `invokedynamic`, except those of [records](#records) and [lambdas](#lambdas), is refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.
+`StringConcatFactory.makeConcat`, which `javac` writes only with `-XDstringConcat=indy`, is compiled the same way. An instruction with other operands, or with more constants than `javac` writes, calls the method of the library as any other [bootstrap method](#bootstrap-methods) (`fixtures/handles/joins`).
 
 #### Printing
 
@@ -1539,7 +1566,7 @@ The tests are the library fixtures `streams`, `stream-sequences`, `stream-null`,
 - A stream that is damaged or ends too early gives the exception of Java, with its message and cause. If it names a class that Java may have and zjar has not, the program stops, as with [`Class.forName`](#reflection). A stream that asks for a huge array ends in an `OutOfMemoryError` in Java, but here in what comes after the length, as an `EOFException`.
 - A `ConcurrentHashMap` with many keys in one place of its table can have them in another order after it was read. The order of Java depends on the trees that it makes of them.
 
-An object from a stream can refer to any other one, so nothing in the program says whether a [circle](#objects) is possible. The program is compiled as if there were none, and looks for one itself: once it has opened a stream to read from, each instruction that could close a circle with such an object follows the references of the value first. If they lead back, the program stops: `zjar: not supported: a circle with objects from a stream`. An object that refers to itself through others in the stream stops it as well (`a circle of objects in a stream of objects`). So nothing leaks unseen, but such a store takes as long as there are objects behind the value.
+An object from a stream can refer to any other one, so nothing in the program says whether a [circle](#objects) is possible. The program is compiled as if there were none, and looks for one itself: once it has opened a stream to read from, each instruction that could close a circle with such an object follows the references of the value first. If they lead back, the program stops: `zjar: not supported: a circle with objects from a stream or from reflection`. Objects that [reflection](#reflection) and [handles](#method-handles) store are checked in the same way. An object that refers to itself through others in the stream stops it as well (`a circle of objects in a stream of objects`). So nothing leaks unseen, but such a store takes as long as there are objects behind the value.
 
 The tests are in [fixtures/serial](../fixtures/serial): `objects`, `values`, `collections`, `concurrent`, `times`, `exceptions`, `streams`, `damaged` with thousands of wrong streams, and `stops`.
 
