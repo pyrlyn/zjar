@@ -370,7 +370,7 @@ check_fixture() {
     fi
 
     # Repeatability: a second JAR build must be byte-identical.
-    jar --create --file "$work/again.jar" --date "$jar_date" \
+    jar --create --file "$work/again.jar" --date "$jar_date" --manifest "$manifest" \
         --main-class com.example.Main -C "$work/classes" .
     cmp -s "$work/$name.jar" "$work/again.jar" || fail "$suite/$name: JAR build is not repeatable"
 
