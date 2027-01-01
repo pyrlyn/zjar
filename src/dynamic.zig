@@ -36,7 +36,7 @@ pub fn classes(arena: Allocator, cf: *classfile.ClassFile) error{OutOfMemory}![]
             continue;
         };
         const written: Written = if (try recordMethod(arena, cf, site)) |class| .{ .class = class } else try function(arena, cf, site, made.items.len) orelse {
-            if (!site.isOfJava()) late.has_sites = true;
+            if (!site.isOfJava() and !try bytecode.isConcatenation(arena, cf, constant.invoke_dynamic)) late.has_sites = true;
             continue;
         };
         try calls.append(arena, .{ .constant = @intCast(index), .class_name = written.class.thisName(), .fits = written.fits, .types = written.types });
@@ -77,7 +77,7 @@ const Site = struct {
 
     /// Whether its bootstrap method is one that only the compiler does.
     fn isOfJava(site: Site) bool {
-        return for ([_][]const u8{ "java/lang/invoke/LambdaMetafactory", "java/lang/invoke/StringConcatFactory", "java/lang/runtime/ObjectMethods" }) |name| {
+        return for ([_][]const u8{ "java/lang/invoke/LambdaMetafactory", "java/lang/runtime/ObjectMethods" }) |name| {
             if (std.mem.eql(u8, site.bootstrap_class, name)) break true;
         } else false;
     }
@@ -155,7 +155,7 @@ const Late = struct {
                         } else false;
                         const site = l.cf.constants[index].invoke_dynamic;
                         const has_writer = if (Site.of(l.cf, site)) |of| of.isOfJava() else false;
-                        if (!is_known and !has_writer) try l.call(index, site, code.code_offset + in.at);
+                        if (!is_known and !has_writer and !try bytecode.isConcatenation(l.arena, l.cf, site)) try l.call(index, site, code.code_offset + in.at);
                     },
                     else => {},
                 }

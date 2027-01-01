@@ -1762,6 +1762,9 @@ fn exec(
 
 pub const concat_class = "java/lang/invoke/StringConcatFactory";
 pub const concat_name = "makeConcatWithConstants";
+/// `javac` writes this one if the user asks for it.
+const plain_concat_name = "makeConcat";
+const plain_concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;";
 pub const concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
 
 /// Whether a concatenation can give its text as this type. `javac` writes that of
@@ -1773,8 +1776,21 @@ fn takesText(descriptor: []const u8) bool {
     return std.mem.eql(u8, descriptor, "Ljava/io/Serializable;");
 }
 
-/// What an `invokedynamic` puts together if its bootstrap method is
-/// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
+/// The limit of the bootstrap method. `javac` splits what is longer.
+const max_slots = 200;
+
+/// Whether the compiler itself does what this bootstrap method would.
+pub fn isConcatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef) error{OutOfMemory}!bool {
+    const descriptor = cf.utf8(cf.constants[dynamic.name_and_type].name_and_type.descriptor);
+    const takes = try paramDescriptors(arena, descriptor);
+    const kinds = try arena.alloc(Text.Kind, takes.len);
+    for (takes, kinds) |param, *kind| kind.* = Text.Kind.ofDescriptor(param) orelse return false;
+    const parts = concatenation(arena, cf, dynamic, descriptor, kinds) catch return error.OutOfMemory;
+    return parts != null;
+}
+
+/// What an `invokedynamic` puts together if its bootstrap method is one of
+/// `StringConcatFactory`, as `javac` writes it for `+`.
 /// Null if it is another one, or if that one would refuse the call.
 fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: classfile.DynamicRef, descriptor: []const u8, args: []const Text.Kind) VerifyError!?[]Text.Part {
     const bootstrap = cf.bootstrap_methods[dynamic.bootstrap];
@@ -1783,10 +1799,14 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
     if (handle.kind != invoke_static or cf.constants[handle.reference] != .methodref) return null;
     const method = cf.constants[handle.reference].methodref;
     const signature = cf.constants[method.name_and_type].name_and_type;
-    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or
-        !std.mem.eql(u8, cf.utf8(signature.name), concat_name) or
-        !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor) or
-        !takesText(resultDescriptor(descriptor))) return null;
+    if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or !takesText(resultDescriptor(descriptor))) return null;
+    if (std.mem.eql(u8, cf.utf8(signature.name), plain_concat_name) and std.mem.eql(u8, cf.utf8(signature.descriptor), plain_concat_descriptor)) {
+        if ((Text{ .parts = &.{}, .args = args }).slots() > max_slots or bootstrap.arguments.len != 0) return null;
+        const all = try arena.alloc(Text.Part, args.len);
+        for (all, 0..) |*part, i| part.* = .{ .arg = i };
+        return all;
+    }
+    if (!std.mem.eql(u8, cf.utf8(signature.name), concat_name) or !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor)) return null;
     var constants = bootstrap.arguments;
     if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
     // Modified UTF-8 has these two characters as they are.
@@ -1812,8 +1832,6 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
         }
         from += 1;
     }
-    // The limit of the bootstrap method. `javac` splits what is longer.
-    const max_slots = 200;
     const text: Text = .{ .args = args, .parts = parts.items };
     if (next != args.len or text.slots() > max_slots or constants.len != 0) return null;
     return parts.items;
