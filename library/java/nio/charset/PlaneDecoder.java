@@ -91,7 +91,12 @@ final class PlaneDecoder extends CharsetDecoder {
             chosen = fourth == 'A' ? planes[0] : planes[1];
             return 4;
         }
-        return third == '*' && fourth == 'H' || third == '+' && fourth == 'I' ? 4 : -4;
+        if (third == '*' && fourth == 'H' || third == '+' && fourth == 'I') {
+            // In Java this also takes back what the shift to double bytes means.
+            chosen = planes[0];
+            return 4;
+        }
+        return -4;
     }
 
     @Override
