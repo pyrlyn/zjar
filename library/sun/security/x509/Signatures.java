@@ -5,8 +5,10 @@ import java.security.InvalidKeyException;
 import java.security.PublicKey;
 import java.security.SignatureException;
 import sun.security.ec.ECPublicKeyImpl;
+import sun.security.ec.EcSignature;
 import sun.security.rsa.RSAPublicKeyImpl;
 import sun.security.util.Der;
+import sun.security.util.SystemKeys;
 
 /** The system checks signatures. */
 final class Signatures {
@@ -27,45 +29,11 @@ final class Signatures {
             if (signature.length != size) throw new SignatureException("Bad signature length: got " + signature.length + " but was expecting " + size);
         }
         if (its instanceof ECPublicKeyImpl point && !point.curve().isUsed()) throw new SignatureException("Curve not supported: " + point.curve());
-        if (!isRsa) checkPair(signature);
+        if (!isRsa) EcSignature.checkPair(signature);
         String digest = isPss ? pssDigest(algorithm) : name.substring(0, name.indexOf("with"));
-        int result = check(isRsa, its.point(), (isPss ? "RSASignatureMessagePSS" : isRsa ? "RSASignatureMessagePKCS1v15" : "ECDSASignatureMessageX962") + digest, signed, signature);
+        int result = SystemKeys.verify(isRsa, its.point(), (isPss ? "RSASignatureMessagePSS" : isRsa ? "RSASignatureMessagePKCS1v15" : "ECDSASignatureMessageX962") + digest, signed, signature);
         if (result < 0) throw Der.stop("a signature with " + name + " and this key");
         if (result == 0) throw new SignatureException("Signature does not match.");
-    }
-
-    /** Two numbers in a sequence, each written in the only right way. */
-    private static void checkPair(byte[] signature) throws SignatureException {
-        try {
-            int at = start(signature, 0, Der.SEQUENCE);
-            if (end(signature, 0) != signature.length) throw new IOException("Invalid encoding for signature");
-            for (int i = 0; i < 2; i++) {
-                int from = start(signature, at, Der.INTEGER);
-                int end = end(signature, at);
-                if (from == end || end - from > 1 && signature[from] == 0 && signature[from + 1] >= 0) throw new IOException("Invalid encoding: redundant leading 0s");
-                at = end;
-            }
-            if (at != signature.length) throw new IOException("Invalid encoding for signature");
-        } catch (IOException e) {
-            throw new SignatureException("Invalid encoding for signature", e);
-        }
-    }
-
-    /** Where the content of a value begins. */
-    private static int start(byte[] all, int at, int tag) throws IOException {
-        if (at + 2 > all.length || all[at] != tag) throw new IOException("Invalid encoding for signature");
-        int size = all[at + 1] & 0xFF;
-        // None has more than 255 bytes, and one with fewer than 128 has no byte for them.
-        if (size < 0x80) return at + 2;
-        if (size != 0x81 || at + 3 > all.length || all[at + 2] >= 0) throw new IOException("Invalid encoding for signature");
-        return at + 3;
-    }
-
-    private static int end(byte[] all, int at) throws IOException {
-        int start = start(all, at, all[at]);
-        int end = start + (all[start - 1] & 0xFF);
-        if (end > all.length) throw new IOException("Invalid encoding for signature");
-        return end;
     }
 
     /** Null unless the mask is of the same digest and the salt is as long as it, which is all that the system can check. */
@@ -96,7 +64,4 @@ final class Signatures {
         };
         return name != null && mask.equals(digest) && salt == (digest.equals(SHA1) ? 20 : Integer.parseInt(name.substring(3)) / 8) ? name : null;
     }
-
-    /** In src/tls.c. */
-    private static native int check(boolean isRsa, byte[] key, String algorithm, byte[] signed, byte[] signature);
 }

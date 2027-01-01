@@ -39,6 +39,24 @@ public abstract class X509Key implements PublicKey {
         return made;
     }
 
+    /** Of the encoding of a key alone, with the errors that Java has for one. */
+    public static X509Key ofKey(byte[] encoded, boolean isRsa) throws InvalidKeyException {
+        try {
+            Der in = Der.ofFile(encoded);
+            if (in.tag != Der.SEQUENCE) throw new InvalidKeyException("invalid key format");
+            Algorithm algorithm = Algorithm.of(in.next());
+            algorithm.checkForKey();
+            Der bits = in.next();
+            byte[] value = bits.bitBytes(Der.BITS);
+            byte[] all = Der.encode(Der.SEQUENCE, algorithm.encodedForKey(), Der.encode(Der.BITS, new byte[] {bits.content()[0]}, value));
+            X509Key key = isRsa ? RSAPublicKeyImpl.of(algorithm, value, all) : ECPublicKeyImpl.of(algorithm, value, all);
+            if (in.hasMore()) throw new InvalidKeyException("excess key data");
+            return key;
+        } catch (IOException e) {
+            throw new InvalidKeyException("IOException: " + e.getMessage());
+        }
+    }
+
     @Override
     public String getFormat() {
         return "X.509";

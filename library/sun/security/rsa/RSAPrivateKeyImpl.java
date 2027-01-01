@@ -20,6 +20,11 @@ public final class RSAPrivateKeyImpl extends PKCS8Key implements RSAPrivateKey {
         this.exponent = exponent;
     }
 
+    static RSAPrivateKeyImpl of(BigInteger modulus, BigInteger exponent) throws InvalidKeyException {
+        RSAPublicKeyImpl.check(modulus, null);
+        return new RSAPrivateKeyImpl(Algorithm.key(Algorithm.RSA, null), modulus, exponent);
+    }
+
     /** With 0 for what is not known. */
     private static byte[] encode(BigInteger modulus, BigInteger exponent) {
         byte[] none = Der.encode(Der.INTEGER, new byte[1]);

@@ -984,7 +984,7 @@ The tests are the library fixtures `certificates` and `certificate-stops`.
 
 #### Key stores and trust
 
-`java/security/KeyStore` reads stores of the types JKS and PKCS12, each also under the name of the other type, as in Java. It has the certificates, chains, private keys, dates and names of the entries, checks the passwords, and can add and delete entries in memory. `KeyManagerFactory` makes a key manager from a store, of the kind `SunX509` or `PKIX`, which takes the same key as in Java. `KeyFactory` makes private keys of RSA and EC from their encoding (PKCS #8). `TrustManagerFactory` makes a trust manager from a store, or without one from what connections trust that have no manager.
+`java/security/KeyStore` reads stores of the types JKS and PKCS12, each also under the name of the other type, as in Java. It has the certificates, chains, private keys, dates and names of the entries, checks the passwords, and can add and delete entries in memory. `KeyManagerFactory` makes a key manager from a store, of the kind `SunX509` or `PKIX`, which takes the same key as in Java. `TrustManagerFactory` makes a trust manager from a store, or without one from what connections trust that have no manager.
 
 - Entries of PKCS #12 can be encrypted with AES (PBES2 with PBKDF2 and any SHA), triple DES or RC2. CommonCrypto, which is a part of macOS, does that, and the check of the file (SHA-1 or SHA-2).
 - `PKIX` looks for a path from a certificate to one that is trusted. It checks signatures, times, who may sign and how deep, constraints for names, policies, critical extensions, algorithms and key sizes. `SunX509` takes the chain in the order in which it came. The paths, exceptions, messages and causes are those of Java 17.
@@ -996,8 +996,8 @@ What differs:
 
 - The message about a damaged file of PKCS #12 can be another one. The class of the exception is that of Java.
 - If two trusted certificates have the same name, Java can take either one, since its order depends on where objects are in memory. zjar takes the first one of the order that Java has most often.
-- These end the program with exit status 70 and a message: `getKey` for a secret key or a private key that is not of RSA or EC, `getAttributes` of an entry from a store of the type PKCS12, `KeyFactory` for other algorithms, stores of the types JCEKS, DKS, CaseExactJKS and KeychainStore, stores that are encrypted with RC4 or with DES and MD5, and constraints for names of a rare kind.
-- These are refused when zjar builds: `store`, `setKeyEntry` with bytes, `SecretKeyEntry` and `KeyStore.Builder`, `KeyFactory` for public keys, `Signature`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
+- These end the program with exit status 70 and a message: `getKey` for a secret key or a private key that is not of RSA or EC, `getAttributes` of an entry from a store of the type PKCS12, stores of the types JCEKS, DKS, CaseExactJKS and KeychainStore, stores that are encrypted with RC4 or with DES and MD5, and constraints for names of a rare kind.
+- These are refused when zjar builds: `store`, `setKeyEntry` with bytes, `SecretKeyEntry` and `KeyStore.Builder`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
 
 The tests are the library fixtures `key-stores`, whose generator makes new stores and about 140 chains each time, `private-keys` and `key-store-stops`.
 
@@ -1017,9 +1017,28 @@ What differs:
 
 - With GCM, Java damages the text if the place for the result overlaps that of the text in the same array in some ways, so nobody can decrypt it. zjar gives the right result. In the same way, a cipher with GCM can go on after a `ShortBufferException` for buffers, where Java then throws a `BufferOverflowException`.
 - These end the program with exit status 70 and a message, since Java has them and zjar has not: other algorithms and modes, such as RSA, ChaCha20, DES, RC4, `AES/CFB8/NoPadding`, `AES/KW/NoPadding` and those with `PBE`, and a public key that is unwrapped. A name that Java does not know either gives the exception of Java.
-- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreement`, `SealedObject`, `EncryptedPrivateKeyInfo`, `KeyPairGenerator` and `Signature`.
+- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreement`, `SealedObject` and `EncryptedPrivateKeyInfo`.
 
 The tests are the library fixtures `ciphers`, `macs` and `crypto-stops`.
+
+#### Signatures and pairs of keys
+
+`java/security` has `Signature`, `KeyPairGenerator` and `KeyFactory` for RSA and for EC on the curves P-256, P-384 and P-521. Security.framework, a part of macOS, does the work with private keys and makes the pairs. zjar makes those of RSA itself that macOS cannot make: with another exponent than 65537, or below 1024 or above 4096 bits. The forms around it are zjar's own: PKCS #1, PSS, the encoding of keys and signatures.
+
+- `Signature` knows `withRSA` with MD2, MD5, SHA-1, SHA-2 and SHA-3, `withECDSA` and `withECDSAinP1363Format` with SHA-1, SHA-2 and SHA-3, `NONEwith` of each, and `RSASSA-PSS` with its parameters, also by numbers. It takes arrays and buffers. A class of the program can extend it.
+- `KeyPairGenerator` makes pairs by size, exponent or name of the curve.
+- `KeyFactory` makes keys from bytes (X.509 and PKCS #8) and from numbers, gives back both, and translates keys.
+- `AlgorithmParameters` knows `EC` and `RSASSA-PSS`, with their encoding.
+
+Results, exceptions, messages and what is left after an error are those of Java 17, also for damaged keys and signatures.
+
+What differs:
+
+- In a new pair of RSA the first prime is always the larger one. In Java it can be either.
+- These end the program with exit status 70 and a message, since Java has them and zjar has not: DSA, EdDSA, ML-DSA, `MD5andSHA1withRSA`, keys for Diffie-Hellman, XDH, ML-KEM and only for PSS, other curves, a `SecureRandom` of a class of the program, and to sign with a key of EC that is 0. A name that Java does not know either gives the exception of Java.
+- These are refused when zjar builds: `getProvider` and providers as objects.
+
+The tests are the library fixtures `signatures`, whose generator signs with Java, `key-pairs` and `signature-stops`.
 
 #### java.net.http
 
@@ -1083,14 +1102,14 @@ These classes have their methods of Java 17, with the same results, exceptions a
 
 - `java/util/Base64`, `HexFormat` and `UUID`.
 - `java/util/zip`: `CRC32`, `CRC32C` and `Adler32`, `Deflater` and `Inflater`, the streams that compress, expand or sum up, `GZIPInputStream` and `GZIPOutputStream`, and `ZipEntry`, `ZipInputStream`, `ZipOutputStream` and `ZipFile`. `Deflater` makes the choices of zlib 1.3.2, which the pinned Java has, so that the compressed bytes are the same ones, for each level and strategy.
-- `java/security/MessageDigest` with `DigestInputStream` and `DigestOutputStream`. A class of the program can extend `MessageDigest`. `getInstance` knows MD5, SHA-1, SHA-2, SHA-3 and SHAKE by the names that Java has for them, also by their numbers, as `2.16.840.1.101.3.4.2.1`.
+- `java/security/MessageDigest` with `DigestInputStream` and `DigestOutputStream`. A class of the program can extend `MessageDigest`. `getInstance` knows MD2, MD5, SHA-1, SHA-2, SHA-3 and SHAKE by the names that Java has for them, also by their numbers, as `2.16.840.1.101.3.4.2.1`.
 - `java/util/Observable` and `Observer`, `EventObject` and `EventListenerProxy`.
 
 All of them are in Java, so nothing else is linked. A program built with `--opt speed` compresses in about twice the time of Java, expands and makes a SHA-256 in about three times, and with `--opt none` in ten times that.
 
 These things differ from Java:
 
-- There is no MD2. `MessageDigest` has no providers, and its `toString` always names `SUN`, as Java's does.
+- `MessageDigest` has no providers, and its `toString` always names `SUN`, as Java's does.
 - A `ZipFile` that was closed gives a `ZipException` where Java's streams can give a `NullPointerException` from the inside of its class.
 - Base64 or hexadecimal text that is longer than an array can be ends in a `NegativeArraySizeException`, where Java throws an `OutOfMemoryError`.
 - A damaged archive whose long numbers are negative can give another exception.

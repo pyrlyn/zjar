@@ -7,5 +7,5 @@ cipher:PBEWithHmacSHA256AndAES_128 the cipher PBEWithHmacSHA256AndAES_128
 mac:HmacPBESHA256 the Mac HmacPBESHA256
 factory:DESede the SecretKeyFactory DESede
 generator:ChaCha20 the KeyGenerator ChaCha20
-parameters:EC the AlgorithmParameters EC
+parameters:DSA the AlgorithmParameters DSA
 key:RSA a public key that is unwrapped
