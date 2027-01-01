@@ -211,7 +211,7 @@ depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 ### llvm_emit.zig
 
 [src/llvm_emit.zig](../src/llvm_emit.zig) writes the IR as textual LLVM IR. `emit` is the entry
-point. Each call that can throw has an operand bundle with the method and the line, so LLVM writes a stack map. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
+point. Each call that can throw has an operand bundle with the method and the line, so LLVM writes a stack map. Loads and stores say what they access: a field, an element, a static field, a length or a type. So LLVM knows that a store into an array changes no length, and that an object keeps its type, from which it finds the method of a call and drops checks of an index that cannot fail. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
 depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
 ### link.zig
@@ -224,7 +224,7 @@ executable and renames it to the output path. `hostSupported` is the host check.
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
 leaked objects.
 
-At `speed`, `runtime.c` keeps the memory of objects up to 256 bytes in a pool of its own: blocks of 64 KiB, each for one size, and a list of freed places for each size. It needs no lock, because one [[support#Threads|thread]] runs at a time. At `none`, and in a program with [[support#Ownership file|weak fields]], all memory comes from `calloc`, so that `MallocScribble` shows a late use. [[Benchmarks]] has the measurements.
+At `speed`, `runtime.c` keeps the memory of objects up to 256 bytes in a pool of its own: blocks of 64 KiB, each for one size, and a list of freed places for each size. There an object without references goes back at once, without the list of the objects that wait to be freed. It needs no lock, because one [[support#Threads|thread]] runs at a time. At `none`, and in a program with [[support#Ownership file|weak fields]], all memory comes from `calloc`, so that `MallocScribble` shows a late use. [[Benchmarks]] has the measurements.
 
 ### compile.zig
 
