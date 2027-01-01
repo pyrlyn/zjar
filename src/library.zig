@@ -1025,6 +1025,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ thread, "state", "(J)I", "zjar_thread_state" },
     .{ thread, "everyone", "([Ljava/lang/Thread;)I", "zjar_thread_all" },
     .{ thread, "trace", "(Ljava/lang/Throwable;J)V", "zjar_thread_trace" },
+    .{ "java/lang/StackWalker", "fill", "(Ljava/lang/Throwable;)Z", "zjar_walk" },
     .{ thread, "waitForOthers", "()V", "zjar_thread_finish" },
     .{ thread, "isLocked", "(Ljava/lang/Object;)Z", "zjar_thread_has_locked" },
     .{ thread, "notify", "(Ljava/lang/Object;Z)V", "zjar_thread_notify" },

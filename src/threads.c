@@ -524,7 +524,7 @@ void zjar_thread_trace(struct throwable *into, int64_t place) {
     drop((struct object *)into->trace);
     drop((struct object *)into->elements);
     into->elements = NULL;
-    into->trace = trace_from(((const struct thread *)place)->frame, NULL, false);
+    into->trace = trace_from(((const struct thread *)place)->frame, NULL, false, most_frames);
 }
 
 void zjar_thread_finish(void) {

@@ -10,6 +10,11 @@ final class Names {
         return null;
     }
 
+    /** The class of a method on the stack, if the program asks a {@code StackWalker} for it. */
+    static Class<?> declaring(String name) {
+        return null;
+    }
+
     /** The names of the classes on the class path that it does not find, each after a space. */
     static String others() {
         return " ";

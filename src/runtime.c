@@ -1280,18 +1280,19 @@ static int32_t value_of(const struct place *place) {
 enum { most_frames = 1024 };
 static const struct type trace_type = {.name = "long[]", .size = sizeof(int64_t)};
 
-static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside);
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside, int32_t limit);
 
 // Where the program is now, without the methods that make the exception. If an
 // initializer failed and nothing can catch that, `outside` leaves it out too.
 static struct array *trace_for(const struct throwable *exception, bool outside) {
-    return trace_from(__builtin_frame_address(0), exception, outside);
+    return trace_from(__builtin_frame_address(0), exception, outside, most_frames);
 }
 
 // The same from this place on a stack, and with all methods if there is no
 // exception.
-static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside) {
-    static int64_t frames[most_frames];
+static struct array *trace_from(void *const *frame, const struct throwable *exception, bool outside, int32_t limit) {
+    static int64_t *frames;
+    static int32_t room;
     int32_t count = 0;
     enum { filling, constructing, running } skipped = exception == NULL ? running : filling;
     if (calls.all == NULL) read_records();
@@ -1301,7 +1302,7 @@ static struct array *trace_from(void *const *frame, const struct throwable *exce
         const struct record *record = calls.all[slot_of((uint64_t)frame[1])].record;
         if (record == NULL) continue;
         // The first three places are LLVM's own. The method of the call is last.
-        for (uint16_t at = record->count; at > 3 && count < most_frames; at -= 2) {
+        for (uint16_t at = record->count; at > 3 && count < limit; at -= 2) {
             int32_t method = value_of(&record->places[at - 2]), line = value_of(&record->places[at - 1]);
             const struct frame *of = &zjar_frames[method];
             if (outside) {
@@ -1310,11 +1311,17 @@ static struct array *trace_from(void *const *frame, const struct throwable *exce
             }
             if (skipped == filling && !(strcmp(of->method, "fillInStackTrace") == 0 && is_a(&exception->object, of->class_name))) skipped = constructing;
             if (skipped == constructing && !(strcmp(of->method, "<init>") == 0 && is_a(&exception->object, of->class_name))) skipped = running;
-            if (skipped == running) frames[count++] = (int64_t)((uint64_t)method << 32 | (uint32_t)line);
+            if (skipped != running) continue;
+            if (count == room) {
+                room = room == 0 ? most_frames : room * 2;
+                frames = realloc(frames, (size_t)room * sizeof *frames);
+                if (frames == NULL) out_of_memory();
+            }
+            frames[count++] = (int64_t)((uint64_t)method << 32 | (uint32_t)line);
         }
     }
     struct array *trace = zjar_new_array(&trace_type, count);
-    memcpy(trace->elements, frames, (size_t)count * sizeof *frames);
+    if (count != 0) memcpy(trace->elements, frames, (size_t)count * sizeof *frames);
     return trace;
 }
 
@@ -1635,6 +1642,20 @@ void zjar_unlock(struct object *object) {
     object->count--;
 }
 #endif
+
+// All methods that run now, however many, without those of the library.
+// Returns whether this is the first thread.
+int32_t zjar_walk(struct throwable *into) {
+    drop((struct object *)into->trace);
+    drop((struct object *)into->elements);
+    into->elements = NULL;
+    into->trace = trace_from(__builtin_frame_address(0), NULL, false, INT32_MAX);
+#ifdef ZJAR_THREADS
+    return current == &first_thread;
+#else
+    return true;
+#endif
+}
 
 struct throwable *zjar_throw_not_locked(const struct object *object) {
     (void)object;

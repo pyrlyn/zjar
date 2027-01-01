@@ -1203,6 +1203,11 @@ fn usesReflection(classes: []const Loaded) bool {
     return false;
 }
 
+fn usesClasses(classes: []const Loaded) bool {
+    for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesClasses(constant)) return true;
+    return false;
+}
+
 fn usesPackages(classes: []const Loaded) bool {
     for (classes) |*class| for (class.cf.constants) |constant| if (reflection.usesPackages(constant)) return true;
     return false;
@@ -1301,6 +1306,15 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
     const all = try arena.alloc(reflection.Found, found.count());
     for (all, found.keys(), found.values()) |*it, name, class| it.* = .{ .name = name, .class = class };
 
+    var each_class: std.ArrayList(reflection.Found) = .empty;
+    if (usesClasses(world.list[0..in_path])) for (world.list[0..in_path], 0..) |*class, i| {
+        const name = class.cf.thisName();
+        if (world.find(name) != i or class.cf.host != null) continue;
+        const dotted = try arena.dupe(u8, name);
+        std.mem.replaceScalar(u8, dotted, '/', '.');
+        try each_class.append(arena, .{ .name = dotted, .class = name });
+    };
+
     var others: std.ArrayList(u8) = .empty;
     try others.append(arena, ' ');
     var pdiag: classpath.Diag = .{};
@@ -1346,7 +1360,7 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         try made.append(arena, try reflection.membersClass(arena, world, &class.cf, class.library, &named, &proxies));
     }
     // `world.list` is the list that these make longer.
-    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " }), if (uses_packages) try packageVersions(arena, path, world, in_path) else "") });
+    try classes.append(arena, .{ .entry_name = "java.base", .library = true, .cf = try reflection.namesClass(arena, all, each_class.items, others.items, module_names.items, try std.mem.concat(arena, u8, &.{ " ", packages, " " }), if (uses_packages) try packageVersions(arena, path, world, in_path) else "") });
     for (made.items) |cf| try classes.append(arena, .{ .entry_name = "java.base", .cf = cf });
 }
 

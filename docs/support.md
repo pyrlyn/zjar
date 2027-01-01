@@ -672,6 +672,8 @@ The last line stands for all classes of that package, without those of the packa
 
 Annotated types (`getAnnotatedType` and the others) are missing, so zjar refuses to build a program that calls them. `defineClass` cannot be there, since it makes classes out of bytes while the program runs.
 
+`ClassValue` keeps a value for each class (`library/class-values`).
+
 A program that never names these methods has no tables for them. The tests are `fixtures/reflect` and `fixtures/plugins`, whose plugins are in other files.
 
 ### Wrapper classes
@@ -1743,6 +1745,8 @@ The tests are the fixtures [stack-overflow](../fixtures/exceptions/stack-overflo
 An exception gets its trace when it is made: up to 1024 methods, each with its class, the file of the `SourceFile` attribute and the line of the `LineNumberTable`, found as HotSpot does if entries are missing, repeated or in another order (JVMS 4.7.10, 4.7.12). A method of a [module](#modules) has its name and version too. The traces are the same at `--opt none` and `--opt speed`, also for methods that LLVM puts into their callers. As in Java, a trace does not show the constructors of the exception itself or the methods of the class that a lambda makes.
 
 One thing is different: **the methods of `java.base` are left out**, as `at java.base/java.lang.Integer.parseInt(Integer.java:668)`. zjar has its own code for them, with other methods and lines. So `getStackTrace` gives fewer elements where the Java library threw the exception or called the program, and `... n more` counts only the methods of the program.
+
+`StackWalker` gives the same methods as a stream, however many there are, with their classes if the program asks for `RETAIN_CLASS_REFERENCE`. It leaves out the methods of `java.base` too. So `getCallerClass` gives the class of the program from which the call came, also if a method of Java is between the two, where Java gives that of `ArrayList`, for instance. What `Thread.run` calls gets `Thread`, as in Java. `StackFrame` has no `getByteCodeIndex`, `getMethodType` and `getDescriptor`. The test is `fixtures/reflect/stack-walker`.
 
 Each call that can throw has a record in the program, about 80 bytes, which LLVM writes as its stack map. Nothing reads them until the first exception is made. The code itself keeps the frame pointers that arm64 asks for, and got 2 to 4 % larger. No recursion becomes a loop any more, because its calls would be missing.
 

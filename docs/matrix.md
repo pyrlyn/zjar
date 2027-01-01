@@ -80,7 +80,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | Exception handlers, `athrow`, `finally` | tested | [[support#Exceptions|Its own classes and 30 of `java.base`]] |
 | Exception messages and causes in Java code | tested | [[support#Exceptions]]. Constructors, `getMessage`, `getLocalizedMessage`, `getCause`, `toString`, `fillInStackTrace`, and subclasses that override them |
 | Suppressed exceptions, `initCause`, `try` with resources | tested | [[support#Exceptions]] |
-| Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`. Without the methods of `java.base` |
+| Stack traces | tested | [[support#Stack traces]]. `printStackTrace`, `getStackTrace`, `setStackTrace`, `StackTraceElement`, `StackWalker`. Without the methods of `java.base` |
 | `StackOverflowError` | tested | [[support#Stack overflow]] |
 | `OutOfMemoryError` | tested | [[support#Exceptions]]. A program can throw and catch one, but without memory it ends |
 | Class initialization | tested | [[support#Static fields and initialization]] |
