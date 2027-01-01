@@ -261,6 +261,7 @@ if [ "$extra" = 0 ]; then
 fi
 # Every positive fixture is in one of the two parts. The first has those that a later stage uses, so
 # the ones with coverage or stops and the ones that this script names, and it alone has the later stages.
+# So it gets only a quarter of the others, and both take about as long.
 if [ -n "$part" ]; then
     turn=0
     for dir do
@@ -269,7 +270,7 @@ if [ -n "$part" ]; then
         if [ ! -f "$dir/coverage.txt" ] && [ ! -f "$dir/expected.stops" ] \
             && ! grep -qwF -e "$(basename "$dir")" "$root/scripts/fixtures.sh"; then
             turn=$((turn + 1))
-            its_part=$((turn % 2 + 1))
+            [ $((turn % 4)) = 0 ] || its_part=2
         fi
         [ "$its_part" != "$part" ] || set -- "$@" "$dir"
     done

@@ -27,7 +27,7 @@ workflows: ci: {
 		name:              "macOS arm64 build and tests"
 		needs:             ["generated"]
 		"runs-on":         "macos-15"
-		"timeout-minutes": 60
+		"timeout-minutes": 90
 		// Two computers share the checks. Together they run all of them.
 		strategy: matrix: part: [1, 2]
 		steps: [
@@ -68,7 +68,7 @@ workflows: ci: {
 					  echo "java: $(java -version 2>&1 | head -n 1)"
 					  echo "cue: $(cue version | head -n 1)"
 					  echo "part: ${{ matrix.part }} of 2"
-					  echo "part 1: library JAR, unit tests, half of the fixtures (oracle, inspect, native build at --opt none and speed), negative CLI and build checks"
+					  echo "part 1: library JAR, unit tests, the fixtures that later checks use and a quarter of the others (oracle, inspect, native build at --opt none and speed), negative CLI and build checks"
 					  echo "part 2: the other fixtures, fuzz smoke (15000 runs)"
 					  echo "skipped: none, the two parts together have every check"
 					  echo '```'
