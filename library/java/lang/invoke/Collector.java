@@ -34,7 +34,7 @@ final class Collector extends MethodHandle {
     public MethodHandle asType(MethodType newType) {
         if (newType == type()) return this;
         int last = type().parameterCount() - 1;
-        int count = newType.form().parameterCount();
+        int count = newType.basicType().parameterCount();
         Class<?> array = type().parameterType(last);
         if (count < last || count == last + 1 && array.isAssignableFrom(newType.parameterType(last))) return target.asType(newType);
         return target.asCollector(array, count - last).asType(newType);

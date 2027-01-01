@@ -58,7 +58,7 @@ public abstract class MethodHandle implements Constable {
     }
 
     final void checkType(MethodType newType) {
-        if (!Conversions.fits(newType.form(), type)) throw new WrongMethodTypeException("cannot convert " + this + " to " + newType);
+        if (!Conversions.fits(newType.basicType(), type)) throw new WrongMethodTypeException("cannot convert " + this + " to " + newType);
     }
 
     private Object converted(MethodType from, Object[] args) throws Throwable {

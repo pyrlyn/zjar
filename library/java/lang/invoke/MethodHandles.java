@@ -164,7 +164,7 @@ public class MethodHandles {
     public static MethodHandle exactInvoker(MethodType type) {
         return new Adapter(type.invokers().insertParameterTypes(0, MethodHandle.class), args -> {
             MethodHandle mh = (MethodHandle) args[0];
-            if (mh.type() != type) throw new WrongMethodTypeException("expected " + type + " but found " + mh.type());
+            if (mh.type() != type) throw new WrongMethodTypeException("expected " + mh.type() + " but found " + type);
             return mh.call(without(args, 0, 1));
         });
     }
@@ -245,6 +245,7 @@ public class MethodHandles {
     }
 
     public static MethodHandle empty(MethodType type) {
+        Objects.requireNonNull(type);
         if (type.parameterCount() == 0) return zero(type.returnType());
         Object result = Boxes.zero(type.returnType());
         return new Adapter(type, args -> result);

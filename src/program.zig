@@ -1353,9 +1353,10 @@ fn addReflection(gpa: Allocator, arena: Allocator, path: *const classpath.ClassP
         else => c.*,
     };
     var proxies: reflection.Proxies = .{ .arena = arena };
-    const uses_proxies = for (world.list[0..in_path]) |*class| {
-        if (reflection.Proxies.isUsed(&class.cf)) break true;
-    } else false;
+    var uses_proxies = false;
+    for (world.list[0..in_path]) |*class| if (proxies.isUsed(&class.cf)) {
+        uses_proxies = true;
+    };
     for (world.list, 0..) |*class, i| {
         if (world.find(class.cf.thisName()) != i) continue;
         // Annotations are proxies.

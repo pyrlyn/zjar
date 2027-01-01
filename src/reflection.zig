@@ -80,14 +80,17 @@ const retain_classes = "RETAIN_CLASS_REFERENCE";
 
 /// What `MethodHandles.lookup` and `publicLookup` return. Each lambda has the
 /// class in its bootstrap method.
+/// It makes proxies for interfaces and asks for their methods.
+const handle_proxies = "java/lang/invoke/MethodHandleProxies";
+
 fn usesLookup(constant: classfile.Constant) bool {
-    return constant == .utf8 and std.mem.eql(u8, constant.utf8, "()Ljava/lang/invoke/MethodHandles$Lookup;");
+    return constant == .utf8 and (std.mem.eql(u8, constant.utf8, "()Ljava/lang/invoke/MethodHandles$Lookup;") or std.mem.eql(u8, constant.utf8, handle_proxies));
 }
 
 /// Whether the program calls methods of other classes as `super` does.
 pub fn usesSpecial(constant: classfile.Constant) bool {
     if (constant != .utf8) return false;
-    return for ([_][]const u8{ "findSpecial", "unreflectSpecial", "invokeDefault" }) |name| {
+    return for ([_][]const u8{ "findSpecial", "unreflectSpecial", "invokeDefault", handle_proxies }) |name| {
         if (std.mem.eql(u8, constant.utf8, name)) break true;
     } else false;
 }
@@ -457,14 +460,21 @@ pub const Proxies = struct {
     known: std.StringHashMapUnmanaged(void) = .empty,
     /// The interfaces of all of them, and those above.
     interfaces: std.StringHashMapUnmanaged(void) = .empty,
+    /// Whether the methods of those interfaces are in the lists of their classes.
+    is_listed: bool = false,
 
     pub const Proxy = struct { name: []const u8, interfaces: []const []const u8 };
 
-    /// Whether the program can ask for others than those of annotations.
-    pub fn isUsed(cf: *const classfile.ClassFile) bool {
-        return for (cf.constants) |constant| {
-            if (constant == .class and std.mem.eql(u8, cf.utf8(constant.class), proxy)) break true;
-        } else false;
+    /// Whether the class can ask for others than those of annotations.
+    pub fn isUsed(p: *Proxies, cf: *const classfile.ClassFile) bool {
+        var is_used = false;
+        for (cf.constants) |constant| {
+            if (constant != .class) continue;
+            const name = cf.utf8(constant.class);
+            if (std.mem.eql(u8, name, handle_proxies)) p.is_listed = true;
+            if (p.is_listed or std.mem.eql(u8, name, proxy)) is_used = true;
+        }
+        return is_used;
     }
 
     /// Adds one for each interface that the class names as a constant, for each
@@ -1314,7 +1324,7 @@ pub fn membersClass(arena: Allocator, world: anytype, cf: *const classfile.Class
             if (m.access_flags & acc.public == 0 or m.name[0] == '-') continue;
         }
         // A handler gets the others too.
-        const is_listed = !of_library or all or is_named and named.hasParameters(m.descriptor);
+        const is_listed = !of_library or all or is_named and named.hasParameters(m.descriptor) or has_proxy and proxies.is_listed;
         if (!is_listed and !has_proxy) continue;
         const as = try shown(arena, cf, m, of_library);
         const has_types = for (as.exceptions) |descriptor| {

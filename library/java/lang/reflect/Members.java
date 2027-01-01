@@ -407,6 +407,33 @@ final class Members {
         throw new NoSuchMethodException(text(of, name, parameters));
     }
 
+    /** The methods that a proxy for the interface has to run, without those of Object. */
+    static List<Method> abstracts(Class<?> of) {
+        List<Method> found = new ArrayList<>();
+        instance(of, found);
+        found.removeIf(one -> !Modifier.isAbstract(one.getModifiers()) || isOfObject(one));
+        return found;
+    }
+
+    private static void instance(Class<?> of, List<Method> all) {
+        Method[] own = methods(of);
+        if (own == null) throw stop("the methods of " + of.getName());
+        for (Method one : own) if (one != null && (one.getModifiers() & (Modifier.PUBLIC | Modifier.STATIC)) == Modifier.PUBLIC) Public.add(all, one);
+        for (Class<?> above : of.getInterfaces()) instance(above, all);
+    }
+
+    private static boolean isOfObject(Method one) {
+        switch (one.getName()) {
+            case "equals":
+                return one.parameters.length == 1 && one.parameters[0] == Object.class;
+            case "hashCode":
+            case "toString":
+                return one.parameters.length == 0;
+            default:
+                return false;
+        }
+    }
+
     /** The public methods that a class has, or those with one name and these parameters. */
     private static final class Public {
         private final String name;

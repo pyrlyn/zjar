@@ -343,6 +343,7 @@ pub fn written(class_name: []const u8, name: []const u8) ?Written {
 pub fn asksCaller(class_name: []const u8, name: []const u8) bool {
     for ([_][]const u8{ "Method", "Field", "Constructor", "AccessibleObject" }) |of| if (std.mem.startsWith(u8, class_name, "java/lang/reflect/") and std.mem.eql(u8, class_name["java/lang/reflect/".len..], of)) return true;
     if (std.mem.eql(u8, name, "newUpdater")) return std.mem.startsWith(u8, class_name, concurrent ++ "atomic/Atomic");
+    if (std.mem.eql(u8, name, "invokeDefault")) return std.mem.eql(u8, class_name, "java/lang/reflect/InvocationHandler");
     if (std.mem.eql(u8, name, "lookup")) return std.mem.eql(u8, class_name, "java/lang/invoke/MethodHandles");
     return std.mem.eql(u8, class_name, class) and std.mem.eql(u8, name, "newInstance");
 }

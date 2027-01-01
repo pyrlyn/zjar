@@ -99,6 +99,15 @@ public final class Linked {
         }
     }
 
+    /** The methods that a proxy for the interface has to run, without those of Object. */
+    public static List<Method> abstracts(Class<?> of) {
+        return Members.abstracts(of);
+    }
+
+    public static Object proxy(Class<?> of, InvocationHandler handler) {
+        return Proxy.make(new Class<?>[] {of}, handler);
+    }
+
     public static Linked constructor(Class<?> of, Class<?>[] parameters) {
         Search search = new Search(CONSTRUCTOR, "<init>", void.class, parameters);
         return search.end(search.in(of));

@@ -224,7 +224,7 @@ public final class MethodType implements Constable, TypeDescriptor.OfMethod<Clas
     }
 
     // Java's messages about a type that is null name these two.
-    MethodType form() {
+    MethodType basicType() {
         return this;
     }
 
