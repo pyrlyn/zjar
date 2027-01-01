@@ -295,6 +295,8 @@ pub const Ir = struct {
     catches: bool = false,
     report: ?usize = null,
     threads: ?program.Threads = null,
+    /// Whether llvm_emit.zig marks functions and lines for debug.zig.
+    debug: bool = false,
 };
 
 /// What `lowerFunc` needs to know about the rest of the program.

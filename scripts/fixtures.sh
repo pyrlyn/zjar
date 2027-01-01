@@ -524,6 +524,36 @@ for opt in none speed; do
 done
 echo "fixtures: ok: patterns that zjar does not know are refused"
 
+# With debug information a debugger finds methods and lines, also of methods
+# that are part of others. The program does the same, and its two files depend
+# on the input alone.
+name=debug
+debug="$out/debug"
+mkdir -p "$debug/again"
+fixture_jar "$root/fixtures/debug" "$debug" debug
+code=0
+bounded java -Xint -jar "$debug/debug.jar" >"$debug/java.txt" 2>&1 || code=$?
+[ "$code" = 1 ] || fail "debug: Java exited $code"
+main_line=$(grep -n 'new ArrayList' "$root/fixtures/debug/src/com/example/Main.java" | cut -d: -f1)
+part_line=$(grep -n 'size \* 2' "$root/fixtures/debug/src/com/example/Main.java" | cut -d: -f1)
+for opt in none speed; do
+    for binary in "$debug/$opt" "$debug/again/$opt"; do
+        bounded "$zjar" build "$debug/debug.jar" -o "$binary" --opt "$opt" --debug || fail "debug: build failed at --opt $opt"
+    done
+    check_binary "$debug/$opt" debug
+    cmp "$debug/$opt" "$debug/again/$opt" || fail "debug: two builds differ at --opt $opt"
+    diff -r "$debug/$opt.dSYM" "$debug/again/$opt.dSYM" || fail "debug: the symbols of two builds differ at --opt $opt"
+    code=0
+    sandboxed "$debug/$opt" >"$debug/native.txt" 2>&1 || code=$?
+    [ "$code" = 1 ] && cmp "$debug/java.txt" "$debug/native.txt" || fail "debug: exit $code or other output at --opt $opt"
+    bounded lldb --batch --no-lldbinit -o "breakpoint set -n com.example.Main.main" -o "breakpoint set -n twice" -o "breakpoint set -f Main.java -l $part_line" "$debug/$opt" >"$debug/lldb.txt" 2>&1 </dev/null || fail "debug: lldb exited $?: $(cat "$debug/lldb.txt")"
+    for place in "com.example.Main.main(String\[\]).* at Main.java:$main_line," "1: .*Main.java:$main_line," "2: .*com.example.Main\$Part.twice(int).* at Main.java:$part_line," "3: .*com.example.Main\$Part.twice(int).* at Main.java:$part_line,"; do
+        grep -q "$place" "$debug/lldb.txt" || fail "debug: lldb does not find $place at --opt $opt: $(cat "$debug/lldb.txt")"
+    done
+    if grep -aq "$debug" "$debug/$opt" "$debug/$opt.dSYM/Contents/Resources/DWARF/$opt"; then fail "debug: the path of the build is in the files at --opt $opt"; fi
+done
+echo "fixtures: ok: a debugger finds the methods and the lines of Java"
+
 # Some of the objects that this program makes stay, and no field leads to them.
 # Without the option the runtime says nothing.
 for leaks in -DZJAR_REPORT_LEAKS -UZJAR_REPORT_LEAKS; do

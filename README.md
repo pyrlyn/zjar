@@ -143,6 +143,7 @@ A zero divisor in [integer division or remainder](docs/support.md#division) thro
 | `src/library.zig` | The classes and methods of `java.base` that programs can use |
 | `src/lower.zig` | Stack bytecode to SSA, including masked shifts and reference counts |
 | `src/llvm_emit.zig` | Textual LLVM IR |
+| `src/debug.zig` | Files, lines and methods of Java for debuggers |
 | `src/link.zig` | Compile LLVM IR with `zig clang` and link an arm64 Mach-O with `zig cc` |
 | `src/compile.zig` | `zjar build` |
 | `src/text.zig` | Escaping of names taken from the archive |

@@ -214,6 +214,10 @@ depends on `bytecode.zig`, `classfile.zig` and `program.zig`.
 point. Each call that can throw has an operand bundle with the method and the line, so LLVM writes a stack map. The file holds the target triple (`arm64-apple-macosx15.0.0`) and the data layout. It
 depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 
+### debug.zig
+
+[src/debug.zig](../src/debug.zig) adds the metadata for debuggers to the LLVM IR, for `--debug` ([[Usage#Debugging]]). `llvm_emit.zig` marks where each line of Java begins, and `annotate` gives each instruction after a mark its file, line and method. It depends on `lower.zig` and `npe.zig`, which writes the names of methods.
+
 ### link.zig
 
 [src/link.zig](../src/link.zig) produces the executable. `link` writes the IR and
@@ -222,7 +226,7 @@ depends on `lower.zig`, `bytecode.zig`, `program.zig` and `text.zig`.
 [src/characters.c](../src/characters.c), [src/tls.c](../src/tls.c) and [src/threads.c](../src/threads.c) if the program uses a function of them, and the resources if it can ask for them, runs `zig clang` and `zig cc`, checks that the result is an arm64 Mach-O
 executable and renames it to the output path. `hostSupported` is the host check. `Level` is the
 optimization level (`none` is `-O0`, `speed` is `-O2`). Of LLVM's instruction selectors it takes the one that writes stack maps. With `none` the runtime also reports
-leaked objects.
+leaked objects. With `--debug` it moves the debug information from the object file to `<output>.dSYM` and gives both files an identifier that depends on the input alone.
 
 At `speed`, `runtime.c` keeps the memory of objects up to 256 bytes in a pool of its own: blocks of 64 KiB, each for one size, and a list of freed places for each size. It needs no lock, because one [[support#Threads|thread]] runs at a time. At `none`, and in a program with [[support#Ownership file|weak fields]], all memory comes from `calloc`, so that `MallocScribble` shows a late use. [[Benchmarks]] has the measurements.
 
@@ -306,6 +310,7 @@ Fixture JARs are never checked in. They are built from the Java sources under
 | `fixtures/collections/` | `ArrayList`, classes of the program that extend `AbstractList` and the like, and lists in a tree |
 | `fixtures/exceptions/` | Programs that throw and catch exceptions, also with tables that `javac` does not write |
 | `fixtures/throws/` | Programs that end in an uncaught exception, each with its `expected.exception` |
+| `fixtures/debug/` | A program with `--debug`, in which LLDB has to find methods and lines |
 | `fixtures/limits/` | What works in Java and is refused when the program runs, with the messages |
 | `fixtures/ownership/` | Programs with a wrong ownership file, and what they print and return |
 | `fixtures/runtime/` | C programs that check the leak report of the runtime, and when it gives up the memory that weak fields hold |

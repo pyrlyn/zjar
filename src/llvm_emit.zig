@@ -44,6 +44,7 @@ const classfile = @import("classfile.zig");
 const bytecode = @import("bytecode.zig");
 const program = @import("program.zig");
 const library = @import("library.zig");
+const debug = @import("debug.zig");
 const safe = @import("text.zig").safe;
 
 pub const datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
@@ -1150,6 +1151,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
     const returns: Returns = .{ .result = f.result, .catches = catches };
     const locks = ir.threads != null and f.locks != .nothing;
     if (locks) try emitLocking(w, ir, index, returns);
+    const places = ir.debug and f.trace != null;
     try w.print("define internal {f} @zjar_f{d}{s}(", .{ returns, index, if (locks) "_locked" else "" });
     for (f.params, 0..) |ty, p| {
         if (p != 0) try w.writeAll(", ");
@@ -1191,6 +1193,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
         var checks: Checks = .{ .w = w, .f = f, .b = b };
         for (b.effects, 0..) |e, ei| {
             checks.record = .{ .frame = frame, .line = b.line(ei) };
+            if (places) try debug.markLine(w, b.line(ei));
             switch (e) {
                 .bin => |bin| if (isDivision(e)) {
                     if (checks.of(ei)) |to| {
@@ -1438,6 +1441,7 @@ fn emitFunc(w: *std.Io.Writer, ir: *const lower.Ir, index: usize, frame: ?usize)
             }
         }
         checks.record = .{ .frame = frame, .line = b.line(b.effects.len) };
+        if (places) try debug.markLine(w, b.line(b.effects.len));
         switch (b.term) {
             .ret => try w.writeAll(if (catches) "  ret ptr null\n" else "  ret void\n"),
             .unwind => |v| if (f.result == null) {
