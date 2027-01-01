@@ -9,31 +9,27 @@ public abstract class CharsetEncoder {
     private CodingErrorAction malformedInputAction = CodingErrorAction.REPORT;
     private CodingErrorAction unmappableCharacterAction = CodingErrorAction.REPORT;
 
+    private final float averageBytesPerChar;
+    private final float maxBytesPerChar;
     private byte[] replacement;
     private int state;
 
-    CharsetEncoder(Charset charset) {
-        this.charset = charset;
-        replacement = usual();
+    protected CharsetEncoder(Charset cs, float averageBytesPerChar, float maxBytesPerChar, byte[] replacement) {
+        if (!(averageBytesPerChar > 0)) throw new IllegalArgumentException("Non-positive averageBytesPerChar");
+        if (!(maxBytesPerChar > 0)) throw new IllegalArgumentException("Non-positive maxBytesPerChar");
+        if (averageBytesPerChar > maxBytesPerChar) throw new IllegalArgumentException("averageBytesPerChar exceeds maxBytesPerChar");
+        charset = cs;
+        this.averageBytesPerChar = averageBytesPerChar;
+        this.maxBytesPerChar = maxBytesPerChar;
+        replaceWith(replacement);
+    }
+
+    protected CharsetEncoder(Charset cs, float averageBytesPerChar, float maxBytesPerChar) {
+        this(cs, averageBytesPerChar, maxBytesPerChar, new byte[] {'?'});
     }
 
     public final Charset charset() {
         return charset;
-    }
-
-    private boolean isUtf16() {
-        return charset.name().startsWith("UTF-16");
-    }
-
-    private byte[] usual() {
-        if (!isUtf16()) return new byte[] {'?'};
-        boolean little = charset.name().endsWith("LE");
-        return new byte[] {(byte) (little ? 0xFD : 0xFF), (byte) (little ? 0xFF : 0xFD)};
-    }
-
-    /** Whether the replacement is the one of the charset. */
-    final boolean isUsual() {
-        return Arrays.equals(replacement, usual());
     }
 
     public final byte[] replacement() {
@@ -47,11 +43,14 @@ public abstract class CharsetEncoder {
         if (length > maxBytesPerChar()) throw new IllegalArgumentException("Replacement too long");
         if (!isLegalReplacement(newReplacement)) throw new IllegalArgumentException("Illegal replacement");
         replacement = Arrays.copyOf(newReplacement, length);
+        implReplaceWith(replacement);
         return this;
     }
 
+    protected void implReplaceWith(byte[] newReplacement) {}
+
     public boolean isLegalReplacement(byte[] repl) {
-        CharsetDecoder decoder = charset.newDecoder();
+        CharsetDecoder decoder = charset().newDecoder();
         CharBuffer out = CharBuffer.allocate((int) (repl.length * decoder.maxCharsPerByte()));
         return !decoder.decode(ByteBuffer.wrap(repl), out, true).isError();
     }
@@ -63,8 +62,11 @@ public abstract class CharsetEncoder {
     public final CharsetEncoder onMalformedInput(CodingErrorAction newAction) {
         if (newAction == null) throw new IllegalArgumentException("Null action");
         malformedInputAction = newAction;
+        implOnMalformedInput(newAction);
         return this;
     }
+
+    protected void implOnMalformedInput(CodingErrorAction newAction) {}
 
     public CodingErrorAction unmappableCharacterAction() {
         return unmappableCharacterAction;
@@ -73,22 +75,29 @@ public abstract class CharsetEncoder {
     public final CharsetEncoder onUnmappableCharacter(CodingErrorAction newAction) {
         if (newAction == null) throw new IllegalArgumentException("Null action");
         unmappableCharacterAction = newAction;
+        implOnUnmappableCharacter(newAction);
         return this;
     }
 
+    protected void implOnUnmappableCharacter(CodingErrorAction newAction) {}
+
     public final float averageBytesPerChar() {
-        return isUtf16() ? 2 : charset.name().equals("UTF-8") ? 1.1f : 1;
+        return averageBytesPerChar;
     }
 
     public final float maxBytesPerChar() {
-        if (charset.name().equals("UTF-16")) return 4;
-        return isUtf16() ? 2 : charset.name().equals("UTF-8") ? 3 : 1;
+        return maxBytesPerChar;
     }
 
     public final CoderResult encode(CharBuffer in, ByteBuffer out, boolean endOfInput) {
         state = CoderState.coding(state, endOfInput);
         for (;;) {
-            CoderResult result = encodeLoop(in, out);
+            CoderResult result;
+            try {
+                result = encodeLoop(in, out);
+            } catch (RuntimeException e) {
+                throw new CoderMalfunctionError(e);
+            }
             if (result.isOverflow()) return result;
             if (result.isUnderflow()) {
                 if (!endOfInput || !in.hasRemaining()) return result;
@@ -104,16 +113,17 @@ public abstract class CharsetEncoder {
         }
     }
 
-    abstract CoderResult encodeLoop(CharBuffer in, ByteBuffer out);
-
-    void implReset() {}
+    protected abstract CoderResult encodeLoop(CharBuffer in, ByteBuffer out);
 
     public final CoderResult flush(ByteBuffer out) {
-        if (state == CoderState.END) {
-            state = CoderState.FLUSHED;
-        } else if (state != CoderState.FLUSHED) {
-            throw CoderState.wrong(state, CoderState.FLUSHED);
-        }
+        if (state == CoderState.FLUSHED) return CoderResult.UNDERFLOW;
+        if (state != CoderState.END) throw CoderState.wrong(state, CoderState.FLUSHED);
+        CoderResult result = implFlush(out);
+        if (result.isUnderflow()) state = CoderState.FLUSHED;
+        return result;
+    }
+
+    protected CoderResult implFlush(ByteBuffer out) {
         return CoderResult.UNDERFLOW;
     }
 
@@ -122,6 +132,8 @@ public abstract class CharsetEncoder {
         state = CoderState.RESET;
         return this;
     }
+
+    protected void implReset() {}
 
     public final ByteBuffer encode(CharBuffer in) throws CharacterCodingException {
         int size = (int) (in.remaining() * averageBytesPerChar());
@@ -146,13 +158,38 @@ public abstract class CharsetEncoder {
         return out;
     }
 
+    /** Fails if this is in the middle of a text, else begins a new one. */
+    final void begin() {
+        if (state == CoderState.FLUSHED) {
+            reset();
+        } else if (state != CoderState.RESET) {
+            throw CoderState.wrong(state, CoderState.CODING);
+        }
+    }
+
+    private boolean canEncode(CharBuffer text) {
+        begin();
+        CodingErrorAction malformed = malformedInputAction();
+        CodingErrorAction unmappable = unmappableCharacterAction();
+        try {
+            onMalformedInput(CodingErrorAction.REPORT);
+            onUnmappableCharacter(CodingErrorAction.REPORT);
+            encode(text);
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
+        } finally {
+            onMalformedInput(malformed);
+            onUnmappableCharacter(unmappable);
+            reset();
+        }
+    }
+
     public boolean canEncode(char c) {
-        return !Character.isSurrogate(c) && c <= StandardEncoder.last(charset);
+        return canEncode(CharBuffer.wrap(new char[] {c}));
     }
 
     public boolean canEncode(CharSequence cs) {
-        if (state != CoderState.RESET && state != CoderState.FLUSHED) throw CoderState.wrong(state, CoderState.CODING);
-        reset();
-        return StandardEncoder.problem(cs, charset) == null;
+        return canEncode(cs instanceof CharBuffer ? ((CharBuffer) cs).duplicate() : CharBuffer.wrap(cs.toString()));
     }
 }

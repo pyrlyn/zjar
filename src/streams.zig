@@ -598,7 +598,9 @@ const decoding: Entry = .{
     // has read too much or -1, the charset, and the one that the mark for the
     // order of the bytes has made of it. The decoder is null if the program gave
     // none.
-    .fields = &.{ from, bytes, used, filled_to, extra, coded, coded_now, decoder },
+    // Of a charset that runtime.c does not know there is `other`, which reads
+    // instead.
+    .fields = &.{ from, bytes, used, filled_to, extra, coded, coded_now, decoder, other },
     .methods = methods: {
         const its = struct {
             fn load(comptime field: classfile.Field) [2]Op {
@@ -617,12 +619,17 @@ const decoding: Entry = .{
         const open = [_]Op{ a(0), own("-open", "()V") };
         break :methods &.{
             code("<init>", "(" ++ I ++ ")V", &.{ a(0), a(1), utf_8, special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"), @"return" }),
-            .{ .name = "<init>", .descriptor = "(" ++ I ++ C ++ ")V", .body = .{ .code = flat(.{
+            code("<init>", "(" ++ I ++ C ++ ")V", &.{ a(0), a(1), a(2), a(2), a(1), static(decoding_name, "-reader", "(" ++ C ++ I ++ ")" ++ other.descriptor), special(decoding_name, "<init>", "(" ++ I ++ C ++ other.descriptor ++ ")V"), @"return" }),
+            .{ .flags = acc.private | acc.static, .name = "-reader", .descriptor = "(" ++ C ++ I ++ ")" ++ other.descriptor, .body = .{ .code = &.{
+                a(0),        branch(ifnull, 0), a(0), library.coding_of, branch(ifnull, 0), a(0), library.coding_of, a(0), a(1), virtual(library.coding_name, "reader", "(" ++ C ++ I ++ ")" ++ other.descriptor), areturn, target(0),
+                aconst_null, areturn,
+            } } },
+            .{ .flags = acc.private, .name = "<init>", .descriptor = "(" ++ I ++ C ++ other.descriptor ++ ")V", .body = .{ .code = flat(.{
                 a(0),             a(1),      special(reader_name, "<init>", "(Ljava/lang/Object;)V"), a(2),         branch(ifnonnull, 0), throw("java/lang/NullPointerException", "charset"),
                 target(0),        a(0),      a(1),                                                    store(from),  a(0),                 eight_k,
                 newarray,         byte,      store(bytes),                                            a(0),         iconst_m1,            store(extra),
                 a(0),             a(2),      virtual("java/nio/charset/Charset", "-kind", "()I"),     store(coded), a(0),                 load(coded),
-                store(coded_now), @"return",
+                store(coded_now), a(0),      a(3),                                                    store(other), @"return",
             }) } },
             code("<init>", "(" ++ I ++ S ++ ")V", flat(.{
                 a(1),                          static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), pop,
@@ -630,10 +637,10 @@ const decoding: Entry = .{
                 library.charsetOf("ofStream"), special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"),                                 @"return",
             })),
             code("<init>", "(" ++ I ++ decoder.descriptor ++ ")V", flat(.{
-                a(0), a(1), a(2),           static(decoders, "charsetOf", "(" ++ decoder.descriptor ++ ")" ++ C), special(decoding_name, "<init>", "(" ++ I ++ C ++ ")V"),
+                a(0), a(1), a(2),           static(decoders, "charsetOf", "(" ++ decoder.descriptor ++ ")" ++ C), a(2), a(1), static(decoders, "streamOf", "(" ++ decoder.descriptor ++ I ++ ")" ++ other.descriptor), special(decoding_name, "<init>", "(" ++ I ++ C ++ other.descriptor ++ ")V"),
                 a(0), a(2), store(decoder), @"return",
             })),
-            code("getEncoding", "()" ++ S, flat(.{ load(from), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(coded), library.old_name, areturn })),
+            code("getEncoding", "()" ++ S, flat(.{ load(from), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(other), branch(ifnull, 1), load(other), virtual(other_name, "encoding", "()" ++ S), areturn, target(1), load(coded), library.old_name, areturn })),
             private("-open", "()V", flat(.{ load(from), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
             // Two characters, as in Java, because a pair must fit.
             with(&.{ "[C", "I" }, code("read", "()I", flat(.{
@@ -675,8 +682,11 @@ const decoding: Entry = .{
             // From `start` up to `end`. The locals: the place, 1 after the last byte,
             // what `zjar_decode_some` says.
             with(&.{ "I", "I", "J" }, private("-decode", char_range, flat(.{
-                i(2),                 istore(4),            iconst_0,                                        istore(5),
-                lconst_0,             lstore(6),            target(0),                                       load(bytes),
+                iconst_0,             istore(4),            iconst_0,                                        istore(5),
+                lconst_0,             lstore(6),            load(other),                                     branch(ifnull, 4),
+                load(other),          a(1),
+                i(2),                 i(3),                 virtual(other_name, "read", char_range),         ireturn,
+                target(4),            i(2),                 istore(4),                                       target(0),                                       load(bytes),
                 load(used),           load(filled_to),      a(1),                                            i(4),
                 i(3),                 load(coded_now),      load(decoder),                                   static(decoders, "action", "(" ++ decoder.descriptor ++ ")I"),
                 ior,                  i(5),                 static(decoding_name, "-some", "([BII[CIIII)J"), lstore(6),
@@ -717,7 +727,7 @@ const decoding: Entry = .{
                 i(1),             ireturn,
             }))),
             private("-more", "()Z", flat(.{ target(0), load(from), available, branch(ifle, 1), iconst_1, ireturn, target(1), iconst_0, ireturn, @as(Op, .{ .handler = .{ .from = 0, .to = 1, .class = io_exception } }), pop, iconst_0, ireturn })),
-            private("-ready", "()Z", flat(.{ load(used), load(filled_to), branch(if_icmpge, 0), iconst_1, ireturn, target(0), a(0), own("-more", "()Z"), ireturn })),
+            private("-ready", "()Z", flat(.{ load(used), load(filled_to), branch(if_icmpge, 0), iconst_1, ireturn, target(0), load(other), branch(ifnull, 1), load(other), virtual(other_name, "hasBytes", "()Z"), branch(ifeq, 1), iconst_1, ireturn, target(1), a(0), own("-more", "()Z"), ireturn })),
             code("ready", "()Z", flat(.{ open, load(extra), branch(iflt, 0), iconst_1, ireturn, target(0), a(0), own("-ready", "()Z"), ireturn })),
             intoBuffer(special(decoding_name, "read", char_range)),
             with(&.{I}, code("close", "()V", flat(.{ load(from), astore(1), a(1), branch(ifnull, 0), a(0), aconst_null, store(from), a(1), virtual(input_name, "close", "()V"), target(0), @"return" }))),
@@ -731,6 +741,8 @@ const filled_to = library.hidden("-to", "I");
 const extra = library.hidden("-extra", "I");
 const coded = library.hidden("-charset", "I");
 const decoder = library.hidden("-decoder", "Ljava/nio/charset/CharsetDecoder;");
+const other = library.hidden("-other", "L" ++ other_name ++ ";");
+const other_name = "java/nio/charset/StreamDecoding";
 const decoders = "java/nio/charset/StandardDecoder";
 const coded_now = library.hidden("-charset-now", "I");
 const utf_8: Op = .{ .field = .{ .opcode = 0xb2, .class = "java/nio/charset/StandardCharsets", .name = "UTF_8", .descriptor = C } };

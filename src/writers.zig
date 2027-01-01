@@ -53,7 +53,9 @@ const encoding: Entry = .{
     // surrogate pair that waits for the other or 0, and the charset, which
     // changes with the mark for the order of the bytes, and the one that the
     // program chose. There are no bytes after `close`.
-    .fields = &.{ coded_to, bytes, at, limit, high, charset, chosen },
+    // Of a charset or an encoder that runtime.c does not know there is `other`,
+    // which encodes instead.
+    .fields = &.{ coded_to, bytes, at, limit, high, charset, chosen, other },
     .methods = methods: {
         const its = Of(encoding_name);
         const load = its.load;
@@ -67,7 +69,8 @@ const encoding: Entry = .{
                 a(0),  a(1),                              special(streams.writer_name, "<init>", "(Ljava/lang/Object;)V"),
                 a(2),  @as(Op, .{ .string = "charset" }), there,
                 pop,   set(coded_to, a(1)),               set(charset, [_]Op{ a(2), kind }),
-                start, set(chosen, load(charset)),        @"return",
+                start, set(chosen, load(charset)),        set(other, writer(2)),
+                @"return",
             })),
             code("<init>", "(" ++ O ++ S ++ ")V", flat(.{
                 a(1),                          static("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), pop,
@@ -77,11 +80,15 @@ const encoding: Entry = .{
             code("<init>", "(" ++ O ++ E ++ ")V", flat(.{
                 a(0),                                                                                  a(1),                special(streams.writer_name, "<init>", "(Ljava/lang/Object;)V"),
                 set(chosen, [_]Op{ a(2), static(encoders, "charsetOf", "(" ++ E ++ ")" ++ C), kind }), set(coded_to, a(1)), set(charset, flat(.{ load(chosen), a(2), static(encoders, "action", "(" ++ E ++ ")I"), ior })),
-                start,                                                                                 @"return",
+                start,                                                                                 set(other, [_]Op{ a(2), static(encoders, "streamOf", "(" ++ E ++ ")" ++ other.descriptor) }), @"return",
             })),
-            code("getEncoding", "()" ++ S, flat(.{ load(bytes), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(chosen), library.old_name, areturn })),
+            .{ .flags = acc.private | acc.static, .name = "-writer", .descriptor = "(" ++ C ++ ")" ++ other.descriptor, .body = .{ .code = &.{
+                a(0),        library.coding_of, branch(ifnull, 0), a(0), library.coding_of, a(0), virtual(library.coding_name, "writer", "(" ++ C ++ ")" ++ other.descriptor), areturn, target(0),
+                aconst_null, areturn,
+            } } },
+            code("getEncoding", "()" ++ S, flat(.{ load(bytes), branch(ifnonnull, 0), aconst_null, areturn, target(0), load(other), branch(ifnull, 1), load(other), virtual(other_name, "encoding", "()" ++ S), areturn, target(1), load(chosen), library.old_name, areturn })),
             // Of a `PrintStream`, which encodes for itself.
-            private("<init>", "(" ++ C ++ "Z)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(charset, [_]Op{ a(1), kind }), start, @"return" })),
+            private("<init>", "(" ++ C ++ "Z)V", flat(.{ a(0), special(streams.writer_name, "<init>", "()V"), set(charset, [_]Op{ a(1), kind }), start, set(other, writer(1)), @"return" })),
             code("-to", "()" ++ O, flat(.{ load(coded_to), areturn })),
             private("-open", "()V", flat(.{ load(bytes), branch(ifnonnull, 0), throw(io_exception, closed), target(0), @"return" })),
             code("write", "(I)V", &.{ a(0), iconst_1, newarray, slot(5), dup, iconst_0, i(1), i2c, castore, iconst_0, iconst_1, own("write", chars_range), @"return" }),
@@ -98,7 +105,12 @@ const encoding: Entry = .{
             // already. The field has it without the bit that says so, for what
             // comes after a write that fails.
             with(&.{ "J", "I" }, code("-code", "([CIIZ)V", flat(.{
-                lconst_0,                                                       lstore(5),            load(high),                        istore(7),
+                lconst_0,                                                       lstore(5),            iconst_0,                          istore(7),
+                load(other),                                                    branch(ifnull, 4),    load(other),                       a(1),
+                i(2),                                                           i(3),                 virtual(other_name, "start", "([CII)V"), target(3),
+                set(at, flat(.{ load(other), load(bytes), load(at), load(limit), i(4), virtual(other_name, "code", "([BIIZ)I") })), load(other), virtual(other_name, "check", "()V"), load(other),
+                virtual(other_name, "isFull", "()Z"), branch(ifeq, 2), a(0), own("-send", "()V"), branch(goto, 3), target(4),
+                load(high),                        istore(7),
                 target(0),                                                      a(1),                 i(2),                              i(3),
                 load(bytes),                                                    load(at),             load(limit),                       load(charset),
                 i(7),                                                           i(4),                 some,                              lstore(5),
@@ -146,9 +158,14 @@ const limit = library.hidden("-limit", "I");
 const high = library.hidden("-high", "I");
 const charset = library.hidden("-charset", "I");
 const chosen = library.hidden("-chosen", "I");
+const other = library.hidden("-other", "L" ++ other_name ++ ";");
+const other_name = "java/nio/charset/StreamEncoding";
 const encoders = "java/nio/charset/StandardEncoder";
 const E = "Ljava/nio/charset/CharsetEncoder;";
 const kind = virtual("java/nio/charset/Charset", "-kind", "()I");
+fn writer(comptime local: u8) [2]Op {
+    return .{ a(local), static(encoding_name, "-writer", "(" ++ C ++ ")" ++ other.descriptor) };
+}
 const some = static(encoding_name, "-some", "([CII[BIIIIZ)J");
 const close_after = static(encoding_name, "-close", "(" ++ throwable ++ "Ljava/io/Closeable;)V");
 

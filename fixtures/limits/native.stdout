@@ -1,9 +1,3 @@
-forName: zjar does not have the charset KOI8-R
-isSupported: zjar does not have the charset Big5
-String: zjar does not have the charset windows-1252
-getBytes: zjar does not have the charset Cp1251
-InputStreamReader: zjar does not have the charset GBK
-OutputStreamWriter: zjar does not have the charset UTF-32
 grapheme: zjar does not support \X in a pattern
 grapheme boundary: zjar does not support \b{g} in a pattern
 name of a character: zjar does not support \N{...} in a pattern
