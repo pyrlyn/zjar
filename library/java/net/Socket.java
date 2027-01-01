@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.channels.SocketChannel;
 import java.util.Set;
-import sun.net.www.Handlers;
 
 public class Socket implements Closeable {
     private static final class SocketInputStream extends InputStream {
@@ -54,21 +53,27 @@ public class Socket implements Closeable {
         }
     }
 
-    private Connection connection;
+    Connection connection;
+    private final Way way;
     /** Of the other side, once there is one. */
-    private InetSocketAddress other;
+    InetSocketAddress other;
     /** Of this side, once it has one. */
     private InetSocketAddress own;
     private InputStream in;
     private OutputStream out;
 
     public Socket() {
-        connection = new Connection(Connection.CLIENT);
+        this(new Connection(Connection.CLIENT), new Socks(null));
+    }
+
+    private Socket(Connection connection, Way way) {
+        this.connection = connection;
+        this.way = way;
     }
 
     /** For one of a channel, which has it. */
     Socket(Connection connection) {
-        this.connection = connection;
+        this(connection, Way.DIRECT);
     }
 
     /** Only one of a channel has it. */
@@ -77,9 +82,16 @@ public class Socket implements Closeable {
     }
 
     public Socket(Proxy proxy) {
-        this();
+        this(new Connection(Connection.CLIENT), way(proxy));
+    }
+
+    private static Way way(Proxy proxy) {
         if (proxy == null) throw new IllegalArgumentException("Invalid Proxy");
-        if (proxy.type() != Proxy.Type.DIRECT) Handlers.stop("a connection through a proxy");
+        return switch (proxy.type()) {
+            case DIRECT -> Way.DIRECT;
+            case HTTP -> new Tunnel(proxy);
+            case SOCKS -> new Socks(proxy);
+        };
     }
 
     public Socket(String host, int port) throws UnknownHostException, IOException {
@@ -136,12 +148,9 @@ public class Socket implements Closeable {
         if (other != null) throw new SocketException("already connected");
         if (!(endpoint instanceof InetSocketAddress)) throw new IllegalArgumentException("Unsupported address type");
         InetSocketAddress to = (InetSocketAddress) endpoint;
-        if (to.isUnresolved()) throw new UnknownHostException(to.getHostName());
-        InetAddress address = to.getAddress();
-        if (address.isAnyLocalAddress()) address = InetAddress.getLocalHost();
-        connection.connect(address, to.getPort(), timeout);
+        InetSocketAddress there = way.connect(this, to, timeout);
         own = connection.address(false);
-        other = new InetSocketAddress(address, to.getPort());
+        other = there;
     }
 
     public void bind(SocketAddress bindpoint) throws IOException {
@@ -171,7 +180,7 @@ public class Socket implements Closeable {
     }
 
     public SocketAddress getRemoteSocketAddress() {
-        return other;
+        return other == null || !other.isUnresolved() ? other : new InetSocketAddress(other.getPort());
     }
 
     public SocketAddress getLocalSocketAddress() {
@@ -200,6 +209,7 @@ public class Socket implements Closeable {
     private void set(int option, int value) throws SocketException {
         connection.needOpen();
         connection.setOption(option, value);
+        if (other == null) way.option(option, value);
     }
 
     private int get(int option) throws SocketException {

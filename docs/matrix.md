@@ -138,7 +138,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `URLConnection`, `JarURLConnection` | tested | [[support#Addresses]]. Files, JARs, HTTP and HTTPS, others stop the program |
 | `ResourceBundle` | tested | [[support#Resource bundles]]. No modules |
 | `java.util.jar` | tested | [[support#JAR files]]. No signatures |
-| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. No proxies |
+| `Socket`, `ServerSocket`, `InetSocketAddress` | tested | [[support#Sockets]]. Also through SOCKS and HTTP proxies |
 | `DatagramSocket`, `MulticastSocket`, `NetworkInterface` | tested | [[support#Datagrams and network interfaces]] |
 | `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe`, `Selector` | tested | [[support#Channels of sockets]]. No UNIX sockets, no asynchronous channels |
 | `HttpURLConnection`, `Authenticator`, `ProxySelector`, `CookieManager`, `HttpCookie` | tested | [[support#HTTP]] |

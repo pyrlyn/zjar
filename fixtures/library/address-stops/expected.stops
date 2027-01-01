@@ -4,4 +4,3 @@ mailto:a@b a connection with mailto
 jrt:/java.base/x a connection with jrt
 jar:http://localhost/x.jar!/y a JAR with the protocol http
 file:/ the list of the files in a directory
-proxy a connection through a proxy

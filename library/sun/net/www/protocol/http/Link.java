@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
@@ -26,10 +27,12 @@ final class Link {
     /** Null for plain HTTP. */
     private final Layer layer;
     /** Goes to the server or the proxy. */
-    private final Socket below;
+    final Socket below;
     /** The same one, or the one with TLS on it. */
     private Socket socket;
-    /** Null for plain HTTP, and before `secure`. */
+    /** After `secure`. */
+    boolean isReady;
+    /** Null for plain HTTP. */
     SSLSession session;
     InputStream in;
     OutputStream out;
@@ -64,29 +67,29 @@ final class Link {
             }
             session = socket instanceof SSLSocket secure ? secure.getSession() : null;
             in = new BufferedInputStream(socket.getInputStream());
+            isReady = true;
         } catch (IOException | RuntimeException e) {
             close();
             throw e;
         }
     }
 
-    /** A kept one, if there is one and it may be. */
-    static Link to(String kind, String host, int port, int timeout, int readTimeout, boolean kept, Layer layer) throws IOException {
-        String place = kind + host.toLowerCase(Locale.ROOT) + ":" + port;
+    /** A kept one, if there is one and it may be. A new one is not ready. A SOCKS proxy only changes how the socket gets there. */
+    static Link to(String kind, Proxy proxy, String host, int port, int timeout, int readTimeout, boolean kept, Layer layer) throws IOException {
+        String place = kind + (proxy.type() == Proxy.Type.SOCKS ? proxy + " to " : "") + host.toLowerCase(Locale.ROOT) + ":" + port;
         Link link = kept ? kept(place, layer) : null;
         if (link != null) return link;
-        link = new Link(place, layer, layer == null ? new Socket() : layer.open());
+        link = new Link(place, layer, layer == null || proxy.type() == Proxy.Type.SOCKS ? new Socket(proxy) : layer.open());
         link.connect(host, port, timeout, readTimeout);
-        link.secure(host, port);
         return link;
     }
 
-    /** Through a proxy to a server with HTTPS. A new one, whose session is null, still has to ask the proxy. */
+    /** Through a proxy to a server with HTTPS. A new one still has to ask the proxy. */
     static Link through(InetSocketAddress proxy, String far, int timeout, int readTimeout, boolean kept, Layer layer) throws IOException {
         String place = "proxy " + proxy.getHostString().toLowerCase(Locale.ROOT) + ":" + proxy.getPort() + " to " + far.toLowerCase(Locale.ROOT);
         Link link = kept ? kept(place, layer) : null;
         if (link != null) return link;
-        link = new Link(place, layer, new Socket());
+        link = new Link(place, layer, new Socket(Proxy.NO_PROXY));
         link.connect(proxy.getHostString(), proxy.getPort(), timeout, readTimeout);
         return link;
     }

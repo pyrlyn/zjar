@@ -14,6 +14,7 @@ import java.net.MalformedURLException;
 import java.net.ProtocolException;
 import java.net.Proxy;
 import java.net.ProxySelector;
+import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,6 +68,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
     private Passwords.Known proxyWords;
     private int again;
     private boolean isMoved;
+    private boolean isOnlyWay;
 
     protected HttpURLConnection(URL u, Proxy p) throws IOException {
         super(u);
@@ -190,7 +193,10 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
 
     /** What a new connection needs before the request. */
     private void ready() throws IOException {
-        if (tunnels() && link.session == null) tunnel();
+        if (!link.isReady) {
+            if (tunnels()) tunnel();
+            secure();
+        }
         connected = true;
         session = link.session;
         link.timeout(getReadTimeout());
@@ -204,26 +210,32 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         } catch (IllegalArgumentException e) {
             throw new IOException("Failed to select a proxy", e);
         }
-        IOException last = null;
-        for (Proxy one : all == null || all.isEmpty() ? List.of(Proxy.NO_PROXY) : all) {
+        if (all == null) throw new NullPointerException("Cannot invoke \"java.util.List.iterator()\" because \"proxies\" is null");
+        if (all.isEmpty()) throw new NullPointerException("Cannot invoke \"sun.net.www.http.HttpClient.getOutputStream()\" because \"this.http\" is null");
+        for (Iterator<Proxy> i = all.iterator();;) {
+            Proxy one = i.next();
+            if (one == null) throw new NullPointerException("Cannot invoke \"java.net.Proxy.address()\" because \"p\" is null");
             try {
                 link = to(one, kept);
                 proxy = one;
                 return;
             } catch (IOException e) {
-                if (one.type() != Proxy.Type.DIRECT) selector.connectFailed(uri, one.address(), e);
-                last = e;
+                if (one.type() == Proxy.Type.DIRECT) throw e;
+                selector.connectFailed(uri, one.address(), e);
+                if (i.hasNext()) continue;
             }
+            // The last one gets another chance.
+            link = to(one, false);
+            proxy = one;
+            return;
         }
-        throw last;
     }
 
     private Link to(Proxy proxy, boolean kept) throws IOException {
-        if (proxy.type() == Proxy.Type.SOCKS) sun.net.www.Handlers.stop("a connection through a proxy");
-        if (proxy.type() == Proxy.Type.DIRECT) return Link.to("", url.getHost(), port(url), getConnectTimeout(), getReadTimeout(), kept, layer());
+        if (proxy.type() != Proxy.Type.HTTP) return Link.to("", proxy, url.getHost(), port(url), getConnectTimeout(), getReadTimeout(), kept, layer());
         InetSocketAddress address = (InetSocketAddress) proxy.address();
-        if (layer() != null) return Link.through(address, far(), getConnectTimeout(), getReadTimeout(), kept, layer());
-        return Link.to("proxy ", address.getHostString(), address.getPort(), getConnectTimeout(), getReadTimeout(), kept, null);
+        if (tunnels(proxy)) return Link.through(address, far(), getConnectTimeout(), getReadTimeout(), kept, layer());
+        return Link.to("proxy ", Proxy.NO_PROXY, address.getHostString(), address.getPort(), getConnectTimeout(), getReadTimeout(), kept, null);
     }
 
     /** The server, as a proxy wants it. */
@@ -233,7 +245,22 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
 
     /** Whether the proxy only passes on what it cannot read. */
     private boolean tunnels() {
-        return viaProxy() && layer() != null;
+        return tunnels(proxy);
+    }
+
+    private boolean tunnels(Proxy proxy) {
+        return proxy != null && proxy.type() == Proxy.Type.HTTP && (layer() != null || isOnlyWay);
+    }
+
+    /** For a `Socket` with an HTTP proxy, which nobody asks for anything else. */
+    public static Socket tunnel(Proxy proxy, String host, int port, int timeout) throws IOException {
+        HttpURLConnection way = new HttpURLConnection(new URL("http://" + (host.indexOf(':') < 0 ? host : "[" + host + "]") + ":" + port), proxy);
+        way.isOnlyWay = true;
+        way.setConnectTimeout(timeout);
+        way.proxy = proxy;
+        way.link = way.to(proxy, false);
+        way.tunnel();
+        return way.link.below;
     }
 
     /** Asks the proxy for a way to the server, with a new connection each time. */
@@ -277,6 +304,9 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         }
         answer = new Fields();
         sent = own;
+    }
+
+    private void secure() throws IOException {
         try {
             link.secure(url.getHost(), port(url));
         } catch (IOException | RuntimeException e) {
@@ -302,11 +332,11 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
 
     /** One that a server named is used until its answer is read. */
     public synchronized boolean usingProxy() {
-        return given != null && given.type() != Proxy.Type.DIRECT || viaProxy() && !(isNamed && (body == null ? link == null : body.isDone()));
+        return given != null && given.type() == Proxy.Type.HTTP || viaProxy() && !(isNamed && (body == null ? link == null : body.isDone()));
     }
 
     private boolean viaProxy() {
-        return proxy != null && proxy.type() != Proxy.Type.DIRECT;
+        return proxy != null && proxy.type() == Proxy.Type.HTTP;
     }
 
     // The request
@@ -506,7 +536,8 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
                 drop();
                 if (second || streaming()) throw e;
             }
-            open(false);
+            link = to(proxy, false);
+            ready();
         }
     }
 
@@ -636,7 +667,7 @@ public class HttpURLConnection extends java.net.HttpURLConnection {
         List<String> fields = new ArrayList<>();
         for (int i = 0; i < answer.size(); i++) if ((ofProxy ? "Proxy-Authenticate" : "WWW-Authenticate").equalsIgnoreCase(answer.name(i))) fields.add(answer.value(i));
         InetSocketAddress address = ofProxy ? (InetSocketAddress) proxy.address() : null;
-        Passwords.Known its = Passwords.of(authenticator, ofProxy, tunnels(), placeOfWords(ofProxy), ofProxy ? address.getHostString() : url.getHost(), ofProxy ? address.getPort() : port(url), url, fields, ofProxy ? proxyWords : words);
+        Passwords.Known its = Passwords.of(authenticator, ofProxy, tunnels(), placeOfWords(ofProxy), ofProxy ? address.getHostString() : url.getHost(), !isOnlyWay, ofProxy ? address.getPort() : port(url), url, fields, ofProxy ? proxyWords : words);
         if (ofProxy) proxyWords = its;
         else words = its;
         return its;

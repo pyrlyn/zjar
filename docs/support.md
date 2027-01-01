@@ -911,9 +911,15 @@ These are refused when zjar builds:
 - `SocketImpl` and the factories for it (`setSocketImplFactory`, `setSocketFactory`)
 - The server side of TLS. The client side is [there](#https-and-tls)
 
-Two things differ when the program runs. A `Socket` with a proxy other than `Proxy.NO_PROXY` ends the program with exit status 70 and `zjar: not supported: a connection through a proxy`. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
+A `Socket` goes through a proxy as in Java, and the proxy gets the same bytes:
 
-The tests are the library fixtures `sockets`, with every method in each state of a connection, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
+- The `ProxySelector` is asked with `socket://` and the address, unless the `Socket` was made with a proxy. The first selector reads the system properties `socksProxyHost`, `socksProxyPort`, `socksProxyVersion` and `socksNonProxyHosts`.
+- SOCKS 5 takes IPv4, IPv6 and names, which the proxy resolves. The `Authenticator` is asked for a password. A proxy that does not know version 5 gets version 4.
+- A `Socket` with an HTTP proxy gets a tunnel with `CONNECT`.
+
+Two things differ when the program runs. When a server sends data together with the answer of an HTTP proxy, a `Socket` with that proxy reads it, while Java can lose it. And `supportedOptions` does not have the options `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` and `TCP_KEEPCOUNT` of `jdk.net`.
+
+The tests are the library fixtures `sockets`, with every method in each state of a connection, `socks`, where a proxy in the program writes down what it gets, `socket-addresses`, `socket-threads`, with many clients at the same time, and `address-stops`.
 
 #### HTTP
 
@@ -923,9 +929,9 @@ The tests are the library fixtures `sockets`, with every method in each state of
 - Redirects are followed up to 20 times, within one protocol. Other servers do not get `Authorization` and `Cookie`.
 - Passwords are asked for with `Basic` and `Digest` (MD5 and SHA-256), for servers and proxies. Those that a server took are sent to the same directory without a question: for `Digest` to the same path, or to the places that `domain` names. After a redirect they are sent only when the server asks. Which of several passwords is sent, and when one is forgotten, is as in Java.
 - Data is sent at once, with a length (`setFixedLengthStreamingMode`), or in chunks (`setChunkedStreamingMode`), also after `Expect: 100-continue`.
-- A proxy comes from `openConnection(Proxy)` or the `ProxySelector`. The first selector reads the system properties `http.proxyHost`, `http.proxyPort`, `http.nonProxyHosts` and those like them, as in Java. The answer 305 of a server names a proxy for this one request, which does not get the passwords for the server.
+- A proxy comes from `openConnection(Proxy)` or the `ProxySelector`. The first selector reads the system properties `http.proxyHost`, `http.proxyPort`, `http.nonProxyHosts` and those like them, as in Java. It can also be a [SOCKS proxy](#sockets). The answer 305 of a server names a proxy for this one request, which does not get the passwords for the server.
 
-Some things differ. `getPermission` is refused when zjar builds. A program that connects through a SOCKS proxy ends with exit status 70 and `zjar: not supported: a connection through a proxy`. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets. A field `Proxy-Authorization` of the program goes only to a proxy that reads the request, while Java also sends it to some servers. And zjar uses an open connection again where Java sometimes opens another one.
+Some things differ. `getPermission` is refused when zjar builds. The schemes `NTLM` and `Negotiate` are not known, so an answer that offers only them is what the program gets. A field `Proxy-Authorization` of the program goes only to a proxy that reads the request, while Java also sends it to some servers. And zjar uses an open connection again where Java sometimes opens another one.
 
 The tests are the library fixtures `http`, where a server in the program writes down every request, `proxy-properties` and `cookies`.
 

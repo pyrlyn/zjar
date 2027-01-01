@@ -53,6 +53,7 @@ final class Connection {
     int timeout;
     private int file = NONE;
     private boolean ended;
+    private boolean connected;
     private boolean reset;
     private final List<Group> groups = new ArrayList<>(0);
 
@@ -111,7 +112,8 @@ final class Connection {
         leave();
     }
 
-    private void leave() {
+    /** Nothing goes over it from here on. */
+    void leave() {
         int old = file;
         file = GONE;
         if (old >= 0) SocketCalls.close(old);
@@ -297,8 +299,11 @@ final class Connection {
     }
 
     void connect(InetAddress address, int port, int millis) throws IOException {
-        int result = SocketCalls.connect(file(), address.getAddress(), address.scope(), port, millis);
-        if (result >= 0) return;
+        int file = file();
+        if (connected) throw new SocketException("Already connected");
+        int result = SocketCalls.connect(file, address.getAddress(), address.scope(), port, millis);
+        connected = result >= 0;
+        if (connected) return;
         leave();
         if (result == SocketCalls.LATE) throw new SocketTimeoutException("Connect timed out");
         checked(result);
@@ -341,6 +346,10 @@ final class Connection {
     }
 
     int read(byte[] b, int off, int len) throws IOException {
+        return read(b, off, len, timeout);
+    }
+
+    int read(byte[] b, int off, int len, int timeout) throws IOException {
         Objects.checkFromIndexSize(off, len, b.length);
         if (len == 0) return 0;
         if (reset) throw new SocketException("Connection reset");
