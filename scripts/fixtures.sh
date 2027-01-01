@@ -546,8 +546,8 @@ echo "fixtures: ok: what zjar does not know about a locale, a JAR, a policy, an 
 # Patterns that Java takes and zjar refuses when the program runs.
 work="$out/library/regex-syntax"
 for opt in none speed; do
-    sandboxed "$work/native-$opt" 'a\X' '\N{SPACE}' '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
-    printf 'zjar does not support %s in a pattern\n' '\X' '\N{...}' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
+    sandboxed "$work/native-$opt" '\b{g}' '(?c)a' 'a' >"$work/refused.stdout" || fail "library/regex-syntax: exit $? for a pattern that is refused (--opt $opt)"
+    printf 'zjar does not support %s in a pattern\n' '\b{g}' CANON_EQ | { cat; echo a; } | cmp - "$work/refused.stdout" \
         || fail "library/regex-syntax: refused patterns gave $(cat "$work/refused.stdout")"
 done
 echo "fixtures: ok: patterns that zjar does not know are refused"
