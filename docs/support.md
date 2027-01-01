@@ -935,7 +935,7 @@ Addresses with `https` give an `HttpsURLConnection`, with all of [HTTP](#http) i
 
 - A connection needs a certificate that is trusted, valid now, and for the name in the address. A failure is the exception of Java, with its message and causes.
 - A `HostnameVerifier` is asked only if the certificate is for another name, as in Java. An `SSLSocket` alone checks no name, as in Java, unless its `SSLParameters` say `HTTPS`.
-- The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that file are trusted. It must have the type JKS. `javax.net.ssl.trustStorePassword` checks it.
+- The system decides which authorities are trusted: those of macOS and those that its user or administrator added. Java has its own list. With the system property `javax.net.ssl.trustStore` only the authorities of that [key store](#key-stores-and-trust) are trusted, and `NONE` is a store without any. As in Java, a name without a file is as good as no property. `javax.net.ssl.trustStorePassword` checks the file and `javax.net.ssl.trustStoreType` says its type. If the file cannot be read, connections fail with the exceptions of Java.
 - Time limits, threads and other sockets below (`createSocket(socket, host, port, autoClose)`) work as for [sockets](#sockets).
 - A `TrustManager` of the program decides instead of the system, if it is an `X509TrustManager` or an `X509ExtendedTrustManager`. As in Java, zjar still checks the name for the first kind, and refuses signatures with MD2 or MD5, RSA keys below 1024 bits and EC keys below 224 bits.
 - `getServerCertificates`, `getPeerCertificates` and `getPeerPrincipal` give the certificates of the server.
@@ -944,11 +944,12 @@ What differs:
 
 - The only version is TLS 1.2. The system has no newer one for programs in C, and zjar takes no older one. A server that only speaks TLS 1.3 gives `(protocol_version) Received fatal alert: protocol_version`. `getEnabledProtocols` names both, as Java does.
 - macOS has more rules for certificates than Java, for example on their size and how long they are valid. If it refuses one for a reason that Java does not know, the message has the number of its error.
+- A certificate chain has at most ten certificates, or as many as `jdk.tls.maxCertificateChainLength` says, as in Java.
 - There is no resumption of sessions, so a `TrustManager` is asked for every connection. Java does not ask it again for a server that it knows.
 - The system does not connect to servers whose keys are of Ed25519 or RSA-PSS.
 - A warning of the server that has no place in a handshake can give another message than in Java.
-- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, a trust store of another type, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
-- These are refused when zjar builds: `KeyStore`, `TrustManagerFactory` and `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
+- These end the program with exit status 70 and a message: a `KeyManager`, a server name with letters that are not of ASCII together with a `TrustManager`, `javax.net.ssl.trustStoreProvider`, HTTPS through a proxy, and HTTPS with sockets of another class than those of `SSLContext`.
+- These are refused when zjar builds: `KeyManagerFactory`, `SSLServerSocket`, `SSLEngine`, choosing the cipher suites, and protocols of the application (ALPN).
 
 The test is `fixtures/https`: a server in Java with certificates that are made for the test, and a client that gives the same output as in Java. Among the certificates are one for another name, an old one, one of an unknown authority and one that is signed by a certificate that may not sign.
 
@@ -964,6 +965,25 @@ What differs:
 - These are refused when zjar builds: `CertPath`, `CRL`, `CertPathValidator`, `CertificateFactory.getInstance` with a provider, `verify` with a `Provider`, and `Principal.implies`. A stream of objects cannot hold certificates, keys or principals.
 
 The tests are the library fixtures `certificates` and `certificate-stops`.
+
+#### Key stores and trust
+
+`java/security/KeyStore` reads stores of the types JKS and PKCS12, each also under the name of the other type, as in Java. It has the certificates, chains, dates and names of the entries, checks the password, and can add and delete certificates in memory. `TrustManagerFactory` makes a trust manager from a store, or without one from what connections trust that have no manager.
+
+- Entries of PKCS #12 can be encrypted with AES (PBES2 with PBKDF2 and any SHA), triple DES or RC2. CommonCrypto, which is a part of macOS, does that, and the check of the file (SHA-1 or SHA-2).
+- `PKIX` looks for a path from a certificate to one that is trusted. It checks signatures, times, who may sign and how deep, constraints for names, policies, critical extensions, algorithms and key sizes. `SunX509` takes the chain in the order in which it came. The paths, exceptions, messages and causes are those of Java 17.
+- After that comes the purpose of the first certificate: key usage, extended key usage and the older extension of Netscape.
+- As in Java, a trust manager that gets a socket or an engine of a connection checks the name too if `SSLParameters` say so.
+- Without a store, macOS decides, with the rules that it has besides those of Java. `getAcceptedIssuers` then lists the authorities of macOS.
+
+What differs:
+
+- The message about a damaged file of PKCS #12 can be another one. The class of the exception is that of Java.
+- If two trusted certificates have the same name, Java can take either one, since its order depends on where objects are in memory. zjar takes the first one of the order that Java has most often.
+- These end the program with exit status 70 and a message: `getKey` for a private key, stores of the types JCEKS, DKS, CaseExactJKS and KeychainStore, stores that are encrypted with RC4 or with DES and MD5, and constraints for names of a rare kind.
+- These are refused when zjar builds: `store`, `setKeyEntry`, `getEntry` and `KeyStore.Builder`, `KeyStore.getInstance` with a provider or a file, `CertPathValidator`, `CertPathBuilder` and `PKIXParameters`. Nobody asks whether a certificate was revoked, which Java does not do either unless the program wants it.
+
+The tests are the library fixtures `key-stores`, whose generator makes new stores and about 140 chains each time, and `key-store-stops`.
 
 #### java.net.http
 

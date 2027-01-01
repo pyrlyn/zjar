@@ -41,6 +41,6 @@ final class TlsCalls {
     /** The one with that number that the server sent, if there is room. Returns its size, or 0. */
     static native int certificate(long tls, int number, byte[] bytes);
 
-    /** With certificates to trust, or null for those of the system. Each has its size in four bytes before it. Then with a name or null. */
-    static native int check(long tls, byte[] anchors, String name);
+    /** Whether the system trusts the server, and for that name if it is not null. */
+    static native int check(long tls, String name);
 }

@@ -109,6 +109,10 @@ public final class SSLSocketImpl extends SSLSocket {
         return out;
     }
 
+    void checkName(java.security.cert.X509Certificate one) throws java.security.cert.CertificateException {
+        tls.checkName(one);
+    }
+
     public void startHandshake() throws IOException {
         tls.handshake();
     }

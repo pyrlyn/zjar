@@ -527,7 +527,7 @@ done
 echo "fixtures: ok: a date in an unknown format stops the program"
 
 # What zjar does not know about a locale, a JAR, a policy, a member or an object in a stream. A program never gets a wrong answer.
-for name in library/locale-stops library/jar-stops library/security-stops library/certificate-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
+for name in library/locale-stops library/jar-stops library/security-stops library/certificate-stops library/key-store-stops library/address-stops library/logging-stops reflect/stops serial/stops; do
     work="$out/$name"
     while read -r argument message; do
         for opt in none speed; do
@@ -1138,6 +1138,10 @@ one_https() {
     sandboxed "$https/one-none" "$@" >"$https/stdout" 2>"$https/stderr" || code=$?
     [ "$code" = "$status" ] && cat "$https/stdout" "$https/stderr" | grep -qxF -- "$wanted" || fail "https: $*: exit $code: $(cat "$https/stdout" "$https/stderr")"
 }
+# as_java_https <argument>... has the same line as Java.
+as_java_https() {
+    one_https "$(bounded java -jar "$https/one.jar" "$@")" 0 "$@"
+}
 # shellcheck disable=SC2086
 set -- $ports
 good=$1
@@ -1145,14 +1149,16 @@ newest=${11}
 echo damaged >"$https/other"
 nobody='javax.net.ssl.SSLHandshakeException: (certificate_unknown) PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target'
 one_https 200 0 get "$good" "$trust" password
-# macOS does not know the authority, and nothing else is trusted instead.
+# macOS does not know the authority, and Java neither.
 one_https "$nobody" 0 get "$good"
 [ "$(bounded java -jar "$https/one.jar" get "$good")" = "$nobody" ] || fail "https: Java trusts the authority"
-one_https "$nobody" 0 get "$good" "$https/no-such-file"
-one_https "$nobody" 0 socket "${8}" "$https/no-such-file"
+as_java_https get "$good" "$https/no-such-file"
+as_java_https socket "${8}" "$https/no-such-file"
 one_https 120 0 socket "${8}" "$trust"
-one_https 'java.io.IOException: Keystore was tampered with, or password was incorrect' 0 get "$good" "$trust" other
-one_https 'zjar: not supported: a trust store that is not of the type JKS' 70 get "$good" "$https/other"
+as_java_https get "$good" "$trust" other
+one_https 200 0 get "$good" "$https/stores/trust.p12" password
+as_java_https get "$good" "$https/stores/trust.p12" other
+as_java_https get "$good" "$https/other"
 one_https 'zjar: not supported: HTTPS through a proxy' 70 proxy "$good" "$trust"
 one_https 'javax.net.ssl.SSLHandshakeException: (protocol_version) Received fatal alert: protocol_version' 0 socket "$newest" "$trust"
 exec 8>&-
