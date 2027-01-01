@@ -14,6 +14,7 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.TreeSet;
 import javax.net.ssl.KeyManager;
@@ -62,6 +63,28 @@ public final class Main {
         }
         if (key instanceof ECPrivateKey one) all += " " + one.getS() + " " + one.getParams();
         return all;
+    }
+
+    /**
+     * With no password, the key of this store decrypts to bytes that end like a text which was
+     * encrypted, and that mean nothing. This is so for one of 256 stores.
+     */
+    private static void nearly() throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(new ByteArrayInputStream(Base64.getDecoder().decode(
+            "MIIFQwIBAzCCBO4GCSqGSIb3DQEHAaCCBN8EggTbMIIE1zCCAR8GCSqGSIb3DQEHAaCCARAEggEMMIIBCDCCAQQGCyqGSIb3DQEMCgECoIG8MIG5MGUGCSqGSIb3DQEFDTBYMDcGCSqGSIb3DQEFDDAqBBQ3LXDUwoxegZJD82RmAKKn2uC3" +
+            "cQIBAQIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQiVh1XTPL9hQlNowwJ/I/PwRQV+67EqDuybIkuRWCuyFo7zAqDwzo3Q32VDqEEfY2gyHCdATacfrAwPUlpxxQLRIgefbfut17nwf1CF0B9KYYDNnzgislgzCQ1CkS0mmq7Gcx" +
+            "NjARBgkqhkiG9w0BCRQxBB4CAGEwIQYJKoZIhvcNAQkVMRQEElRpbWUgMTc5ODc3NDgwNzgzMTCCA7AGCSqGSIb3DQEHBqCCA6EwggOdAgEAMIIDlgYJKoZIhvcNAQcBMGUGCSqGSIb3DQEFDTBYMDcGCSqGSIb3DQEFDDAqBBQxJ19l3aS9" +
+            "5POgtbqXZ2LvVjpEBwIBAQIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQJsoLFjbgxXDecjGcYXFbN4CCAyAHz16FXRCcx92P1iq/Nx5cVQUw3wWLdUdn2OeJM8BeTkyvgj9DVCVkTHRK2kh0G+UT6bP2aE3JJ6/rPXi8r9mpiafl" +
+            "he1I+OT7fHGXPTBKITKh7ZReHFHlJy5a2Sq3tTPNO0yoQChnOtrac/lyFieeseqNNuKCe3f8E/05HDse8vqI/ijddDIOeU/ISb51S7v3DXwZ2ejMazvHX1Bu513p9qz+/G7OUHFoO61WMWChx/rLQjzzPovOO+l7RhsC1/IuLu5u3nR6AHzx" +
+            "D+mckSjy+iGSmCTQJX8RluFochaJfO188pSQYay+5wMIeHKDLSIynep5II9LrjngpodOg9uIoodcSbM05I6ddIi0oqqEUt0t07eonXRsAmgCTVTIJnyi9NNhskBMIXm1GxiT2y4LgxQ6rLwJGfjHUkEMWE6mGjm+6K46+/AiLbsfQ3lPIk5i" +
+            "hwwV0nCg6qgMi0w2E8+Ysq+hs1POurTs18yG60AbMHKRLLJvSTgm3Zho5BmuwRMhIVD9kDm0xJEvbP/PPI2J7YWrlWqlwS0U2Uis7DGFqXT8F27chxwSuoG1QRc6vS5nysJjalh/UEHr3EltU6rEgoriLpIuDctbG3098KFxdPYH0jHMjZl6" +
+            "iymknya/s69x0YpcIxvXKitXbXRL5M6O6x3YsmCd9DKFuynsRX8Q07MIx02jUhGAiRVnhrS7RtNIUMja9tj3UFWV4hGeaqqCRWqDIkHGmig0hU7UBUNJDO1OvwKNUhtRGrGb9VOIxBanuwp5mFfQVDdu5m+Zeplur3Lt4VBeLe4k4qhQBidF" +
+            "ORmt2gjCUCnqnOZQlqS/HTuw1d7sNm5YAlQSeH9BcOJk1fTcwGN2JuXmpjGVplBKf7UEUnXj1/N6JdCd6jvqtLvL5enKETD/1dI1dtUd6R++tuVu0QCrKOHCrusXGBsn2Wlt5i/BXo7P72aeEIbjOs3Y0ajr2rm6aONLHebGiFGaEqKaj9oI" +
+            "P/zZ55dLm0RIGEB6LvZuo+yxlWqjvyqXM3CWAvwy6K+SQa8BNQsoObltDfsrkKx7b+2z4oz8X3Rx6TBMMDEwDQYJYIZIAWUDBAIBBQAEIFIUzOq0OIF1yd1YlraSxBB5ISNhSgXp6Pl3GjuYsdiyBBQs2n/kttwulkntzRPGIjLZjpDAhAIB" +
+            "AQ==")), "word".toCharArray());
+        for (char[] word : new char[][] {null, {}, {0}, {'o'}}) show("nearly " + (word == null ? "null" : word.length + Arrays.toString(word)), () -> text(store.getKey("a", word)));
+        show("nearly right", () -> store.getKey("a", "word".toCharArray()).getAlgorithm());
     }
 
     private static void factories() throws Exception {
@@ -177,6 +200,7 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         factories();
+        nearly();
         for (String type : new String[] {"JKS", "PKCS12"}) {
             KeyStore store = load(type);
             keys(store);
