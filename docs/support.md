@@ -684,10 +684,10 @@ A program that never names these methods has no tables for them. The tests are `
 - `Double` and `Float` have `parseDouble` and `parseFloat`, `valueOf` of a string, `isNaN`, `isInfinite`, `isFinite`, `toHexString`, `sum`, `max`, `min` and the methods for the bits of a value.
 - `Boolean` has `parseBoolean`, `valueOf` of a string and the logical methods. `Character` has `digit`, `forDigit` and the methods for [classes and cases](#characters).
 - A string that is not a number throws a `NumberFormatException` with Java's message.
-- Every other method is refused (`UnsupportedInvoke`), as `Character.getName`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
+- Every other method is refused (`UnsupportedInvoke`), as `describeConstable`. A constant such as `Integer.MAX_VALUE` works because `javac` copies its value. An instruction that reads the field is refused (`UnsupportedField`).
 - They implement `Comparable` and `Serializable`, but not `Constable` or `ConstantDesc`.
 
-The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusals [`character-name`](../fixtures/negative/character-name/src/com/example/Main.java) and [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
+The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refusal [`library-field`](../fixtures/negative/library-field/src/com/example/Main.java).
 
 ### Characters
 
@@ -702,7 +702,7 @@ The tests are the fixtures in [fixtures/boxes](../fixtures/boxes/) and the refus
 
 In Turkish, Azerbaijani and Lithuanian some letters have other cases: `"i".toUpperCase(new Locale("tr"))` is `İ`. Without a `Locale` the methods give the cases of all other languages ([locales](#locales)).
 
-`getName` and `codePointOf` are refused (`UnsupportedInvoke`).
+`getName` and `codePointOf` are there, and `Character.UnicodeBlock`, `Character.UnicodeScript` and `Character.Subset`, with the constants, names and codes of Java 17. Their texts are in the program only if it uses them: the names of all characters take about 300 KB.
 
 #### Code points
 
@@ -714,7 +714,7 @@ A character above U+FFFF is a pair of two `char`s in a string.
 
 `Character.codePointCount` and `Character.offsetByCodePoints` read a `CharSequence` of the program once from its start to its end, or the asked part, where Java reads only the characters it needs, some of them twice. The test is [`strings/code-points`](../fixtures/strings/code-points/src/com/example/Main.java).
 
-The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, and [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java) and [`library/locale-cases`](../fixtures/library/locale-cases/src/com/example/Main.java), and the refusal `character-name` in [fixtures/negative](../fixtures/negative/).
+The tests of the other methods are the fixtures [`library/characters`](../fixtures/library/characters/src/com/example/Main.java), which asks everything about every character, [`strings/cases`](../fixtures/strings/cases/src/com/example/Main.java), [`library/locale-cases`](../fixtures/library/locale-cases/src/com/example/Main.java) and [`library/character-groups`](../fixtures/library/character-groups/src/com/example/Main.java).
 
 ### Locales
 
@@ -1409,7 +1409,9 @@ These constructors of `String` are there: without arguments, and from a `String`
 
 `java/util/regex/Pattern`, `Matcher`, `MatchResult` and `PatternSyntaxException` have all their methods of Java 17. `matches`, `split`, `replaceAll` and `replaceFirst` of `String` use them, with any pattern. They are written in Java ([[Build#Library JAR]]), by zjar's own code: a pattern becomes a list of instructions, and a match keeps the places to go back to in an array. JVMS does not describe them, so the tests compare with Java 17: which patterns are right, the description and the index of an error, the matches and their groups, `hitEnd` and `requireEnd`, and which characters are in the classes with a name.
 
-These are refused with an `UnsupportedOperationException` when the program compiles the pattern: `\X`, `\b{g}`, `\N{...}` and the flag `CANON_EQ`. The fixture [`limits`](../fixtures/limits/src/com/example/Main.java) has them.
+`\X` matches a grapheme as in Java, and `\N{...}` a character by its name. Only a program with a text that has `\N` has the names, which make it about 750 KB larger. In another program, `Pattern.compile` of such a pattern, for example from a file, throws an `UnsupportedOperationException`.
+
+These are refused with the same exception when the program compiles the pattern: `\b{g}`, since in Java what it matches depends on what the matcher tried before, and the flag `CANON_EQ`. The fixture [`limits`](../fixtures/limits/src/com/example/Main.java) has them.
 
 These things differ from Java:
 

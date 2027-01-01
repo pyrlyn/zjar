@@ -623,8 +623,9 @@ const search_methods = [_]Method{
         need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_0, iload_1, iload_2, bipush, utf_8, decoded, areturn }) } },
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BIILjava/nio/charset/Charset;)Ljava/lang/String;", .body = .{ .code = [_]Op{ aload_3, branch(ifnonnull, 0) } ++
         new("java/lang/NullPointerException", "()V", &.{}) ++ [_]Op{ athrow, target(0), iload_1, iload_2 } ++
-        need(aload_0, no_bytes) ++ [_]Op{ arraylength, offset_count, aload_3, coding_of, branch(ifnonnull, 1), aload_0, iload_1, iload_2, aload_3, kind_of, decoded, areturn, target(1),
-        aload_3, coding_of,   aload_3,      aload_0, iload_1, iload_2, .{ .call = .{ .opcode = 0xb6, .class = coding_name, .name = "decode", .descriptor = "(Ljava/nio/charset/Charset;[BII)Ljava/lang/String;" } }, areturn,
+        need(aload_0, no_bytes) ++ [_]Op{
+        arraylength, offset_count, aload_3, coding_of, branch(ifnonnull, 1), aload_0, iload_1,                                                                                                                                      iload_2, aload_3, kind_of, decoded, areturn, target(1),
+        aload_3,     coding_of,    aload_3, aload_0,   iload_1,              iload_2, .{ .call = .{ .opcode = 0xb6, .class = coding_name, .name = "decode", .descriptor = "(Ljava/nio/charset/Charset;[BII)Ljava/lang/String;" } }, areturn,
     } } },
     .{ .flags = acc.private | acc.static, .name = make_string, .descriptor = "([BLjava/lang/String;)Ljava/lang/String;", .body = .{ .code = &(need(aload_0, no_bytes) ++
         [_]Op{ iconst_0, aload_0, arraylength, aload_1, static(make_string, "([BIILjava/lang/String;)Ljava/lang/String;"), areturn }) } },
@@ -1952,6 +1953,14 @@ fn hiddenMethod(comptime name: []const u8, comptime descriptor: []const u8, comp
 }
 
 const character = "java/lang/Character";
+const character_names = "sun/text/CharacterNames";
+
+/// What looks for a character by its name in a program that has no pattern with one.
+pub fn withoutNames(class_name: []const u8, name: []const u8) ?Native {
+    if (!std.mem.eql(u8, class_name, "java/util/regex/Compiler") or !std.mem.eql(u8, name, "named")) return null;
+    return .{ .symbol = "zjar_no_names" };
+}
+
 const character_methods = pair_methods ++ [_]Method{
     function("digit", "(CI)I", "zjar_digit"),
     function("digit", "(II)I", "zjar_digit"),
@@ -1962,6 +1971,8 @@ const character_methods = pair_methods ++ [_]Method{
     function("forDigit", "(II)C", "zjar_for_digit"),
     function("isAlphabetic", "(I)Z", "zjar_character_is_alphabetic"),
     function("isIdeographic", "(I)Z", "zjar_character_is_ideographic"),
+    computed("getName", "(I)Ljava/lang/String;", &.{ iload_0, staticOf(character_names, "name", "(I)Ljava/lang/String;"), areturn }),
+    computed("codePointOf", "(Ljava/lang/String;)I", &.{ aload_0, staticOf(character_names, "codePointOf", "(Ljava/lang/String;)I"), ireturn }),
     function("isJavaLetter", "(C)Z", "zjar_character_starts_java"),
     function("isJavaLetterOrDigit", "(C)Z", "zjar_character_continues_java"),
 } ++ ofCharacter("isLetter", "Z", "is_letter") ++ ofCharacter("isLetterOrDigit", "Z", "is_letter_or_digit") ++
@@ -2022,8 +2033,9 @@ const charset_methods = [_]Method{
     .{ .flags = 0, .name = "<init>", .descriptor = charset_constructor, .body = .{ .code = &.{ aload_0, make_object, aload_0, aload_1, field(0xb5, charset_name), aload_0, iload_2, field(0xb5, charset_kind), @"return" } } },
     // Of the charsets that have a decoder and an encoder of their own.
     .{ .flags = acc.protected, .name = "<init>", .descriptor = "(Ljava/lang/String;[Ljava/lang/String;)V", .body = .{ .code = [_]Op{
-        aload_0, make_object, aload_0, aload_1, aload_2, staticOf("java/nio/charset/OtherCharsets", "named", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/util/Set;"), field(0xb5, charset_aliases),
-        aload_0, aload_1,     field(0xb5, charset_name), aload_0, bipush, .{ .byte = charsets.len }, field(0xb5, charset_kind), aload_0,
+        aload_0, make_object, aload_0,                   aload_1, aload_2, staticOf("java/nio/charset/OtherCharsets", "named", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/util/Set;"), field(0xb5, charset_aliases),
+        aload_0, aload_1,     field(0xb5, charset_name), aload_0, bipush,  .{ .byte = charsets.len },                                                                                     field(0xb5, charset_kind),
+        aload_0,
     } ++ new("java/nio/charset/CharsetCoding", "()V", &.{}) ++ [_]Op{ field(0xb5, charset_coding), @"return" } } },
     .{ .name = "-kind", .descriptor = "()I", .body = .{ .code = &.{ aload_0, field(0xb4, charset_kind), ireturn } } },
     .{ .name = "-coding", .descriptor = "()Ljava/nio/charset/Coding;", .body = .{ .code = &.{ aload_0, field(0xb4, charset_coding), areturn } } },

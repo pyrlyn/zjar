@@ -273,7 +273,8 @@ location and an error in the form both commands use.
 | [scripts/bench.sh](../scripts/bench.sh) | Measures the programs in `benchmarks/` with Java and as built by zjar ([[Benchmarks]]) |
 | [scripts/library.sh](../scripts/library.sh) | Compiles `library/` to `src/library.jar`, or with `--check` compares the two |
 | [scripts/LibraryApi.java](../scripts/LibraryApi.java) | Compares the public classes in that JAR with those of the pinned Java |
-| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/java/util/regex/Scripts.java`: the scripts and blocks of Unicode, from what `Character` of the pinned Java says. `library.sh` compares the two |
+| [scripts/PatternTables.java](../scripts/PatternTables.java) | Prints `library/sun/text/GroupTable.java`: the scripts and blocks of Unicode and what each character is in a grapheme, from what `Character` and `Pattern` of the pinned Java say. `library.sh` compares the two |
+| [scripts/CharacterNames.java](../scripts/CharacterNames.java) | Prints `library/sun/text/NameTable.java`: the names of all characters, from what `Character.getName` of the pinned Java says. `library.sh` compares the two |
 | [scripts/Buffers.java](../scripts/Buffers.java) | Writes the 14 classes of `library/java/nio` for the buffers of seven types from its templates. `library.sh` compares the two |
 | [scripts/CharsetNames.java](../scripts/CharsetNames.java) | Prints `library/java/nio/charset/CharsetList.java`: the names of all charsets that Java has. `library.sh` compares the two |
 | [scripts/CharsetTables.java](../scripts/CharsetTables.java) | Prints `library/java/nio/charset/CharsetTables.java`: the characters of each charset, from what the decoders and encoders of the pinned Java say. `library.sh` compares the two |

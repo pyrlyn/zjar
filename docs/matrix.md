@@ -96,7 +96,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `String.intern` | tested | [[support#Strings]] |
 | Constructors of `String` from text, `char[]`, code points, `StringBuilder` and `StringBuffer` | tested | [[support#Strings]] |
 | `String` from and to `byte[]` with a charset | tested | [[support#Bytes and charsets]] |
-| `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\X`, `\b{g}`, `\N{...}` and `CANON_EQ` are refused when the program runs |
+| `java/util/regex`; `split`, `matches`, `replaceAll` and `replaceFirst` of `String` | tested | [[support#Patterns]]. `\b{g}` and `CANON_EQ` are refused when the program runs |
 | `Charset.forName`, `isSupported`, `aliases`, `availableCharsets`, and charsets by name in `String`, readers and writers | tested | [[support#Bytes and charsets]]. All 173 charsets of Java, and those of the program. No `CharsetProvider` |
 | Reference counting | tested | Arrays and objects. A program whose objects could form a cycle is refused unless an [[support#Ownership file]] answers it with weak fields or `acyclic`: [[arc-weak-policy]] |
 | `equals`, `hashCode` and `toString` of `Object` | tested | [[support#Methods of Object]]. Also of arrays |
@@ -158,7 +158,7 @@ All attributes of JVMS 4.7. "Checked" means that the contents are checked as the
 | `FileChannel`, `Channels`, `Files.newByteChannel`, `getChannel` | tested | [[support#Channels]]. No `map` |
 | `java.util.logging` | tested | [[support#Logs]]. No classes of the program by name, no beans |
 | `ProcessBuilder`, `Process`, `ProcessHandle`, `Runtime.exec` | tested | [[support#Processes]] |
-| Letters, upper and lower case and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
+| Letters, upper and lower case, names, blocks, scripts and other classes of characters in `Character` and `String` | tested | [[support#Characters]]. As in no language: a JVM of a Turkish, Azerbaijani or Lithuanian user has other cases |
 | Code points of a string (`codePointAt`, `appendCodePoint`, `toChars`) | tested | [[support#Code points]] |
 | `clone` of an array | tested | [[support#Arrays]] |
 | `clone` of other objects | tested | [[support#Objects]] |

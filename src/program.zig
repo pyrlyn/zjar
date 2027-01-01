@@ -387,6 +387,8 @@ pub const Classes = struct {
     graph: ?*const modules.Graph = null,
     /// A text of the program can be a format with a date.
     has_dates: bool = false,
+    /// A text of the program can be a pattern with the name of a character.
+    has_names: bool = false,
 
     pub fn find(c: *const Classes, name: []const u8) ?usize {
         return c.by_name.get(name);
@@ -1655,6 +1657,11 @@ fn loadInner(
             if (constant == .utf8 and (formatter.hasDate(constant.utf8) or std.mem.startsWith(u8, constant.utf8, logging) or std.mem.eql(u8, constant.utf8, library.logger_interface))) break true;
         } else false) break true;
     } else false;
+    world.has_names = for (classes.items[0..in_path]) |*c| {
+        if (for (c.cf.constants) |constant| {
+            if (constant == .utf8 and std.mem.find(u8, constant.utf8, "\\N") != null) break true;
+        } else false) break true;
+    } else false;
     for (classes.items, 0..) |*c, i| {
         const name = c.cf.thisName();
         if (i >= in_path) {
@@ -2646,6 +2653,7 @@ fn nativeOf(world: *const Classes, job: Job) ?library.Native {
     const method = &class.cf.methods[job.method_index];
     if (!class.library) return null;
     if (!world.has_dates) if (formatter.withoutDates(class.cf.thisName(), method.name)) |it| return it;
+    if (!world.has_names) if (library.withoutNames(class.cf.thisName(), method.name)) |it| return it;
     return library.native(class.cf.thisName(), method.name, method.descriptor);
 }
 

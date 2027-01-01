@@ -5571,6 +5571,12 @@ struct array *zjar_no_date(int32_t conversion, const struct object *time, const 
     exit(70);
 }
 
+// In place of looking for the name of a character (library/java/util/regex/Compiler.java).
+int32_t zjar_no_names(const struct array *name) {
+    (void)name;
+    return -2;
+}
+
 static void put_many(struct text *text, char character, int64_t count) {
     uint16_t unit = (uint16_t)character;
     while (count-- > 0) put(text, &unit, 1);

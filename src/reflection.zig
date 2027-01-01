@@ -67,7 +67,7 @@ pub fn uses(constant: classfile.Constant) bool {
     for ([_][]const u8{
         "newInstance",          "getRecordComponents",   "isAnnotationPresent",    "getAnnotation",                "getAnnotations",
         "getAnnotationsByType", "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "getClasses",
-        "getDeclaredClasses",   "toGenericString",       "newUpdater",                 "getPackage",
+        "getDeclaredClasses",   "toGenericString",       "newUpdater",             "getPackage",
     }) |name| if (std.mem.eql(u8, text, name)) return true;
     if (usesNames(constant)) return true;
     for ([_][]const u8{ package ++ "Modifier", package ++ "InvocationTargetException" }) |name| if (std.mem.eql(u8, text, name)) return false;
