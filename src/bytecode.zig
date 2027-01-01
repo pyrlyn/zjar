@@ -1747,6 +1747,15 @@ pub const concat_class = "java/lang/invoke/StringConcatFactory";
 pub const concat_name = "makeConcatWithConstants";
 pub const concat_descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;";
 
+/// Whether a concatenation can give its text as this type. `javac` writes that of
+/// the variable for `+=`.
+fn takesText(descriptor: []const u8) bool {
+    for ([_][]const u8{ "String", "Object", "CharSequence", "Comparable", "constant/Constable", "constant/ConstantDesc" }) |name| {
+        if (descriptor.len == "Ljava/lang/;".len + name.len and std.mem.startsWith(u8, descriptor, "Ljava/lang/") and std.mem.eql(u8, descriptor["Ljava/lang/".len..][0..name.len], name)) return true;
+    }
+    return std.mem.eql(u8, descriptor, "Ljava/io/Serializable;");
+}
+
 /// What an `invokedynamic` puts together if its bootstrap method is
 /// `StringConcatFactory.makeConcatWithConstants`, as `javac` writes it for `+`.
 /// Null if it is another one, or if that one would refuse the call.
@@ -1760,7 +1769,7 @@ fn concatenation(arena: Allocator, cf: *const classfile.ClassFile, dynamic: clas
     if (!std.mem.eql(u8, classNameAt(cf, method.class).?, concat_class) or
         !std.mem.eql(u8, cf.utf8(signature.name), concat_name) or
         !std.mem.eql(u8, cf.utf8(signature.descriptor), concat_descriptor) or
-        !std.mem.eql(u8, resultDescriptor(descriptor), "Ljava/lang/String;")) return null;
+        !takesText(resultDescriptor(descriptor))) return null;
     var constants = bootstrap.arguments;
     if (constants.len == 0 or cf.constants[constants[0]] != .string) return null;
     // Modified UTF-8 has these two characters as they are.
@@ -3500,11 +3509,22 @@ test "invokedynamic puts text together" {
     try t.expectEqualStrings("b", text.parts[4].constant.text);
 }
 
+test "text of invokedynamic can be of a type above String" {
+    for ([_][]const u8{ "java/lang/Object", "java/lang/CharSequence", "java/lang/Comparable", "java/io/Serializable" }) |name| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var spot: Spot = .{};
+        const descriptor = try std.mem.concat(arena.allocator(), u8, &.{ "(ILjava/lang/String;)L", name, ";" });
+        try t.expectEqual(5, (try (Concat{ .descriptor = descriptor }).verify(&arena, &spot)).parts.len);
+    }
+}
+
 test "invokedynamic of another kind is refused" {
     for ([_]Concat{
         .{ .descriptor = "(ILjava/lang/Object;)Ljava/lang/String;" },
         .{ .descriptor = "(I[C)Ljava/lang/String;" },
-        .{ .descriptor = "(ILjava/lang/String;)Ljava/lang/Object;" },
+        .{ .descriptor = "(ILjava/lang/String;)Ljava/lang/Integer;" },
+        .{ .descriptor = "(ILjava/lang/String;)I" },
         .{ .kind = 5 }, // REF_invokeVirtual
         .{ .class_name = "com/example/StringConcatFactory" },
         .{ .name = "makeConcat" },

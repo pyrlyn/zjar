@@ -36,8 +36,8 @@ public final class RsaKeys {
         return isOurs(key) ? key : made(key);
     }
 
-    /** The key as one of these classes, for a signature. */
-    static Key of(Key key) throws InvalidKeyException {
+    /** The key as one of these classes, for a signature or a cipher. */
+    public static Key of(Key key) throws InvalidKeyException {
         if (key == null) throw new InvalidKeyException("Key must not be null");
         if (isOurs(key)) return key;
         String name = key.getAlgorithm();

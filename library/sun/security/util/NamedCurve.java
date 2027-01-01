@@ -210,6 +210,22 @@ public final class NamedCurve extends ECParameterSpec {
         return all;
     }
 
+    /** One with which Java can sign, and with the order that is asked for, or null. */
+    public static NamedCurve ofOrder(BigInteger order) {
+        for (int i = 0; i < CURVES.length; i++) if (made(i).isUsed() && made(i).getOrder().equals(order)) return made(i);
+        return null;
+    }
+
+    /** A private key as the system wants it. It wants a public point too, but does not look whether it is that of the number. */
+    public byte[] key(BigInteger s) {
+        byte[] key = new byte[1 + 3 * size()];
+        key[0] = 4;
+        System.arraycopy(bytes(getGenerator().getAffineX()), 0, key, 1, size());
+        System.arraycopy(bytes(getGenerator().getAffineY()), 0, key, 1 + size(), size());
+        System.arraycopy(bytes(s), 0, key, 1 + 2 * size(), size());
+        return key;
+    }
+
     /** Whether Java can sign with it. */
     public boolean isUsed() {
         return text.indexOf('[') >= 0;

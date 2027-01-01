@@ -705,3 +705,58 @@ java/util/stream/WhileOps$TakeWhileTask 8518934025874200023 completed:Z isOrdere
 java/util/zip/DataFormatException 2219632870893641452
 java/util/zip/ZipError 853973422266861979
 java/util/zip/ZipException 8000196834066748623
+javax/crypto/AEADBadTagException -488059093241685509
+javax/crypto/BadPaddingException -5315033893984728443
+javax/crypto/CryptoAllPermission -5066513634293192112
+javax/crypto/CryptoAllPermissionCollection 7450076868380144072 all_allowed:Z
+javax/crypto/CryptoPermission 8987399626114087514 checkParam:Z maxKeySize:I alg:Ljava/lang/String; algParamSpec:Ljava/security/spec/AlgorithmParameterSpec; exemptionMechanism:Ljava/lang/String;
+javax/crypto/CryptoPermissionCollection -511215555898802763 permissions:Ljava/util/Vector;
+javax/crypto/CryptoPermissions 4946547168093391015 perms:Ljava/util/Hashtable; #writeObject #readObject
+javax/crypto/CryptoPolicyParser$ParsingException 7147241245566588374
+javax/crypto/DecapsulateException 21
+javax/crypto/ExemptionMechanismException 1572699429277957109
+javax/crypto/IllegalBlockSizeException -1965144811953540392
+javax/crypto/NoSuchPaddingException -4572885201200175466
+javax/crypto/SealedObject 4482838265551344752 encodedParams:[B encryptedContent:[B paramsAlg:Ljava/lang/String; sealAlg:Ljava/lang/String; #readObject
+javax/crypto/ShortBufferException 8427718640832943747
+javax/crypto/spec/SecretKeySpec 6577238317307289933 algorithm:Ljava/lang/String; key:[B #readObject
+javax/net/ssl/HandshakeCompletedEvent 7914963744257769778
+javax/net/ssl/SSLEngineResult$HandshakeStatus 0
+javax/net/ssl/SSLEngineResult$Status 0
+javax/net/ssl/SSLException 4511006460650708967
+javax/net/ssl/SSLHandshakeException -5045881315018326890
+javax/net/ssl/SSLKeyException -8071664081941937874
+javax/net/ssl/SSLPeerUnverifiedException -8919512675000600547
+javax/net/ssl/SSLPermission -3456898025505876775
+javax/net/ssl/SSLProtocolException 5445067063799134928
+javax/net/ssl/SSLSessionBindingEvent 3989172637106345 name:Ljava/lang/String;
+javax/security/auth/AuthPermission 5806031445061587174
+javax/security/auth/DestroyFailedException -7790152857282749162
+javax/security/auth/PrivateCredentialPermission 5284372143517237068 testing:Z credentialClass:Ljava/lang/String; principals:Ljava/util/Set; #readObject
+javax/security/auth/PrivateCredentialPermission$CredOwner -5607449830436408266 principalClass:Ljava/lang/String; principalName:Ljava/lang/String;
+javax/security/auth/RefreshFailedException 5058444488565265840
+javax/security/auth/Subject -8308522755600156056 readOnly:Z principals:Ljava/util/Set; #writeObject #readObject
+javax/security/auth/Subject$SecureSet 7911754171111800359 which:I elements:Ljava/util/LinkedList; this$0:Ljavax/security/auth/Subject; #writeObject #readObject
+javax/security/auth/callback/ChoiceCallback -3975664071579892167 defaultChoice:I multipleSelectionsAllowed:Z choices:[Ljava/lang/String; prompt:Ljava/lang/String; selections:[I #readObject
+javax/security/auth/callback/ConfirmationCallback -9095656433782481624 defaultOption:I messageType:I optionType:I selection:I options:[Ljava/lang/String; prompt:Ljava/lang/String; #readObject
+javax/security/auth/callback/LanguageCallback 2019050433478903213 locale:Ljava/util/Locale;
+javax/security/auth/callback/NameCallback 3770938795909392253 defaultName:Ljava/lang/String; inputName:Ljava/lang/String; prompt:Ljava/lang/String;
+javax/security/auth/callback/PasswordCallback 2267422647454909926 echoOn:Z inputPassword:[C prompt:Ljava/lang/String; #readObject
+javax/security/auth/callback/TextInputCallback -8064222478852811804 defaultText:Ljava/lang/String; inputText:Ljava/lang/String; prompt:Ljava/lang/String;
+javax/security/auth/callback/TextOutputCallback 1689502495511663102 messageType:I message:Ljava/lang/String;
+javax/security/auth/callback/UnsupportedCallbackException -6873556327655666839 callback:Ljavax/security/auth/callback/Callback;
+javax/security/auth/login/AccountException -2112878680072211787
+javax/security/auth/login/AccountExpiredException -6064064890162661560
+javax/security/auth/login/AccountLockedException 8280345554014066334
+javax/security/auth/login/AccountNotFoundException 1498349563916294614
+javax/security/auth/login/CredentialException -4772893876810601859
+javax/security/auth/login/CredentialExpiredException -5344739593859737937
+javax/security/auth/login/CredentialNotFoundException -7779934467214319475
+javax/security/auth/login/FailedLoginException 802556922354616286
+javax/security/auth/login/LoginException -4679091624035232488
+javax/security/auth/x500/X500Principal -500463348111345721 #writeObject #readObject
+javax/security/cert/CertificateEncodingException -8187642723048403470
+javax/security/cert/CertificateException -5757213374030785290
+javax/security/cert/CertificateExpiredException 5091601212177261883
+javax/security/cert/CertificateNotYetValidException -8976172474266822818
+javax/security/cert/CertificateParsingException -8449352422951136229

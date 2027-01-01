@@ -1073,6 +1073,7 @@ const java_natives = [_]struct { []const u8, []const u8, []const u8, []const u8 
     .{ "sun/security/util/SystemKeys", "verify", "(Z[BLjava/lang/String;[B[B)I", "zjar_tls_verify" },
     .{ "sun/security/util/SystemKeys", "raw", "(Z[B[B[B)I", "zjar_tls_raw" },
     .{ "sun/security/util/SystemKeys", "sign", "([B[B[B)I", "zjar_tls_sign" },
+    .{ "sun/security/util/SystemKeys", "agree", "([B[B[B)I", "zjar_tls_agree" },
     .{ "sun/security/util/SystemKeys", "make", "(ZI[B)I", "zjar_tls_make" },
     .{ process_calls, "open", "(Ljava/lang/String;I)I", "zjar_file_open" },
     .{ process_calls, "available", "(I)I", "zjar_file_available" },

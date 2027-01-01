@@ -1003,23 +1003,25 @@ The tests are the library fixtures `key-stores`, whose generator makes new store
 
 #### Ciphers and keys
 
-`javax/crypto` has AES, codes for messages and keys from passwords. AES itself, the counter mode and PBKDF2 are those of CommonCrypto, a part of macOS. The hash of GCM is zjar's own, with instructions of the processor whose time does not depend on the data, and HMAC is made of [`MessageDigest`](#checksums-digests-and-compressed-files).
+`javax/crypto` has AES, RSA, codes for messages, keys from passwords and the agreement on a key. AES itself, the counter mode and PBKDF2 are those of CommonCrypto, a part of macOS. The hash of GCM is zjar's own, with instructions of the processor whose time does not depend on the data, and HMAC is made of [`MessageDigest`](#checksums-digests-and-compressed-files). Security.framework computes with the private keys of RSA and EC.
 
 - `Cipher` knows AES with keys of 128, 192 and 256 bits, in the modes ECB, CBC, CTR and GCM, with `NoPadding` and `PKCS5Padding`, also by names like `AES_256/GCM/NoPadding` and by numbers. It takes arrays, buffers and more data for GCM (`updateAAD`), and wraps and unwraps keys. GCM refuses the same key and beginning twice, and gives nothing back before the tag was checked.
-- `CipherInputStream` and `CipherOutputStream`.
+- `Cipher` knows RSA with `NoPadding`, `PKCS1Padding` and OAEP with MD5, SHA-1 and SHA-2, by name or by `OAEPParameterSpec`.
+- `KeyAgreement` knows `ECDH` on the curves P-256, P-384 and P-521. It looks whether the public point is on the curve.
+- `CipherInputStream`, `CipherOutputStream` and `SealedObject`.
 - `Mac` knows HMAC with MD5, SHA-1, SHA-2 and SHA-3. `SecretKeyFactory` knows PBKDF2 with SHA-1 and SHA-2. `KeyGenerator` makes keys for AES and HMAC.
-- `AlgorithmParameters` knows `AES` and `GCM`, with their encoding.
-- `SecretKeySpec`, `PBEKeySpec`, `IvParameterSpec` and `GCMParameterSpec`.
+- `AlgorithmParameters` knows `AES`, `GCM` and `OAEP`, with their encoding.
+- `SecretKeySpec`, `PBEKeySpec`, `IvParameterSpec`, `GCMParameterSpec`, `OAEPParameterSpec` and `PSource`.
 
-Results, exceptions, messages and what is left after an error are those of Java 17. The provider can be named, but only as `SunJCE`.
+Results, exceptions, messages and what is left after an error are those of Java 17. The provider can be named, but only as `SunJCE`, and for `KeyAgreement` as `SunEC`.
 
 What differs:
 
 - With GCM, Java damages the text if the place for the result overlaps that of the text in the same array in some ways, so nobody can decrypt it. zjar gives the right result. In the same way, a cipher with GCM can go on after a `ShortBufferException` for buffers, where Java then throws a `BufferOverflowException`.
-- These end the program with exit status 70 and a message, since Java has them and zjar has not: other algorithms and modes, such as RSA, ChaCha20, DES, RC4, `AES/CFB8/NoPadding`, `AES/KW/NoPadding` and those with `PBE`, and a public key that is unwrapped. A name that Java does not know either gives the exception of Java.
-- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreement`, `SealedObject` and `EncryptedPrivateKeyInfo`.
+- These end the program with exit status 70 and a message, since Java has them and zjar has not: other algorithms and modes, such as ChaCha20, DES, RC4, `AES/CFB8/NoPadding`, `AES/KW/NoPadding` and those with `PBE`, `KeyAgreement` with Diffie-Hellman, X25519 and X448, and an agreement with a private number that is negative or longer than the order of its curve. After `doPhase` refused a public key, Java computes a secret with it all the same if the program asks for one. zjar ends the program there too. A name that Java does not know either gives the exception of Java.
+- These are refused when zjar builds: `getProvider` and providers as objects, `CipherSpi`, `MacSpi` and the like, `init` with a certificate, `KeyAgreementSpi` and `EncryptedPrivateKeyInfo`.
 
-The tests are the library fixtures `ciphers`, `macs` and `crypto-stops`.
+The tests are the library fixtures `ciphers`, `macs`, `rsa-cipher`, whose generator encrypts with Java, `key-agreement`, `sealed-objects` and `crypto-stops`.
 
 #### Signatures and pairs of keys
 
@@ -1460,6 +1462,7 @@ A constant is part of the program's data and is never freed. Its reference count
 
 - Each has the text that `String.valueOf` gives in Java 17, and null is `null`.
 - The result is always a new string, as in Java, also for `"" + s`.
+- For `+=` on a variable of a type above `String`, such as `Object` or `CharSequence`, the call gives its text as this type.
 - The instruction pops all operands before it makes text, so they are evaluated from left to right as in Java.
 
 Each other `invokedynamic`, except those of [records](#records) and [lambdas](#lambdas), is refused (`UnsupportedOpcode`), also one of `StringConcatFactory.makeConcat`, which `javac` does not write.

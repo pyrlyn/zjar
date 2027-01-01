@@ -44,6 +44,7 @@ static struct {
     unsigned char (*SecKeyVerifySignature)(cf, cf, cf, cf, cf *);
     cf (*SecKeyCreateSignature)(cf, cf, cf, cf *);
     cf (*SecKeyCreateEncryptedData)(cf, cf, cf, cf *);
+    cf (*SecKeyCopyKeyExchangeResult)(cf, cf, cf, cf, cf *);
     cf (*SecKeyCreateRandomKey)(cf, cf *);
     cf (*SecKeyCopyExternalRepresentation)(cf, cf *);
     cf (*CFNumberCreate)(cf, long, const void *);
@@ -60,7 +61,7 @@ static struct {
     void (*CFRelease)(cf);
     cf kCFTypeArrayCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks;
     cf kSecAttrKeyType, kSecAttrKeyTypeRSA, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass, kSecAttrKeyClassPublic, kSecAttrKeyClassPrivate, kSecAttrKeySizeInBits;
-    cf kSecKeyAlgorithmRSASignatureRaw, kSecKeyAlgorithmRSAEncryptionRaw, kSecKeyAlgorithmECDSASignatureDigestX962;
+    cf kSecKeyAlgorithmRSASignatureRaw, kSecKeyAlgorithmRSAEncryptionRaw, kSecKeyAlgorithmECDSASignatureDigestX962, kSecKeyAlgorithmECDHKeyExchangeStandard;
 } tls_calls;
 
 static bool find_tls(void) {
@@ -96,6 +97,7 @@ static bool find_tls(void) {
     FIND(SecKeyVerifySignature);
     FIND(SecKeyCreateSignature);
     FIND(SecKeyCreateEncryptedData);
+    FIND(SecKeyCopyKeyExchangeResult);
     FIND(SecKeyCreateRandomKey);
     FIND(SecKeyCopyExternalRepresentation);
     FIND(CFNumberCreate);
@@ -123,6 +125,7 @@ static bool find_tls(void) {
     FIND(kSecKeyAlgorithmRSASignatureRaw);
     FIND(kSecKeyAlgorithmRSAEncryptionRaw);
     FIND(kSecKeyAlgorithmECDSASignatureDigestX962);
+    FIND(kSecKeyAlgorithmECDHKeyExchangeStandard);
 #undef FIND
     found = 1;
     return true;
@@ -507,6 +510,19 @@ int32_t zjar_tls_sign(const struct array *key, const struct array *digest, struc
     if (what != NULL) tls_calls.CFRelease(what);
     if (made != NULL) tls_calls.CFRelease(made);
     return taken(by, signature);
+}
+
+// What two keys of a curve have in common. Returns its size, or -1 if the system
+// does not take the keys.
+int32_t zjar_tls_agree(const struct array *key, const struct array *other, struct array *secret) {
+    if (!find_tls()) return -1;
+    cf mine = key_of(key, false, true), its = key_of(other, false, false), by = NULL;
+    cf none = tls_calls.CFDictionaryCreate(NULL, NULL, NULL, 0, tls_calls.kCFTypeDictionaryKeyCallBacks, tls_calls.kCFTypeDictionaryValueCallBacks);
+    if (mine != NULL && its != NULL && none != NULL) by = tls_calls.SecKeyCopyKeyExchangeResult(mine, *(const cf *)tls_calls.kSecKeyAlgorithmECDHKeyExchangeStandard, its, none, NULL);
+    if (none != NULL) tls_calls.CFRelease(none);
+    if (its != NULL) tls_calls.CFRelease(its);
+    if (mine != NULL) tls_calls.CFRelease(mine);
+    return taken(by, secret);
 }
 
 // Makes a private key. Returns its size, or -1 if the system makes none of this

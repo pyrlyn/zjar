@@ -121,11 +121,7 @@ public final class PssSignature extends SignatureSpi {
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(e.toString());
         }
-        int at = 0;
-        for (int i = 0; at < size; i++) {
-            mask.update(value);
-            for (byte part : mask.digest(new byte[] {(byte) (i >> 24), (byte) (i >> 16), (byte) (i >> 8), (byte) i})) if (at < size) block[at++] ^= part;
-        }
+        Powers.mask(block, 0, size, mask, value);
     }
 
     private byte[] hash(byte[] message, byte[] salt) {

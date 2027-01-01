@@ -1340,7 +1340,11 @@ static const char *module_of(const char *name) {
         if (*name++ != 'L') return "java.base";
     }
     if (strncmp(name, "java/util/logging/", strlen("java/util/logging/")) == 0) return "java.logging";
-    if (strncmp(name, "java/", strlen("java/")) == 0 || strncmp(name, "sun/net/www/protocol/", strlen("sun/net/www/protocol/")) == 0) return "java.base";
+    // A program may have classes of its own in other packages of `javax` and `com.sun`.
+    static const char *const base[] = {"java/", "javax/crypto/", "javax/net/", "javax/security/auth/", "sun/", "com/sun/crypto/provider/"};
+    for (size_t i = 0; i < sizeof base / sizeof *base; i++) {
+        if (strncmp(name, base[i], strlen(base[i])) == 0) return "java.base";
+    }
     const char *end = strrchr(name, '/');
     size_t size = end == NULL ? 0 : (size_t)(end - name);
     for (int64_t i = 0; i < zjar_package_count; i++) {

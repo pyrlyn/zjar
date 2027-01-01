@@ -11,7 +11,7 @@ import sun.security.x509.Algorithm;
 /** The parameters of RSASSA-PSS in DER (RFC 8017, A.2.3). What is as usual is left out. */
 public final class PssForm {
     private static final String SHA1 = "1.3.14.3.2.26";
-    private static final String MGF1 = "1.2.840.113549.1.1.8";
+    static final String MGF1 = "1.2.840.113549.1.1.8";
 
     private PssForm() {
     }
@@ -40,12 +40,7 @@ public final class PssForm {
         for (Der one : in.parts()) {
             switch (one.tag | 0x20) {
                 case 0xA0 -> digest = Algorithm.of(one.next()).name();
-                case 0xA1 -> {
-                    Algorithm its = Algorithm.of(one.next());
-                    if (!its.id.equals(MGF1)) throw new IOException("Only MGF1 mgf is supported");
-                    if (its.parameters == null) throw new IOException("Missing MGF1 parameters");
-                    mask = mask(Algorithm.of(new Der(its.parameters)));
-                }
+                case 0xA1 -> mask = mask(one, true);
                 case 0xA2 -> {
                     salt = one.next().number();
                     if (salt < 0) throw new IOException("Negative value for saltLength");
@@ -60,7 +55,12 @@ public final class PssForm {
         return new PSSParameterSpec(digest, "MGF1", mask, salt, 1);
     }
 
-    private static MGF1ParameterSpec mask(Algorithm digest) throws IOException {
+    /** That of the next part. Not all errors of Java name the digest. */
+    static MGF1ParameterSpec mask(Der in, boolean isNamed) throws IOException {
+        Algorithm its = Algorithm.of(in.next());
+        if (!its.id.equals(MGF1)) throw new IOException("Only MGF1 mgf is supported");
+        if (its.parameters == null) throw new IOException("Missing MGF1 parameters");
+        Algorithm digest = Algorithm.of(new Der(its.parameters));
         return switch (digest.id) {
             case SHA1 -> MGF1ParameterSpec.SHA1;
             case "2.16.840.1.101.3.4.2.1" -> MGF1ParameterSpec.SHA256;
@@ -69,7 +69,7 @@ public final class PssForm {
             case "2.16.840.1.101.3.4.2.4" -> MGF1ParameterSpec.SHA224;
             case "2.16.840.1.101.3.4.2.5" -> MGF1ParameterSpec.SHA512_224;
             case "2.16.840.1.101.3.4.2.6" -> MGF1ParameterSpec.SHA512_256;
-            default -> throw new IOException("Unrecognized message digest algorithm " + digest.name());
+            default -> throw new IOException("Unrecognized message digest algorithm" + (isNamed ? " " + digest.name() : ""));
         };
     }
 }

@@ -1,5 +1,8 @@
 package javax.crypto.spec;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
 import java.security.MessageDigest;
 import java.security.spec.KeySpec;
 import java.util.Arrays;
@@ -62,6 +65,14 @@ public class SecretKeySpec implements KeySpec, SecretKey {
         String name = other.getAlgorithm();
         if (!name.equalsIgnoreCase(algorithm) && !(isTriple(name) && isTriple(algorithm))) return false;
         return MessageDigest.isEqual(key, other.getEncoded());
+    }
+
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        if (key == null || algorithm == null) throw new InvalidObjectException("Missing argument");
+        // Nobody else has the array that is in this object now.
+        key = key.clone();
+        if (key.length == 0) throw new InvalidObjectException("Empty key");
     }
 
     private static boolean isTriple(String name) {

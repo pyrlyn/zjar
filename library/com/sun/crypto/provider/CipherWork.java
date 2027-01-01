@@ -12,7 +12,7 @@ import javax.crypto.BadPaddingException;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.ShortBufferException;
 
-/** What a {@code Cipher} does with AES. The room is how many bytes the caller can take. */
+/** What a {@code Cipher} does. The room is how many bytes the caller can take. */
 public abstract class CipherWork {
     /** How many bytes a key has to have, or 0. */
     private final int size;
@@ -29,6 +29,10 @@ public abstract class CipherWork {
 
     public abstract void init(boolean encrypt, Key key, AlgorithmParameters parameters, SecureRandom random) throws InvalidKeyException, InvalidAlgorithmParameterException;
 
+    public int blockSize() {
+        return 16;
+    }
+
     public abstract byte[] first();
 
     public abstract AlgorithmParameters parameters();
@@ -41,6 +45,32 @@ public abstract class CipherWork {
 
     public void more(byte[] bytes, int at, int count) {
         throw new UnsupportedOperationException("The underlying Cipher implementation does not support this method");
+    }
+
+    /** All of it, with as much room as it needs. */
+    public final byte[] end(byte[] bytes) throws IllegalBlockSizeException, BadPaddingException {
+        try {
+            return end(bytes, 0, bytes.length, Integer.MAX_VALUE);
+        } catch (ShortBufferException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The encoding of a key, encrypted. */
+    public byte[] wrap(byte[] encoded) throws InvalidKeyException, IllegalBlockSizeException, BadPaddingException {
+        if (encoded == null || encoded.length == 0) throw new InvalidKeyException("Cannot get an encoding of the key to be wrapped");
+        return end(encoded);
+    }
+
+    /** The encoding of a key of that algorithm. */
+    public byte[] unwrap(byte[] wrapped, String algorithm) throws InvalidKeyException {
+        try {
+            return end(wrapped);
+        } catch (BadPaddingException e) {
+            throw new InvalidKeyException("The wrapped key is not padded correctly");
+        } catch (IllegalBlockSizeException e) {
+            throw new InvalidKeyException("The wrapped key does not have the correct length");
+        }
     }
 
     /** For byte buffers, which need more room in Java than arrays. */

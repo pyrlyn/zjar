@@ -4,6 +4,7 @@ import com.sun.crypto.provider.BlockWork;
 import com.sun.crypto.provider.CipherWork;
 import com.sun.crypto.provider.GaloisWork;
 import com.sun.crypto.provider.Providers;
+import com.sun.crypto.provider.RsaWork;
 import java.nio.ByteBuffer;
 import java.nio.ReadOnlyBufferException;
 import java.security.AlgorithmParameters;
@@ -16,16 +17,19 @@ import java.security.NoSuchAlgorithmException;
 import java.security.NoSuchProviderException;
 import java.security.ProviderException;
 import java.security.SecureRandom;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import javax.crypto.spec.SecretKeySpec;
 import sun.security.util.Der;
 
-/** Without providers: the cipher is AES, with ECB, CBC, CTR and GCM. */
+/** Without providers: the ciphers are AES, with ECB, CBC, CTR and GCM, and RSA. */
 public class Cipher {
     public static final int ENCRYPT_MODE = 1;
     public static final int DECRYPT_MODE = 2;
@@ -37,7 +41,7 @@ public class Cipher {
 
     private static final byte[] NOTHING = new byte[0];
     /** Those of Java that are not here, without the ones with a password. */
-    private static final List<String> OTHERS = List.of("AESWRAP", "AESWRAP_128", "AESWRAP_192", "AESWRAP_256", "AESWRAPPAD", "AESWRAPPAD_128", "AESWRAPPAD_192", "AESWRAPPAD_256", "ARCFOUR", "RC4", "BLOWFISH", "CHACHA20", "CHACHA20-POLY1305", "DES", "DESEDE", "TRIPLEDES", "DESEDEWRAP", "RC2", "RSA", "1.2.840.113549.1.9.16.3.18", "1.2.840.113549.3.4");
+    private static final List<String> OTHERS = List.of("AESWRAP", "AESWRAP_128", "AESWRAP_192", "AESWRAP_256", "AESWRAPPAD", "AESWRAPPAD_128", "AESWRAPPAD_192", "AESWRAPPAD_256", "ARCFOUR", "RC4", "BLOWFISH", "CHACHA20", "CHACHA20-POLY1305", "DES", "DESEDE", "TRIPLEDES", "DESEDEWRAP", "RC2", "1.2.840.113549.1.9.16.3.18", "1.2.840.113549.3.4");
 
     private final String transformation;
     private final CipherWork work;
@@ -73,24 +77,39 @@ public class Cipher {
             if (only != null) throw new NoSuchPaddingException(only);
             CipherWork work = find(transformation, parts);
             if (work != null) return new Cipher(transformation, work, true);
-            if (parts[0].equals("AES") && parts.length == 3 && isMode(parts[1])) throw new NoSuchPaddingException("Padding not supported: " + transformation.substring(transformation.lastIndexOf('/') + 1));
+            boolean isMode = parts[0].equals("RSA") ? parts[1].isEmpty() || parts[1].equals("ECB") : parts[0].equals("AES") && !parts[1].equals("GCM") && isMode(parts[1]);
+            if (isMode) throw new NoSuchPaddingException("Padding not supported: " + parts[3]);
         }
         throw new NoSuchAlgorithmException("No such algorithm: " + transformation);
     }
 
-    /** The algorithm, the mode and the padding in capital letters. What is not said is empty. */
+    /** The algorithm, the mode and the padding in capital letters, and the padding as it is written. What is not said is empty. */
     private static String[] split(String transformation) throws NoSuchAlgorithmException {
         List<String> parts = new ArrayList<>();
-        for (String part : transformation.split("/")) if (!part.isEmpty()) parts.add(part.trim().toUpperCase(Locale.ENGLISH));
+        String rest = transformation;
+        while (parts.size() < 3 && !isSlashes(rest)) {
+            while (rest.charAt(0) == '/') rest = rest.substring(1);
+            int end = rest.indexOf('/');
+            if (end < 0) end = rest.length();
+            parts.add(rest.substring(0, end).trim());
+            rest = rest.substring(end);
+        }
         if (!parts.isEmpty() && parts.size() != 2 && parts.get(0).isEmpty()) throw new NoSuchAlgorithmException("Invalid transformation:algorithm not specified-" + transformation);
-        if (parts.size() == 1) return new String[] {parts.get(0), "", ""};
+        if (parts.size() == 1) return new String[] {parts.get(0).toUpperCase(Locale.ENGLISH), "", "", ""};
         if (parts.size() < 3) throw new NoSuchAlgorithmException("Invalid transformation format:" + transformation);
-        return parts.toArray(new String[0]);
+        // The rest belongs to the padding, since a name such as "SHA-512/256" may be in it.
+        String padding = isSlashes(rest) ? parts.get(2) : parts.get(2) + rest;
+        return new String[] {parts.get(0).toUpperCase(Locale.ENGLISH), parts.get(1).toUpperCase(Locale.ENGLISH), padding.toUpperCase(Locale.ENGLISH), padding};
+    }
+
+    private static boolean isSlashes(String text) {
+        for (int i = 0; i < text.length(); i++) if (text.charAt(i) != '/') return false;
+        return true;
     }
 
     /** Java says why only of these. */
     private static String wrongPadding(String[] parts) {
-        if (!parts[0].equals("AES") || parts.length != 3 || !parts[1].equals("CTR") && !parts[1].equals("CTS")) return null;
+        if (!parts[0].equals("AES") || !parts[1].equals("CTR") && !parts[1].equals("CTS")) return null;
         return parts[2].equals("PKCS5PADDING") || parts[2].equals("ISO10126PADDING") ? parts[1] + " mode must be used with NoPadding" : null;
     }
 
@@ -111,9 +130,9 @@ public class Cipher {
     private static CipherWork find(String transformation, String[] parts) {
         String name = parts[0].startsWith("OID.") ? parts[0].substring(4) : parts[0];
         if (OTHERS.contains(name) || Providers.isPassword(name)) throw Der.stop("the cipher " + transformation);
-        if (parts.length > 3) return null;
         String mode = parts[1];
         String padding = parts[2];
+        if (parts[0].equals("RSA")) return mode.isEmpty() || mode.equals("ECB") ? rsa(parts[3], padding) : null;
         int size = 0;
         if (name.startsWith("2.16.840.1.101.3.4.1.")) {
             // The number says the size of the key and the mode.
@@ -168,6 +187,22 @@ public class Cipher {
         };
     }
 
+    /** The digest of OAEP is named as the program writes it. */
+    private static CipherWork rsa(String written, String padding) {
+        switch (padding) {
+            case "", "PKCS1PADDING": return new RsaWork(true, null);
+            case "NOPADDING": return new RsaWork(false, null);
+            case "OAEPPADDING": return new RsaWork(true, "SHA-1");
+            default:
+        }
+        if (!padding.startsWith("OAEPWITH") || !padding.endsWith("ANDMGF1PADDING") || padding.length() < 22) return null;
+        String digest = padding.substring(8, padding.length() - 14);
+        return switch (digest) {
+            case "MD5", "SHA1", "SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512", "SHA-512/224", "SHA-512/256" -> new RsaWork(true, written.substring(8, 8 + digest.length()));
+            default -> null;
+        };
+    }
+
     public final String getAlgorithm() {
         return transformation;
     }
@@ -179,7 +214,7 @@ public class Cipher {
 
     public final int getBlockSize() {
         choose();
-        return 16;
+        return work.blockSize();
     }
 
     public final int getOutputSize(int inputLen) {
@@ -236,7 +271,7 @@ public class Cipher {
         isReady = false;
         if (opmode < ENCRYPT_MODE || opmode > UNWRAP_MODE) throw new InvalidParameterException("Invalid operation mode");
         if (isChosen) return;
-        boolean isWrong = hasFailed || key == null || !"RAW".equals(key.getFormat());
+        boolean isWrong = hasFailed || !(work instanceof RsaWork ? key instanceof RSAPublicKey || key instanceof RSAPrivateKey : key != null && "RAW".equals(key.getFormat()));
         hasFailed = true;
         if (isWrong) throw new InvalidKeyException("No installed provider supports this key: " + (key == null ? "(null)" : key.getClass().getName()));
     }
@@ -283,6 +318,11 @@ public class Cipher {
         if (outputOffset < 0) throw new IllegalArgumentException("Bad arguments");
         check(input, inputOffset, inputLen);
         if (inputLen == 0) return 0;
+        if (work instanceof RsaWork) {
+            // It makes nothing, wherever that should go.
+            work.update(input, inputOffset, inputLen, 0);
+            return 0;
+        }
         byte[] made = work.update(input, inputOffset, inputLen, output == null && !(work instanceof GaloisWork) ? 0 : output.length - outputOffset);
         System.arraycopy(made, 0, output, outputOffset, made.length);
         return made.length;
@@ -311,15 +351,7 @@ public class Cipher {
 
     public final byte[] doFinal() throws IllegalBlockSizeException, BadPaddingException {
         check();
-        return end(NOTHING, 0, 0);
-    }
-
-    private byte[] end(byte[] input, int offset, int len) throws IllegalBlockSizeException, BadPaddingException {
-        try {
-            return work.end(input, offset, len, Integer.MAX_VALUE);
-        } catch (ShortBufferException e) {
-            throw new IllegalStateException(e);
-        }
+        return work.end(NOTHING);
     }
 
     /** For the streams. */
@@ -335,6 +367,7 @@ public class Cipher {
     }
 
     private int end(byte[] input, int offset, int len, byte[] output, int outputOffset) throws ShortBufferException, IllegalBlockSizeException, BadPaddingException {
+        if (output == null && work instanceof RsaWork) throw new NullPointerException("Cannot read the array length because \"out\" is null");
         byte[] made = work.end(input, offset, len, output.length - outputOffset);
         System.arraycopy(made, 0, output, outputOffset, made.length);
         return made.length;
@@ -343,13 +376,17 @@ public class Cipher {
     public final byte[] doFinal(byte[] input) throws IllegalBlockSizeException, BadPaddingException {
         check();
         if (input == null) throw new IllegalArgumentException("Null input buffer");
-        return end(input, 0, input.length);
+        return work.end(input);
     }
 
     public final byte[] doFinal(byte[] input, int inputOffset, int inputLen) throws IllegalBlockSizeException, BadPaddingException {
         check();
         check(input, inputOffset, inputLen);
-        return end(input, inputOffset, inputLen);
+        try {
+            return work.end(input, inputOffset, inputLen, Integer.MAX_VALUE);
+        } catch (ShortBufferException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public final int doFinal(byte[] input, int inputOffset, int inputLen, byte[] output) throws ShortBufferException, IllegalBlockSizeException, BadPaddingException {
@@ -380,10 +417,8 @@ public class Cipher {
 
     public final byte[] wrap(Key key) throws IllegalBlockSizeException, InvalidKeyException {
         if (!isReady || mode != WRAP_MODE) throw new IllegalStateException(!isReady ? "Cipher not initialized" : "Cipher not initialized for wrapping keys");
-        byte[] encoded = key.getEncoded();
-        if (encoded == null || encoded.length == 0) throw new InvalidKeyException("Cannot get an encoding of the key to be wrapped");
         try {
-            return end(encoded, 0, encoded.length);
+            return work.wrap(key.getEncoded());
         } catch (BadPaddingException e) {
             throw new IllegalStateException(e);
         }
@@ -392,26 +427,19 @@ public class Cipher {
     public final Key unwrap(byte[] wrappedKey, String wrappedKeyAlgorithm, int wrappedKeyType) throws InvalidKeyException, NoSuchAlgorithmException {
         if (!isReady || mode != UNWRAP_MODE) throw new IllegalStateException(!isReady ? "Cipher not initialized" : "Cipher not initialized for unwrapping keys");
         if (wrappedKeyType < PUBLIC_KEY || wrappedKeyType > SECRET_KEY) throw new InvalidParameterException("Invalid key type");
-        byte[] encoded;
-        try {
-            encoded = end(wrappedKey, 0, wrappedKey.length);
-        } catch (BadPaddingException e) {
-            throw new InvalidKeyException("The wrapped key is not padded correctly");
-        } catch (IllegalBlockSizeException e) {
-            throw new InvalidKeyException("The wrapped key does not have the correct length");
-        }
+        byte[] encoded = work.unwrap(wrappedKey, wrappedKeyAlgorithm);
         if (wrappedKeyType == SECRET_KEY) return new SecretKeySpec(encoded, wrappedKeyAlgorithm);
-        if (wrappedKeyType == PUBLIC_KEY) throw Der.stop("a public key that is unwrapped");
         KeyFactory factory;
         try {
             factory = KeyFactory.getInstance(wrappedKeyAlgorithm);
         } catch (NoSuchAlgorithmException e) {
             throw new NoSuchAlgorithmException("No installed providers can create keys for the " + wrappedKeyAlgorithm + "algorithm");
         }
+        boolean isPublic = wrappedKeyType == PUBLIC_KEY;
         try {
-            return factory.generatePrivate(new PKCS8EncodedKeySpec(encoded));
+            return isPublic ? factory.generatePublic(new X509EncodedKeySpec(encoded)) : factory.generatePrivate(new PKCS8EncodedKeySpec(encoded));
         } catch (InvalidKeySpecException e) {
-            throw new InvalidKeyException("Cannot construct private key", e);
+            throw new InvalidKeyException("Cannot construct " + (isPublic ? "public" : "private") + " key", e);
         }
     }
 

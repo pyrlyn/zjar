@@ -13,21 +13,24 @@ import java.util.List;
 import java.util.Locale;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import sun.security.rsa.OaepForm;
 import sun.security.rsa.PssForm;
 import sun.security.util.Der;
 import sun.security.util.NamedCurve;
 import sun.security.x509.Algorithm;
 
-/** Without providers: the algorithms are AES, whose parameter is what comes before the first block, GCM, the curves and RSASSA-PSS. */
+/** Without providers: the algorithms are AES, whose parameter is what comes before the first block, GCM, the curves, RSASSA-PSS and OAEP. */
 public class AlgorithmParameters {
-    private static final List<String> OTHERS = List.of("BLOWFISH", "CHACHA20-POLY1305", "DES", "DESEDE", "TRIPLEDES", "DH", "DIFFIEHELLMAN", "DSA", "OAEP", "PBES2", "RC2", "1.2.840.10040.4.1", "1.2.840.113549.1.3.1", "1.2.840.113549.1.5.13", "1.2.840.113549.1.9.16.3.18", "1.3.14.3.2.12");
+    private static final List<String> OTHERS = List.of("BLOWFISH", "CHACHA20-POLY1305", "DES", "DESEDE", "TRIPLEDES", "DH", "DIFFIEHELLMAN", "DSA", "PBES2", "RC2", "1.2.840.10040.4.1", "1.2.840.113549.1.3.1", "1.2.840.113549.1.5.13", "1.2.840.113549.1.9.16.3.18", "1.3.14.3.2.12");
 
     private final String algorithm;
-    /** "AES", "GCM", "EC" or "PSS". */
+    /** "AES", "GCM", "EC", "PSS" or "OAEP". */
     private final String kind;
     private boolean isReady;
     private NamedCurve curve;
     private PSSParameterSpec pss;
+    private OAEPParameterSpec oaep;
     private byte[] iv;
     /** In bytes. */
     private int tagSize;
@@ -62,6 +65,7 @@ public class AlgorithmParameters {
         return switch (name) {
             case "AES", "2.16.840.1.101.3.4.1" -> "AES";
             case "GCM" -> "GCM";
+            case "OAEP" -> "OAEP";
             case "EC", "ELLIPTICCURVE", Algorithm.EC -> "EC";
             case "PSS", "RSASSA-PSS", "1.2.840.113549.1.1.10" -> "PSS";
             default -> null;
@@ -77,6 +81,8 @@ public class AlgorithmParameters {
             if (!spec.getMGFAlgorithm().equalsIgnoreCase("MGF1")) throw new InvalidParameterSpecException("Unsupported mgf " + spec.getMGFAlgorithm() + "; MGF1 only");
             if (!(spec.getMGFParameters() instanceof MGF1ParameterSpec)) throw new InvalidParameterSpecException("Inappropriate mgf parameters; non-null MGF1ParameterSpec only");
             pss = spec;
+        } else if (kind.equals("OAEP") && paramSpec instanceof OAEPParameterSpec spec) {
+            oaep = OaepForm.copy(spec);
         } else if (kind.equals("GCM") && paramSpec instanceof GCMParameterSpec gcm) {
             // Java looks at the length of the check only in the encoded form.
             tagSize = gcm.getTLen() / 8;
@@ -117,6 +123,10 @@ public class AlgorithmParameters {
             if (value.tag != Der.SEQUENCE) throw new IOException("Not the correct tag");
             if (value.size() != params.length) throw new IOException("extra data at the end");
             pss = PssForm.decode(value);
+        } else if (kind.equals("OAEP")) {
+            // Bytes after it are no error here.
+            if (value.tag != Der.SEQUENCE) throw new IOException("Not the correct tag");
+            oaep = OaepForm.decode(value);
         } else if (kind.equals("GCM")) {
             if (value.size() != params.length) throw new IOException("extra data at the end");
             if (value.tag != Der.SEQUENCE) throw new IOException("GCM parameter parsing error: no SEQ tag");
@@ -157,6 +167,10 @@ public class AlgorithmParameters {
             if (paramSpec.isAssignableFrom(PSSParameterSpec.class)) return paramSpec.cast(pss);
             throw new InvalidParameterSpecException("Inappropriate parameter specification");
         }
+        if (kind.equals("OAEP")) {
+            if (paramSpec.isAssignableFrom(OAEPParameterSpec.class)) return paramSpec.cast(new OAEPParameterSpec(oaep.getDigestAlgorithm(), "MGF1", oaep.getMGFParameters(), oaep.getPSource()));
+            throw new InvalidParameterSpecException("Inappropriate parameter specification");
+        }
         boolean isGcm = kind.equals("GCM");
         if (paramSpec == null && !isGcm) throw new NullPointerException();
         if (!paramSpec.isAssignableFrom(isGcm ? GCMParameterSpec.class : IvParameterSpec.class)) throw new InvalidParameterSpecException("Inappropriate parameter specification");
@@ -167,12 +181,13 @@ public class AlgorithmParameters {
         if (!isReady) throw new IOException("not initialized");
         if (kind.equals("EC")) return curve.encodedId.clone();
         if (kind.equals("PSS")) return PssForm.encode(pss);
+        if (kind.equals("OAEP")) return OaepForm.encode(oaep);
         byte[] bytes = Der.encode(Der.BYTES, iv);
         return kind.equals("GCM") ? Der.encode(Der.SEQUENCE, bytes, Der.encode(Der.INTEGER, BigInteger.valueOf(tagSize).toByteArray())) : bytes;
     }
 
     public final byte[] getEncoded(String format) throws IOException {
-        if (isReady && format != null && kind.equals("PSS") && !format.equalsIgnoreCase("ASN.1")) throw new IllegalArgumentException("Only support ASN.1 format");
+        if (isReady && format != null && (kind.equals("PSS") || kind.equals("OAEP")) && !format.equalsIgnoreCase("ASN.1")) throw new IllegalArgumentException("Only support ASN.1 format");
         return getEncoded();
     }
 
@@ -180,6 +195,7 @@ public class AlgorithmParameters {
         if (!isReady) return null;
         if (kind.equals("EC")) return curve.toString();
         if (kind.equals("PSS")) return pss.toString();
+        if (kind.equals("OAEP")) return OaepForm.text(oaep);
         return "\n    iv:\n[" + dump() + "]\n" + (kind.equals("GCM") ? "tLen(bits):\n" + 8 * tagSize + "\n" : "");
     }
 
